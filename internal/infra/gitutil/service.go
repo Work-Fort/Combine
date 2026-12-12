@@ -56,19 +56,39 @@ func (s Service) Handler(ctx context.Context, cmd ServiceCommand) error {
 // ServiceHandler is a git service command handler.
 type ServiceHandler func(ctx context.Context, cmd ServiceCommand) error
 
+// ServeGitConfigArgs returns per-invocation `-c key=value` flags for Git
+// upload-pack, upload-archive, and receive-pack server processes.
+func ServeGitConfigArgs() []string {
+	return []string{
+		// Enable partial clones and SHA-1 want negotiation
+		"-c", "uploadpack.allowFilter=true",
+		"-c", "uploadpack.allowAnySHA1InWant=true",
+		// Enable push options
+		"-c", "receive.advertisePushOptions=true",
+		// Decouple heavy GC/repack from push/fetch request latency
+		"-c", "receive.autogc=false",
+		"-c", "gc.auto=0",
+		"-c", "maintenance.auto=false",
+		// Use precomputed commit-graph, multi-pack-index, and pack bitmaps
+		"-c", "core.commitGraph=true",
+		"-c", "fetch.writeCommitGraph=false",
+		"-c", "core.multiPackIndex=true",
+		"-c", "pack.useBitmaps=true",
+		"-c", "pack.useBitmapBoundaryTraversal=true",
+		"-c", "pack.allowPackReuse=multi",
+		// Disable LFS filters on the server
+		"-c", "filter.lfs.required=",
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.clean=",
+	}
+}
+
 // gitServiceHandler is the default service handler using the git binary.
 func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) error {
 	cmd := exec.CommandContext(ctx, "git")
 	cmd.Dir = scmd.Dir
-	cmd.Args = append(cmd.Args, []string{
-		// Enable partial clones
-		"-c", "uploadpack.allowFilter=true",
-		// Enable push options
-		"-c", "receive.advertisePushOptions=true",
-		// Disable LFS filters
-		"-c", "filter.lfs.required=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=",
-		svc.Name(),
-	}...)
+	cmd.Args = append(cmd.Args, ServeGitConfigArgs()...)
+	cmd.Args = append(cmd.Args, svc.Name())
 	if len(scmd.Args) > 0 {
 		cmd.Args = append(cmd.Args, scmd.Args...)
 	}
