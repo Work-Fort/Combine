@@ -83,6 +83,14 @@ func InitViper() {
 	viper.SetDefault("ssh.client_key_path", filepath.Join("ssh", "combine_client_ed25519"))
 	viper.SetDefault("ssh.max_timeout", 0)
 	viper.SetDefault("ssh.idle_timeout", 600) // 10 minutes
+	viper.SetDefault("ssh.user_ca", "")
+
+	// MTLS (dedicated TLS 1.3 agent/service listener)
+	viper.SetDefault("mtls.addr", "")
+	viper.SetDefault("mtls.cert", "")
+	viper.SetDefault("mtls.key", "")
+	viper.SetDefault("mtls.client_ca", "")
+	viper.SetDefault("mtls.san_suffix", "")
 
 	// HTTP
 	viper.SetDefault("http.enabled", true)
@@ -167,8 +175,8 @@ func LoadConfig() error {
 	return nil
 }
 
-// BindOIDCFlags binds OIDC CLI flags present on flags to viper keys.
-func BindOIDCFlags(flags *pflag.FlagSet) {
+// BindDaemonFlags binds daemon/serve CLI flags present on flags to viper keys.
+func BindDaemonFlags(flags *pflag.FlagSet) {
 	if flags == nil {
 		return
 	}
@@ -179,6 +187,12 @@ func BindOIDCFlags(flags *pflag.FlagSet) {
 		"oidc-groups-claim": "oidc.groups_claim",
 		"oidc-ca-cert":      "oidc.ca_cert",
 		"jwks-cache-file":   "oidc.jwks_cache_file",
+		"mtls-addr":         "mtls.addr",
+		"mtls-cert":         "mtls.cert",
+		"mtls-key":          "mtls.key",
+		"mtls-client-ca":    "mtls.client_ca",
+		"mtls-san-suffix":   "mtls.san_suffix",
+		"ssh-user-ca":       "ssh.user_ca",
 	}
 	for flagName, viperKey := range bindings {
 		if f := flags.Lookup(flagName); f != nil {
@@ -199,8 +213,18 @@ type SSHConfig struct {
 	PublicURL     string
 	KeyPath       string
 	ClientKeyPath string
+	UserCA        string
 	MaxTimeout    int
 	IdleTimeout   int
+}
+
+// MTLSConfig is the configuration for the dedicated TLS 1.3 mTLS listener.
+type MTLSConfig struct {
+	Addr      string
+	Cert      string
+	Key       string
+	ClientCA  string
+	SANSuffix string
 }
 
 // CORSConfig is the CORS configuration for the server.
@@ -271,6 +295,7 @@ type Config struct {
 	LFS              LFSConfig
 	Jobs             JobsConfig
 	OIDC             OIDCConfig
+	MTLS             MTLSConfig
 	InitialAdminKeys []string
 	DataPath         string
 	TestRun          bool
@@ -369,6 +394,24 @@ func FromViper() (*Config, error) {
 		oidcGroupsClaim = "groups"
 	}
 
+	sshUserCA := strings.TrimSpace(viper.GetString("ssh.user_ca"))
+	if sshUserCA != "" && !filepath.IsAbs(sshUserCA) {
+		sshUserCA = filepath.Join(dataPath, sshUserCA)
+	}
+
+	mtlsCert := strings.TrimSpace(viper.GetString("mtls.cert"))
+	if mtlsCert != "" && !filepath.IsAbs(mtlsCert) {
+		mtlsCert = filepath.Join(dataPath, mtlsCert)
+	}
+	mtlsKey := strings.TrimSpace(viper.GetString("mtls.key"))
+	if mtlsKey != "" && !filepath.IsAbs(mtlsKey) {
+		mtlsKey = filepath.Join(dataPath, mtlsKey)
+	}
+	mtlsClientCA := strings.TrimSpace(viper.GetString("mtls.client_ca"))
+	if mtlsClientCA != "" && !filepath.IsAbs(mtlsClientCA) {
+		mtlsClientCA = filepath.Join(dataPath, mtlsClientCA)
+	}
+
 	cfg := &Config{
 		Name:     viper.GetString("name"),
 		DataPath: dataPath,
@@ -381,12 +424,20 @@ func FromViper() (*Config, error) {
 			CACert:        oidcCACert,
 			JWKSCacheFile: jwksCacheFile,
 		},
+		MTLS: MTLSConfig{
+			Addr:      strings.TrimSpace(viper.GetString("mtls.addr")),
+			Cert:      mtlsCert,
+			Key:       mtlsKey,
+			ClientCA:  mtlsClientCA,
+			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
+		},
 		SSH: SSHConfig{
 			Enabled:       viper.GetBool("ssh.enabled"),
 			ListenAddr:    viper.GetString("ssh.listen_addr"),
 			PublicURL:     sshPublicURL,
 			KeyPath:       sshKeyPath,
 			ClientKeyPath: sshClientKeyPath,
+			UserCA:        sshUserCA,
 			MaxTimeout:    viper.GetInt("ssh.max_timeout"),
 			IdleTimeout:   viper.GetInt("ssh.idle_timeout"),
 		},

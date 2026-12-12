@@ -1,0 +1,185 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
+)
+
+type httpAuthContextKey struct{}
+
+// WithHTTPAuthContext attaches httpAuth to ctx so downstream handlers (such as Git HTTP)
+// can reuse the listener's authentication configuration.
+func WithHTTPAuthContext(ctx context.Context, h *HTTPAuth) context.Context {
+	return context.WithValue(ctx, httpAuthContextKey{}, h)
+}
+
+func httpAuthFromContext(ctx context.Context) *HTTPAuth {
+	if h, ok := ctx.Value(httpAuthContextKey{}).(*HTTPAuth); ok {
+		return h
+	}
+	return nil
+}
+
+// HTTPAuthOptions configures HTTP and mTLS authentication for a listener.
+type HTTPAuthOptions struct {
+	OIDCValidator auth.Validator
+	Store         domain.Store
+	MTLSOnly      bool
+	MTLSSANSuffix string
+}
+
+// HTTPAuth validates OIDC Bearer JWTs, cbk_ scoped API keys, or TLS 1.3 mTLS
+// client certificates and provisions/resolves local domain identities.
+type HTTPAuth struct {
+	opts HTTPAuthOptions
+}
+
+// NewHTTPAuth creates an HTTPAuth configured with opts.
+func NewHTTPAuth(opts HTTPAuthOptions) *HTTPAuth {
+	return &HTTPAuth{opts: opts}
+}
+
+// Close releases any background resources held by the OIDC validator.
+func (h *HTTPAuth) Close() {
+	if h == nil || h.opts.OIDCValidator == nil {
+		return
+	}
+	if closer, ok := h.opts.OIDCValidator.(interface{ Close() }); ok {
+		closer.Close()
+	}
+}
+
+var errInternalAuth = errors.New("internal auth error")
+
+// AuthenticateAPIKey validates a plaintext cbk_ API key against the store.
+func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*domain.Identity, auth.Identity, error) {
+	if h == nil || h.opts.Store == nil || !auth.IsAPIKey(plaintext) {
+		return nil, auth.Identity{}, ErrInvalidToken
+	}
+
+	sum := auth.HashAPIKey(plaintext)
+	key, ident, err := h.opts.Store.GetAPIKeyByHash(ctx, sum)
+	if err != nil {
+		if errors.Is(err, domain.ErrAPIKeyNotFound) {
+			return nil, auth.Identity{}, ErrInvalidToken
+		}
+		return nil, auth.Identity{}, errInternalAuth
+	}
+	if key.RevokedAt != nil {
+		return nil, auth.Identity{}, ErrInvalidToken
+	}
+	if key.ExpiresAt != nil && time.Now().After(*key.ExpiresAt) {
+		return nil, auth.Identity{}, ErrInvalidToken
+	}
+
+	_ = h.opts.Store.TouchAPIKeyLastUsed(ctx, key.ID)
+
+	authID := auth.Identity{
+		Subject:    ident.ID,
+		Username:   ident.Username,
+		Name:       ident.DisplayName,
+		Scopes:     key.Scopes,
+		AuthMethod: "apikey",
+	}
+	return ident, authID, nil
+}
+
+// AuthenticateBearer validates a Bearer token (cbk_ API key or OIDC JWT).
+func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domain.Identity, auth.Identity, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, auth.Identity{}, auth.ErrUnauthorized
+	}
+
+	if auth.IsAPIKey(token) {
+		return h.AuthenticateAPIKey(ctx, token)
+	}
+
+	if h == nil || h.opts.OIDCValidator == nil {
+		return nil, auth.Identity{}, auth.ErrUnauthorized
+	}
+
+	authID, err := h.opts.OIDCValidator.Validate(ctx, token)
+	if err != nil {
+		return nil, auth.Identity{}, ErrInvalidToken
+	}
+
+	if h.opts.Store == nil {
+		return nil, auth.Identity{}, errInternalAuth
+	}
+	ident, err := h.opts.Store.UpsertIdentity(
+		ctx,
+		authID.Subject,
+		authID.CanonicalName(),
+		authID.Name,
+		domain.IdentityTypeUser,
+	)
+	if err != nil {
+		return nil, auth.Identity{}, errInternalAuth
+	}
+	return ident, authID, nil
+}
+
+// AuthenticateRequest authenticates an HTTP request according to the listener mode.
+func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, auth.Identity, error) {
+	if h == nil {
+		return nil, auth.Identity{}, auth.ErrUnauthorized
+	}
+	ctx := r.Context()
+
+	if h.opts.MTLSOnly {
+		authID, err := auth.ExtractMTLSIdentity(r.TLS, h.opts.MTLSSANSuffix)
+		if err != nil {
+			return nil, auth.Identity{}, auth.ErrUnauthorized
+		}
+		if h.opts.Store == nil {
+			return nil, auth.Identity{}, errInternalAuth
+		}
+		name := authID.CanonicalName()
+		ident, err := h.opts.Store.GetIdentityByUsername(ctx, name)
+		if err != nil {
+			if !errors.Is(err, domain.ErrIdentityNotFound) {
+				return nil, auth.Identity{}, errInternalAuth
+			}
+			ident, err = h.opts.Store.UpsertIdentity(ctx, name, name, authID.Name, domain.IdentityTypeAgent)
+			if err != nil {
+				return nil, auth.Identity{}, errInternalAuth
+			}
+		}
+		return ident, authID, nil
+	}
+
+	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	scheme, token, ok := strings.Cut(authHeader, " ")
+	token = strings.TrimSpace(token)
+	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return nil, auth.Identity{}, auth.ErrUnauthorized
+	}
+	return h.AuthenticateBearer(ctx, token)
+}
+
+// Middleware returns an http.Handler middleware that authenticates requests and
+// attaches both auth.Identity and domain.Identity to the request context.
+func (h *HTTPAuth) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ident, authID, err := h.AuthenticateRequest(r)
+		if err != nil {
+			if errors.Is(err, errInternalAuth) {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+				return
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+
+		ctx := auth.ContextWithIdentity(r.Context(), authID)
+		ctx = domain.WithIdentityContext(ctx, ident)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}

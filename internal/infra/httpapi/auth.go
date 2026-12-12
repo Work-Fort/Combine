@@ -12,69 +12,112 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
-// authenticate authenticates the identity from the request.
-func authenticate(r *http.Request) (*domain.Identity, error) {
-	identity, err := parseAuthHdr(r)
+// authenticate authenticates the identity from the Git HTTP request.
+func authenticate(r *http.Request) (*domain.Identity, auth.Identity, error) {
+	identity, authID, err := parseAuthHdr(r)
 	if err != nil || identity == nil {
 		if errors.Is(err, ErrInvalidToken) {
-			return nil, err
+			return nil, auth.Identity{}, err
 		}
-		return nil, domain.ErrUserNotFound
+		return nil, auth.Identity{}, domain.ErrUserNotFound
 	}
 
-	return identity, nil
+	return identity, authID, nil
 }
 
 // ErrInvalidHeader is returned when the authorization header is invalid.
 var ErrInvalidHeader = errors.New("invalid authorization header")
 
-func parseAuthHdr(r *http.Request) (*domain.Identity, error) {
-	header := r.Header.Get("Authorization")
-	if header == "" {
-		return nil, ErrInvalidHeader
+func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
+	ctx := r.Context()
+	httpAuth := httpAuthFromContext(ctx)
+
+	if httpAuth != nil && httpAuth.opts.MTLSOnly {
+		ident, authID, err := httpAuth.AuthenticateRequest(r)
+		if err != nil {
+			return nil, auth.Identity{}, ErrInvalidToken
+		}
+		return ident, authID, nil
 	}
 
-	ctx := r.Context()
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		return nil, auth.Identity{}, ErrInvalidHeader
+	}
+
 	logger := log.FromContext(ctx).WithPrefix("http.auth")
 	be := backend.FromContext(ctx)
 
-	logger.Debug("authorization auth header", "header", header)
+	logger.Debug("authorization auth header", "method", r.Method, "path", r.URL.Path)
 
-	parts := strings.SplitN(header, " ", 2)
-	if len(parts) != 2 {
-		return nil, errors.New("invalid authorization header")
+	scheme, cred, ok := strings.Cut(strings.TrimSpace(header), " ")
+	if !ok {
+		return nil, auth.Identity{}, ErrInvalidHeader
 	}
+	cred = strings.TrimSpace(cred)
 
-	switch strings.ToLower(parts[0]) {
+	switch strings.ToLower(scheme) {
+	case "basic":
+		if _, password, basicOK := r.BasicAuth(); basicOK && auth.IsAPIKey(password) && httpAuth != nil {
+			ident, authID, err := httpAuth.AuthenticateAPIKey(ctx, password)
+			if err != nil {
+				return nil, auth.Identity{}, ErrInvalidToken
+			}
+			return ident, authID, nil
+		}
+		return nil, auth.Identity{}, ErrInvalidHeader
+
 	case "bearer":
-		claims, err := parseJWT(ctx, parts[1])
-		if err != nil {
-			return nil, err
+		if auth.IsAPIKey(cred) && httpAuth != nil {
+			ident, authID, err := httpAuth.AuthenticateAPIKey(ctx, cred)
+			if err != nil {
+				return nil, auth.Identity{}, ErrInvalidToken
+			}
+			return ident, authID, nil
 		}
 
-		// Subject format: "username#identityID"
-		subParts := strings.SplitN(claims.Subject, "#", 2)
-		if len(subParts) != 2 {
-			logger.Error("invalid jwt subject", "subject", claims.Subject)
-			return nil, errors.New("invalid jwt subject")
+		// Try Combine's internal Ed25519 LFS JWT first when a repo is in context.
+		if claims, err := parseJWT(ctx, cred); err == nil {
+			subParts := strings.SplitN(claims.Subject, "#", 2)
+			if len(subParts) != 2 {
+				logger.Error("invalid jwt subject", "subject", claims.Subject)
+				return nil, auth.Identity{}, ErrInvalidToken
+			}
+
+			identity, err := be.IdentityByUsername(ctx, subParts[0])
+			if err != nil {
+				logger.Error("failed to get identity", "err", err)
+				return nil, auth.Identity{}, ErrInvalidToken
+			}
+
+			if identity.ID != subParts[1] {
+				logger.Error("invalid jwt subject: identity ID mismatch", "subject", claims.Subject)
+				return nil, auth.Identity{}, ErrInvalidToken
+			}
+
+			authID := auth.Identity{
+				Subject:    identity.ID,
+				Username:   identity.Username,
+				Name:       identity.DisplayName,
+				AuthMethod: "lfs-jwt",
+			}
+			return identity, authID, nil
 		}
 
-		identity, err := be.IdentityByUsername(ctx, subParts[0])
-		if err != nil {
-			logger.Error("failed to get identity", "err", err)
-			return nil, err
+		// Fall back to OIDC JWT if configured.
+		if httpAuth != nil && httpAuth.opts.OIDCValidator != nil {
+			ident, authID, err := httpAuth.AuthenticateBearer(ctx, cred)
+			if err == nil {
+				return ident, authID, nil
+			}
 		}
+		return nil, auth.Identity{}, ErrInvalidToken
 
-		if identity.ID != subParts[1] {
-			logger.Error("invalid jwt subject: identity ID mismatch", "subject", claims.Subject)
-			return nil, errors.New("invalid jwt subject")
-		}
-
-		return identity, nil
 	default:
-		return nil, ErrInvalidHeader
+		return nil, auth.Identity{}, ErrInvalidHeader
 	}
 }
 
@@ -106,7 +149,7 @@ func parseJWT(ctx context.Context, bearer string) (*jwt.RegisteredClaims, error)
 		jwt.WithAudience(repo.Name),
 	)
 	if err != nil {
-		logger.Error("failed to parse jwt", "err", err)
+		logger.Debug("failed to parse lfs jwt", "err", err)
 		return nil, ErrInvalidToken
 	}
 

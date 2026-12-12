@@ -18,6 +18,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	be := backend.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http")
 	datastore := domain.StoreFromContext(ctx)
+	httpAuth := httpAuthFromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -29,6 +30,9 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 				"addr", r.RemoteAddr,
 			))
 			ctx = domain.WithStoreContext(ctx, datastore)
+			if httpAuth != nil {
+				ctx = WithHTTPAuthContext(ctx, httpAuth)
+			}
 			r = r.WithContext(ctx)
 
 			next.ServeHTTP(w, r)

@@ -12,18 +12,22 @@ import (
 )
 
 // NewRouter returns a new HTTP router.
-func NewRouter(ctx context.Context, oidcAuth *OIDCAuth) http.Handler {
+func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	logger := log.FromContext(ctx).WithPrefix("http")
 	router := mux.NewRouter()
+
+	if httpAuth != nil {
+		ctx = WithHTTPAuthContext(ctx, httpAuth)
+	}
 
 	// Health routes (no auth required)
 	router.HandleFunc("/v1/health", handleHealth).Methods("GET")
 	router.HandleFunc("/ui/health", handleUIHealth).Methods("GET")
 
-	// REST API routes (OIDC auth required)
-	if oidcAuth != nil {
+	// REST API routes (auth required)
+	if httpAuth != nil {
 		api := router.PathPrefix("/api/v1").Subrouter()
-		api.Use(oidcAuth.Middleware)
+		api.Use(httpAuth.Middleware)
 		// Issue routes MUST be registered before repo routes — the {repo:.+} pattern
 		// is greedy and will swallow /repos/{repo}/issues paths otherwise.
 		RegisterIssueRoutes(api)
@@ -31,6 +35,7 @@ func NewRouter(ctx context.Context, oidcAuth *OIDCAuth) http.Handler {
 		RegisterWebhookRoutes(api)
 		RegisterRepoRoutes(api)
 		RegisterKeyRoutes(api)
+		RegisterTokenRoutes(api)
 	}
 
 	// Git routes

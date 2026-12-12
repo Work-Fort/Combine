@@ -41,6 +41,12 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("oidc-groups-claim", "groups", "OIDC JWT claim carrying group names")
 	cmd.Flags().String("oidc-ca-cert", "", "Path to custom CA PEM bundle for OIDC discovery/JWKS")
 	cmd.Flags().String("jwks-cache-file", "", "Path to disk-cached OIDC discovery/JWKS JSON (0600)")
+	cmd.Flags().String("mtls-addr", "", "Listen address for dedicated TLS 1.3 mTLS server (e.g. :23234)")
+	cmd.Flags().String("mtls-cert", "", "Server TLS certificate PEM path for mTLS listener")
+	cmd.Flags().String("mtls-key", "", "Server TLS private key PEM path for mTLS listener")
+	cmd.Flags().String("mtls-client-ca", "", "Client CA PEM bundle path for mTLS listener")
+	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
+	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
 }
 
 // NewDaemonCmd creates the daemon command.
@@ -151,7 +157,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 
 	// OIDC auth (optional — only enabled when oidc-issuer is configured)
-	var oidcAuth *web.OIDCAuth
+	var oidcValidator infraauth.Validator
 	if cfg.OIDC.Issuer != "" {
 		provider, oidcErr := infraauth.NewOIDCProvider(ctx, infraauth.OIDCConfig{
 			Issuer:      cfg.OIDC.Issuer,
@@ -164,14 +170,44 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		if oidcErr != nil {
 			return fmt.Errorf("init oidc auth: %w", oidcErr)
 		}
-		oidcAuth = web.NewOIDCAuth(provider, store)
-		defer oidcAuth.Close()
+		oidcValidator = provider
 	}
 
+	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
+		OIDCValidator: oidcValidator,
+		Store:         store,
+	})
+	defer mainAuth.Close()
+
 	// Create HTTP server
-	httpServer, err := web.NewHTTPServer(ctx, oidcAuth)
+	httpServer, err := web.NewHTTPServer(ctx, mainAuth)
 	if err != nil {
 		return fmt.Errorf("create http server: %w", err)
+	}
+
+	// Dedicated TLS 1.3 mTLS server (optional — enabled when mtls-addr is configured)
+	var mtlsReloader *infraauth.MTLSReloader
+	var mtlsServer *web.HTTPServer
+	if cfg.MTLS.Addr != "" {
+		mtlsReloader, err = infraauth.NewMTLSReloader(infraauth.MTLSConfig{
+			Addr:         cfg.MTLS.Addr,
+			CertFile:     cfg.MTLS.Cert,
+			KeyFile:      cfg.MTLS.Key,
+			ClientCAFile: cfg.MTLS.ClientCA,
+			SANSuffix:    cfg.MTLS.SANSuffix,
+		})
+		if err != nil {
+			return fmt.Errorf("init mtls reloader: %w", err)
+		}
+		mtlsAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
+			Store:         store,
+			MTLSOnly:      true,
+			MTLSSANSuffix: cfg.MTLS.SANSuffix,
+		})
+		mtlsServer, err = web.NewMTLSServer(ctx, cfg.MTLS.Addr, mtlsReloader.TLSConfig(), mtlsAuth)
+		if err != nil {
+			return fmt.Errorf("create mtls server: %w", err)
+		}
 	}
 
 	// Create Stats server
@@ -239,6 +275,16 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			})
 		}
 
+		if mtlsServer != nil {
+			errg.Go(func() error {
+				logger.Print("Starting mTLS server", "addr", cfg.MTLS.Addr)
+				if err := mtlsServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+					return err
+				}
+				return nil
+			})
+		}
+
 		if cfg.Stats.Enabled {
 			errg.Go(func() error {
 				logger.Print("Starting Stats server", "addr", cfg.Stats.ListenAddr)
@@ -271,6 +317,11 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 						logger.Error("failed to reload TLS certificates", "err", err)
 					}
 				}
+				if mtlsReloader != nil {
+					if err := mtlsReloader.Reload(); err != nil {
+						logger.Error("failed to reload mTLS certificates", "err", err)
+					}
+				}
 				continue
 			}
 			logger.Info("received signal, shutting down", "signal", sig)
@@ -283,6 +334,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	var shutdownGroup errgroup.Group
 	shutdownGroup.Go(func() error { return httpServer.Shutdown(shutdownCtx) })
+	if mtlsServer != nil {
+		shutdownGroup.Go(func() error { return mtlsServer.Shutdown(shutdownCtx) })
+	}
 	shutdownGroup.Go(func() error { return sshServer.Shutdown(shutdownCtx) })
 	shutdownGroup.Go(func() error { return statsServer.Shutdown(shutdownCtx) })
 	shutdownGroup.Go(func() error {

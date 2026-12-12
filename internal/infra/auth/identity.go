@@ -24,6 +24,7 @@ type Identity struct {
 	Username   string   `json:"username,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
 	AuthMethod string   `json:"auth_method"` // "oidc", "mtls", "apikey", "ssh"
 }
 
@@ -34,6 +35,11 @@ func (id Identity) CanonicalName() string {
 		return id.Username
 	}
 	return id.Subject
+}
+
+// IdentityContextKey returns the context key used for auth.Identity.
+func IdentityContextKey() any {
+	return identityContextKey
 }
 
 // ContextWithIdentity returns a copy of ctx with id attached.

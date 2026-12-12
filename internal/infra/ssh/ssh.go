@@ -1,11 +1,14 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"charm.land/log/v2"
@@ -38,6 +41,83 @@ var (
 	}, []string{"allowed"})
 )
 
+type userCAReloader struct {
+	path    string
+	mu      sync.RWMutex
+	keys    []gossh.PublicKey
+	modTime time.Time
+	size    int64
+}
+
+func newUserCAReloader(path string) (*userCAReloader, error) {
+	r := &userCAReloader{path: path}
+	if err := r.reloadLocked(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *userCAReloader) Keys() ([]gossh.PublicKey, error) {
+	st, err := os.Stat(r.path)
+	if err != nil {
+		r.mu.RLock()
+		keys := r.keys
+		r.mu.RUnlock()
+		if len(keys) > 0 {
+			return keys, nil
+		}
+		return nil, err
+	}
+
+	r.mu.RLock()
+	unchanged := len(r.keys) > 0 && st.ModTime().Equal(r.modTime) && st.Size() == r.size
+	keys := r.keys
+	r.mu.RUnlock()
+	if unchanged {
+		return keys, nil
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.reloadLocked(); err != nil {
+		if len(r.keys) > 0 {
+			return r.keys, nil
+		}
+		return nil, err
+	}
+	return r.keys, nil
+}
+
+func (r *userCAReloader) reloadLocked() error {
+	st, err := os.Stat(r.path)
+	if err != nil {
+		return fmt.Errorf("stat ssh user CA %s: %w", r.path, err)
+	}
+	data, err := os.ReadFile(r.path)
+	if err != nil {
+		return fmt.Errorf("read ssh user CA %s: %w", r.path, err)
+	}
+	var keys []gossh.PublicKey
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		pk, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			return fmt.Errorf("parse ssh user CA line in %s: %w", r.path, err)
+		}
+		keys = append(keys, pk)
+	}
+	if len(keys) == 0 {
+		return fmt.Errorf("no valid CA keys in %s", r.path)
+	}
+	r.keys = keys
+	r.modTime = st.ModTime()
+	r.size = st.Size()
+	return nil
+}
+
 // SSHServer is a SSH server that implements the git protocol.
 type SSHServer struct { //nolint: revive
 	srv    *ssh.Server
@@ -45,6 +125,7 @@ type SSHServer struct { //nolint: revive
 	be     *backend.Backend
 	ctx    context.Context
 	logger *log.Logger
+	userCA *userCAReloader
 }
 
 // NewSSHServer returns a new SSHServer.
@@ -60,6 +141,13 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 		ctx:    ctx,
 		be:     be,
 		logger: logger,
+	}
+
+	if cfg.SSH.UserCA != "" {
+		s.userCA, err = newUserCAReloader(cfg.SSH.UserCA)
+		if err != nil {
+			return nil, fmt.Errorf("load ssh user CA: %w", err)
+		}
 	}
 
 	mw := []wish.Middleware{
@@ -151,21 +239,66 @@ func initializePermissions(ctx ssh.Context) {
 	}
 }
 
-// PublicKeyHandler handles public key authentication.
+// PublicKeyHandler handles public key and OpenSSH user certificate authentication.
 func (s *SSHServer) PublicKeyHandler(ctx ssh.Context, pk ssh.PublicKey) (allowed bool) {
 	if pk == nil {
 		return false
 	}
 
-	allowed = true
-
 	initializePermissions(ctx)
 	perms := ctx.Permissions()
 
+	if cert, ok := pk.(*gossh.Certificate); ok {
+		if s.userCA == nil {
+			return false
+		}
+		caKeys, err := s.userCA.Keys()
+		if err != nil || len(caKeys) == 0 {
+			return false
+		}
+		if cert.CertType != gossh.UserCert || len(cert.ValidPrincipals) == 0 {
+			return false
+		}
+
+		principal := cert.ValidPrincipals[0]
+		if cert.SignatureKey == nil || !isTrustedCAKey(caKeys, cert.SignatureKey) {
+			s.logger.Debug("ssh user certificate rejected: untrusted CA", "principal", principal)
+			return false
+		}
+		checker := gossh.CertChecker{
+			IsUserAuthority: func(authKey gossh.PublicKey) bool {
+				return isTrustedCAKey(caKeys, authKey)
+			},
+		}
+		if err := checker.CheckCert(principal, cert); err != nil {
+			s.logger.Debug("ssh user certificate rejected", "principal", principal, "err", err)
+			return false
+		}
+
+		perms.Extensions["cert-principal"] = principal
+		perms.Extensions["pubkey-fp"] = gossh.FingerprintSHA256(pk)
+		ctx.SetValue(ssh.ContextKeyPermissions, perms)
+		return true
+	}
+
+	allowed = true
 	perms.Extensions["pubkey-fp"] = gossh.FingerprintSHA256(pk)
 	ctx.SetValue(ssh.ContextKeyPermissions, perms)
 
 	return allowed
+}
+
+func isTrustedCAKey(caKeys []gossh.PublicKey, candidate gossh.PublicKey) bool {
+	if candidate == nil {
+		return false
+	}
+	candBytes := candidate.Marshal()
+	for _, ca := range caKeys {
+		if bytes.Equal(candBytes, ca.Marshal()) {
+			return true
+		}
+	}
+	return false
 }
 
 // KeyboardInteractiveHandler handles keyboard interactive authentication.

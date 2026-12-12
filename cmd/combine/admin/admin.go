@@ -53,5 +53,6 @@ func init() {
 	Command.AddCommand(
 		syncHooksCmd,
 		migrateCmd,
+		newTokenCmd(),
 	)
 }

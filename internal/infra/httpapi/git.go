@@ -22,6 +22,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	gitb "github.com/Work-Fort/Combine/internal/infra/git"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
@@ -206,7 +207,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		ctx = domain.WithRepoContext(ctx, repo)
 		r = r.WithContext(ctx)
 
-		identity, err := authenticate(r)
+		identity, authID, err := authenticate(r)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrInvalidToken):
@@ -223,6 +224,9 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		}
 
 		// Store identity in context
+		if authID.AuthMethod != "" {
+			ctx = auth.ContextWithIdentity(ctx, authID)
+		}
 		ctx = domain.WithIdentityContext(ctx, identity)
 		r = r.WithContext(ctx)
 

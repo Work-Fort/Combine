@@ -39,8 +39,8 @@ var (
 				return err
 			}
 
-			// 3. Bind OIDC flags for active command and build Config from viper
-			config.BindOIDCFlags(cmd.Flags())
+			// 3. Bind daemon/serve CLI flags for active command and build Config from viper
+			config.BindDaemonFlags(cmd.Flags())
 			cfg, err := config.FromViper()
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)

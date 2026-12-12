@@ -91,6 +91,15 @@ type IdentityStore interface {
 	ListIdentityPublicKeys(ctx context.Context, identityID string) ([]*PublicKey, error)
 }
 
+// APIKeyStore persists scoped cbk_ API keys.
+type APIKeyStore interface {
+	CreateAPIKey(ctx context.Context, key *APIKey) (*APIKey, error)
+	GetAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, *Identity, error)
+	ListAPIKeysByIdentity(ctx context.Context, identityID string) ([]*APIKey, error)
+	RevokeAPIKey(ctx context.Context, identityID string, keyID int64) error
+	TouchAPIKeyLastUsed(ctx context.Context, keyID int64) error
+}
+
 // IssueStore is the port for issue persistence.
 type IssueStore interface {
 	CreateIssue(ctx context.Context, issue *Issue) error
@@ -129,6 +138,7 @@ type Store interface {
 	LFSStore
 	WebhookStore
 	IdentityStore
+	APIKeyStore
 	IssueStore
 	PullRequestStore
 	ReviewStore

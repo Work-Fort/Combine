@@ -11,7 +11,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 )
 
-// HTTPServer is an http server.
+// HTTPServer is an HTTP server.
 type HTTPServer struct {
 	ctx context.Context
 	cfg *config.Config
@@ -19,24 +19,32 @@ type HTTPServer struct {
 	Server *http.Server
 }
 
-// NewHTTPServer creates a new HTTP server.
-func NewHTTPServer(ctx context.Context, oidcAuth *OIDCAuth) (*HTTPServer, error) {
+// NewHTTPServer creates a new HTTP server listening on cfg.HTTP.ListenAddr.
+func NewHTTPServer(ctx context.Context, httpAuth *HTTPAuth) (*HTTPServer, error) {
+	return newHTTPServerAt(ctx, config.FromContext(ctx).HTTP.ListenAddr, nil, httpAuth), nil
+}
+
+// NewMTLSServer creates a dedicated TLS 1.3 mutual-TLS HTTP server listening on addr.
+func NewMTLSServer(ctx context.Context, addr string, tlsCfg *tls.Config, mtlsAuth *HTTPAuth) (*HTTPServer, error) {
+	return newHTTPServerAt(ctx, addr, tlsCfg, mtlsAuth), nil
+}
+
+func newHTTPServerAt(ctx context.Context, addr string, tlsCfg *tls.Config, httpAuth *HTTPAuth) *HTTPServer {
 	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx)
-	s := &HTTPServer{
+	return &HTTPServer{
 		ctx: ctx,
 		cfg: cfg,
 		Server: &http.Server{
-			Addr:              cfg.HTTP.ListenAddr,
-			Handler:           NewRouter(ctx, oidcAuth),
+			Addr:              addr,
+			Handler:           NewRouter(ctx, httpAuth),
+			TLSConfig:         tlsCfg,
 			ReadHeaderTimeout: time.Second * 10,
 			IdleTimeout:       time.Second * 10,
 			MaxHeaderBytes:    http.DefaultMaxHeaderBytes,
 			ErrorLog:          logger.StandardLog(log.StandardLogOptions{ForceLevel: log.ErrorLevel}),
 		},
 	}
-
-	return s, nil
 }
 
 // SetTLSConfig sets the TLS configuration for the HTTP server.

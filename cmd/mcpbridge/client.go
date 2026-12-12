@@ -16,13 +16,14 @@ type apiClient struct {
 	httpClient *http.Client
 }
 
-func newAPIClient(baseURL, token string) *apiClient {
+func newAPIClient(baseURL, token string, httpClient *http.Client) *apiClient {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
 	return &apiClient{
-		baseURL: baseURL,
-		token:   token,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		baseURL:    baseURL,
+		token:      token,
+		httpClient: httpClient,
 	}
 }
 
@@ -40,7 +41,9 @@ func (c *apiClient) do(ctx context.Context, method, path string, body interface{
 	if err != nil {
 		return nil, 0, fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

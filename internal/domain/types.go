@@ -170,6 +170,20 @@ const (
 	IdentityTypeService = "service"
 )
 
+// APIKey represents a scoped cbk_ API key (stored SHA-256 hashed at rest).
+type APIKey struct {
+	ID         int64      `json:"id"`
+	IdentityID string     `json:"identity_id"`
+	Name       string     `json:"name"`
+	KeyPrefix  string     `json:"key_prefix"`
+	KeyHash    string     `json:"-"`
+	Scopes     []string   `json:"scopes"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
 // IssueStatus represents the status of an issue.
 type IssueStatus string
 
