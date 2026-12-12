@@ -24,6 +24,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/cron"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
@@ -31,6 +32,16 @@ import (
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 )
+
+func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
+	cmd.Flags().BoolVar(syncHooksFlag, "sync-hooks", false, "Synchronize hooks for all repositories before starting")
+	cmd.Flags().String("oidc-issuer", "", "OIDC issuer URL")
+	cmd.Flags().String("oidc-client-id", "", "Primary OIDC client ID / audience")
+	cmd.Flags().StringSlice("oidc-audiences", nil, "Additional accepted OIDC JWT audiences")
+	cmd.Flags().String("oidc-groups-claim", "groups", "OIDC JWT claim carrying group names")
+	cmd.Flags().String("oidc-ca-cert", "", "Path to custom CA PEM bundle for OIDC discovery/JWKS")
+	cmd.Flags().String("jwks-cache-file", "", "Path to disk-cached OIDC discovery/JWKS JSON (0600)")
+}
 
 // NewDaemonCmd creates the daemon command.
 func NewDaemonCmd() *cobra.Command {
@@ -44,7 +55,7 @@ func NewDaemonCmd() *cobra.Command {
 			return runDaemon(cmd.Context(), syncHooksFlag)
 		},
 	}
-	cmd.Flags().BoolVar(&syncHooksFlag, "sync-hooks", false, "Synchronize hooks for all repositories before starting")
+	addDaemonFlags(cmd, &syncHooksFlag)
 	return cmd
 }
 
@@ -60,7 +71,7 @@ func NewServeCmd() *cobra.Command {
 			return runDaemon(cmd.Context(), syncHooksFlag)
 		},
 	}
-	cmd.Flags().BoolVar(&syncHooksFlag, "sync-hooks", false, "Synchronize hooks for all repositories before starting")
+	addDaemonFlags(cmd, &syncHooksFlag)
 	return cmd
 }
 
@@ -139,19 +150,26 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		return fmt.Errorf("create ssh server: %w", err)
 	}
 
-	// Passport auth (optional — only enabled when passport-url is configured)
-	var passport *web.PassportAuth
-	if cfg.PassportURL != "" {
-		var passportErr error
-		passport, passportErr = web.NewPassportAuth(ctx, cfg.PassportURL, store)
-		if passportErr != nil {
-			return fmt.Errorf("init passport auth: %w", passportErr)
+	// OIDC auth (optional — only enabled when oidc-issuer is configured)
+	var oidcAuth *web.OIDCAuth
+	if cfg.OIDC.Issuer != "" {
+		provider, oidcErr := infraauth.NewOIDCProvider(ctx, infraauth.OIDCConfig{
+			Issuer:      cfg.OIDC.Issuer,
+			ClientID:    cfg.OIDC.ClientID,
+			Audiences:   cfg.OIDC.Audiences,
+			GroupsClaim: cfg.OIDC.GroupsClaim,
+			CACertPath:  cfg.OIDC.CACert,
+			CacheFile:   cfg.OIDC.JWKSCacheFile,
+		})
+		if oidcErr != nil {
+			return fmt.Errorf("init oidc auth: %w", oidcErr)
 		}
-		defer passport.Close()
+		oidcAuth = web.NewOIDCAuth(provider, store)
+		defer oidcAuth.Close()
 	}
 
 	// Create HTTP server
-	httpServer, err := web.NewHTTPServer(ctx, passport)
+	httpServer, err := web.NewHTTPServer(ctx, oidcAuth)
 	if err != nil {
 		return fmt.Errorf("create http server: %w", err)
 	}
@@ -281,7 +299,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 // seedAdminKeyIdentities upserts a synthetic admin identity for each public key
 // listed in the config's initial_admin_keys. This allows LFSAuthenticate to
 // resolve a real identity for JWT generation even when the key has never been
-// registered through Passport/API.
+// registered through OIDC or the API.
 func seedAdminKeyIdentities(ctx context.Context, cfg *config.Config, store domain.Store, logger *log.Logger) error {
 	for _, pk := range cfg.AdminKeys() {
 		fp := gossh.FingerprintSHA256(pk)

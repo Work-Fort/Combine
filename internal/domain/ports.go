@@ -78,7 +78,7 @@ type WebhookStore interface {
 	DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) error
 }
 
-// IdentityStore persists Passport identity records.
+// IdentityStore persists identity records.
 type IdentityStore interface {
 	UpsertIdentity(ctx context.Context, id, username, displayName, identityType string) (*Identity, error)
 	GetIdentityByID(ctx context.Context, id string) (*Identity, error)

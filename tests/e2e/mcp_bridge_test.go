@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,7 +39,12 @@ type mcpBridge struct {
 func startMCPBridge(t *testing.T, serverURL, token string) *mcpBridge {
 	t.Helper()
 
-	cmd := exec.Command(combineBin, "mcp-bridge", "--server-url", serverURL, "--api-key", token)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte(token), 0o600); err != nil {
+		t.Fatalf("write token file: %v", err)
+	}
+
+	cmd := exec.Command(combineBin, "mcp-bridge", "--server-url", serverURL, "--token-file", tokenFile)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)

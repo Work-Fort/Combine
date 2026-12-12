@@ -322,7 +322,7 @@ func TestLFSPushPull(t *testing.T) {
 	// Install local LFS hooks and pull objects — required because git-lfs
 	// smudge only runs automatically when LFS is globally installed, which
 	// may not be the case in the test environment.
-	sshEnv := fmt.Sprintf("GIT_SSH_COMMAND=ssh -i %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", d.PrivKeyPath)
+	sshEnv := fmt.Sprintf("GIT_SSH_COMMAND=ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", d.PrivKeyPath)
 	for _, lfsArgs := range [][]string{
 		{"lfs", "install", "--local"},
 		{"lfs", "pull"},

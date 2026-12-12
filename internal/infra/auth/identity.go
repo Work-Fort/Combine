@@ -1,0 +1,53 @@
+// Package auth provides generic OpenID Connect (OIDC) JWT verification
+// and identity helpers for Combine.
+package auth
+
+import (
+	"context"
+	"errors"
+)
+
+var (
+	// ErrUnauthorized indicates missing or rejected credentials.
+	ErrUnauthorized = errors.New("unauthorized")
+	// ErrInvalidToken indicates a malformed or unverified token.
+	ErrInvalidToken = errors.New("invalid token")
+)
+
+type contextKey int
+
+const identityContextKey contextKey = iota
+
+// Identity represents an authenticated human, agent, or service caller.
+type Identity struct {
+	Subject    string   `json:"subject"`
+	Username   string   `json:"username,omitempty"`
+	Name       string   `json:"name,omitempty"`
+	Groups     []string `json:"groups,omitempty"`
+	AuthMethod string   `json:"auth_method"` // "oidc", "mtls", "apikey", "ssh"
+}
+
+// CanonicalName returns the preferred canonical identifier for the caller
+// (Username when set, falling back to Subject).
+func (id Identity) CanonicalName() string {
+	if id.Username != "" {
+		return id.Username
+	}
+	return id.Subject
+}
+
+// ContextWithIdentity returns a copy of ctx with id attached.
+func ContextWithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityContextKey, id)
+}
+
+// IdentityFromContext retrieves the authenticated Identity from ctx, if present.
+func IdentityFromContext(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(identityContextKey).(Identity)
+	return id, ok
+}
+
+// Validator validates a bearer credential and returns its Identity.
+type Validator interface {
+	Validate(ctx context.Context, token string) (Identity, error)
+}

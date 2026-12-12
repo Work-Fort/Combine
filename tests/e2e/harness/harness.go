@@ -110,7 +110,7 @@ func StartDaemon(t *testing.T, binary string) *Daemon {
 	sshAddr := FreePort()
 	httpAddr := FreePort()
 
-	// Start JWKS stub for Passport auth
+	// Start OIDC discovery + JWKS stub
 	jwksAddr, jwksStop, signJWT := StartJWKSStub()
 
 	cmd := exec.Command(binary, "serve")
@@ -122,7 +122,8 @@ func StartDaemon(t *testing.T, binary string) *Daemon {
 		"COMBINE_HTTP_PUBLIC_URL=http://"+httpAddr,
 		"COMBINE_STATS_ENABLED=false",
 		"COMBINE_TESTRUN=true",
-		"COMBINE_PASSPORT_URL=http://"+jwksAddr,
+		"COMBINE_OIDC_ISSUER=http://"+jwksAddr,
+		"COMBINE_OIDC_CLIENT_ID=combine",
 		"COMBINE_HTTP_CORS_ALLOWED_METHODS=GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS",
 	)
 
@@ -354,7 +355,7 @@ func GitPushBranch(t *testing.T, dir, keyPath, remote, branch string) {
 
 func sshEnv(privKeyPath string) []string {
 	return []string{
-		fmt.Sprintf("GIT_SSH_COMMAND=ssh -i %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", privKeyPath),
+		fmt.Sprintf("GIT_SSH_COMMAND=ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", privKeyPath),
 	}
 }
 

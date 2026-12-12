@@ -31,7 +31,7 @@ type CommentPayload struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// IdentitySender represents a Passport identity in webhook payloads.
+// IdentitySender represents an identity in webhook payloads.
 type IdentitySender struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`

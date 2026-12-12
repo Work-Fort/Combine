@@ -12,7 +12,7 @@ import (
 )
 
 // NewRouter returns a new HTTP router.
-func NewRouter(ctx context.Context, passport *PassportAuth) http.Handler {
+func NewRouter(ctx context.Context, oidcAuth *OIDCAuth) http.Handler {
 	logger := log.FromContext(ctx).WithPrefix("http")
 	router := mux.NewRouter()
 
@@ -20,10 +20,10 @@ func NewRouter(ctx context.Context, passport *PassportAuth) http.Handler {
 	router.HandleFunc("/v1/health", handleHealth).Methods("GET")
 	router.HandleFunc("/ui/health", handleUIHealth).Methods("GET")
 
-	// REST API routes (Passport auth required)
-	if passport != nil {
+	// REST API routes (OIDC auth required)
+	if oidcAuth != nil {
 		api := router.PathPrefix("/api/v1").Subrouter()
-		api.Use(passport.Middleware)
+		api.Use(oidcAuth.Middleware)
 		// Issue routes MUST be registered before repo routes — the {repo:.+} pattern
 		// is greedy and will swallow /repos/{repo}/issues paths otherwise.
 		RegisterIssueRoutes(api)

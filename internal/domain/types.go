@@ -153,11 +153,11 @@ type LFSLock struct {
 	UpdatedAt  time.Time
 }
 
-// Identity represents a Passport-authenticated identity stored locally.
+// Identity represents an authenticated identity stored locally.
 type Identity struct {
-	ID          string // Passport UUID, primary key
-	Username    string // From Passport claims
-	DisplayName string // From Passport claims
+	ID          string // External subject / canonical ID, primary key
+	Username    string // Canonical username (preferred_username or sub)
+	DisplayName string // Human-readable display name
 	Type        string // "user", "agent", "service"
 	IsAdmin     bool   // Local admin flag
 	CreatedAt   time.Time

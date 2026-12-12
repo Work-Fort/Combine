@@ -2,12 +2,15 @@ package mcpbridge
 
 import (
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
+// NewCmd creates the mcp-bridge command.
 func NewCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp-bridge",
@@ -17,22 +20,46 @@ func NewCmd() *cobra.Command {
 		RunE:  runBridge,
 	}
 
-	cmd.Flags().String("server-url", "http://localhost:23235", "Combine HTTP base URL")
-	cmd.Flags().String("api-key", "", "Passport API key (sent as ApiKey-v1)")
+	cmd.Flags().String("server-url", "http://localhost:23232", "Combine HTTP base URL")
+	cmd.Flags().String("token-file", "", "Path to file containing Bearer token (or set COMBINE_TOKEN_FILE / COMBINE_TOKEN)")
 	_ = viper.BindPFlag("server-url", cmd.Flags().Lookup("server-url"))
-	_ = viper.BindPFlag("api-key", cmd.Flags().Lookup("api-key"))
+	_ = viper.BindPFlag("token-file", cmd.Flags().Lookup("token-file"))
 
 	return cmd
 }
 
-func runBridge(cmd *cobra.Command, args []string) error {
-	serverURL := viper.GetString("server-url")
-	apiKey := viper.GetString("api-key")
-	if apiKey == "" {
-		return fmt.Errorf("--api-key is required")
+func resolveToken() (string, error) {
+	tokenFile := strings.TrimSpace(viper.GetString("token-file"))
+	if tokenFile == "" {
+		tokenFile = strings.TrimSpace(os.Getenv("COMBINE_TOKEN_FILE"))
+	}
+	if tokenFile != "" {
+		data, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return "", fmt.Errorf("read token file %s: %w", tokenFile, err)
+		}
+		tok := strings.TrimSpace(string(data))
+		if tok == "" {
+			return "", fmt.Errorf("token file %s is empty", tokenFile)
+		}
+		return tok, nil
 	}
 
-	client := newAPIClient(serverURL, apiKey)
+	if tok := strings.TrimSpace(os.Getenv("COMBINE_TOKEN")); tok != "" {
+		return tok, nil
+	}
+
+	return "", fmt.Errorf("authentication token required: set --token-file, COMBINE_TOKEN_FILE, or COMBINE_TOKEN")
+}
+
+func runBridge(_ *cobra.Command, _ []string) error {
+	serverURL := viper.GetString("server-url")
+	token, err := resolveToken()
+	if err != nil {
+		return err
+	}
+
+	client := newAPIClient(serverURL, token)
 
 	s := server.NewMCPServer(
 		"combine",

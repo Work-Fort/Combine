@@ -123,8 +123,14 @@ func InitViper() {
 	// Initial admin keys
 	viper.SetDefault("initial_admin_keys", []string{})
 
-	// Passport
-	viper.SetDefault("passport-url", "")
+	// OIDC
+	viper.SetDefault("oidc.issuer", "")
+	viper.SetDefault("oidc.client_id", "")
+	viper.SetDefault("oidc.audiences", []string{})
+	viper.SetDefault("oidc.groups_claim", "groups")
+	viper.SetDefault("oidc.ca_cert", "")
+	viper.SetDefault("oidc.jwks_cache_file", "")
+	_ = viper.BindEnv("oidc.jwks_cache_file", "COMBINE_OIDC_JWKS_CACHE_FILE", "COMBINE_JWKS_CACHE_FILE")
 
 	// Test run
 	viper.SetDefault("testrun", false)
@@ -161,14 +167,24 @@ func LoadConfig() error {
 	return nil
 }
 
-// BindFlags binds a pflag.FlagSet to viper keys so CLI flags override
-// config-file and environment values.
-func BindFlags(flags *pflag.FlagSet) {
-	flags.VisitAll(func(f *pflag.Flag) {
-		// Flag names use kebab-case; viper keys use underscores/dots.
-		// Convert "ssh-listen-addr" -> "ssh.listen.addr" won't work; bind directly.
-		_ = viper.BindPFlag(f.Name, f)
-	})
+// BindOIDCFlags binds OIDC CLI flags present on flags to viper keys.
+func BindOIDCFlags(flags *pflag.FlagSet) {
+	if flags == nil {
+		return
+	}
+	bindings := map[string]string{
+		"oidc-issuer":       "oidc.issuer",
+		"oidc-client-id":    "oidc.client_id",
+		"oidc-audiences":    "oidc.audiences",
+		"oidc-groups-claim": "oidc.groups_claim",
+		"oidc-ca-cert":      "oidc.ca_cert",
+		"jwks-cache-file":   "oidc.jwks_cache_file",
+	}
+	for flagName, viperKey := range bindings {
+		if f := flags.Lookup(flagName); f != nil {
+			_ = viper.BindPFlag(viperKey, f)
+		}
+	}
 }
 
 // -----------------------------------------------------------------------
@@ -234,6 +250,16 @@ type JobsConfig struct {
 	MirrorPull string
 }
 
+// OIDCConfig is the configuration for OpenID Connect Bearer JWT validation.
+type OIDCConfig struct {
+	Issuer        string
+	ClientID      string
+	Audiences     []string
+	GroupsClaim   string
+	CACert        string
+	JWKSCacheFile string
+}
+
 // Config is the configuration for Combine.
 type Config struct {
 	Name             string
@@ -244,9 +270,9 @@ type Config struct {
 	DB               DBConfig
 	LFS              LFSConfig
 	Jobs             JobsConfig
+	OIDC             OIDCConfig
 	InitialAdminKeys []string
 	DataPath         string
-	PassportURL      string
 	TestRun          bool
 }
 
@@ -315,11 +341,46 @@ func FromViper() (*Config, error) {
 		pks = append(pks, ak)
 	}
 
+	oidcIssuer := strings.TrimSpace(viper.GetString("oidc.issuer"))
+	oidcCACert := strings.TrimSpace(viper.GetString("oidc.ca_cert"))
+	if oidcCACert != "" && !filepath.IsAbs(oidcCACert) {
+		oidcCACert = filepath.Join(dataPath, oidcCACert)
+	}
+	jwksCacheFile := strings.TrimSpace(viper.GetString("oidc.jwks_cache_file"))
+	if jwksCacheFile != "" && !filepath.IsAbs(jwksCacheFile) {
+		jwksCacheFile = filepath.Join(dataPath, jwksCacheFile)
+	}
+	if oidcIssuer != "" && jwksCacheFile == "" {
+		jwksCacheFile = filepath.Join(dataPath, "oidc-jwks-cache.json")
+	}
+
+	rawAudiences := viper.GetStringSlice("oidc.audiences")
+	oidcAudiences := make([]string, 0, len(rawAudiences))
+	for _, a := range rawAudiences {
+		for _, part := range strings.Split(a, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				oidcAudiences = append(oidcAudiences, part)
+			}
+		}
+	}
+
+	oidcGroupsClaim := strings.TrimSpace(viper.GetString("oidc.groups_claim"))
+	if oidcGroupsClaim == "" {
+		oidcGroupsClaim = "groups"
+	}
+
 	cfg := &Config{
-		Name:        viper.GetString("name"),
-		DataPath:    dataPath,
-		PassportURL: viper.GetString("passport-url"),
-		TestRun:     viper.GetBool("testrun"),
+		Name:     viper.GetString("name"),
+		DataPath: dataPath,
+		TestRun:  viper.GetBool("testrun"),
+		OIDC: OIDCConfig{
+			Issuer:        oidcIssuer,
+			ClientID:      strings.TrimSpace(viper.GetString("oidc.client_id")),
+			Audiences:     oidcAudiences,
+			GroupsClaim:   oidcGroupsClaim,
+			CACert:        oidcCACert,
+			JWKSCacheFile: jwksCacheFile,
+		},
 		SSH: SSHConfig{
 			Enabled:       viper.GetBool("ssh.enabled"),
 			ListenAddr:    viper.GetString("ssh.listen_addr"),

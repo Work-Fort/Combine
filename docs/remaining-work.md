@@ -6,10 +6,10 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 
 - **Housekeeping & Multi-Arch Release CI:** Migrated to `mkws` workspace layout, updated `Dockerfile` (`golang:1.26-alpine` multi-arch + `git-lfs`), and configured automated semver tagging + `linux/amd64`/`linux/arm64` binary & GHCR releases.
 - **Slice 1 — Headless `/ui/health` Manifest:** Aligned `GET /ui/health` to return HTTP `267` with the standard `HealthManifest` (`name`, `label`, `route`, `display`, `setup_mode`, `admin_only`, `ws_paths`) and verified `GET /v1/health`.
+- **Slice 2a — Generic OIDC Authentication:** Replaced `Passport/go/service-auth` with `coreos/go-oidc/v3` + `go-jose/v4` (`--oidc-issuer`, `--oidc-client-id`, `--oidc-audiences`, `--oidc-groups-claim`, `--oidc-ca-cert`, `--jwks-cache-file`), resolving `preferred_username` -> `sub`, and updated `mcp-bridge` to use `--token-file` / `COMBINE_TOKEN_FILE` / `COMBINE_TOKEN`.
 
 ## Remaining
 
-- **Slice 2a — Generic OIDC Authentication:** Replace `Passport/go/service-auth` with `coreos/go-oidc/v3` + `go-jose/v4` (`--oidc-issuer`, `--oidc-client-id`, `--oidc-audiences`, `--oidc-groups-claim`, `--oidc-ca-cert`, `--jwks-cache-file`), resolving `preferred_username` -> `sub`.
 - **Slice 2b — Dedicated TLS 1.3 mTLS, Scoped Keys & SSH Mapping:** Add dedicated `--mtls-addr` / `--mtls-cert` / `--mtls-key` / `--mtls-client-ca` / `--mtls-san-suffix` listener with hot reload (`GetConfigForClient`), `cbk_` scoped API keys (SHA-256 hashed at rest, credentials-file/env auth, zero secrets in `argv`), and SSH user-CA / public-key principal mapping.
 - **Slice 2c — Hot-Reloaded HuJSON Policy Engine:** Add `--policy-file` parsing `"groups"` and top-level `"combine"` rules (strict unknown-field checks on owned keys while ignoring sibling sections), `fsnotify` parent-dir watch + `SIGHUP` reload, default-deny enforcement across REST/Git/SSH/MCP, and `combine policy check <policy-file> [tests-file]`.
 - **Slice 3a — CAS Ref Updates & Reftable Storage:** Use compare-and-swap `git update-ref <ref> <new> <old>` in `internal/infra/git/merge.go` (returning `409` on race) and initialize bare repos with `--ref-format=reftable` (+ migration helper).
