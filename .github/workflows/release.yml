@@ -2,20 +2,101 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [master]
+    paths-ignore:
+      - 'docs/**'
+      - 'tests/**'
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
-  docker:
+  tag:
+    name: Create Version Tag
     runs-on: ubuntu-latest
+    outputs:
+      new_tag: ${{ steps.tag_version.outputs.new_tag }}
+      changelog: ${{ steps.tag_version.outputs.changelog }}
+      should_release: ${{ steps.check_tag.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Bump version and create tag
+        id: tag_version
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          default_bump: false
+          release_branches: ^master$
+          tag_prefix: v
+          path_filter: cmd,internal,go.mod,go.sum,Dockerfile
+
+      - name: Check if new tag was created
+        id: check_tag
+        run: |
+          if [ -n "$TAG" ]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          TAG: ${{ steps.tag_version.outputs.new_tag }}
+
+  build:
+    name: Build (linux-amd64, linux-arm64)
+    runs-on: ubuntu-latest
+    needs: tag
+    if: needs.tag.outputs.should_release == 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.tag.outputs.new_tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - uses: jdx/mise-action@v3
+
+      - name: Build release binaries
+        env:
+          TAG: ${{ needs.tag.outputs.new_tag }}
+        run: |
+          VERSION=$(echo "$TAG" | sed 's/^v//')
+          VERSION=$VERSION GOOS=linux GOARCH=amd64 mise run build:release
+          mv build/combine build/combine-linux-amd64
+          VERSION=$VERSION GOOS=linux GOARCH=arm64 mise run build:release
+          mv build/combine build/combine-linux-arm64
+          file build/combine-linux-arm64 | grep -q "ARM aarch64"
+
+      - name: Compress and generate checksum
+        run: |
+          cd build
+          xz -z -9 combine-linux-amd64 combine-linux-arm64
+          sha256sum combine-linux-amd64.xz combine-linux-arm64.xz > SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: combine-binaries-${{ needs.tag.outputs.new_tag }}
+          path: |
+            build/combine-linux-amd64.xz
+            build/combine-linux-arm64.xz
+            build/SHA256SUMS
+          retention-days: 7
+
+  docker:
+    name: Docker (linux/amd64, linux/arm64)
+    runs-on: ubuntu-latest
+    needs: tag
+    if: needs.tag.outputs.should_release == 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.tag.outputs.new_tag }}
 
       - name: Compute git metadata
         id: git
@@ -23,33 +104,118 @@ jobs:
           echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
 
-      - uses: docker/login-action@v3
+      - name: Verify arm64 cross-compiled binary architecture
+        env:
+          TAG: ${{ needs.tag.outputs.new_tag }}
+          GIT_SHA: ${{ steps.git.outputs.sha }}
+          GIT_DATE: ${{ steps.git.outputs.date }}
+        run: |
+          VERSION=$(echo "$TAG" | sed 's/^v//')
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+            -ldflags "-s -w \
+              -X github.com/Work-Fort/Combine/cmd.Version=${VERSION} \
+              -X github.com/Work-Fort/Combine/cmd.CommitSHA=${GIT_SHA} \
+              -X github.com/Work-Fort/Combine/cmd.CommitDate=${GIT_DATE}" \
+            -o "$RUNNER_TEMP/combine-arm64" ./cmd/combine
+          file "$RUNNER_TEMP/combine-arm64" | grep -q "ARM aarch64"
+          rm -f "$RUNNER_TEMP/combine-arm64"
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+      - name: Extract version
+        id: ver
+        env:
+          TAG: ${{ needs.tag.outputs.new_tag }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ steps.ver.outputs.version }}
             GIT_SHA=${{ steps.git.outputs.sha }}
             GIT_DATE=${{ steps.git.outputs.date }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: |
+            ghcr.io/work-fort/combine:${{ needs.tag.outputs.new_tag }}
+            ghcr.io/work-fort/combine:latest
+
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [tag, build]
+    if: needs.tag.outputs.should_release == 'true'
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: combine-binaries-${{ needs.tag.outputs.new_tag }}
+          path: release-artifacts
+
+      - name: Create release notes
+        env:
+          TAG: ${{ needs.tag.outputs.new_tag }}
+          CHANGELOG: ${{ needs.tag.outputs.changelog }}
+          REPO: ${{ github.repository }}
+        run: |
+          VERSION=$(echo "$TAG" | sed 's/^v//')
+          cat > release-notes.md << EOF
+          # Combine v${VERSION}
+
+          ## What's Changed
+
+          ${CHANGELOG}
+
+          ## Installation
+
+          ### Linux (x86_64)
+          \`\`\`bash
+          wget https://github.com/${REPO}/releases/download/${TAG}/combine-linux-amd64.xz
+          xz -d combine-linux-amd64.xz
+          chmod +x combine-linux-amd64
+          sudo mv combine-linux-amd64 /usr/local/bin/combine
+          \`\`\`
+
+          ### Linux (arm64)
+          \`\`\`bash
+          wget https://github.com/${REPO}/releases/download/${TAG}/combine-linux-arm64.xz
+          xz -d combine-linux-arm64.xz
+          chmod +x combine-linux-arm64
+          sudo mv combine-linux-arm64 /usr/local/bin/combine
+          \`\`\`
+
+          ## Verification
+
+          \`\`\`bash
+          wget https://github.com/${REPO}/releases/download/${TAG}/SHA256SUMS
+          sha256sum -c SHA256SUMS --ignore-missing
+          \`\`\`
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.tag.outputs.new_tag }}
+          name: Release ${{ needs.tag.outputs.new_tag }}
+          body_path: release-notes.md
+          draft: false
+          prerelease: false
+          files: |
+            release-artifacts/combine-linux-amd64.xz
+            release-artifacts/combine-linux-arm64.xz
+            release-artifacts/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

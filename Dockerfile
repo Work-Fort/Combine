@@ -1,4 +1,6 @@
-FROM golang:1.25-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -6,7 +8,7 @@ COPY . .
 ARG VERSION=dev
 ARG GIT_SHA=unknown
 ARG GIT_DATE=unknown
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags "-s -w \
         -X github.com/Work-Fort/Combine/cmd.Version=${VERSION} \
         -X github.com/Work-Fort/Combine/cmd.CommitSHA=${GIT_SHA} \
