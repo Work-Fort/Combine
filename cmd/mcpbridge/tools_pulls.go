@@ -3,6 +3,7 @@ package mcpbridge
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -32,8 +33,10 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithDescription("Create a pull request"),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithString("title", mcp.Required(), mcp.Description("PR title")),
-			mcp.WithString("head", mcp.Required(), mcp.Description("Source branch")),
-			mcp.WithString("base", mcp.Required(), mcp.Description("Target branch")),
+			mcp.WithString("source_branch", mcp.Description("Source branch (or head)")),
+			mcp.WithString("target_branch", mcp.Description("Target branch (or base)")),
+			mcp.WithString("head", mcp.Description("Legacy alias for source_branch")),
+			mcp.WithString("base", mcp.Description("Legacy alias for target_branch")),
 			mcp.WithString("body", mcp.Description("PR body")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -45,18 +48,24 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			head, err := request.RequireString("head")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
+			head := request.GetString("source_branch", "")
+			if head == "" {
+				head = request.GetString("head", "")
 			}
-			base, err := request.RequireString("base")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
+			if head == "" {
+				return mcp.NewToolResultError("required argument \"source_branch\" (or \"head\") not set"), nil
+			}
+			base := request.GetString("target_branch", "")
+			if base == "" {
+				base = request.GetString("base", "")
+			}
+			if base == "" {
+				return mcp.NewToolResultError("required argument \"target_branch\" (or \"base\") not set"), nil
 			}
 			payload := map[string]any{
-				"title": title,
-				"head":  head,
-				"base":  base,
+				"title":         title,
+				"source_branch": head,
+				"target_branch": base,
 			}
 			if v := request.GetString("body", ""); v != "" {
 				payload["body"] = v
@@ -133,7 +142,9 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithDescription("Merge a pull request"),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithNumber("number", mcp.Required(), mcp.Description("PR number")),
-			mcp.WithString("strategy", mcp.Description("Merge strategy: merge, squash, rebase")),
+			mcp.WithString("merge_method", mcp.Description("Merge method: merge, squash, rebase")),
+			mcp.WithString("strategy", mcp.Description("Legacy alias for merge_method")),
+			mcp.WithString("message", mcp.Description("Optional merge commit message")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			repo, err := request.RequireString("repo")
@@ -145,8 +156,13 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			payload := map[string]any{}
-			if v := request.GetString("strategy", ""); v != "" {
-				payload["strategy"] = v
+			if v := request.GetString("merge_method", ""); v != "" {
+				payload["merge_method"] = v
+			} else if v := request.GetString("strategy", ""); v != "" {
+				payload["merge_method"] = v
+			}
+			if v := request.GetString("message", ""); v != "" {
+				payload["message"] = v
 			}
 			body, status, err := client.do(ctx, "POST", fmt.Sprintf("/api/v1/repos/%s/pulls/%d/merge", repo, number), payload)
 			if err != nil {
@@ -207,7 +223,8 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithDescription("Submit a review on a pull request"),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithNumber("number", mcp.Required(), mcp.Description("PR number")),
-			mcp.WithString("event", mcp.Required(), mcp.Description("Review event: approve, request_changes, comment")),
+			mcp.WithString("state", mcp.Description("Review state: approved, changes_requested, commented")),
+			mcp.WithString("event", mcp.Description("Legacy alias for state: approve, request_changes, comment")),
 			mcp.WithString("body", mcp.Description("Review body")),
 			mcp.WithArray("comments", mcp.Description("Line-level review comments")),
 		),
@@ -220,11 +237,22 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			event, err := request.RequireString("event")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
+			state := request.GetString("state", "")
+			if state == "" {
+				state = request.GetString("event", "")
 			}
-			payload := map[string]any{"event": event}
+			switch strings.ToLower(strings.TrimSpace(state)) {
+			case "approve":
+				state = "approved"
+			case "request_changes":
+				state = "changes_requested"
+			case "comment":
+				state = "commented"
+			}
+			if state == "" {
+				return mcp.NewToolResultError("required argument \"state\" (or \"event\") not set"), nil
+			}
+			payload := map[string]any{"state": state}
 			if v := request.GetString("body", ""); v != "" {
 				payload["body"] = v
 			}
