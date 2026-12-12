@@ -13,7 +13,8 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 - **Slice 3b — High-Throughput Git Serve Config:** Disabled inline GC (`receive.autogc=false`, `gc.auto=0`, `maintenance.auto=false`) and enabled `pack.allowPackReuse=multi`, `core.commitGraph=true`, `core.multiPackIndex=true`, and bitmaps across Git service invocations and local repo config.
 - **Slice 3c — Background `git maintenance` Job & Metrics:** Added decoupled cron job (`"git-maintenance"`, `--git-maintenance-schedule`, `--git-maintenance-workers`) running incremental `commit-graph`, `loose-objects`, `incremental-repack`, `pack-refs`, and `multi-pack-index write --bitmap` with overlap guard and `combine_git_maintenance_*` Prometheus metrics.
 - **Slice 4 — Bash-First CLI, Embedded Skills & Dependency Audit:** Added shared `internal/infra/apiclient` (mTLS, `--credentials-file`, `--token-file`, `COMBINE_TOKEN` — zero raw `--token` flags), Bash-first `combine repos|issues|prs|reviews` commands, embedded `combine skills list|show`, aligned `mcp-bridge` PR/review payloads, and migrated `internal/infra/jwk` from `go-jose/v3` to `go-jose/v4`.
+- **Slice 5 (`v0.2.0`) — Selective Upstream Sync & Branch Promotion:** Added `007_upstream_sync.sql` (SQLite + Postgres), `POST /api/v1/repos/import`, inbound trunk/tag sync (`POST /api/v1/repos/{repo}/sync` + optional `--upstream-sync-schedule`), local trunk protection (`allow_trunk_push: false` default across `pre-receive` and PR merge), explicit single-branch promotion (`POST /api/v1/repos/{repo}/upstream/publish` + `combine repos publish` + `publish_repo_branch` MCP tool), `--upstream-allowed-hosts` + private/CGNAT SSRF guard, and empty-prefix wildcard rejection on branches and tags.
 
 ## Remaining
 
-- Push `master` commits once human push approval clears so release automation tags and publishes multi-arch binaries and container images.
+- None planned; optional future Scope federated web UI remote.
