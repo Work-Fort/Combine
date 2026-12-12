@@ -72,22 +72,41 @@ func TestHealth(t *testing.T) {
 		t.Errorf("GET /v1/health: status = %q, want %q", healthResp["status"], "healthy")
 	}
 
-	// Check /ui/health returns 200 with service info
+	// Check /ui/health returns 267 with the headless Pylon service manifest
 	resp, err = http.Get(fmt.Sprintf("http://%s/ui/health", d.HTTPAddr))
 	if err != nil {
 		t.Fatalf("GET /ui/health: %v", err)
 	}
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("GET /ui/health: status %d, want 200", resp.StatusCode)
+	if resp.StatusCode != 267 {
+		t.Errorf("GET /ui/health: status %d, want 267", resp.StatusCode)
 	}
 	var uiResp map[string]any
 	if err := json.Unmarshal(body, &uiResp); err != nil {
 		t.Fatalf("unmarshal /ui/health response: %v", err)
 	}
-	if uiResp["service"] != "combine" {
-		t.Errorf("GET /ui/health: service = %v, want %q", uiResp["service"], "combine")
+	if uiResp["name"] != "combine" {
+		t.Errorf("GET /ui/health: name = %v, want %q", uiResp["name"], "combine")
+	}
+	if uiResp["label"] != "Combine" {
+		t.Errorf("GET /ui/health: label = %v, want %q", uiResp["label"], "Combine")
+	}
+	if uiResp["route"] != "/combine" {
+		t.Errorf("GET /ui/health: route = %v, want %q", uiResp["route"], "/combine")
+	}
+	if uiResp["display"] != "menu" {
+		t.Errorf("GET /ui/health: display = %v, want %q", uiResp["display"], "menu")
+	}
+	if uiResp["setup_mode"] != false {
+		t.Errorf("GET /ui/health: setup_mode = %v, want false", uiResp["setup_mode"])
+	}
+	if uiResp["admin_only"] != false {
+		t.Errorf("GET /ui/health: admin_only = %v, want false", uiResp["admin_only"])
+	}
+	wsPaths, ok := uiResp["ws_paths"].([]any)
+	if !ok || len(wsPaths) != 0 {
+		t.Errorf("GET /ui/health: ws_paths = %#v, want empty array", uiResp["ws_paths"])
 	}
 }
 
