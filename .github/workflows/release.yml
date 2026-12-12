@@ -140,6 +140,21 @@ jobs:
           TAG: ${{ needs.tag.outputs.new_tag }}
         run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+      - name: Build container image for smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: combine-smoke:test
+          build-args: |
+            VERSION=${{ steps.ver.outputs.version }}
+            GIT_SHA=${{ steps.git.outputs.sha }}
+            GIT_DATE=${{ steps.git.outputs.date }}
+
+      - name: Verify bash and git hook execution in container
+        run: ./scripts/smoke-container.sh combine-smoke:test
+
       - uses: docker/build-push-action@v7
         with:
           context: .

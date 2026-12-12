@@ -39,3 +39,12 @@ jobs:
         env:
           COMBINE_DB_DRIVER: postgres
           COMBINE_DB_DATA_SOURCE: postgres://combine:combine@localhost:5432/combine_test?sslmode=disable
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build container image
+        run: docker build -t combine-smoke:test .
+      - name: Verify bash and git hook execution in container
+        run: ./scripts/smoke-container.sh combine-smoke:test

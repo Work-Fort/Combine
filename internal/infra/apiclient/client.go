@@ -37,7 +37,7 @@ func AddClientFlags(flags *pflag.FlagSet, cfg *Config) {
 	if flags == nil || cfg == nil {
 		return
 	}
-	flags.StringVar(&cfg.ServerURL, "server-url", "", "Combine HTTP or mTLS base URL (env COMBINE_SERVER_URL, default http://localhost:23232)")
+	flags.StringVar(&cfg.ServerURL, "server-url", "", "Combine HTTP or mTLS base URL (env COMBINE_SERVER_URL or COMBINE_URL, default http://localhost:23232)")
 	flags.StringVar(&cfg.CredentialsFile, "credentials-file", "", "Path to credentials file containing JSON {\"token\":\"...\"} or raw token (env COMBINE_CREDENTIALS_FILE)")
 	flags.StringVar(&cfg.TokenFile, "token-file", "", "Path to file containing Bearer token (OIDC JWT or cbk_ key) (env COMBINE_TOKEN_FILE)")
 	flags.StringVar(&cfg.ClientCert, "client-cert", "", "Client TLS certificate PEM path for mTLS (env COMBINE_CLIENT_CERT)")
@@ -71,7 +71,7 @@ type Client struct {
 
 // New constructs an authenticated Client from cfg and COMBINE_* environment fallbacks.
 func New(cfg Config) (*Client, error) {
-	serverURL := firstNonEmpty(cfg.ServerURL, os.Getenv("COMBINE_SERVER_URL"), defaultServerURL)
+	serverURL := firstNonEmpty(cfg.ServerURL, os.Getenv("COMBINE_SERVER_URL"), os.Getenv("COMBINE_URL"), defaultServerURL)
 	serverURL = strings.TrimRight(serverURL, "/")
 
 	clientCert := firstNonEmpty(cfg.ClientCert, os.Getenv("COMBINE_CLIENT_CERT"))

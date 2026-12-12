@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
       -o /combine ./cmd/combine
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates git git-lfs
+RUN apk add --no-cache bash ca-certificates git git-lfs
 COPY --from=build /combine /usr/local/bin/combine
 VOLUME /combine-data
 ENV COMBINE_DATA_PATH="/combine-data"

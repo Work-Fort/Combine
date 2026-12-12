@@ -24,6 +24,7 @@ func clearClientEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
 		"COMBINE_SERVER_URL",
+		"COMBINE_URL",
 		"COMBINE_CREDENTIALS_FILE",
 		"COMBINE_TOKEN_FILE",
 		"COMBINE_TOKEN",
@@ -115,6 +116,49 @@ func TestResolveTokenSources(t *testing.T) {
 		clearClientEnv(t)
 		if _, err := New(Config{}); err == nil {
 			t.Fatal("expected error when no credentials/mTLS configured")
+		}
+	})
+}
+
+func TestServerURLFallbackAndPrecedence(t *testing.T) {
+	t.Run("COMBINE_URL fallback", func(t *testing.T) {
+		clearClientEnv(t)
+		t.Setenv("COMBINE_URL", "https://alias.example.invalid:23233/")
+		t.Setenv("COMBINE_TOKEN", "tok-alias")
+		c, err := New(Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if c.baseURL != "https://alias.example.invalid:23233" {
+			t.Fatalf("baseURL=%q, want https://alias.example.invalid:23233", c.baseURL)
+		}
+	})
+
+	t.Run("COMBINE_SERVER_URL overrides COMBINE_URL", func(t *testing.T) {
+		clearClientEnv(t)
+		t.Setenv("COMBINE_URL", "https://alias.example.invalid")
+		t.Setenv("COMBINE_SERVER_URL", "https://primary.example.invalid/")
+		t.Setenv("COMBINE_TOKEN", "tok-primary")
+		c, err := New(Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if c.baseURL != "https://primary.example.invalid" {
+			t.Fatalf("baseURL=%q, want https://primary.example.invalid", c.baseURL)
+		}
+	})
+
+	t.Run("explicit ServerURL flag overrides env", func(t *testing.T) {
+		clearClientEnv(t)
+		t.Setenv("COMBINE_URL", "https://alias.example.invalid")
+		t.Setenv("COMBINE_SERVER_URL", "https://primary.example.invalid")
+		t.Setenv("COMBINE_TOKEN", "tok-flag")
+		c, err := New(Config{ServerURL: "https://flag.example.invalid/"})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if c.baseURL != "https://flag.example.invalid" {
+			t.Fatalf("baseURL=%q, want https://flag.example.invalid", c.baseURL)
 		}
 	})
 }

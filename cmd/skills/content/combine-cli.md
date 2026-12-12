@@ -13,6 +13,7 @@ Never pass raw tokens on the command line. Configure connection and credentials 
 
 ```sh
 export COMBINE_SERVER_URL="https://combine.example.invalid"
+# alias: export COMBINE_URL="https://combine.example.invalid"
 
 # Option A: token / credentials file
 export COMBINE_CREDENTIALS_FILE="$HOME/.config/combine/credentials.json"
