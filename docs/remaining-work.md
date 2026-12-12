@@ -12,7 +12,8 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 - **Slice 3a — CAS Ref Updates & Reftable Storage:** Added atomic `git update-ref <ref> <new> <old>` (`ErrRefConflict` -> HTTP `409 Conflict`) in `internal/infra/git/merge.go`, `--git-ref-format` (`reftable` default, `files` option) across repo init and import, and `combine admin migrate-refs [--repo|--all]`.
 - **Slice 3b — High-Throughput Git Serve Config:** Disabled inline GC (`receive.autogc=false`, `gc.auto=0`, `maintenance.auto=false`) and enabled `pack.allowPackReuse=multi`, `core.commitGraph=true`, `core.multiPackIndex=true`, and bitmaps across Git service invocations and local repo config.
 - **Slice 3c — Background `git maintenance` Job & Metrics:** Added decoupled cron job (`"git-maintenance"`, `--git-maintenance-schedule`, `--git-maintenance-workers`) running incremental `commit-graph`, `loose-objects`, `incremental-repack`, `pack-refs`, and `multi-pack-index write --bitmap` with overlap guard and `combine_git_maintenance_*` Prometheus metrics.
+- **Slice 4 — Bash-First CLI, Embedded Skills & Dependency Audit:** Added shared `internal/infra/apiclient` (mTLS, `--credentials-file`, `--token-file`, `COMBINE_TOKEN` — zero raw `--token` flags), Bash-first `combine repos|issues|prs|reviews` commands, embedded `combine skills list|show`, aligned `mcp-bridge` PR/review payloads, and migrated `internal/infra/jwk` from `go-jose/v3` to `go-jose/v4`.
 
 ## Remaining
 
-- **Slice 4 — Bash-First CLI & Embedded Skills:** Add self-documenting `combine` CLI subcommands (`repos`, `issues`, `prs`, `reviews`, `skills`) alongside `mcp-bridge`, plus post-Slice-2 `go.mod` audit of legacy dependencies.
+- Push `master` commits once human push approval clears so release automation tags and publishes multi-arch binaries and container images.

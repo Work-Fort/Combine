@@ -1,0 +1,51 @@
+---
+name: combine-cli
+description: Bash-first Combine CLI commands for repos, issues, pull requests, and reviews without raw secrets in argv.
+---
+
+# Combine CLI Quick Reference
+
+Combine ships self-documenting Bash-first commands alongside `combine mcp-bridge`.
+
+## Connection & Authentication
+
+Never pass raw tokens on the command line. Configure connection and credentials using environment variables, `0600` files, or mutual TLS:
+
+```sh
+export COMBINE_SERVER_URL="https://combine.example.invalid"
+
+# Option A: token / credentials file
+export COMBINE_CREDENTIALS_FILE="$HOME/.config/combine/credentials.json"
+# or: export COMBINE_TOKEN_FILE="$HOME/.config/combine/token"
+
+# Option B: dedicated TLS 1.3 mTLS listener
+export COMBINE_CLIENT_CERT="/path/to/client.crt"
+export COMBINE_CLIENT_KEY="/path/to/client.key"
+export COMBINE_CA_CERT="/path/to/ca-bundle.pem"
+```
+
+Every resource command also accepts `--server-url`, `--credentials-file`, `--token-file`, `--client-cert`, `--client-key`, `--ca-cert`, and `--json`.
+
+## Core Resource Commands
+
+```sh
+combine repos list --json
+combine repos get org/repo
+combine repos create org/repo --description "Service repository" --private
+
+combine issues list org/repo --status open
+combine issues create org/repo --title "Bug title" --body-file - < notes.md
+combine issues comment org/repo 12 --body "Investigating now."
+combine issues update org/repo 12 --status closed --resolution fixed
+
+combine prs list org/repo --status open
+combine prs create org/repo --title "Add feature" --source feat/x --target main --body-file - < pr.md
+combine prs diff org/repo 7
+combine prs files org/repo 7
+
+combine reviews list org/repo 7
+combine reviews submit org/repo 7 --state approved --body "LGTM"
+combine reviews submit org/repo 7 --state changes_requested --comment "main.go:42:right:Handle nil error"
+
+combine prs merge org/repo 7 --method squash
+```

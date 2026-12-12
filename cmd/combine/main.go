@@ -7,10 +7,12 @@ import (
 	"github.com/muesli/roff"
 
 	"github.com/Work-Fort/Combine/cmd"
+	"github.com/Work-Fort/Combine/cmd/cli"
 	"github.com/Work-Fort/Combine/cmd/combine/admin"
 	"github.com/Work-Fort/Combine/cmd/combine/hook"
 	"github.com/Work-Fort/Combine/cmd/mcpbridge"
 	policycmd "github.com/Work-Fort/Combine/cmd/policy"
+	"github.com/Work-Fort/Combine/cmd/skills"
 
 	"github.com/spf13/cobra"
 )
@@ -40,6 +42,11 @@ func init() {
 		manCmd,
 		hook.Command,
 		admin.Command,
+		cli.NewReposCmd(),
+		cli.NewIssuesCmd(),
+		cli.NewPRsCmd(),
+		cli.NewReviewsCmd(),
+		skills.NewCmd(),
 		mcpbridge.NewCmd(),
 		policycmd.NewCmd(),
 	)
