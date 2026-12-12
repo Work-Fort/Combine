@@ -7,6 +7,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/task"
 )
 
@@ -17,6 +18,7 @@ type BackendConfig struct {
 	AdminKeys         []ssh.PublicKey
 	SSHClientKeyPath  string
 	SSHKnownHostsPath string
+	GitRefFormat      string
 }
 
 // Backend is the Combine backend that handles users, repositories, and
@@ -33,6 +35,9 @@ type Backend struct {
 func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log.Logger) *Backend {
 	if logger == nil {
 		logger = log.FromContext(ctx).WithPrefix("backend")
+	}
+	if cfg.GitRefFormat == "" {
+		cfg.GitRefFormat = git.RefFormatReftable
 	}
 	b := &Backend{
 		store:   store,

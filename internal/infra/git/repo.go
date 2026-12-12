@@ -1,14 +1,25 @@
 package git
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/aymanbagabas/git-module"
 )
 
+const (
+	// RefFormatReftable configures Git repositories to store refs using reftable.
+	RefFormatReftable = "reftable"
+	// RefFormatFiles configures Git repositories to store refs using loose files + packed-refs.
+	RefFormatFiles = "files"
+)
+
 var (
-	// DiffMaxFile is the maximum number of files to show in a diff.
+	// DiffMaxFiles is the maximum number of files to show in a diff.
 	DiffMaxFiles = 1000
 	// DiffMaxFileLines is the maximum number of lines to show in a file diff.
 	DiffMaxFileLines = 1000
@@ -28,17 +39,138 @@ func Clone(src, dst string, opts ...git.CloneOptions) error {
 	return git.Clone(src, dst, opts...)
 }
 
-// Init initializes and opens a new git repository.
+// ValidateRefFormat checks whether format is a supported Git ref backend.
+func ValidateRefFormat(format string) error {
+	switch format {
+	case RefFormatReftable, RefFormatFiles:
+		return nil
+	default:
+		return fmt.Errorf("unsupported git ref format %q (expected %q or %q)", format, RefFormatReftable, RefFormatFiles)
+	}
+}
+
+// Init initializes and opens a new git repository with the default reftable backend.
 func Init(path string, bare bool) (*Repository, error) {
+	return InitWithRefFormat(context.Background(), path, bare, RefFormatReftable)
+}
+
+// InitWithRefFormat initializes (or opens if already cloned) a git repository
+// using refFormat ("reftable" or "files") and applies bare-repo throughput config.
+func InitWithRefFormat(ctx context.Context, path string, bare bool, refFormat string) (*Repository, error) {
 	if bare {
 		path = strings.TrimSuffix(path, ".git") + ".git"
 	}
-
-	err := git.Init(path, git.InitOptions{Bare: bare})
-	if err != nil {
+	if refFormat == "" {
+		refFormat = RefFormatReftable
+	}
+	if err := ValidateRefFormat(refFormat); err != nil {
 		return nil, err
 	}
+
+	// ImportRepository runs git clone before calling CreateRepository/Init.
+	// Re-running git init --ref-format on an already initialized repo fails when
+	// the existing ref format differs, so skip init when HEAD already exists.
+	headCheckPath := filepath.Join(path, "HEAD")
+	if !bare {
+		headCheckPath = filepath.Join(path, ".git", "HEAD")
+	}
+	if _, err := os.Stat(headCheckPath); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, fmt.Errorf("create repo parent dir: %w", err)
+		}
+		args := []string{"init"}
+		if bare {
+			args = append(args, "--bare")
+		}
+		args = append(args, "--ref-format="+refFormat, path)
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("git init --ref-format=%s: %w: %s", refFormat, err, strings.TrimSpace(string(out)))
+		}
+	}
+
+	if bare {
+		if err := ApplyThroughputConfig(ctx, path); err != nil {
+			return nil, err
+		}
+	}
 	return Open(path)
+}
+
+// RefFormat returns the active Git ref storage format ("reftable" or "files").
+func (r *Repository) RefFormat(ctx context.Context) (string, error) {
+	return repoRefFormat(ctx, r.Path)
+}
+
+func repoRefFormat(ctx context.Context, repoPath string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--show-ref-format")
+	cmd.Dir = repoPath
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("rev-parse --show-ref-format: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// MigrateRefs converts repoPath to targetFormat ("reftable" or "files") if needed.
+// It returns true if a migration was performed, or false if already in targetFormat.
+func MigrateRefs(ctx context.Context, repoPath, targetFormat string) (bool, error) {
+	if err := ValidateRefFormat(targetFormat); err != nil {
+		return false, err
+	}
+	cur, err := repoRefFormat(ctx, repoPath)
+	if err != nil {
+		return false, err
+	}
+	if cur == targetFormat {
+		return false, nil
+	}
+
+	cmd := exec.CommandContext(ctx, "git", "refs", "migrate", "--ref-format="+targetFormat)
+	cmd.Dir = repoPath
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return false, fmt.Errorf("git refs migrate --ref-format=%s: %w: %s", targetFormat, err, strings.TrimSpace(string(out)))
+	}
+	return true, nil
+}
+
+var throughputLocalConfig = [][2]string{
+	{"receive.autogc", "false"},
+	{"gc.auto", "0"},
+	{"maintenance.auto", "false"},
+	{"core.commitGraph", "true"},
+	{"core.multiPackIndex", "true"},
+	{"pack.useBitmaps", "true"},
+	{"pack.useBitmapBoundaryTraversal", "true"},
+	{"pack.allowPackReuse", "multi"},
+	{"repack.writeBitmaps", "true"},
+	{"pack.writeBitmapHashCache", "true"},
+	{"pack.writeBitmapLookupTable", "true"},
+}
+
+// ApplyThroughputConfig sets high-concurrency Git serving and maintenance config
+// keys via `git config --local` without rewriting the raw config file.
+func ApplyThroughputConfig(ctx context.Context, repoPath string) error {
+	for _, kv := range throughputLocalConfig {
+		if err := SetLocalConfig(ctx, repoPath, kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetLocalConfig sets a single local Git configuration key in repoPath.
+func SetLocalConfig(ctx context.Context, repoPath, key, value string) error {
+	cmd := exec.CommandContext(ctx, "git", "config", "--local", key, value)
+	cmd.Dir = repoPath
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git config --local %s: %w: %s", key, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func gitDir(r *git.Repository) (string, error) {

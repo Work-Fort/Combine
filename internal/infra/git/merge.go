@@ -112,43 +112,34 @@ type MergeResult struct {
 
 // MergeBranches performs a merge commit of head into base on a bare repo.
 func (r *Repository) MergeBranches(ctx context.Context, base, head, message string) (*MergeResult, error) {
-	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", base, head)
+	baseRef := "refs/heads/" + base
+	headRef := "refs/heads/" + head
+
+	baseHash, err := r.ShowRefVerify(baseRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve base: %w", err)
+	}
+	headHash, err := r.ShowRefVerify(headRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve head: %w", err)
+	}
+
+	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", baseHash, headHash)
 	mtCmd.Dir = r.Path
+	mtCmd.Env = append(mtCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	out, err := mtCmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("merge-tree failed (conflicts?): %w: %s", err, out)
 	}
 	treeHash := strings.TrimSpace(string(out))
 
-	baseHash, err := r.ShowRefVerify("refs/heads/" + base)
+	mergeCommit, err := r.commitTree(ctx, treeHash, []string{baseHash, headHash}, message)
 	if err != nil {
-		return nil, fmt.Errorf("resolve base: %w", err)
-	}
-	headHash, err := r.ShowRefVerify("refs/heads/" + head)
-	if err != nil {
-		return nil, fmt.Errorf("resolve head: %w", err)
+		return nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, "git", "commit-tree", treeHash,
-		"-p", baseHash, "-p", headHash, "-m", message)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(),
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_AUTHOR_NAME=Combine",
-		"GIT_AUTHOR_EMAIL=combine@localhost",
-		"GIT_COMMITTER_NAME=Combine",
-		"GIT_COMMITTER_EMAIL=combine@localhost",
-	)
-	commitOut, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("commit-tree: %w: %s", err, commitOut)
-	}
-	mergeCommit := strings.TrimSpace(string(commitOut))
-
-	cmd = exec.CommandContext(ctx, "git", "update-ref", "refs/heads/"+base, mergeCommit)
-	cmd.Dir = r.Path
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("update-ref: %w", err)
+	if err := r.updateRefCAS(ctx, baseRef, mergeCommit, baseHash); err != nil {
+		return nil, err
 	}
 
 	return &MergeResult{
@@ -159,20 +150,51 @@ func (r *Repository) MergeBranches(ctx context.Context, base, head, message stri
 
 // SquashBranches squashes head into base on a bare repo.
 func (r *Repository) SquashBranches(ctx context.Context, base, head, message string) (*MergeResult, error) {
-	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", base, head)
+	baseRef := "refs/heads/" + base
+	headRef := "refs/heads/" + head
+
+	baseHash, err := r.ShowRefVerify(baseRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve base: %w", err)
+	}
+	headHash, err := r.ShowRefVerify(headRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve head: %w", err)
+	}
+
+	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", baseHash, headHash)
 	mtCmd.Dir = r.Path
+	mtCmd.Env = append(mtCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	out, err := mtCmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("merge-tree failed: %w: %s", err, out)
 	}
 	treeHash := strings.TrimSpace(string(out))
 
-	baseHash, err := r.ShowRefVerify("refs/heads/" + base)
+	squashCommit, err := r.commitTree(ctx, treeHash, []string{baseHash}, message)
 	if err != nil {
-		return nil, fmt.Errorf("resolve base: %w", err)
+		return nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, "git", "commit-tree", treeHash, "-p", baseHash, "-m", message)
+	if err := r.updateRefCAS(ctx, baseRef, squashCommit, baseHash); err != nil {
+		return nil, err
+	}
+
+	return &MergeResult{
+		MergeCommit: squashCommit,
+		TreeHash:    treeHash,
+	}, nil
+}
+
+func (r *Repository) commitTree(ctx context.Context, treeHash string, parents []string, message string) (string, error) {
+	args := make([]string, 0, 4+2*len(parents))
+	args = append(args, "commit-tree", treeHash)
+	for _, p := range parents {
+		args = append(args, "-p", p)
+	}
+	args = append(args, "-m", message)
+
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = r.Path
 	cmd.Env = append(cmd.Environ(),
 		"GIT_CONFIG_GLOBAL=/dev/null",
@@ -183,20 +205,43 @@ func (r *Repository) SquashBranches(ctx context.Context, base, head, message str
 	)
 	commitOut, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("commit-tree: %w: %s", err, commitOut)
+		return "", fmt.Errorf("commit-tree: %w: %s", err, commitOut)
 	}
-	squashCommit := strings.TrimSpace(string(commitOut))
+	return strings.TrimSpace(string(commitOut)), nil
+}
 
-	cmd = exec.CommandContext(ctx, "git", "update-ref", "refs/heads/"+base, squashCommit)
+// updateRefCAS atomically updates refName from oldHash to newHash using Git's
+// compare-and-swap update-ref semantics, returning ErrRefConflict if the ref
+// moved concurrently or its lock is contended.
+func (r *Repository) updateRefCAS(ctx context.Context, refName, newHash, oldHash string) error {
+	cmd := exec.CommandContext(ctx, "git", "update-ref", refName, newHash, oldHash)
 	cmd.Dir = r.Path
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("update-ref: %w", err)
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
 	}
 
-	return &MergeResult{
-		MergeCommit: squashCommit,
-		TreeHash:    treeHash,
-	}, nil
+	trimmed := strings.TrimSpace(string(out))
+	lower := strings.ToLower(trimmed)
+	for _, marker := range []string{
+		"cannot lock ref",
+		"expected",
+		"is at",
+		"stale",
+		"lock",
+		"failed to update ref",
+	} {
+		if strings.Contains(lower, marker) {
+			return fmt.Errorf("%w: %s", ErrRefConflict, trimmed)
+		}
+	}
+
+	if cur, curErr := r.ShowRefVerify(refName); curErr == nil && cur != oldHash {
+		return fmt.Errorf("%w: ref %s moved from %s to %s", ErrRefConflict, refName, oldHash, cur)
+	}
+
+	return fmt.Errorf("update-ref: %w: %s", err, trimmed)
 }
 
 // RebaseBranches replays head commits onto base on a bare repo.

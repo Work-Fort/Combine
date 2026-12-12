@@ -52,7 +52,7 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 			return err
 		}
 
-		_, err := git.Init(rp, true)
+		_, err := git.InitWithRefFormat(ctx, rp, true, d.cfg.GitRefFormat)
 		if err != nil {
 			d.logger.Debug("failed to create repository", "err", err)
 			return err
@@ -127,6 +127,21 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			return err
 		}
 
+		if _, err := git.MigrateRefs(ctx, rp, d.cfg.GitRefFormat); err != nil {
+			d.logger.Error("failed to migrate imported repository refs", "err", err, "format", d.cfg.GitRefFormat, "path", rp)
+			if rerr := os.RemoveAll(rp); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+			return err
+		}
+		if err := git.ApplyThroughputConfig(ctx, rp); err != nil {
+			d.logger.Error("failed to configure imported repository", "err", err, "path", rp)
+			if rerr := os.RemoveAll(rp); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+			return err
+		}
+
 		r, err := d.CreateRepository(ctx, name, identity, opts)
 		if err != nil {
 			d.logger.Error("failed to create repository", "err", err, "name", name)
@@ -141,28 +156,14 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			}
 		}()
 
-		rr, err := d.OpenRepo(name)
-		if err != nil {
-			d.logger.Error("failed to open repository", "err", err, "path", rp)
-			return err
-		}
-
 		repoc <- r
-
-		rcfg, err := rr.Config()
-		if err != nil {
-			d.logger.Error("failed to get repository config", "err", err, "path", rp)
-			return err
-		}
 
 		endpoint := remote
 		if opts.LFSEndpoint != "" {
 			endpoint = opts.LFSEndpoint
 		}
 
-		rcfg.Section("lfs").SetOption("url", endpoint)
-
-		if err := rr.SetConfig(rcfg); err != nil {
+		if err := git.SetLocalConfig(ctx, rp, "lfs.url", endpoint); err != nil {
 			d.logger.Error("failed to set repository config", "err", err, "path", rp)
 			return err
 		}

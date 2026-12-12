@@ -54,5 +54,6 @@ func init() {
 		syncHooksCmd,
 		migrateCmd,
 		newTokenCmd(),
+		newMigrateRefsCmd(),
 	)
 }

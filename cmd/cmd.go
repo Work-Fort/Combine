@@ -56,6 +56,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		AdminKeys:         cfg.AdminKeys(),
 		SSHClientKeyPath:  cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath: filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
+		GitRefFormat:      cfg.Git.RefFormat,
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

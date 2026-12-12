@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/viper"
 	"golang.org/x/crypto/ssh"
 
+	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
@@ -127,6 +128,11 @@ func InitViper() {
 
 	// Jobs
 	viper.SetDefault("jobs.mirror_pull", "@every 10m")
+	viper.SetDefault("jobs.maintenance", "@every 1h")
+	viper.SetDefault("jobs.maintenance_workers", 2)
+
+	// Git
+	viper.SetDefault("git.ref_format", gitpkg.RefFormatReftable)
 
 	// Initial admin keys
 	viper.SetDefault("initial_admin_keys", []string{})
@@ -184,19 +190,22 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		return
 	}
 	bindings := map[string]string{
-		"oidc-issuer":       "oidc.issuer",
-		"oidc-client-id":    "oidc.client_id",
-		"oidc-audiences":    "oidc.audiences",
-		"oidc-groups-claim": "oidc.groups_claim",
-		"oidc-ca-cert":      "oidc.ca_cert",
-		"jwks-cache-file":   "oidc.jwks_cache_file",
-		"mtls-addr":         "mtls.addr",
-		"mtls-cert":         "mtls.cert",
-		"mtls-key":          "mtls.key",
-		"mtls-client-ca":    "mtls.client_ca",
-		"mtls-san-suffix":   "mtls.san_suffix",
-		"ssh-user-ca":       "ssh.user_ca",
-		"policy-file":       "policy_file",
+		"oidc-issuer":              "oidc.issuer",
+		"oidc-client-id":           "oidc.client_id",
+		"oidc-audiences":           "oidc.audiences",
+		"oidc-groups-claim":        "oidc.groups_claim",
+		"oidc-ca-cert":             "oidc.ca_cert",
+		"jwks-cache-file":          "oidc.jwks_cache_file",
+		"mtls-addr":                "mtls.addr",
+		"mtls-cert":                "mtls.cert",
+		"mtls-key":                 "mtls.key",
+		"mtls-client-ca":           "mtls.client_ca",
+		"mtls-san-suffix":          "mtls.san_suffix",
+		"ssh-user-ca":              "ssh.user_ca",
+		"policy-file":              "policy_file",
+		"git-ref-format":           "git.ref_format",
+		"git-maintenance-schedule": "jobs.maintenance",
+		"git-maintenance-workers":  "jobs.maintenance_workers",
 	}
 	for flagName, viperKey := range bindings {
 		if f := flags.Lookup(flagName); f != nil {
@@ -273,9 +282,16 @@ type LFSConfig struct {
 	SSHEnabled bool
 }
 
+// GitConfig holds Git repository storage settings.
+type GitConfig struct {
+	RefFormat string
+}
+
 // JobsConfig is the configuration for cron jobs.
 type JobsConfig struct {
-	MirrorPull string
+	MirrorPull         string
+	Maintenance        string
+	MaintenanceWorkers int
 }
 
 // OIDCConfig is the configuration for OpenID Connect Bearer JWT validation.
@@ -296,6 +312,7 @@ type Config struct {
 	Stats            StatsConfig
 	Log              LogConfig
 	DB               DBConfig
+	Git              GitConfig
 	LFS              LFSConfig
 	Jobs             JobsConfig
 	OIDC             OIDCConfig
@@ -426,6 +443,19 @@ func FromViper() (*Config, error) {
 		policyFile = abs
 	}
 
+	gitRefFormat := strings.TrimSpace(viper.GetString("git.ref_format"))
+	if gitRefFormat == "" {
+		gitRefFormat = gitpkg.RefFormatReftable
+	}
+	if err := gitpkg.ValidateRefFormat(gitRefFormat); err != nil {
+		return nil, err
+	}
+
+	maintWorkers := viper.GetInt("jobs.maintenance_workers")
+	if maintWorkers <= 0 {
+		maintWorkers = 2
+	}
+
 	cfg := &Config{
 		Name:       viper.GetString("name"),
 		DataPath:   dataPath,
@@ -481,12 +511,17 @@ func FromViper() (*Config, error) {
 			Driver:     dbDriver,
 			DataSource: dbDataSource,
 		},
+		Git: GitConfig{
+			RefFormat: gitRefFormat,
+		},
 		LFS: LFSConfig{
 			Enabled:    viper.GetBool("lfs.enabled"),
 			SSHEnabled: viper.GetBool("lfs.ssh_enabled"),
 		},
 		Jobs: JobsConfig{
-			MirrorPull: viper.GetString("jobs.mirror_pull"),
+			MirrorPull:         viper.GetString("jobs.mirror_pull"),
+			Maintenance:        strings.TrimSpace(viper.GetString("jobs.maintenance")),
+			MaintenanceWorkers: maintWorkers,
 		},
 		InitialAdminKeys: pks,
 	}
@@ -562,12 +597,17 @@ func DefaultConfig() *Config {
 			Driver:     "sqlite",
 			DataSource: filepath.Join(dp, "combine.db?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"),
 		},
+		Git: GitConfig{
+			RefFormat: gitpkg.RefFormatReftable,
+		},
 		LFS: LFSConfig{
 			Enabled:    true,
 			SSHEnabled: false,
 		},
 		Jobs: JobsConfig{
-			MirrorPull: "@every 10m",
+			MirrorPull:         "@every 10m",
+			Maintenance:        "@every 1h",
+			MaintenanceWorkers: 2,
 		},
 	}
 }
@@ -631,9 +671,12 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_LOG_TIME_FORMAT=%s", c.Log.TimeFormat),
 		fmt.Sprintf("COMBINE_DB_DRIVER=%s", c.DB.Driver),
 		fmt.Sprintf("COMBINE_DB_DATA_SOURCE=%s", c.DB.DataSource),
+		fmt.Sprintf("COMBINE_GIT_REF_FORMAT=%s", c.Git.RefFormat),
 		fmt.Sprintf("COMBINE_LFS_ENABLED=%t", c.LFS.Enabled),
 		fmt.Sprintf("COMBINE_LFS_SSH_ENABLED=%t", c.LFS.SSHEnabled),
 		fmt.Sprintf("COMBINE_JOBS_MIRROR_PULL=%s", c.Jobs.MirrorPull),
+		fmt.Sprintf("COMBINE_JOBS_MAINTENANCE=%s", c.Jobs.Maintenance),
+		fmt.Sprintf("COMBINE_JOBS_MAINTENANCE_WORKERS=%d", c.Jobs.MaintenanceWorkers),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 	}...)
 

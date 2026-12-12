@@ -17,4 +17,6 @@ var (
 	ErrRevisionNotExist = git.ErrRevisionNotExist
 	// ErrNotAGitRepository is returned when the given path is not a Git repository.
 	ErrNotAGitRepository = errors.New("not a git repository")
+	// ErrRefConflict is returned when a compare-and-swap ref update fails due to a concurrent update.
+	ErrRefConflict = errors.New("ref update conflict")
 )

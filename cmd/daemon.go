@@ -49,6 +49,9 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
 	cmd.Flags().String("policy-file", "", "Path to HuJSON permission policy file")
+	cmd.Flags().String("git-ref-format", "reftable", "Git ref storage format for new and imported repositories (reftable or files)")
+	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Cron schedule for background git maintenance (set to disabled to skip)")
+	cmd.Flags().Int("git-maintenance-workers", 2, "Maximum concurrent workers for background git maintenance")
 }
 
 // NewDaemonCmd creates the daemon command.
@@ -131,6 +134,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		AdminKeys:         cfg.AdminKeys(),
 		SSHClientKeyPath:  cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath: filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
+		GitRefFormat:      cfg.Git.RefFormat,
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
@@ -156,7 +160,12 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	// Cron jobs
 	sched := cron.NewScheduler(ctx)
 	for n, j := range jobs.List() {
-		id, err := sched.AddFunc(j.Runner.Spec(ctx), j.Runner.Func(ctx))
+		spec := strings.TrimSpace(j.Runner.Spec(ctx))
+		if spec == "" || strings.EqualFold(spec, "disabled") || strings.EqualFold(spec, "off") {
+			logger.Debug("cron job disabled", "job", n)
+			continue
+		}
+		id, err := sched.AddFunc(spec, j.Runner.Func(ctx))
 		if err != nil {
 			logger.Warn("error adding cron job", "job", n, "err", err)
 		}

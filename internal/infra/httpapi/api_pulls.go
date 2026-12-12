@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -367,7 +368,8 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, err := be.MergePullRequest(ctx, repoName, pr.SourceBranch, pr.TargetBranch, method, message); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "merge failed: " + err.Error()})
+		status, msg := mergePullRequestError(err)
+		writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
 
@@ -388,6 +390,13 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 	if wh, err := webhook.NewPullRequestMergedEvent(ctx, identity, repo, pr); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck
 	}
+}
+
+func mergePullRequestError(err error) (int, string) {
+	if errors.Is(err, gitpkg.ErrRefConflict) {
+		return http.StatusConflict, "target branch moved concurrently, retry merge"
+	}
+	return http.StatusInternalServerError, "merge failed: " + err.Error()
 }
 
 func handlePullRequestDiff(w http.ResponseWriter, r *http.Request) {
