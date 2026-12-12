@@ -7,3 +7,9 @@ data/
 completions/
 manpages/
 soft_serve_ed25519*
+.sharkfin/
+.nexus/
+.e2e-bin-*
+.harness-bin-*
+build/
+/combine
