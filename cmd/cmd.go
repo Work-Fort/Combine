@@ -51,12 +51,16 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	ctx = domain.WithStoreContext(ctx, store)
 
 	beCfg := backend.BackendConfig{
-		RepoDir:           filepath.Join(cfg.DataPath, "repos"),
-		DataDir:           cfg.DataPath,
-		AdminKeys:         cfg.AdminKeys(),
-		SSHClientKeyPath:  cfg.SSH.ClientKeyPath,
-		SSHKnownHostsPath: filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		GitRefFormat:      cfg.Git.RefFormat,
+		RepoDir:              filepath.Join(cfg.DataPath, "repos"),
+		DataDir:              cfg.DataPath,
+		AdminKeys:            cfg.AdminKeys(),
+		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
+		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
+		GitRefFormat:         cfg.Git.RefFormat,
+		UpstreamTokenFile:    cfg.Upstream.TokenFile,
+		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
+		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
+		UpstreamCACert:       cfg.Upstream.CACert,
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

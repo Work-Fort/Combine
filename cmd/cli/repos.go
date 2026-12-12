@@ -38,6 +38,10 @@ func NewReposCmd() *cobra.Command {
 		newReposCreateCmd(opts),
 		newReposUpdateCmd(opts),
 		newReposDeleteCmd(opts),
+		newReposImportCmd(opts),
+		newReposUpstreamCmd(opts),
+		newReposSyncCmd(opts),
+		newReposPublishCmd(opts),
 	)
 	return reposCmd
 }
@@ -208,4 +212,258 @@ func newReposDeleteCmd(opts *cliOptions) *cobra.Command {
 			return err
 		},
 	}
+}
+
+type upstreamRefChangeItem struct {
+	Ref    string `json:"ref"`
+	Action string `json:"action"`
+	OldOID string `json:"old_oid,omitempty"`
+	NewOID string `json:"new_oid,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type upstreamSyncResultItem struct {
+	Repo        string                  `json:"repo"`
+	UpstreamURL string                  `json:"upstream_url"`
+	DryRun      bool                    `json:"dry_run"`
+	Branches    []upstreamRefChangeItem `json:"branches"`
+	Tags        []upstreamRefChangeItem `json:"tags"`
+}
+
+type upstreamStatusItem struct {
+	Repo           string     `json:"repo"`
+	UpstreamURL    string     `json:"upstream_url"`
+	PublicBranches []string   `json:"public_branches"`
+	PublicTags     []string   `json:"public_tags"`
+	SyncMode       string     `json:"sync_mode"`
+	AllowTrunkPush bool       `json:"allow_trunk_push"`
+	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
+	LastSyncStatus string     `json:"last_sync_status,omitempty"`
+	LastSyncError  string     `json:"last_sync_error,omitempty"`
+}
+
+type publishBranchResultItem struct {
+	Repo           string `json:"repo"`
+	Branch         string `json:"branch"`
+	UpstreamBranch string `json:"upstream_branch"`
+	Commit         string `json:"commit"`
+	UpstreamURL    string `json:"upstream_url"`
+	DryRun         bool   `json:"dry_run"`
+	Pushed         bool   `json:"pushed"`
+}
+
+func newReposImportCmd(opts *cliOptions) *cobra.Command {
+	var (
+		upstreamURL    string
+		desc           string
+		projectName    string
+		syncMode       string
+		private        bool
+		allowTrunkPush bool
+		publicBranches []string
+		publicTags     []string
+	)
+
+	importCmd := &cobra.Command{
+		Use:   "import <name>",
+		Short: "Import a repository from an upstream remote with selective public ref sync",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			if upstreamURL == "" {
+				return fmt.Errorf("--upstream is required")
+			}
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{
+				"name":         args[0],
+				"upstream_url": upstreamURL,
+			}
+			if desc != "" {
+				payload["description"] = desc
+			}
+			if projectName != "" {
+				payload["project_name"] = projectName
+			}
+			if c.Flags().Changed("private") {
+				payload["private"] = private
+			}
+			if c.Flags().Changed("allow-trunk-push") {
+				payload["allow_trunk_push"] = allowTrunkPush
+			}
+			if len(publicBranches) > 0 {
+				payload["public_branches"] = publicBranches
+			}
+			if len(publicTags) > 0 {
+				payload["public_tags"] = publicTags
+			}
+			if syncMode != "" {
+				payload["sync_mode"] = syncMode
+			}
+
+			var resp struct {
+				Repo repoItem               `json:"repo"`
+				Sync upstreamSyncResultItem `json:"sync"`
+			}
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos/import", payload, &resp)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "imported %s from %s (%d branch(es), %d tag(s))\n",
+				resp.Repo.Name, upstreamURL, len(resp.Sync.Branches), len(resp.Sync.Tags))
+			return err
+		},
+	}
+	importCmd.Flags().StringVar(&upstreamURL, "upstream", "", "Upstream Git URL (required)")
+	importCmd.Flags().StringSliceVar(&publicBranches, "public-branch", nil, "Allowlisted public branch pattern (repeatable, default detected HEAD)")
+	importCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Allowlisted public tag pattern (repeatable, e.g. v*)")
+	importCmd.Flags().StringVar(&syncMode, "sync-mode", "manual", "Inbound sync mode: off, manual, or auto")
+	importCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow pushing/merging directly to local trunk branch")
+	importCmd.Flags().BoolVar(&private, "private", false, "Make repository private")
+	importCmd.Flags().StringVar(&desc, "description", "", "Repository description")
+	importCmd.Flags().StringVar(&projectName, "project-name", "", "Project display name")
+	return importCmd
+}
+
+func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
+	var (
+		upstreamURL    string
+		syncMode       string
+		allowTrunkPush bool
+		publicBranches []string
+		publicTags     []string
+	)
+
+	upCmd := &cobra.Command{
+		Use:   "upstream <repo>",
+		Short: "Inspect or update selective upstream sync settings for a repository",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			payload := map[string]any{}
+			if c.Flags().Changed("url") {
+				payload["upstream_url"] = upstreamURL
+			}
+			if c.Flags().Changed("public-branch") {
+				payload["public_branches"] = publicBranches
+			}
+			if c.Flags().Changed("public-tag") {
+				payload["public_tags"] = publicTags
+			}
+			if c.Flags().Changed("sync-mode") {
+				payload["sync_mode"] = syncMode
+			}
+			if c.Flags().Changed("allow-trunk-push") {
+				payload["allow_trunk_push"] = allowTrunkPush
+			}
+
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			method := http.MethodGet
+			var body any
+			if len(payload) > 0 {
+				method = http.MethodPatch
+				body = payload
+			}
+
+			var st upstreamStatusItem
+			raw, err := client.DoJSON(c.Context(), method, apiclient.RepoPath(args[0])+"/upstream", body, &st)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			tw := newTabWriter(c.OutOrStdout())
+			_, _ = fmt.Fprintf(tw, "repo:\t%s\nupstream_url:\t%s\nsync_mode:\t%s\nallow_trunk_push:\t%t\npublic_branches:\t%v\npublic_tags:\t%v\nlast_sync_status:\t%s\n",
+				st.Repo, st.UpstreamURL, st.SyncMode, st.AllowTrunkPush, st.PublicBranches, st.PublicTags, st.LastSyncStatus)
+			return tw.Flush()
+		},
+	}
+	upCmd.Flags().StringVar(&upstreamURL, "url", "", "Set upstream Git URL")
+	upCmd.Flags().StringSliceVar(&publicBranches, "public-branch", nil, "Replace allowlisted public branch patterns")
+	upCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Replace allowlisted public tag patterns")
+	upCmd.Flags().StringVar(&syncMode, "sync-mode", "", "Set sync mode (off, manual, auto)")
+	upCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow direct local trunk push/merge or trunk publish")
+	return upCmd
+}
+
+func newReposSyncCmd(opts *cliOptions) *cobra.Command {
+	var dryRun bool
+
+	syncCmd := &cobra.Command{
+		Use:   "sync <repo>",
+		Short: "Pull allowlisted trunk branches and release tags from upstream into Combine",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			var res upstreamSyncResultItem
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/sync", map[string]any{
+				"dry_run": dryRun,
+			}, &res)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			tw := newTabWriter(c.OutOrStdout())
+			_, _ = fmt.Fprintln(tw, "REF\tACTION\tOLD\tNEW")
+			for _, ch := range append(res.Branches, res.Tags...) {
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", ch.Ref, ch.Action, ch.OldOID, ch.NewOID)
+			}
+			return tw.Flush()
+		},
+	}
+	syncCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview inbound ref updates without modifying Combine refs")
+	return syncCmd
+}
+
+func newReposPublishCmd(opts *cliOptions) *cobra.Command {
+	var asBranch string
+	var dryRun bool
+
+	pubCmd := &cobra.Command{
+		Use:   "publish <repo> <branch>",
+		Short: "Explicitly push a single Combine feature branch to upstream GitHub for a PR",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{
+				"branch":  args[1],
+				"dry_run": dryRun,
+			}
+			if asBranch != "" {
+				payload["upstream_branch"] = asBranch
+			}
+			var res publishBranchResultItem
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/upstream/publish", payload, &res)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			action := "published"
+			if res.DryRun {
+				action = "dry-run"
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s %s:%s -> %s (%s)\n", action, res.Branch, res.Commit, res.UpstreamBranch, res.UpstreamURL)
+			return err
+		},
+	}
+	pubCmd.Flags().StringVar(&asBranch, "as", "", "Target branch name on upstream remote (defaults to local branch name)")
+	pubCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and resolve without pushing to upstream")
+	return pubCmd
 }

@@ -93,6 +93,11 @@ func (d *Daemon) StderrPath() string {
 
 // StartDaemon starts a combine server and waits for it to become ready.
 func StartDaemon(t *testing.T, binary string) *Daemon {
+	return StartDaemonWithEnv(t, binary, nil)
+}
+
+// StartDaemonWithEnv starts a combine server with extra environment overrides.
+func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon {
 	t.Helper()
 
 	dataDir := t.TempDir()
@@ -126,6 +131,7 @@ func StartDaemon(t *testing.T, binary string) *Daemon {
 		"COMBINE_OIDC_CLIENT_ID=combine",
 		"COMBINE_HTTP_CORS_ALLOWED_METHODS=GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS",
 	)
+	cmd.Env = append(cmd.Env, extraEnv...)
 
 	stderrFile, err := os.CreateTemp("", "combine-e2e-stderr-*")
 	if err != nil {

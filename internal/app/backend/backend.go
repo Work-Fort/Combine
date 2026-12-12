@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"sync"
 
 	"charm.land/log/v2"
 	"golang.org/x/crypto/ssh"
@@ -13,22 +14,28 @@ import (
 
 // BackendConfig holds the configuration for the backend.
 type BackendConfig struct {
-	RepoDir           string
-	DataDir           string
-	AdminKeys         []ssh.PublicKey
-	SSHClientKeyPath  string
-	SSHKnownHostsPath string
-	GitRefFormat      string
+	RepoDir              string
+	DataDir              string
+	AdminKeys            []ssh.PublicKey
+	SSHClientKeyPath     string
+	SSHKnownHostsPath    string
+	GitRefFormat         string
+	UpstreamTokenFile    string
+	UpstreamAllowedHosts []string
+	UpstreamAllowPrivate bool
+	UpstreamCACert       string
 }
 
 // Backend is the Combine backend that handles users, repositories, and
 // server settings management and operations.
 type Backend struct {
-	store   domain.Store
-	cfg     BackendConfig
-	logger  *log.Logger
-	cache   *cache
-	manager *task.Manager
+	store     domain.Store
+	cfg       BackendConfig
+	logger    *log.Logger
+	cache     *cache
+	manager   *task.Manager
+	syncMu    sync.Mutex
+	repoLocks map[string]*sync.Mutex
 }
 
 // New returns a new Combine backend.
@@ -39,11 +46,15 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 	if cfg.GitRefFormat == "" {
 		cfg.GitRefFormat = git.RefFormatReftable
 	}
+	if cfg.UpstreamAllowedHosts == nil {
+		cfg.UpstreamAllowedHosts = []string{"github.com"}
+	}
 	b := &Backend{
-		store:   store,
-		cfg:     cfg,
-		logger:  logger,
-		manager: task.NewManager(ctx),
+		store:     store,
+		cfg:       cfg,
+		logger:    logger,
+		manager:   task.NewManager(ctx),
+		repoLocks: make(map[string]*sync.Mutex),
 	}
 
 	// TODO: implement a proper caching interface

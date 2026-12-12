@@ -95,7 +95,7 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ShowRefVerify feat/one: %v", err)
 			}
-			err = r.updateRefCAS(t.Context(), "refs/heads/main", featHead, staleOld)
+			err = r.UpdateRefCAS(t.Context(), "refs/heads/main", featHead, staleOld)
 			if !errors.Is(err, ErrRefConflict) {
 				t.Fatalf("expected ErrRefConflict, got %v", err)
 			}

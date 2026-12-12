@@ -347,6 +347,13 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if be.IsProtectedTrunkBranch(ctx, repo, pr.TargetBranch) {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "target branch is protected by upstream sync; merge into a local integration branch or publish a feature branch to upstream",
+		})
+		return
+	}
+
 	if pr.Status != domain.PullRequestStatusOpen {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "pull request is not open"})
 		return

@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -9,6 +11,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
+	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 type createRepoRequest struct {
@@ -25,33 +30,57 @@ type updateRepoRequest struct {
 }
 
 type repoResponse struct {
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	ProjectName string    `json:"project_name"`
-	Private     bool      `json:"private"`
-	Mirror      bool      `json:"mirror"`
-	Hidden      bool      `json:"hidden"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Name                   string     `json:"name"`
+	Description            string     `json:"description"`
+	ProjectName            string     `json:"project_name"`
+	Private                bool       `json:"private"`
+	Mirror                 bool       `json:"mirror"`
+	Hidden                 bool       `json:"hidden"`
+	UpstreamURL            string     `json:"upstream_url,omitempty"`
+	UpstreamPublicBranches []string   `json:"upstream_public_branches,omitempty"`
+	UpstreamPublicTags     []string   `json:"upstream_public_tags,omitempty"`
+	UpstreamSyncMode       string     `json:"upstream_sync_mode,omitempty"`
+	UpstreamAllowTrunkPush bool       `json:"upstream_allow_trunk_push,omitempty"`
+	UpstreamLastSyncAt     *time.Time `json:"upstream_last_sync_at,omitempty"`
+	UpstreamLastSyncStatus string     `json:"upstream_last_sync_status,omitempty"`
+	UpstreamLastSyncError  string     `json:"upstream_last_sync_error,omitempty"`
+	CreatedAt              time.Time  `json:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
 func repoToResponse(r *domain.Repo) repoResponse {
-	return repoResponse{
-		Name:        r.Name,
-		Description: r.Description,
-		ProjectName: r.ProjectName,
-		Private:     r.Private,
-		Mirror:      r.Mirror,
-		Hidden:      r.Hidden,
-		CreatedAt:   r.CreatedAt,
-		UpdatedAt:   r.UpdatedAt,
+	resp := repoResponse{
+		Name:                   r.Name,
+		Description:            r.Description,
+		ProjectName:            r.ProjectName,
+		Private:                r.Private,
+		Mirror:                 r.Mirror,
+		Hidden:                 r.Hidden,
+		UpstreamURL:            r.UpstreamURL,
+		UpstreamPublicBranches: r.UpstreamPublicBranches,
+		UpstreamPublicTags:     r.UpstreamPublicTags,
+		UpstreamAllowTrunkPush: r.UpstreamAllowTrunkPush,
+		UpstreamLastSyncAt:     r.UpstreamLastSyncAt,
+		UpstreamLastSyncStatus: r.UpstreamLastSyncStatus,
+		UpstreamLastSyncError:  r.UpstreamLastSyncError,
+		CreatedAt:              r.CreatedAt,
+		UpdatedAt:              r.UpdatedAt,
 	}
+	if r.UpstreamURL != "" {
+		resp.UpstreamSyncMode = r.UpstreamSyncMode
+	}
+	return resp
 }
 
-// RegisterRepoRoutes registers the repo CRUD REST API routes on the given router.
+// RegisterRepoRoutes registers the repo CRUD and upstream sync REST API routes on the given router.
 func RegisterRepoRoutes(r *mux.Router) {
 	r.HandleFunc("/repos", handleListRepos).Methods("GET")
 	r.HandleFunc("/repos", handleCreateRepo).Methods("POST")
+	r.HandleFunc("/repos/import", handleImportRepo).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/upstream/publish", handlePublishUpstreamBranch).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/upstream", handleGetRepoUpstream).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/upstream", handleUpdateRepoUpstream).Methods("PATCH")
+	r.HandleFunc("/repos/{repo:.+}/sync", handleSyncRepoUpstream).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}", handleGetRepo).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}", handleUpdateRepo).Methods("PATCH")
 	r.HandleFunc("/repos/{repo:.+}", handleDeleteRepo).Methods("DELETE")
@@ -188,4 +217,204 @@ func handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type upstreamStatusResponse struct {
+	Repo           string     `json:"repo"`
+	UpstreamURL    string     `json:"upstream_url"`
+	PublicBranches []string   `json:"public_branches"`
+	PublicTags     []string   `json:"public_tags"`
+	SyncMode       string     `json:"sync_mode"`
+	AllowTrunkPush bool       `json:"allow_trunk_push"`
+	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
+	LastSyncStatus string     `json:"last_sync_status,omitempty"`
+	LastSyncError  string     `json:"last_sync_error,omitempty"`
+}
+
+type syncUpstreamRequest struct {
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+func upstreamFromRepo(r *domain.Repo) upstreamStatusResponse {
+	branches := r.UpstreamPublicBranches
+	if branches == nil {
+		branches = []string{}
+	}
+	tags := r.UpstreamPublicTags
+	if tags == nil {
+		tags = []string{}
+	}
+	mode := r.UpstreamSyncMode
+	if mode == "" {
+		mode = domain.UpstreamSyncOff
+	}
+	return upstreamStatusResponse{
+		Repo:           r.Name,
+		UpstreamURL:    r.UpstreamURL,
+		PublicBranches: branches,
+		PublicTags:     tags,
+		SyncMode:       mode,
+		AllowTrunkPush: r.UpstreamAllowTrunkPush,
+		LastSyncAt:     r.UpstreamLastSyncAt,
+		LastSyncStatus: r.UpstreamLastSyncStatus,
+		LastSyncError:  r.UpstreamLastSyncError,
+	}
+}
+
+func writeUpstreamError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrRepoNotFound), errors.Is(err, gitpkg.ErrReferenceNotExist):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, domain.ErrRepoExist):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	case errors.Is(err, backend.ErrTrunkProtected):
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+	case errors.Is(err, backend.ErrUpstreamConflict), errors.Is(err, gitpkg.ErrRefConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	case errors.Is(err, backend.ErrUpstreamValidation):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+}
+
+func isRepoAdminCaller(ctx context.Context, be *backend.Backend, repoName string) bool {
+	if policy.ReloaderFromContext(ctx) != nil {
+		return authorize(ctx, "repo:admin", repoName, "")
+	}
+	if authID, ok := auth.IdentityFromContext(ctx); ok && !policy.ScopeAllows(authID.Scopes, "repo:admin") {
+		return false
+	}
+	id := domain.IdentityFromContext(ctx)
+	if id != nil && id.IsAdmin {
+		return true
+	}
+	return be.AccessLevelForIdentity(ctx, repoName, id) >= domain.AdminAccess
+}
+
+func handleImportRepo(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+
+	var req backend.ImportUpstreamRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		return
+	}
+	if !checkPolicy(w, r, "repo:admin", req.Name, "") {
+		return
+	}
+
+	repo, syncRes, err := be.ImportUpstreamRepository(ctx, req.Name, domain.IdentityFromContext(ctx), req)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"repo": repoToResponse(repo),
+		"sync": syncRes,
+	})
+}
+
+func handleGetRepoUpstream(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:read", name, "") {
+		return
+	}
+
+	repo, err := be.Repository(ctx, name)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "repository not found"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, upstreamFromRepo(repo))
+}
+
+func handleUpdateRepoUpstream(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:admin", name, "") {
+		return
+	}
+
+	var req backend.UpdateUpstreamRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	repo, err := be.UpdateRepoUpstream(ctx, name, req)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, upstreamFromRepo(repo))
+}
+
+func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+	name := mux.Vars(r)["repo"]
+	if !authorize(ctx, "repo:admin", name, "") && !authorize(ctx, "pr:merge", name, "") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+
+	var req syncUpstreamRequest
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			return
+		}
+	}
+
+	res, err := be.SyncUpstream(ctx, name, backend.SyncOptions{DryRun: req.DryRun})
+	if err != nil {
+		if errors.Is(err, backend.ErrUpstreamConflict) && res != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": err.Error(),
+				"sync":  res,
+			})
+			return
+		}
+		writeUpstreamError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+	name := mux.Vars(r)["repo"]
+	if !authorize(ctx, "repo:admin", name, "") && !authorize(ctx, "pr:write", name, "") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+
+	var req backend.PublishBranchOptions
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	req.CallerIsAdmin = isRepoAdminCaller(ctx, be, name)
+
+	res, err := be.PublishBranch(ctx, name, req)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, res)
 }

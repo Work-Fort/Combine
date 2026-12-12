@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -77,8 +78,16 @@ func TestRepoStore(t *testing.T) {
 	}
 
 	// Update
+	syncTime := time.Now().UTC().Truncate(time.Second)
 	got.Description = "updated"
 	got.Private = false
+	got.UpstreamURL = "https://github.com/example/repo.git"
+	got.UpstreamPublicBranches = []string{"main"}
+	got.UpstreamPublicTags = []string{"v*"}
+	got.UpstreamSyncMode = domain.UpstreamSyncAuto
+	got.UpstreamAllowTrunkPush = true
+	got.UpstreamLastSyncAt = &syncTime
+	got.UpstreamLastSyncStatus = "ok"
 	if err := s.UpdateRepo(ctx, got); err != nil {
 		t.Fatalf("UpdateRepo: %v", err)
 	}
@@ -88,6 +97,15 @@ func TestRepoStore(t *testing.T) {
 	}
 	if updated.Private {
 		t.Error("expected Private = false after update")
+	}
+	if updated.UpstreamURL != "https://github.com/example/repo.git" || updated.UpstreamSyncMode != domain.UpstreamSyncAuto || !updated.UpstreamAllowTrunkPush {
+		t.Errorf("unexpected upstream fields after update: %+v", updated)
+	}
+	if len(updated.UpstreamPublicBranches) != 1 || updated.UpstreamPublicBranches[0] != "main" {
+		t.Errorf("UpstreamPublicBranches = %v, want [main]", updated.UpstreamPublicBranches)
+	}
+	if len(updated.UpstreamPublicTags) != 1 || updated.UpstreamPublicTags[0] != "v*" {
+		t.Errorf("UpstreamPublicTags = %v, want [v*]", updated.UpstreamPublicTags)
 	}
 
 	// Delete

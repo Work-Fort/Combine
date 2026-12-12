@@ -130,9 +130,16 @@ func InitViper() {
 	viper.SetDefault("jobs.mirror_pull", "@every 10m")
 	viper.SetDefault("jobs.maintenance", "@every 1h")
 	viper.SetDefault("jobs.maintenance_workers", 2)
+	viper.SetDefault("jobs.upstream_sync", "disabled")
 
 	// Git
 	viper.SetDefault("git.ref_format", gitpkg.RefFormatReftable)
+
+	// Upstream selective sync
+	viper.SetDefault("upstream.token_file", "")
+	viper.SetDefault("upstream.allowed_hosts", []string{"github.com"})
+	viper.SetDefault("upstream.allow_private", false)
+	viper.SetDefault("upstream.ca_cert", "")
 
 	// Initial admin keys
 	viper.SetDefault("initial_admin_keys", []string{})
@@ -206,6 +213,11 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"git-ref-format":           "git.ref_format",
 		"git-maintenance-schedule": "jobs.maintenance",
 		"git-maintenance-workers":  "jobs.maintenance_workers",
+		"upstream-sync-schedule":   "jobs.upstream_sync",
+		"upstream-token-file":      "upstream.token_file",
+		"upstream-allowed-hosts":   "upstream.allowed_hosts",
+		"upstream-allow-private":   "upstream.allow_private",
+		"upstream-ca-cert":         "upstream.ca_cert",
 	}
 	for flagName, viperKey := range bindings {
 		if f := flags.Lookup(flagName); f != nil {
@@ -287,11 +299,20 @@ type GitConfig struct {
 	RefFormat string
 }
 
+// UpstreamConfig holds server-side upstream Git sync settings.
+type UpstreamConfig struct {
+	TokenFile    string
+	AllowedHosts []string
+	AllowPrivate bool
+	CACert       string
+}
+
 // JobsConfig is the configuration for cron jobs.
 type JobsConfig struct {
 	MirrorPull         string
 	Maintenance        string
 	MaintenanceWorkers int
+	UpstreamSync       string
 }
 
 // OIDCConfig is the configuration for OpenID Connect Bearer JWT validation.
@@ -317,6 +338,7 @@ type Config struct {
 	Jobs             JobsConfig
 	OIDC             OIDCConfig
 	MTLS             MTLSConfig
+	Upstream         UpstreamConfig
 	InitialAdminKeys []string
 	DataPath         string
 	PolicyFile       string
@@ -456,6 +478,24 @@ func FromViper() (*Config, error) {
 		maintWorkers = 2
 	}
 
+	upstreamTokenFile := strings.TrimSpace(viper.GetString("upstream.token_file"))
+	if upstreamTokenFile != "" && !filepath.IsAbs(upstreamTokenFile) {
+		upstreamTokenFile = filepath.Join(dataPath, upstreamTokenFile)
+	}
+	upstreamCACert := strings.TrimSpace(viper.GetString("upstream.ca_cert"))
+	if upstreamCACert != "" && !filepath.IsAbs(upstreamCACert) {
+		upstreamCACert = filepath.Join(dataPath, upstreamCACert)
+	}
+	rawUpstreamHosts := viper.GetStringSlice("upstream.allowed_hosts")
+	upstreamAllowedHosts := make([]string, 0, len(rawUpstreamHosts))
+	for _, h := range rawUpstreamHosts {
+		for _, part := range strings.Split(h, ",") {
+			if part = strings.ToLower(strings.TrimSpace(part)); part != "" {
+				upstreamAllowedHosts = append(upstreamAllowedHosts, part)
+			}
+		}
+	}
+
 	cfg := &Config{
 		Name:       viper.GetString("name"),
 		DataPath:   dataPath,
@@ -475,6 +515,12 @@ func FromViper() (*Config, error) {
 			Key:       mtlsKey,
 			ClientCA:  mtlsClientCA,
 			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
+		},
+		Upstream: UpstreamConfig{
+			TokenFile:    upstreamTokenFile,
+			AllowedHosts: upstreamAllowedHosts,
+			AllowPrivate: viper.GetBool("upstream.allow_private"),
+			CACert:       upstreamCACert,
 		},
 		SSH: SSHConfig{
 			Enabled:       viper.GetBool("ssh.enabled"),
@@ -522,6 +568,7 @@ func FromViper() (*Config, error) {
 			MirrorPull:         viper.GetString("jobs.mirror_pull"),
 			Maintenance:        strings.TrimSpace(viper.GetString("jobs.maintenance")),
 			MaintenanceWorkers: maintWorkers,
+			UpstreamSync:       strings.TrimSpace(viper.GetString("jobs.upstream_sync")),
 		},
 		InitialAdminKeys: pks,
 	}
@@ -608,6 +655,10 @@ func DefaultConfig() *Config {
 			MirrorPull:         "@every 10m",
 			Maintenance:        "@every 1h",
 			MaintenanceWorkers: 2,
+			UpstreamSync:       "disabled",
+		},
+		Upstream: UpstreamConfig{
+			AllowedHosts: []string{"github.com"},
 		},
 	}
 }
@@ -677,6 +728,11 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_JOBS_MIRROR_PULL=%s", c.Jobs.MirrorPull),
 		fmt.Sprintf("COMBINE_JOBS_MAINTENANCE=%s", c.Jobs.Maintenance),
 		fmt.Sprintf("COMBINE_JOBS_MAINTENANCE_WORKERS=%d", c.Jobs.MaintenanceWorkers),
+		fmt.Sprintf("COMBINE_JOBS_UPSTREAM_SYNC=%s", c.Jobs.UpstreamSync),
+		fmt.Sprintf("COMBINE_UPSTREAM_TOKEN_FILE=%s", c.Upstream.TokenFile),
+		fmt.Sprintf("COMBINE_UPSTREAM_ALLOWED_HOSTS=%s", strings.Join(c.Upstream.AllowedHosts, ",")),
+		fmt.Sprintf("COMBINE_UPSTREAM_ALLOW_PRIVATE=%t", c.Upstream.AllowPrivate),
+		fmt.Sprintf("COMBINE_UPSTREAM_CA_CERT=%s", c.Upstream.CACert),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 	}...)
 

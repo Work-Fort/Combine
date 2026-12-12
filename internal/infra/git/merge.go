@@ -138,7 +138,7 @@ func (r *Repository) MergeBranches(ctx context.Context, base, head, message stri
 		return nil, err
 	}
 
-	if err := r.updateRefCAS(ctx, baseRef, mergeCommit, baseHash); err != nil {
+	if err := r.UpdateRefCAS(ctx, baseRef, mergeCommit, baseHash); err != nil {
 		return nil, err
 	}
 
@@ -176,7 +176,7 @@ func (r *Repository) SquashBranches(ctx context.Context, base, head, message str
 		return nil, err
 	}
 
-	if err := r.updateRefCAS(ctx, baseRef, squashCommit, baseHash); err != nil {
+	if err := r.UpdateRefCAS(ctx, baseRef, squashCommit, baseHash); err != nil {
 		return nil, err
 	}
 
@@ -210,10 +210,10 @@ func (r *Repository) commitTree(ctx context.Context, treeHash string, parents []
 	return strings.TrimSpace(string(commitOut)), nil
 }
 
-// updateRefCAS atomically updates refName from oldHash to newHash using Git's
-// compare-and-swap update-ref semantics, returning ErrRefConflict if the ref
-// moved concurrently or its lock is contended.
-func (r *Repository) updateRefCAS(ctx context.Context, refName, newHash, oldHash string) error {
+// UpdateRefCAS atomically updates refName from oldHash to newHash using Git's
+// compare-and-swap update-ref semantics (use ZeroOID to require non-existence),
+// returning ErrRefConflict if the ref moved concurrently or its lock is contended.
+func (r *Repository) UpdateRefCAS(ctx context.Context, refName, newHash, oldHash string) error {
 	cmd := exec.CommandContext(ctx, "git", "update-ref", refName, newHash, oldHash)
 	cmd.Dir = r.Path
 	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")

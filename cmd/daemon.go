@@ -52,6 +52,11 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("git-ref-format", "reftable", "Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Maximum concurrent workers for background git maintenance")
+	cmd.Flags().String("upstream-sync-schedule", "disabled", "Cron schedule for background selective upstream inbound sync (set to disabled to skip)")
+	cmd.Flags().String("upstream-token-file", "", "Path to server-held upstream Git token file (re-read dynamically per sync)")
+	cmd.Flags().StringSlice("upstream-allowed-hosts", []string{"github.com"}, "Allowlisted upstream hostnames permitted for sync and credential injection")
+	cmd.Flags().Bool("upstream-allow-private", false, "Allow loopback, link-local, RFC1918, and CGNAT upstream URLs")
+	cmd.Flags().String("upstream-ca-cert", "", "Optional CA PEM bundle for HTTPS upstream verification")
 }
 
 // NewDaemonCmd creates the daemon command.
@@ -129,12 +134,16 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Create backend
 	beCfg := backend.BackendConfig{
-		RepoDir:           filepath.Join(cfg.DataPath, "repos"),
-		DataDir:           cfg.DataPath,
-		AdminKeys:         cfg.AdminKeys(),
-		SSHClientKeyPath:  cfg.SSH.ClientKeyPath,
-		SSHKnownHostsPath: filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		GitRefFormat:      cfg.Git.RefFormat,
+		RepoDir:              filepath.Join(cfg.DataPath, "repos"),
+		DataDir:              cfg.DataPath,
+		AdminKeys:            cfg.AdminKeys(),
+		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
+		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
+		GitRefFormat:         cfg.Git.RefFormat,
+		UpstreamTokenFile:    cfg.Upstream.TokenFile,
+		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
+		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
+		UpstreamCACert:       cfg.Upstream.CACert,
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

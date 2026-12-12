@@ -106,6 +106,9 @@ var (
 						return err
 					}
 				}
+				if err := enforceTrunkProtection(ctx, hks, repoName, opts, stderr); err != nil {
+					return err
+				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
 			case hooks.PostReceiveHook:
 				hks.PostReceive(ctx, stdout, stderr, repoName, opts)
@@ -199,6 +202,27 @@ func enforcePreReceivePolicy(policyFile, repoName string, opts []hooks.HookArg, 
 		if !pol.CanWithScopes(subject, username, groups, scopes, "repo:write", repoName, branch) {
 			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", username, opt.RefName, repoName)
 			return fmt.Errorf("policy denied push to %s", opt.RefName)
+		}
+	}
+	return nil
+}
+
+func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+	if be == nil || repoName == "" {
+		return nil
+	}
+	repo, err := be.Repository(ctx, repoName)
+	if err != nil || repo.UpstreamURL == "" || repo.UpstreamAllowTrunkPush {
+		return nil
+	}
+	for _, opt := range opts {
+		if !strings.HasPrefix(opt.RefName, "refs/heads/") {
+			continue
+		}
+		branch := strings.TrimPrefix(opt.RefName, "refs/heads/")
+		if be.IsProtectedTrunkBranch(ctx, repo, branch) {
+			fmt.Fprintf(stderr, "trunk protection: branch %q tracks upstream %s; push to a feature branch and use `combine repos publish` instead\n", branch, repo.UpstreamURL)
+			return fmt.Errorf("trunk branch %q is protected by upstream sync", branch)
 		}
 	}
 	return nil

@@ -32,6 +32,10 @@ Every resource command also accepts `--server-url`, `--credentials-file`, `--tok
 combine repos list --json
 combine repos get org/repo
 combine repos create org/repo --description "Service repository" --private
+combine repos import org/repo --upstream https://github.com/org/repo.git --public-branch main --public-tag "v*"
+combine repos upstream org/repo --json
+combine repos sync org/repo --dry-run
+combine repos publish org/repo feat/my-change --as feat/my-change
 
 combine issues list org/repo --status open
 combine issues create org/repo --title "Bug title" --body-file - < notes.md

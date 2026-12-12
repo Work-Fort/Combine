@@ -16,6 +16,8 @@ const (
 	RefFormatReftable = "reftable"
 	// RefFormatFiles configures Git repositories to store refs using loose files + packed-refs.
 	RefFormatFiles = "files"
+	// ZeroOID is the all-zeros Git object ID used for create-only CAS ref updates.
+	ZeroOID = "0000000000000000000000000000000000000000"
 )
 
 var (
@@ -319,4 +321,54 @@ func (r *Repository) SymbolicRef(name, ref string, opts ...git.SymbolicRefOption
 	opt.Name = name
 	opt.Ref = ref
 	return r.Repository.SymbolicRef(opt)
+}
+
+// DefaultBranch returns the short branch name targeted by HEAD (or "" if unborn).
+func (r *Repository) DefaultBranch() string {
+	rn, err := r.SymbolicRef("HEAD", "")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(rn), "refs/heads/")
+}
+
+// IsAncestor reports whether ancestor is an ancestor commit of descendant.
+func (r *Repository) IsAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", ancestor, descendant)
+	cmd.Dir = r.Path
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	err := cmd.Run()
+	if err == nil {
+		return true, nil
+	}
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("merge-base --is-ancestor: %w", err)
+}
+
+// ForEachRef returns a map of full refname -> object ID for refs matching prefix.
+func (r *Repository) ForEachRef(ctx context.Context, prefix string) (map[string]string, error) {
+	args := []string{"for-each-ref", "--format=%(refname) %(objectname)"}
+	if prefix != "" {
+		args = append(args, prefix)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = r.Path
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("for-each-ref: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	refs := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 2 {
+			refs[fields[0]] = fields[1]
+		}
+	}
+	return refs, nil
 }

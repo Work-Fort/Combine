@@ -80,29 +80,49 @@ func (a *AccessLevel) UnmarshalText(text []byte) error {
 // ErrInvalidAccessLevel is returned when an invalid access level is provided.
 var ErrInvalidAccessLevel = errors.New("invalid access level")
 
+// Upstream sync modes controlling inbound scheduled pull behavior for an upstream remote.
+const (
+	UpstreamSyncOff    = "off"
+	UpstreamSyncManual = "manual"
+	UpstreamSyncAuto   = "auto"
+)
+
 // Repo is a Git repository.
 type Repo struct {
-	ID          int64
-	Name        string
-	ProjectName string
-	Description string
-	Private     bool
-	Mirror      bool
-	Hidden      bool
-	IdentityID  *string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                     int64
+	Name                   string
+	ProjectName            string
+	Description            string
+	Private                bool
+	Mirror                 bool
+	Hidden                 bool
+	IdentityID             *string
+	UpstreamURL            string
+	UpstreamPublicBranches []string
+	UpstreamPublicTags     []string
+	UpstreamSyncMode       string
+	UpstreamAllowTrunkPush bool
+	UpstreamLastSyncAt     *time.Time
+	UpstreamLastSyncStatus string
+	UpstreamLastSyncError  string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
 }
 
 // RepoOptions are options for creating or updating a repository.
 type RepoOptions struct {
-	Private     bool
-	Description string
-	ProjectName string
-	Mirror      bool
-	Hidden      bool
-	LFS         bool
-	LFSEndpoint string
+	Private                bool
+	Description            string
+	ProjectName            string
+	Mirror                 bool
+	Hidden                 bool
+	LFS                    bool
+	LFSEndpoint            string
+	UpstreamURL            string
+	UpstreamPublicBranches []string
+	UpstreamPublicTags     []string
+	UpstreamSyncMode       string
+	UpstreamAllowTrunkPush bool
 }
 
 // PublicKey represents an SSH public key belonging to an identity.

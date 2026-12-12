@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -11,6 +12,8 @@ import (
 func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 	var r domain.Repo
 	var identityID sql.NullString
+	var branchesJSON, tagsJSON string
+	var lastSyncAt sql.NullTime
 	if err := row.Scan(
 		&r.ID,
 		&r.Name,
@@ -20,6 +23,14 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 		&r.Mirror,
 		&r.Hidden,
 		&identityID,
+		&r.UpstreamURL,
+		&branchesJSON,
+		&tagsJSON,
+		&r.UpstreamSyncMode,
+		&r.UpstreamAllowTrunkPush,
+		&lastSyncAt,
+		&r.UpstreamLastSyncStatus,
+		&r.UpstreamLastSyncError,
 		&r.CreatedAt,
 		&r.UpdatedAt,
 	); err != nil {
@@ -29,7 +40,36 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 		v := identityID.String
 		r.IdentityID = &v
 	}
+	if lastSyncAt.Valid {
+		t := lastSyncAt.Time
+		r.UpstreamLastSyncAt = &t
+	}
+	r.UpstreamPublicBranches = decodeJSONStringSlice(branchesJSON)
+	r.UpstreamPublicTags = decodeJSONStringSlice(tagsJSON)
+	if r.UpstreamSyncMode == "" {
+		r.UpstreamSyncMode = domain.UpstreamSyncOff
+	}
 	return &r, nil
+}
+
+func decodeJSONStringSlice(raw string) []string {
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var out []string
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func encodeJSONStringSlice(items []string) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(items)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }
 
 func scanRepos(rows *sql.Rows) ([]*domain.Repo, error) {
@@ -44,7 +84,7 @@ func scanRepos(rows *sql.Rows) ([]*domain.Repo, error) {
 	return repos, rows.Err()
 }
 
-const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, created_at, updated_at`
+const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, created_at, updated_at`
 
 func getRepoByName(ctx context.Context, q querier, name string) (*domain.Repo, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+repoColumns+` FROM repos WHERE name = ?`, name)
@@ -76,17 +116,25 @@ func listReposByIdentityID(ctx context.Context, q querier, identityID string) ([
 func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	var res sql.Result
 	var err error
+	branchesJSON := encodeJSONStringSlice(repo.UpstreamPublicBranches)
+	tagsJSON := encodeJSONStringSlice(repo.UpstreamPublicTags)
+	syncMode := repo.UpstreamSyncMode
+	if syncMode == "" {
+		syncMode = domain.UpstreamSyncOff
+	}
 	if repo.IdentityID != nil {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, *repo.IdentityID,
+			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError,
 		)
 	} else {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden,
+			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError,
 		)
 	}
 	if err != nil {
@@ -101,10 +149,17 @@ func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 }
 
 func updateRepo(ctx context.Context, q querier, repo *domain.Repo) error {
+	branchesJSON := encodeJSONStringSlice(repo.UpstreamPublicBranches)
+	tagsJSON := encodeJSONStringSlice(repo.UpstreamPublicTags)
+	syncMode := repo.UpstreamSyncMode
+	if syncMode == "" {
+		syncMode = domain.UpstreamSyncOff
+	}
 	_, err := q.ExecContext(ctx,
-		`UPDATE repos SET name = ?, project_name = ?, description = ?, private = ?, mirror = ?, hidden = ?, identity_id = ?, updated_at = CURRENT_TIMESTAMP
+		`UPDATE repos SET name = ?, project_name = ?, description = ?, private = ?, mirror = ?, hidden = ?, identity_id = ?, upstream_url = ?, upstream_public_branches = ?, upstream_public_tags = ?, upstream_sync_mode = ?, upstream_allow_trunk_push = ?, upstream_last_sync_at = ?, upstream_last_sync_status = ?, upstream_last_sync_error = ?, updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ?`,
-		repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, repo.IdentityID, repo.ID,
+		repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, repo.IdentityID,
+		repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.ID,
 	)
 	return err
 }

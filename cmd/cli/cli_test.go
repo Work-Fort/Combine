@@ -55,6 +55,15 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 			_, _ = w.Write([]byte(`{"name":"org/app","private":true}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/repos/org/app":
 			_, _ = w.Write([]byte(`{"name":"org/app","private":false,"hidden":true}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/import":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"repo":{"name":"org/app"},"sync":{"repo":"org/app","branches":[{"ref":"refs/heads/main","action":"created"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/org/app/upstream":
+			_, _ = w.Write([]byte(`{"repo":"org/app","upstream_url":"https://github.com/org/app.git","public_branches":["main"],"public_tags":["v*"],"sync_mode":"manual","allow_trunk_push":false}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/sync":
+			_, _ = w.Write([]byte(`{"repo":"org/app","branches":[{"ref":"refs/heads/main","action":"unchanged"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/upstream/publish":
+			_, _ = w.Write([]byte(`{"repo":"org/app","branch":"feat/x","upstream_branch":"pr/x","commit":"abc123","upstream_url":"https://github.com/org/app.git","dry_run":false,"pushed":true}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/org/app/issues":
 			_, _ = w.Write([]byte(`[{"number":3,"title":"Bug","status":"open","author":{"username":"alice"},"labels":["p1"]}]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/issues":
@@ -157,5 +166,19 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 	_, err = runCLICmd(t, NewPRsCmd(), "", "merge", "org/app", "7", "--method", "squash")
 	if err == nil || !strings.Contains(err.Error(), "409") {
 		t.Fatalf("expected HTTP 409 error on merge conflict, got %v", err)
+	}
+
+	// repos import / upstream / sync / publish
+	if out, err := runCLICmd(t, NewReposCmd(), "", "import", "org/app", "--upstream", "https://github.com/org/app.git", "--public-branch", "main", "--public-tag", "v*"); err != nil || !strings.Contains(out, "imported org/app") {
+		t.Fatalf("repos import: out=%q err=%v", out, err)
+	}
+	if out, err := runCLICmd(t, NewReposCmd(), "", "upstream", "org/app"); err != nil || !strings.Contains(out, "upstream_url:") {
+		t.Fatalf("repos upstream: out=%q err=%v", out, err)
+	}
+	if out, err := runCLICmd(t, NewReposCmd(), "", "sync", "org/app", "--dry-run"); err != nil || !strings.Contains(out, "refs/heads/main") {
+		t.Fatalf("repos sync: out=%q err=%v", out, err)
+	}
+	if out, err := runCLICmd(t, NewReposCmd(), "", "publish", "org/app", "feat/x", "--as", "pr/x"); err != nil || !strings.Contains(out, "published feat/x") {
+		t.Fatalf("repos publish: out=%q err=%v", out, err)
 	}
 }
