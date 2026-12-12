@@ -30,9 +30,8 @@ func init() {
 			if err != nil {
 				return err
 			}
-			manPage = manPage.WithSection("Copyright", "(C) 2021-2023 Charmbracelet, Inc.\n"+
-				"(C) 2026 WorkFort\n"+
-				"Released under MIT license.")
+			manPage = manPage.WithSection("Copyright", "(C) 2026 WorkFort — Licensed under Apache License 2.0 (see LICENSE.md).\n"+
+				"Forked from Soft Serve, (C) 2021-2023 Charmbracelet, Inc. (MIT License, see NOTICE).")
 			fmt.Println(manPage.Build(roff.NewDocument()))
 			return nil
 		},

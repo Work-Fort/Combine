@@ -65,4 +65,7 @@ On Arch: `pacman -S git-lfs`.
 
 ## License
 
-[MIT](LICENSE) (inherited from Soft Serve)
+[Apache-2.0](LICENSE.md). Combine is forked from
+[Soft Serve](https://github.com/charmbracelet/soft-serve) (originally
+MIT-licensed); upstream copyright and license notices are preserved in
+[NOTICE](NOTICE).
