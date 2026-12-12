@@ -115,7 +115,7 @@ Not part of the initial core feature set.
 ## Bugs / Follow-ups
 
 - [x] **No mise tasks** — resolved by d387636 + 9e69f12 + 0071a68 + 7b45f94: `mise.toml` and `.mise/tasks/` added with `build:dev`, `build:release`, `test`, `lint`, `e2e`, `ci` tasks.
-- [ ] **No standard `/ui/health` manifest** — Combine returns `{service, routes, version}` from `/ui/health` where Pylon expects `{name, label, route, ws_paths, ...}`. Pylon marks it connected but with empty `name`/`label`, so it shows as an unnamed dot in Scope's top nav and `pylon.ServiceByName("combine")` returns nothing. Align the response shape with the manifest Pylon consumes.
+- [x] **No standard `/ui/health` manifest** — aligned `GET /ui/health` to return HTTP `267` with the standard `HealthManifest` shape (`name`, `label`, `route`, `display`, `setup_mode`, `admin_only`, `ws_paths`).
 - [x] **E2E suite default-timeout failure** — resolved by 7b45f94: `mise run e2e` passes `-timeout 600s`; suite is never run raw.
 - [x] **Lint: 3 issues in `internal/infra/httpapi/passport_test.go`** — resolved by ae3c196.
 - [x] **No Postgres e2e coverage** — resolved by 7aab7f4 + 75f6cb5: harness supports `COMBINE_DB_DRIVER=postgres`, CI runs both backends in parallel.
