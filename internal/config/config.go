@@ -140,6 +140,9 @@ func InitViper() {
 	viper.SetDefault("oidc.jwks_cache_file", "")
 	_ = viper.BindEnv("oidc.jwks_cache_file", "COMBINE_OIDC_JWKS_CACHE_FILE", "COMBINE_JWKS_CACHE_FILE")
 
+	// Policy
+	viper.SetDefault("policy_file", "")
+
 	// Test run
 	viper.SetDefault("testrun", false)
 
@@ -193,6 +196,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"mtls-client-ca":    "mtls.client_ca",
 		"mtls-san-suffix":   "mtls.san_suffix",
 		"ssh-user-ca":       "ssh.user_ca",
+		"policy-file":       "policy_file",
 	}
 	for flagName, viperKey := range bindings {
 		if f := flags.Lookup(flagName); f != nil {
@@ -298,6 +302,7 @@ type Config struct {
 	MTLS             MTLSConfig
 	InitialAdminKeys []string
 	DataPath         string
+	PolicyFile       string
 	TestRun          bool
 }
 
@@ -412,10 +417,20 @@ func FromViper() (*Config, error) {
 		mtlsClientCA = filepath.Join(dataPath, mtlsClientCA)
 	}
 
+	policyFile := strings.TrimSpace(viper.GetString("policy_file"))
+	if policyFile != "" && !filepath.IsAbs(policyFile) {
+		abs, err := filepath.Abs(policyFile)
+		if err != nil {
+			return nil, err
+		}
+		policyFile = abs
+	}
+
 	cfg := &Config{
-		Name:     viper.GetString("name"),
-		DataPath: dataPath,
-		TestRun:  viper.GetBool("testrun"),
+		Name:       viper.GetString("name"),
+		DataPath:   dataPath,
+		PolicyFile: policyFile,
+		TestRun:    viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
 			Issuer:        oidcIssuer,
 			ClientID:      strings.TrimSpace(viper.GetString("oidc.client_id")),
@@ -619,6 +634,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_LFS_ENABLED=%t", c.LFS.Enabled),
 		fmt.Sprintf("COMBINE_LFS_SSH_ENABLED=%t", c.LFS.SSHEnabled),
 		fmt.Sprintf("COMBINE_JOBS_MIRROR_PULL=%s", c.Jobs.MirrorPull),
+		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 	}...)
 
 	return envs

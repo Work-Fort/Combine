@@ -14,8 +14,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
@@ -176,13 +178,36 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	pk := sshutils.PublicKeyFromContext(ctx)
 	ak := sshutils.MarshalAuthorizedKey(pk)
 	identity := domain.IdentityFromContext(ctx)
-	// Check access level: use public key check first (handles admin keys
-	// not yet in the database), fall back to identity-based check.
+	// Check access level: when policy-file is active, evaluate HuJSON policy;
+	// otherwise use identity/public-key DB + admin key checks.
 	var accessLevel domain.AccessLevel
-	if pk != nil {
+	policyReloader := policy.ReloaderFromContext(ctx)
+	authID, hasAuth := auth.IdentityFromContext(ctx)
+	if policyReloader != nil {
+		pol := policyReloader.Current()
+		if pol != nil && hasAuth {
+			switch {
+			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, ""):
+				accessLevel = domain.AdminAccess
+			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:write", name, ""):
+				accessLevel = domain.ReadWriteAccess
+			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:read", name, ""):
+				accessLevel = domain.ReadOnlyAccess
+			default:
+				accessLevel = domain.NoAccess
+			}
+		}
+	} else if identity != nil {
+		accessLevel = be.AccessLevelForIdentity(ctx, name, identity)
+		if pk != nil {
+			if pkAccess := be.AccessLevelByPublicKey(ctx, name, pk); pkAccess > accessLevel {
+				accessLevel = pkAccess
+			}
+		}
+	} else if pk != nil {
 		accessLevel = be.AccessLevelByPublicKey(ctx, name, pk)
 	} else {
-		accessLevel = be.AccessLevelForIdentity(ctx, name, identity)
+		accessLevel = be.AccessLevelForIdentity(ctx, name, nil)
 	}
 	// git bare repositories should end in ".git"
 	repoDir := name + ".git"
@@ -206,6 +231,13 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	if identity != nil {
 		envs = append(envs,
 			"COMBINE_USERNAME="+identity.Username,
+		)
+	}
+	if hasAuth {
+		envs = append(envs,
+			"COMBINE_AUTH_SUBJECT="+authID.Subject,
+			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
+			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
 		)
 	}
 
@@ -244,6 +276,12 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			return git.ErrNotAuthed
 		}
 		if repo == nil {
+			if policyReloader != nil {
+				pol := policyReloader.Current()
+				if pol == nil || !hasAuth || !pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, "") {
+					return git.ErrNotAuthed
+				}
+			}
 			if _, err := be.CreateRepository(ctx, name, identity, domain.RepoOptions{Private: false}); err != nil {
 				log.Errorf("failed to create repo: %s", err)
 				return err

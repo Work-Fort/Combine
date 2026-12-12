@@ -205,13 +205,30 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 		t.Fatalf("unexpected token response: %+v", created)
 	}
 
-	// 2. Authenticate to /api/v1/user/tokens using the cbk_ token directly!
+	// 2. Scoped cbk_ without key:manage cannot access /api/v1/user/tokens (403),
+	//    but can access /api/v1/repos (200), and OIDC caller can list tokens.
+	deniedListReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/user/tokens", nil)
+	deniedListReq.Header.Set("Authorization", "Bearer "+created.Token)
+	deniedListRec := httptest.NewRecorder()
+	router.ServeHTTP(deniedListRec, deniedListReq)
+	if deniedListRec.Code != http.StatusForbidden {
+		t.Fatalf("GET /api/v1/user/tokens with repo-only cbk_ status = %d, want 403", deniedListRec.Code)
+	}
+
+	reposReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/repos", nil)
+	reposReq.Header.Set("Authorization", "Bearer "+created.Token)
+	reposRec := httptest.NewRecorder()
+	router.ServeHTTP(reposRec, reposReq)
+	if reposRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/repos with cbk_ status = %d, body = %s", reposRec.Code, reposRec.Body.String())
+	}
+
 	listReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/user/tokens", nil)
-	listReq.Header.Set("Authorization", "Bearer "+created.Token)
+	listReq.Header.Set("Authorization", "Bearer oidc-jwt")
 	listRec := httptest.NewRecorder()
 	router.ServeHTTP(listRec, listReq)
 	if listRec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/user/tokens with cbk_ status = %d, body = %s", listRec.Code, listRec.Body.String())
+		t.Fatalf("GET /api/v1/user/tokens status = %d, body = %s", listRec.Code, listRec.Body.String())
 	}
 	if bytes.Contains(listRec.Body.Bytes(), []byte(created.Token)) {
 		t.Fatal("plaintext token must never appear in list response")
@@ -235,14 +252,14 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 
 	// 4. Revoke the token and verify it is rejected immediately.
 	delReq := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, fmt.Sprintf("/api/v1/user/tokens/%d", created.ID), nil)
-	delReq.Header.Set("Authorization", "Bearer "+created.Token)
+	delReq.Header.Set("Authorization", "Bearer oidc-jwt")
 	delRec := httptest.NewRecorder()
 	router.ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /api/v1/user/tokens/%d status = %d", created.ID, delRec.Code)
 	}
 
-	listAfterReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/user/tokens", nil)
+	listAfterReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/repos", nil)
 	listAfterReq.Header.Set("Authorization", "Bearer "+created.Token)
 	listAfterRec := httptest.NewRecorder()
 	router.ServeHTTP(listAfterRec, listAfterReq)

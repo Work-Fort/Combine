@@ -29,6 +29,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
+	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 )
@@ -47,6 +48,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("mtls-client-ca", "", "Client CA PEM bundle path for mTLS listener")
 	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
+	cmd.Flags().String("policy-file", "", "Path to HuJSON permission policy file")
 }
 
 // NewDaemonCmd creates the daemon command.
@@ -132,6 +134,17 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
+
+	// Hot-reloaded HuJSON policy engine (optional — enabled when policy-file is set)
+	var policyReloader *infrapolicy.Reloader
+	if cfg.PolicyFile != "" {
+		policyReloader, err = infrapolicy.NewReloader(ctx, cfg.PolicyFile, 0)
+		if err != nil {
+			return fmt.Errorf("init policy reloader: %w", err)
+		}
+		defer policyReloader.Close()
+		ctx = infrapolicy.WithReloaderContext(ctx, policyReloader)
+	}
 
 	// Sync hooks if requested
 	if syncHooksFlag {
@@ -320,6 +333,11 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 				if mtlsReloader != nil {
 					if err := mtlsReloader.Reload(); err != nil {
 						logger.Error("failed to reload mTLS certificates", "err", err)
+					}
+				}
+				if policyReloader != nil {
+					if err := policyReloader.Reload(); err != nil {
+						logger.Error("failed to reload policy file", "err", err)
 					}
 				}
 				continue

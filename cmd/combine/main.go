@@ -10,6 +10,7 @@ import (
 	"github.com/Work-Fort/Combine/cmd/combine/admin"
 	"github.com/Work-Fort/Combine/cmd/combine/hook"
 	"github.com/Work-Fort/Combine/cmd/mcpbridge"
+	policycmd "github.com/Work-Fort/Combine/cmd/policy"
 
 	"github.com/spf13/cobra"
 )
@@ -40,6 +41,7 @@ func init() {
 		hook.Command,
 		admin.Command,
 		mcpbridge.NewCmd(),
+		policycmd.NewCmd(),
 	)
 }
 

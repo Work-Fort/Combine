@@ -26,6 +26,7 @@ import (
 	gitb "github.com/Work-Fort/Combine/internal/infra/git"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -241,6 +242,14 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		}
 
 		accessLevel := be.AccessLevelForIdentity(ctx, repoName, identity)
+		if policy.ReloaderFromContext(ctx) != nil {
+			accessLevel = policyAccessLevel(ctx, repoName)
+		} else if authID.AuthMethod != "" && len(authID.Scopes) > 0 {
+			scopedMax := policyAccessLevel(ctx, repoName)
+			if scopedMax < accessLevel {
+				accessLevel = scopedMax
+			}
+		}
 		ctx = domain.WithAccessLevelContext(ctx, accessLevel)
 		r = r.WithContext(ctx)
 
@@ -256,6 +265,10 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 			// Create the repo if it doesn't exist.
 			if repo == nil {
+				if policy.ReloaderFromContext(ctx) != nil && !authorize(ctx, "repo:admin", repoName, "") {
+					renderForbidden(w, r)
+					return
+				}
 				repo, err = be.CreateRepository(ctx, repoName, identity, domain.RepoOptions{})
 				if err != nil {
 					logger.Error("failed to create repository", "repo", repoName, "err", err)
@@ -395,6 +408,13 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		cmd.Env = append(cmd.Env, []string{
 			"COMBINE_USERNAME=" + identity.Username,
 		}...)
+	}
+	if authID, ok := auth.IdentityFromContext(ctx); ok {
+		cmd.Env = append(cmd.Env,
+			"COMBINE_AUTH_SUBJECT="+authID.Subject,
+			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
+			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
+		)
 	}
 	if len(version) != 0 {
 		cmd.Env = append(cmd.Env, []string{

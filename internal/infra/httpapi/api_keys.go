@@ -36,6 +36,9 @@ func handleListKeys(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	if !checkPolicy(w, r, "key:manage", "", "") {
+		return
+	}
 
 	store := domain.StoreFromContext(ctx)
 	keys, err := store.ListIdentityPublicKeys(ctx, identity.ID)
@@ -60,6 +63,9 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 	identity := domain.IdentityFromContext(ctx)
 	if identity == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !checkPolicy(w, r, "key:manage", "", "") {
 		return
 	}
 
@@ -110,6 +116,9 @@ func handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 	identity := domain.IdentityFromContext(ctx)
 	if identity == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !checkPolicy(w, r, "key:manage", "", "") {
 		return
 	}
 

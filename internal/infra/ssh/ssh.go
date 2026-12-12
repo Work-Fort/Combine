@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (
@@ -160,7 +161,7 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 			// Authentication middleware.
 			AuthenticationMiddleware,
 			// Context middleware.
-			ContextMiddleware(cfg, datastore, be, logger),
+			ContextMiddleware(cfg, datastore, be, policy.ReloaderFromContext(ctx), logger),
 		),
 	}
 

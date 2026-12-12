@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/ssh/cmd"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
@@ -85,8 +86,8 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 	}
 }
 
-// ContextMiddleware adds the config, backend, store, and logger to the session context.
-func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.Backend, logger *log.Logger) func(ssh.Handler) ssh.Handler {
+// ContextMiddleware adds the config, backend, store, policy reloader, and logger to the session context.
+func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.Backend, policyReloader *policy.Reloader, logger *log.Logger) func(ssh.Handler) ssh.Handler {
 	return func(sh ssh.Handler) ssh.Handler {
 		return func(s ssh.Session) {
 			ctx := s.Context()
@@ -95,6 +96,9 @@ func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.B
 			ctx.SetValue(domain.StoreContextKey(), datastore)
 			ctx.SetValue(backend.ContextKey, be)
 			ctx.SetValue(log.ContextKey, logger.WithPrefix("ssh"))
+			if policyReloader != nil {
+				ctx.SetValue(policy.ReloaderContextKey(), policyReloader)
+			}
 			sh(s)
 		}
 	}

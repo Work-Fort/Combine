@@ -69,6 +69,9 @@ func handleListRepos(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]repoResponse, 0, len(repos))
 	for _, repo := range repos {
+		if !authorize(ctx, "repo:read", repo.Name, "") {
+			continue
+		}
 		resp = append(resp, repoToResponse(repo))
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -85,6 +88,9 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		return
+	}
+	if !checkPolicy(w, r, "repo:admin", req.Name, "") {
 		return
 	}
 
@@ -106,6 +112,9 @@ func handleGetRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:read", name, "") {
+		return
+	}
 
 	repo, err := be.Repository(ctx, name)
 	if err != nil {
@@ -120,6 +129,9 @@ func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:admin", name, "") {
+		return
+	}
 
 	var req updateRepoRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -166,6 +178,9 @@ func handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:admin", name, "") {
+		return
+	}
 
 	if err := be.DeleteRepository(ctx, name); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to delete repository"})

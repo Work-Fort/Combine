@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (
@@ -100,6 +101,11 @@ var (
 
 			switch cmdName {
 			case hooks.PreReceiveHook:
+				if cfg.PolicyFile != "" {
+					if err := enforcePreReceivePolicy(cfg.PolicyFile, repoName, opts, stderr); err != nil {
+						return err
+					}
+				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
 			case hooks.PostReceiveHook:
 				hks.PostReceive(ctx, stdout, stderr, repoName, opts)
@@ -172,4 +178,42 @@ func runCommand(ctx context.Context, in io.Reader, out, err io.Writer, name stri
 	cmd.Stdout = out
 	cmd.Stderr = err
 	return cmd.Run()
+}
+
+func enforcePreReceivePolicy(policyFile, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+	pol, err := policy.LoadFile(policyFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "policy load error: %v\n", err)
+		return err
+	}
+	subject := os.Getenv("COMBINE_AUTH_SUBJECT")
+	username := os.Getenv("COMBINE_USERNAME")
+	groups := splitComma(os.Getenv("COMBINE_AUTH_GROUPS"))
+	scopes := splitComma(os.Getenv("COMBINE_AUTH_SCOPES"))
+
+	for _, opt := range opts {
+		branch := ""
+		if strings.HasPrefix(opt.RefName, "refs/heads/") {
+			branch = strings.TrimPrefix(opt.RefName, "refs/heads/")
+		}
+		if !pol.CanWithScopes(subject, username, groups, scopes, "repo:write", repoName, branch) {
+			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", username, opt.RefName, repoName)
+			return fmt.Errorf("policy denied push to %s", opt.RefName)
+		}
+	}
+	return nil
+}
+
+func splitComma(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

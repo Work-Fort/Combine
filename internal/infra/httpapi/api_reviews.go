@@ -47,6 +47,9 @@ func handleListReviews(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -101,6 +104,9 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:write", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	var req submitReviewRequest

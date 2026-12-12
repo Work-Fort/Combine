@@ -1,0 +1,297 @@
+// Package policy parses, validates, hot-reloads, and evaluates HuJSON
+// authorization policy files for Combine.
+package policy
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/gobwas/glob"
+	"github.com/tailscale/hujson"
+)
+
+// KnownCapabilities lists all valid capability strings (excluding "*").
+var KnownCapabilities = map[string]struct{}{
+	"repo:read":     {},
+	"repo:write":    {},
+	"repo:admin":    {},
+	"pr:read":       {},
+	"pr:write":      {},
+	"pr:merge":      {},
+	"issue:read":    {},
+	"issue:write":   {},
+	"webhook:admin": {},
+	"key:manage":    {},
+}
+
+// Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
+// Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.
+type Policy struct {
+	Groups  map[string][]string `json:"groups"`
+	Combine []Rule              `json:"combine"`
+}
+
+// Rule grants capabilities on matching repositories (and optional branch globs)
+// to matching principals.
+type Rule struct {
+	Repo         string   `json:"repo"`
+	Principals   []string `json:"principals"`
+	Capabilities []string `json:"capabilities"`
+	Branches     []string `json:"branches,omitempty"`
+
+	repoGlob    glob.Glob
+	branchGlobs []glob.Glob
+}
+
+// Parse parses and validates a HuJSON or JSON policy document.
+// Comments and trailing commas are stripped before strict decoding.
+// Unknown top-level keys are ignored so a shared permissions.hujson can serve
+// multiple WorkFort services; fields inside "groups" and "combine" are strictly validated.
+func Parse(data []byte) (*Policy, error) {
+	std, err := hujson.Standardize(data)
+	if err != nil {
+		return nil, fmt.Errorf("standardize hujson: %w", err)
+	}
+
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(std, &top); err != nil {
+		return nil, fmt.Errorf("decode policy object: %w", err)
+	}
+
+	p := &Policy{
+		Groups: make(map[string][]string),
+	}
+
+	if rawGroups, ok := top["groups"]; ok && !isNullJSON(rawGroups) {
+		if err := decodeStrict(rawGroups, &p.Groups); err != nil {
+			return nil, fmt.Errorf("decode groups: %w", err)
+		}
+		for gName, members := range p.Groups {
+			if strings.TrimSpace(gName) == "" {
+				return nil, fmt.Errorf("groups: empty group name")
+			}
+			for i, m := range members {
+				if strings.TrimSpace(m) == "" {
+					return nil, fmt.Errorf("groups[%q][%d]: empty member", gName, i)
+				}
+			}
+		}
+	}
+
+	if rawCombine, ok := top["combine"]; ok && !isNullJSON(rawCombine) {
+		if err := decodeStrict(rawCombine, &p.Combine); err != nil {
+			return nil, fmt.Errorf("decode combine rules: %w", err)
+		}
+	}
+
+	for i := range p.Combine {
+		rule := &p.Combine[i]
+		if strings.TrimSpace(rule.Repo) == "" {
+			return nil, fmt.Errorf("combine[%d]: repo pattern is required", i)
+		}
+		if rule.Repo != "*" {
+			g, err := glob.Compile(rule.Repo)
+			if err != nil {
+				return nil, fmt.Errorf("combine[%d]: invalid repo glob %q: %w", i, rule.Repo, err)
+			}
+			rule.repoGlob = g
+		}
+		if len(rule.Principals) == 0 {
+			return nil, fmt.Errorf("combine[%d]: principals must not be empty", i)
+		}
+		for j, pr := range rule.Principals {
+			pr = strings.TrimSpace(pr)
+			if pr == "" {
+				return nil, fmt.Errorf("combine[%d].principals[%d]: principal must not be empty", i, j)
+			}
+			if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
+				return nil, fmt.Errorf("combine[%d].principals[%d]: group name must not be empty", i, j)
+			}
+		}
+		if len(rule.Capabilities) == 0 {
+			return nil, fmt.Errorf("combine[%d]: capabilities must not be empty", i)
+		}
+		for j, capName := range rule.Capabilities {
+			if capName == "*" {
+				continue
+			}
+			if _, ok := KnownCapabilities[capName]; !ok {
+				return nil, fmt.Errorf("combine[%d].capabilities[%d]: unknown capability %q", i, j, capName)
+			}
+		}
+		if len(rule.Branches) > 0 {
+			rule.branchGlobs = make([]glob.Glob, 0, len(rule.Branches))
+			for j, br := range rule.Branches {
+				if strings.TrimSpace(br) == "" {
+					return nil, fmt.Errorf("combine[%d].branches[%d]: branch pattern must not be empty", i, j)
+				}
+				bg, err := glob.Compile(br)
+				if err != nil {
+					return nil, fmt.Errorf("combine[%d].branches[%d]: invalid branch glob %q: %w", i, j, br, err)
+				}
+				rule.branchGlobs = append(rule.branchGlobs, bg)
+			}
+		}
+	}
+
+	return p, nil
+}
+
+func isNullJSON(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func decodeStrict(raw json.RawMessage, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if dec.More() {
+		return fmt.Errorf("unexpected trailing data")
+	}
+	return nil
+}
+
+// LoadFile reads, parses, and validates a policy file from disk.
+func LoadFile(filePath string) (*Policy, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("read policy file %s: %w", filePath, err)
+	}
+	return Parse(data)
+}
+
+// EffectiveGroups returns the deduplicated, sorted union of tokenGroups and any
+// policy groups that list subject or username as a member.
+func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string) []string {
+	set := make(map[string]struct{}, len(tokenGroups))
+	for _, g := range tokenGroups {
+		if g = strings.TrimSpace(g); g != "" {
+			set[g] = struct{}{}
+		}
+	}
+	if p != nil {
+		for groupName, members := range p.Groups {
+			for _, m := range members {
+				if (subject != "" && m == subject) || (username != "" && m == username) {
+					set[groupName] = struct{}{}
+					break
+				}
+			}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for g := range set {
+		out = append(out, g)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Can reports whether the caller (identified by subject, username, and tokenGroups)
+// is allowed to exercise capability on repo (and optional branch).
+// Default is deny if policy is nil or no rule matches.
+func (p *Policy) Can(subject, username string, tokenGroups []string, capability, repo, branch string) bool {
+	if p == nil {
+		return false
+	}
+	if _, valid := KnownCapabilities[capability]; !valid {
+		return false
+	}
+
+	groups := p.EffectiveGroups(subject, username, tokenGroups)
+	groupSet := make(map[string]struct{}, len(groups))
+	for _, g := range groups {
+		groupSet[g] = struct{}{}
+	}
+
+	for i := range p.Combine {
+		rule := &p.Combine[i]
+		if !matchRepo(rule, repo) {
+			continue
+		}
+		if !matchBranch(rule, branch) {
+			continue
+		}
+		if !matchCapability(rule.Capabilities, capability) {
+			continue
+		}
+		if matchesPrincipal(rule.Principals, subject, username, groupSet) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanWithScopes enforces optional token scopes in addition to Policy.Can.
+func (p *Policy) CanWithScopes(subject, username string, tokenGroups, scopes []string, capability, repo, branch string) bool {
+	if !ScopeAllows(scopes, capability) {
+		return false
+	}
+	return p.Can(subject, username, tokenGroups, capability, repo, branch)
+}
+
+// ScopeAllows reports whether token scopes permit capability (empty scopes allow all).
+func ScopeAllows(scopes []string, capability string) bool {
+	if len(scopes) == 0 {
+		return true
+	}
+	return matchCapability(scopes, capability)
+}
+
+func matchRepo(rule *Rule, repo string) bool {
+	if rule.Repo == "*" {
+		return true
+	}
+	if repo == "" || rule.repoGlob == nil {
+		return false
+	}
+	return rule.repoGlob.Match(repo)
+}
+
+func matchBranch(rule *Rule, branch string) bool {
+	if len(rule.branchGlobs) == 0 || branch == "" {
+		return true
+	}
+	for _, bg := range rule.branchGlobs {
+		if bg.Match(branch) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchCapability(caps []string, want string) bool {
+	for _, c := range caps {
+		if c == "*" || c == want {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesPrincipal(principals []string, subject, username string, groupSet map[string]struct{}) bool {
+	for _, entry := range principals {
+		if entry == "*" {
+			return true
+		}
+		if strings.HasPrefix(entry, "group:") {
+			if _, ok := groupSet[strings.TrimPrefix(entry, "group:")]; ok {
+				return true
+			}
+			continue
+		}
+		if (subject != "" && entry == subject) || (username != "" && entry == username) {
+			return true
+		}
+	}
+	return false
+}

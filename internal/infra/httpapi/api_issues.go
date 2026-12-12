@@ -110,6 +110,9 @@ func handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "issue:write", repoName, "") {
+		return
+	}
 
 	var req createIssueRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -160,6 +163,9 @@ func handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "issue:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -181,6 +187,9 @@ func handleListIssues(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "issue:read", repoName, "") {
+		return
+	}
 
 	repo, err := store.GetRepoByName(ctx, repoName)
 	if err != nil {
@@ -222,6 +231,9 @@ func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "issue:write", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	var req updateIssueRequest
@@ -298,6 +310,9 @@ func handleListComments(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "issue:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -340,6 +355,9 @@ func handleCreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "issue:write", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	var req createCommentRequest

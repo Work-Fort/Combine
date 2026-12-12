@@ -9,6 +9,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // NewContextHandler returns a new context middleware.
@@ -19,6 +20,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	logger := log.FromContext(ctx).WithPrefix("http")
 	datastore := domain.StoreFromContext(ctx)
 	httpAuth := httpAuthFromContext(ctx)
+	policyReloader := policy.ReloaderFromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -32,6 +34,9 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			ctx = domain.WithStoreContext(ctx, datastore)
 			if httpAuth != nil {
 				ctx = WithHTTPAuthContext(ctx, httpAuth)
+			}
+			if policyReloader != nil {
+				ctx = policy.WithReloaderContext(ctx, policyReloader)
 			}
 			r = r.WithContext(ctx)
 

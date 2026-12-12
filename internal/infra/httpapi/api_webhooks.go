@@ -88,6 +88,9 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "webhook:admin", repoName, "") {
+		return
+	}
 
 	var req createWebhookRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -155,6 +158,9 @@ func handleListWebhooks(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "webhook:admin", repoName, "") {
+		return
+	}
 
 	repo, err := store.GetRepoByName(ctx, repoName)
 	if err != nil {
@@ -184,6 +190,9 @@ func handleGetWebhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "webhook:admin", repoName, "") {
+		return
+	}
 	whID, _ := strconv.ParseInt(mux.Vars(r)["id"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -216,6 +225,9 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "webhook:admin", repoName, "") {
+		return
+	}
 	whID, _ := strconv.ParseInt(mux.Vars(r)["id"], 10, 64)
 
 	var req updateWebhookRequest
@@ -309,6 +321,9 @@ func handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "webhook:admin", repoName, "") {
+		return
+	}
 	whID, _ := strconv.ParseInt(mux.Vars(r)["id"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)

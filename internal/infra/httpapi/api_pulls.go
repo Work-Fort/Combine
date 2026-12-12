@@ -114,6 +114,10 @@ func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
 
+	if !checkPolicy(w, r, "pr:write", repoName, "") {
+		return
+	}
+
 	var req createPullRequestRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -165,6 +169,9 @@ func handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -196,6 +203,9 @@ func handleListPullRequests(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:read", repoName, "") {
+		return
+	}
 
 	repo, err := store.GetRepoByName(ctx, repoName)
 	if err != nil {
@@ -234,6 +244,9 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	store := domain.StoreFromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:write", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	var req updatePullRequestRequest
@@ -329,6 +342,9 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "pull request not found"})
 		return
 	}
+	if !checkPolicy(w, r, "pr:merge", repoName, pr.TargetBranch) {
+		return
+	}
 
 	if pr.Status != domain.PullRequestStatusOpen {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "pull request is not open"})
@@ -379,6 +395,9 @@ func handlePullRequestDiff(w http.ResponseWriter, r *http.Request) {
 	store := domain.StoreFromContext(ctx)
 	be := backend.FromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -409,6 +428,9 @@ func handlePullRequestCommits(w http.ResponseWriter, r *http.Request) {
 	store := domain.StoreFromContext(ctx)
 	be := backend.FromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
@@ -446,6 +468,9 @@ func handlePullRequestFiles(w http.ResponseWriter, r *http.Request) {
 	store := domain.StoreFromContext(ctx)
 	be := backend.FromContext(ctx)
 	repoName := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "pr:read", repoName, "") {
+		return
+	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
 	repo, err := store.GetRepoByName(ctx, repoName)
