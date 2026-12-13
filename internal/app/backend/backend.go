@@ -14,13 +14,16 @@ import (
 
 // BackendConfig holds the configuration for the backend.
 type BackendConfig struct {
-	RepoDir              string
-	DataDir              string
-	AdminKeys            []ssh.PublicKey
-	SSHClientKeyPath     string
-	SSHKnownHostsPath    string
-	GitRefFormat         string
-	UpstreamTokenFile    string
+	RepoDir           string
+	DataDir           string
+	AdminKeys         []ssh.PublicKey
+	SSHClientKeyPath  string
+	SSHKnownHostsPath string
+	GitRefFormat      string
+	UpstreamTokenFile string
+	// UpstreamOrgTokens maps a lowercased upstream owner/org to its token file;
+	// owners without an entry use UpstreamTokenFile.
+	UpstreamOrgTokens    map[string]string
 	UpstreamAllowedHosts []string
 	UpstreamAllowPrivate bool
 	UpstreamCACert       string

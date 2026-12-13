@@ -307,8 +307,32 @@ func (d *Backend) repoSyncLock(name string) *sync.Mutex {
 	return m
 }
 
-func (d *Backend) readUpstreamToken() (string, error) {
-	if p := strings.TrimSpace(d.cfg.UpstreamTokenFile); p != "" {
+// upstreamOwner returns the lowercased owner/org (first path segment) of an
+// upstream URL, e.g. "work-fort" for https://github.com/Work-Fort/Combine.git.
+func upstreamOwner(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	owner, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+	return strings.ToLower(owner)
+}
+
+// upstreamTokenFileFor selects the token file for an upstream URL: the
+// owner-specific file when configured, else the default token file.
+func (d *Backend) upstreamTokenFileFor(rawURL string) string {
+	if len(d.cfg.UpstreamOrgTokens) > 0 {
+		if p, ok := d.cfg.UpstreamOrgTokens[upstreamOwner(rawURL)]; ok {
+			return strings.TrimSpace(p)
+		}
+	}
+	return strings.TrimSpace(d.cfg.UpstreamTokenFile)
+}
+
+// readUpstreamToken reads the token for rawURL fresh from disk on every call
+// so secret-sync rotations apply without a restart.
+func (d *Backend) readUpstreamToken(rawURL string) (string, error) {
+	if p := d.upstreamTokenFileFor(rawURL); p != "" {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return "", fmt.Errorf("read upstream token file %s: %w", p, err)
@@ -348,7 +372,7 @@ func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL, host, scheme string) 
 	}
 
 	if scheme == "https" && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(host, d.cfg.UpstreamAllowedHosts)) {
-		tok, err := d.readUpstreamToken()
+		tok, err := d.readUpstreamToken(rawURL)
 		if err != nil {
 			return nil, err
 		}

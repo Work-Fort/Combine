@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -301,10 +302,78 @@ type GitConfig struct {
 
 // UpstreamConfig holds server-side upstream Git sync settings.
 type UpstreamConfig struct {
-	TokenFile    string
-	AllowedHosts []string
-	AllowPrivate bool
-	CACert       string
+	// TokenFile is the default upstream token file, used for any upstream
+	// owner without an entry in OrgTokenFiles.
+	TokenFile string
+	// OrgTokenFiles maps a lowercased upstream owner/org (the first URL path
+	// segment, e.g. "work-fort" for https://github.com/Work-Fort/Combine) to
+	// the token file used for repositories under that owner.
+	OrgTokenFiles map[string]string
+	AllowedHosts  []string
+	AllowPrivate  bool
+	CACert        string
+}
+
+// ParseUpstreamTokenFiles parses the --upstream-token-file value. It accepts a
+// comma-separated list where each entry is either a bare path (the default
+// token file) or OWNER=PATH (a per-owner/org token file, matched
+// case-insensitively). Relative paths resolve against dataPath. For example:
+//
+//	Work-Fort=/run/secrets/gh-work-fort,Kazatronics=/run/secrets/gh-kazatronics,/run/secrets/gh-default
+func ParseUpstreamTokenFiles(raw, dataPath string) (string, map[string]string, error) {
+	resolve := func(p string) string {
+		if p != "" && !filepath.IsAbs(p) {
+			return filepath.Join(dataPath, p)
+		}
+		return p
+	}
+	var def string
+	var orgs map[string]string
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		owner, path, ok := strings.Cut(entry, "=")
+		if !ok {
+			if def != "" {
+				return "", nil, fmt.Errorf("upstream token file: multiple default token files (%q, %q)", def, entry)
+			}
+			def = resolve(entry)
+			continue
+		}
+		owner = strings.ToLower(strings.TrimSpace(owner))
+		path = strings.TrimSpace(path)
+		if owner == "" || path == "" || strings.ContainsAny(owner, "/ ") {
+			return "", nil, fmt.Errorf("upstream token file: invalid OWNER=PATH entry %q", entry)
+		}
+		if orgs == nil {
+			orgs = make(map[string]string)
+		}
+		if _, dup := orgs[owner]; dup {
+			return "", nil, fmt.Errorf("upstream token file: duplicate entry for owner %q", owner)
+		}
+		orgs[owner] = resolve(path)
+	}
+	return def, orgs, nil
+}
+
+// upstreamTokenFileValue renders the token file settings back into the
+// --upstream-token-file syntax accepted by ParseUpstreamTokenFiles.
+func (u UpstreamConfig) upstreamTokenFileValue() string {
+	owners := make([]string, 0, len(u.OrgTokenFiles))
+	for owner := range u.OrgTokenFiles {
+		owners = append(owners, owner)
+	}
+	sort.Strings(owners)
+	parts := make([]string, 0, len(owners)+1)
+	for _, owner := range owners {
+		parts = append(parts, owner+"="+u.OrgTokenFiles[owner])
+	}
+	if u.TokenFile != "" {
+		parts = append(parts, u.TokenFile)
+	}
+	return strings.Join(parts, ",")
 }
 
 // JobsConfig is the configuration for cron jobs.
@@ -478,9 +547,9 @@ func FromViper() (*Config, error) {
 		maintWorkers = 2
 	}
 
-	upstreamTokenFile := strings.TrimSpace(viper.GetString("upstream.token_file"))
-	if upstreamTokenFile != "" && !filepath.IsAbs(upstreamTokenFile) {
-		upstreamTokenFile = filepath.Join(dataPath, upstreamTokenFile)
+	upstreamTokenFile, upstreamOrgTokenFiles, err := ParseUpstreamTokenFiles(viper.GetString("upstream.token_file"), dataPath)
+	if err != nil {
+		return nil, err
 	}
 	upstreamCACert := strings.TrimSpace(viper.GetString("upstream.ca_cert"))
 	if upstreamCACert != "" && !filepath.IsAbs(upstreamCACert) {
@@ -517,10 +586,11 @@ func FromViper() (*Config, error) {
 			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
 		},
 		Upstream: UpstreamConfig{
-			TokenFile:    upstreamTokenFile,
-			AllowedHosts: upstreamAllowedHosts,
-			AllowPrivate: viper.GetBool("upstream.allow_private"),
-			CACert:       upstreamCACert,
+			TokenFile:     upstreamTokenFile,
+			OrgTokenFiles: upstreamOrgTokenFiles,
+			AllowedHosts:  upstreamAllowedHosts,
+			AllowPrivate:  viper.GetBool("upstream.allow_private"),
+			CACert:        upstreamCACert,
 		},
 		SSH: SSHConfig{
 			Enabled:       viper.GetBool("ssh.enabled"),
@@ -729,7 +799,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_JOBS_MAINTENANCE=%s", c.Jobs.Maintenance),
 		fmt.Sprintf("COMBINE_JOBS_MAINTENANCE_WORKERS=%d", c.Jobs.MaintenanceWorkers),
 		fmt.Sprintf("COMBINE_JOBS_UPSTREAM_SYNC=%s", c.Jobs.UpstreamSync),
-		fmt.Sprintf("COMBINE_UPSTREAM_TOKEN_FILE=%s", c.Upstream.TokenFile),
+		fmt.Sprintf("COMBINE_UPSTREAM_TOKEN_FILE=%s", c.Upstream.upstreamTokenFileValue()),
 		fmt.Sprintf("COMBINE_UPSTREAM_ALLOWED_HOSTS=%s", strings.Join(c.Upstream.AllowedHosts, ",")),
 		fmt.Sprintf("COMBINE_UPSTREAM_ALLOW_PRIVATE=%t", c.Upstream.AllowPrivate),
 		fmt.Sprintf("COMBINE_UPSTREAM_CA_CERT=%s", c.Upstream.CACert),

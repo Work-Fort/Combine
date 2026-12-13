@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -244,9 +245,135 @@ func (r *Repository) UpdateRefCAS(ctx context.Context, refName, newHash, oldHash
 	return fmt.Errorf("update-ref: %w: %s", err, trimmed)
 }
 
-// RebaseBranches replays head commits onto base on a bare repo.
-// V1: falls back to squash behavior. True rebase with individual commit
-// replay can be implemented later with git format-patch + git am.
+// RebaseBranches replays head commits onto base on a bare repo, preserving
+// each commit's author, author date, and message (conventional-commit history
+// stays intact for semver tooling). When base is already an ancestor of head
+// the base ref is fast-forwarded, so commit hashes are kept as-is. Merge
+// commits in base..head are dropped, as with a default `git rebase`.
 func (r *Repository) RebaseBranches(ctx context.Context, base, head string) (*MergeResult, error) {
-	return r.SquashBranches(ctx, base, head, "")
+	baseRef := "refs/heads/" + base
+	headRef := "refs/heads/" + head
+
+	baseHash, err := r.ShowRefVerify(baseRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve base: %w", err)
+	}
+	headHash, err := r.ShowRefVerify(headRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve head: %w", err)
+	}
+
+	if isAncestor, err := r.isAncestor(ctx, baseHash, headHash); err != nil {
+		return nil, err
+	} else if isAncestor {
+		treeHash, err := r.gitOutput(ctx, nil, "rev-parse", headHash+"^{tree}")
+		if err != nil {
+			return nil, err
+		}
+		if err := r.UpdateRefCAS(ctx, baseRef, headHash, baseHash); err != nil {
+			return nil, err
+		}
+		return &MergeResult{MergeCommit: headHash, TreeHash: treeHash}, nil
+	}
+
+	revs, err := r.gitOutput(ctx, nil, "rev-list", "--reverse", "--topo-order", "--no-merges", baseHash+".."+headHash)
+	if err != nil {
+		return nil, err
+	}
+	commits := strings.Fields(revs)
+	if len(commits) == 0 {
+		return nil, fmt.Errorf("rebase: no commits to replay from %s onto %s", head, base)
+	}
+
+	current := baseHash
+	var treeHash string
+	for _, c := range commits {
+		meta, err := r.gitOutput(ctx, nil, "show", "-s", "--format=%P%x00%an%x00%ae%x00%aI", c)
+		if err != nil {
+			return nil, err
+		}
+		fields := strings.SplitN(meta, "\x00", 4)
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("rebase: unexpected commit metadata for %s", c)
+		}
+		parents := strings.Fields(fields[0])
+		if len(parents) != 1 {
+			return nil, fmt.Errorf("rebase: commit %s has %d parents", c, len(parents))
+		}
+
+		treeHash, err = r.gitOutput(ctx, nil, "merge-tree", "--write-tree", "--merge-base="+parents[0], current, c)
+		if err != nil {
+			return nil, fmt.Errorf("rebase: conflict replaying %s: %w", c, err)
+		}
+		// merge-tree prints the tree first; anything after is conflict info.
+		treeHash = strings.Fields(treeHash)[0]
+
+		curTree, err := r.gitOutput(ctx, nil, "rev-parse", current+"^{tree}")
+		if err != nil {
+			return nil, err
+		}
+		if treeHash == curTree {
+			// Change already present upstream; skip like git rebase does.
+			continue
+		}
+
+		message, err := r.gitOutput(ctx, nil, "show", "-s", "--format=%B", c)
+		if err != nil {
+			return nil, err
+		}
+		next, err := r.gitOutputStdin(ctx, []string{
+			"GIT_AUTHOR_NAME=" + fields[1],
+			"GIT_AUTHOR_EMAIL=" + fields[2],
+			"GIT_AUTHOR_DATE=" + fields[3],
+			"GIT_COMMITTER_NAME=Combine",
+			"GIT_COMMITTER_EMAIL=combine@localhost",
+		}, message+"\n", "commit-tree", treeHash, "-p", current, "-F", "-")
+		if err != nil {
+			return nil, fmt.Errorf("rebase: commit-tree for %s: %w", c, err)
+		}
+		current = next
+	}
+
+	if current == baseHash {
+		return nil, fmt.Errorf("rebase: all commits from %s are already in %s", head, base)
+	}
+	if err := r.UpdateRefCAS(ctx, baseRef, current, baseHash); err != nil {
+		return nil, err
+	}
+	return &MergeResult{MergeCommit: current, TreeHash: treeHash}, nil
+}
+
+func (r *Repository) isAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", ancestor, descendant)
+	cmd.Dir = r.Path
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("merge-base --is-ancestor: %w: %s", err, out)
+}
+
+func (r *Repository) gitOutput(ctx context.Context, env []string, args ...string) (string, error) {
+	return r.gitOutputStdin(ctx, env, "", args...)
+}
+
+func (r *Repository) gitOutputStdin(ctx context.Context, env []string, stdin string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = r.Path
+	cmd.Env = append(append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null"), env...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s %s", args[0], err, strings.TrimSpace(string(out)), strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimRight(string(out), "\n"), nil
 }

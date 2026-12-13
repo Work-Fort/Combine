@@ -347,6 +347,15 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !repo.AllowsMergeMethod(method) {
+		// Mirrors GitHub, which answers 405 for a merge method the repository
+		// settings disallow.
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{
+			"error": fmt.Sprintf("%s merges are not allowed on this repository", method),
+		})
+		return
+	}
+
 	if be.IsProtectedTrunkBranch(ctx, repo, pr.TargetBranch) {
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"error": "target branch is protected by upstream sync; merge into a local integration branch or publish a feature branch to upstream",

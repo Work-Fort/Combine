@@ -27,6 +27,10 @@ type updateRepoRequest struct {
 	Private     *bool   `json:"private,omitempty"`
 	Hidden      *bool   `json:"hidden,omitempty"`
 	ProjectName *string `json:"project_name,omitempty"`
+
+	AllowSquashMerge *bool `json:"allow_squash_merge,omitempty"`
+	AllowMergeCommit *bool `json:"allow_merge_commit,omitempty"`
+	AllowRebaseMerge *bool `json:"allow_rebase_merge,omitempty"`
 }
 
 type repoResponse struct {
@@ -44,6 +48,9 @@ type repoResponse struct {
 	UpstreamLastSyncAt     *time.Time `json:"upstream_last_sync_at,omitempty"`
 	UpstreamLastSyncStatus string     `json:"upstream_last_sync_status,omitempty"`
 	UpstreamLastSyncError  string     `json:"upstream_last_sync_error,omitempty"`
+	AllowSquashMerge       bool       `json:"allow_squash_merge"`
+	AllowMergeCommit       bool       `json:"allow_merge_commit"`
+	AllowRebaseMerge       bool       `json:"allow_rebase_merge"`
 	CreatedAt              time.Time  `json:"created_at"`
 	UpdatedAt              time.Time  `json:"updated_at"`
 }
@@ -63,6 +70,9 @@ func repoToResponse(r *domain.Repo) repoResponse {
 		UpstreamLastSyncAt:     r.UpstreamLastSyncAt,
 		UpstreamLastSyncStatus: r.UpstreamLastSyncStatus,
 		UpstreamLastSyncError:  r.UpstreamLastSyncError,
+		AllowSquashMerge:       r.AllowSquashMerge,
+		AllowMergeCommit:       r.AllowMergeCommit,
+		AllowRebaseMerge:       r.AllowRebaseMerge,
 		CreatedAt:              r.CreatedAt,
 		UpdatedAt:              r.UpdatedAt,
 	}
@@ -189,6 +199,21 @@ func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectName != nil {
 		if err := be.SetProjectName(ctx, name, *req.ProjectName); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update project name"})
+			return
+		}
+	}
+
+	if upd := (backend.MergePolicyUpdate{
+		AllowSquashMerge: req.AllowSquashMerge,
+		AllowMergeCommit: req.AllowMergeCommit,
+		AllowRebaseMerge: req.AllowRebaseMerge,
+	}); !upd.IsZero() {
+		if err := be.SetMergePolicy(ctx, name, upd); err != nil {
+			if errors.Is(err, backend.ErrMergePolicyInvalid) {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update merge method policy"})
 			return
 		}
 	}

@@ -37,6 +37,7 @@ combine repos import org/repo --upstream https://github.com/org/repo.git --publi
 combine repos upstream org/repo --json
 combine repos sync org/repo --dry-run
 combine repos publish org/repo feat/my-change --as feat/my-change
+combine repos update org/repo --allow-squash-merge=false --allow-merge-commit --allow-rebase-merge
 
 combine issues list org/repo --status open
 combine issues create org/repo --title "Bug title" --body-file - < notes.md
@@ -52,5 +53,7 @@ combine reviews list org/repo 7
 combine reviews submit org/repo 7 --state approved --body "LGTM"
 combine reviews submit org/repo 7 --state changes_requested --comment "main.go:42:right:Handle nil error"
 
-combine prs merge org/repo 7 --method squash
+combine prs merge org/repo 7 --method rebase
 ```
+
+Per-repository merge method policy mirrors GitHub: `allow_squash_merge` (default `false`, preserving conventional-commit history), `allow_merge_commit` (default `true`), and `allow_rebase_merge` (default `true`). A disallowed `--method` is rejected with HTTP 405. `--method rebase` replays each commit (author and message preserved) onto the target, fast-forwarding when possible; `--method merge` creates a real two-parent merge commit.

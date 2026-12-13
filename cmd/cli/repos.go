@@ -17,6 +17,9 @@ type repoItem struct {
 	Private     bool      `json:"private"`
 	Mirror      bool      `json:"mirror"`
 	Hidden      bool      `json:"hidden"`
+	AllowSquash bool      `json:"allow_squash_merge"`
+	AllowMerge  bool      `json:"allow_merge_commit"`
+	AllowRebase bool      `json:"allow_rebase_merge"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -93,8 +96,8 @@ func newReposGetCmd(opts *cliOptions) *cobra.Command {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
 			tw := newTabWriter(c.OutOrStdout())
-			_, _ = fmt.Fprintf(tw, "name:\t%s\nprivate:\t%t\nhidden:\t%t\nproject:\t%s\ndescription:\t%s\n",
-				item.Name, item.Private, item.Hidden, item.ProjectName, item.Description)
+			_, _ = fmt.Fprintf(tw, "name:\t%s\nprivate:\t%t\nhidden:\t%t\nproject:\t%s\ndescription:\t%s\nallow_squash_merge:\t%t\nallow_merge_commit:\t%t\nallow_rebase_merge:\t%t\n",
+				item.Name, item.Private, item.Hidden, item.ProjectName, item.Description, item.AllowSquash, item.AllowMerge, item.AllowRebase)
 			return tw.Flush()
 		},
 	}
@@ -142,6 +145,7 @@ func newReposCreateCmd(opts *cliOptions) *cobra.Command {
 func newReposUpdateCmd(opts *cliOptions) *cobra.Command {
 	var desc, projectName string
 	var private, hidden bool
+	var allowSquash, allowMerge, allowRebase bool
 
 	updateCmd := &cobra.Command{
 		Use:   "update <repo>",
@@ -160,6 +164,15 @@ func newReposUpdateCmd(opts *cliOptions) *cobra.Command {
 			}
 			if c.Flags().Changed("project-name") {
 				payload["project_name"] = projectName
+			}
+			if c.Flags().Changed("allow-squash-merge") {
+				payload["allow_squash_merge"] = allowSquash
+			}
+			if c.Flags().Changed("allow-merge-commit") {
+				payload["allow_merge_commit"] = allowMerge
+			}
+			if c.Flags().Changed("allow-rebase-merge") {
+				payload["allow_rebase_merge"] = allowRebase
 			}
 			if len(payload) == 0 {
 				return fmt.Errorf("specify at least one field flag to update")
@@ -185,6 +198,9 @@ func newReposUpdateCmd(opts *cliOptions) *cobra.Command {
 	updateCmd.Flags().BoolVar(&private, "private", false, "Set private visibility")
 	updateCmd.Flags().BoolVar(&hidden, "hidden", false, "Set hidden flag")
 	updateCmd.Flags().StringVar(&projectName, "project-name", "", "Set project display name")
+	updateCmd.Flags().BoolVar(&allowSquash, "allow-squash-merge", false, "Allow squash merging of pull requests (default policy: false)")
+	updateCmd.Flags().BoolVar(&allowMerge, "allow-merge-commit", true, "Allow merge commits for pull requests (default policy: true)")
+	updateCmd.Flags().BoolVar(&allowRebase, "allow-rebase-merge", true, "Allow rebase merging of pull requests (default policy: true)")
 	return updateCmd
 }
 

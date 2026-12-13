@@ -45,6 +45,7 @@ func startMCPBridge(t *testing.T, serverURL, token string) *mcpBridge {
 	}
 
 	cmd := exec.Command(combineBin, "mcp-bridge", "--server-url", serverURL, "--token-file", tokenFile)
+	cmd.Env = scrubbedEnviron()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
@@ -146,6 +147,12 @@ func (b *mcpBridge) callTool(t *testing.T, name string, args map[string]any) str
 }
 
 func TestMCPBridge(t *testing.T) {
+	// Defence in depth on top of TestMain: never let a host's mTLS/client
+	// settings redirect the bridge away from the harness daemon.
+	for _, name := range leakedClientEnv {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
 	d := harness.StartDaemon(t, combineBin)
 	token := d.SignJWT("uuid-mcpuser", "mcpuser", "MCP User", "user")
 
