@@ -90,6 +90,9 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithString("description", mcp.Description("New description")),
 			mcp.WithBoolean("private", mcp.Description("Whether the repository is private")),
 			mcp.WithString("project_name", mcp.Description("Project name")),
+			mcp.WithBoolean("allow_squash_merge", mcp.Description("Allow squash merging of pull requests (default false)")),
+			mcp.WithBoolean("allow_merge_commit", mcp.Description("Allow merge commits for pull requests (default true)")),
+			mcp.WithBoolean("allow_rebase_merge", mcp.Description("Allow rebase merging of pull requests (default true)")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			repo, err := request.RequireString("repo")
@@ -101,8 +104,10 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 				payload["description"] = v
 			}
 			if args := request.GetArguments(); args != nil {
-				if v, ok := args["private"]; ok {
-					payload["private"] = v
+				for _, key := range []string{"private", "allow_squash_merge", "allow_merge_commit", "allow_rebase_merge"} {
+					if v, ok := args[key]; ok {
+						payload[key] = v
+					}
 				}
 			}
 			if v := request.GetString("project_name", ""); v != "" {

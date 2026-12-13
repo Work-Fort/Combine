@@ -19,7 +19,44 @@ import (
 
 var combineBin string
 
+// leakedClientEnv lists Combine client env vars that a host (for example an
+// agent VM configured for mTLS against a live daemon) may export. E2E tests
+// must only talk to the daemons they start, so these are scrubbed up front.
+var leakedClientEnv = []string{
+	"COMBINE_CLIENT_CERT",
+	"COMBINE_CLIENT_KEY",
+	"COMBINE_CA_CERT",
+	"COMBINE_URL",
+	"COMBINE_SERVER_URL",
+	"COMBINE_TOKEN_FILE",
+	"COMBINE_CREDENTIALS_FILE",
+}
+
+// scrubbedEnviron returns os.Environ() without any leakedClientEnv entries.
+func scrubbedEnviron() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		key, _, _ := strings.Cut(kv, "=")
+		leaked := false
+		for _, name := range leakedClientEnv {
+			if key == name {
+				leaked = true
+				break
+			}
+		}
+		if !leaked {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 func TestMain(m *testing.M) {
+	for _, name := range leakedClientEnv {
+		_ = os.Unsetenv(name)
+	}
+
 	projectRoot, err := filepath.Abs("../..")
 	if err != nil {
 		panic("abs: " + err.Error())
@@ -743,6 +780,33 @@ func TestPullRequestSquashMerge(t *testing.T) {
 	harness.GitPushBranch(t, repoDir, d.PrivKeyPath, "origin", "multi")
 
 	client.CreatePullRequest(t, "squash-test", "Multi", "", "multi", "main")
+
+	// Squash is disabled by the default merge method policy.
+	repoInfo := client.GetRepo(t, "squash-test")
+	if repoInfo["allow_squash_merge"] != false || repoInfo["allow_merge_commit"] != true || repoInfo["allow_rebase_merge"] != true {
+		t.Fatalf("unexpected default merge policy: %v", repoInfo)
+	}
+	resp := client.DoRequest(t, "POST", "/api/v1/repos/squash-test/pulls/1/merge", map[string]any{"merge_method": "squash"})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("squash with default policy: status %d, want 405", resp.StatusCode)
+	}
+
+	// Disabling every method is rejected.
+	resp = client.DoRequest(t, "PATCH", "/api/v1/repos/squash-test", map[string]any{
+		"allow_merge_commit": false, "allow_rebase_merge": false,
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("all-disabled policy: status %d, want 422", resp.StatusCode)
+	}
+
+	resp = client.DoRequest(t, "PATCH", "/api/v1/repos/squash-test", map[string]any{"allow_squash_merge": true})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("enable squash: status %d", resp.StatusCode)
+	}
+
 	merged := client.MergePullRequest(t, "squash-test", 1, "squash")
 	if merged["status"] != "merged" {
 		t.Errorf("status = %v", merged["status"])
@@ -755,6 +819,69 @@ func TestPullRequestSquashMerge(t *testing.T) {
 	// Squash should result in init + squash = 2 commits, not init + 2 feature = 3.
 	if count := strings.Count(log, "commit "); count != 2 {
 		t.Errorf("expected 2 commits after squash, got %d:\n%s", count, log)
+	}
+}
+
+func TestPullRequestRebaseMerge(t *testing.T) {
+	d := harness.StartDaemon(t, combineBin)
+	client := d.APIClient(t, "testuser")
+	client.CreateRepo(t, "rebase-test", false)
+
+	repoDir := t.TempDir()
+	harness.GitInit(t, repoDir)
+	harness.GitAddCommit(t, repoDir, "readme.txt", "hello\n", "init")
+	sshURL := fmt.Sprintf("ssh://127.0.0.1:%s/rebase-test", sshPort(d.SSHAddr))
+	harness.GitAddRemote(t, repoDir, "origin", sshURL)
+	harness.GitPush(t, repoDir, d.PrivKeyPath, "origin", "main")
+
+	harness.GitCheckoutBranch(t, repoDir, "multi")
+	harness.GitAddCommit(t, repoDir, "a.txt", "a\n", "feat: commit one")
+	harness.GitAddCommit(t, repoDir, "b.txt", "b\n", "fix: commit two")
+	harness.GitPushBranch(t, repoDir, d.PrivKeyPath, "origin", "multi")
+
+	// Advance main so the rebase cannot fast-forward.
+	gitCmd := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	gitCmd("checkout", "main")
+	harness.GitAddCommit(t, repoDir, "main.txt", "main\n", "chore: main moves")
+	harness.GitPush(t, repoDir, d.PrivKeyPath, "origin", "main")
+
+	client.CreatePullRequest(t, "rebase-test", "Multi", "", "multi", "main")
+	merged := client.MergePullRequest(t, "rebase-test", 1, "rebase")
+	if merged["status"] != "merged" {
+		t.Fatalf("status = %v", merged["status"])
+	}
+
+	cloneDir := filepath.Join(t.TempDir(), "clone")
+	harness.GitCloneSSH(t, sshURL, d.PrivKeyPath, cloneDir)
+	cmd := exec.Command("git", "log", "--format=%P|%s")
+	cmd.Dir = cloneDir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	// init + main moves + 2 replayed commits, all single-parent (no squash, no merge commit).
+	want := []string{"fix: commit two", "feat: commit one", "chore: main moves", "init"}
+	if len(lines) != len(want) {
+		t.Fatalf("expected %d commits after rebase, got %d:\n%s", len(want), len(lines), out)
+	}
+	for i, l := range lines {
+		parents, subject, _ := strings.Cut(l, "|")
+		if subject != want[i] {
+			t.Fatalf("commit %d subject %q, want %q\n%s", i, subject, want[i], out)
+		}
+		if len(strings.Fields(parents)) > 1 {
+			t.Fatalf("unexpected merge commit in rebased history:\n%s", out)
+		}
 	}
 }
 

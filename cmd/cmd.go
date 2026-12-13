@@ -58,6 +58,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
 		GitRefFormat:         cfg.Git.RefFormat,
 		UpstreamTokenFile:    cfg.Upstream.TokenFile,
+		UpstreamOrgTokens:    cfg.Upstream.OrgTokenFiles,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,

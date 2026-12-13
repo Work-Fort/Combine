@@ -105,8 +105,38 @@ type Repo struct {
 	UpstreamLastSyncAt     *time.Time
 	UpstreamLastSyncStatus string
 	UpstreamLastSyncError  string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	// Merge method policy, mirroring GitHub's per-repository settings.
+	// Squash is disabled by default so conventional-commit history (and the
+	// semver tooling built on it) is preserved.
+	AllowSquashMerge bool
+	AllowMergeCommit bool
+	AllowRebaseMerge bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+// ApplyDefaultMergePolicy sets the default merge method policy (merge commits
+// and rebase allowed, squash disabled) when no method is enabled at all. An
+// all-disabled policy is never valid, so this is safe to call on any repo.
+func (r *Repo) ApplyDefaultMergePolicy() {
+	if !r.AllowSquashMerge && !r.AllowMergeCommit && !r.AllowRebaseMerge {
+		r.AllowMergeCommit = true
+		r.AllowRebaseMerge = true
+	}
+}
+
+// AllowsMergeMethod reports whether the repository policy permits method.
+func (r *Repo) AllowsMergeMethod(method MergeMethod) bool {
+	switch method {
+	case MergeMethodMerge:
+		return r.AllowMergeCommit
+	case MergeMethodSquash:
+		return r.AllowSquashMerge
+	case MergeMethodRebase:
+		return r.AllowRebaseMerge
+	default:
+		return false
+	}
 }
 
 // RepoOptions are options for creating or updating a repository.

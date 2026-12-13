@@ -589,3 +589,46 @@ func readOneline(path string) (string, error) {
 	s.Scan()
 	return s.Text(), s.Err()
 }
+
+// ErrMergePolicyInvalid is returned when a merge method policy update would
+// leave a repository with no permitted merge method.
+var ErrMergePolicyInvalid = errors.New("at least one of allow_squash_merge, allow_merge_commit, or allow_rebase_merge must be enabled")
+
+// MergePolicyUpdate holds optional per-repository merge method policy changes.
+// Nil fields are left unchanged.
+type MergePolicyUpdate struct {
+	AllowSquashMerge *bool
+	AllowMergeCommit *bool
+	AllowRebaseMerge *bool
+}
+
+// IsZero reports whether the update changes nothing.
+func (u MergePolicyUpdate) IsZero() bool {
+	return u.AllowSquashMerge == nil && u.AllowMergeCommit == nil && u.AllowRebaseMerge == nil
+}
+
+// SetMergePolicy updates which pull request merge methods a repository allows.
+func (d *Backend) SetMergePolicy(ctx context.Context, name string, upd MergePolicyUpdate) error {
+	name = utils.SanitizeRepo(name)
+	d.cache.Delete(name)
+
+	return d.store.Transaction(ctx, func(tx domain.Store) error {
+		repo, err := tx.GetRepoByName(ctx, name)
+		if err != nil {
+			return err
+		}
+		if upd.AllowSquashMerge != nil {
+			repo.AllowSquashMerge = *upd.AllowSquashMerge
+		}
+		if upd.AllowMergeCommit != nil {
+			repo.AllowMergeCommit = *upd.AllowMergeCommit
+		}
+		if upd.AllowRebaseMerge != nil {
+			repo.AllowRebaseMerge = *upd.AllowRebaseMerge
+		}
+		if !repo.AllowSquashMerge && !repo.AllowMergeCommit && !repo.AllowRebaseMerge {
+			return ErrMergePolicyInvalid
+		}
+		return tx.UpdateRepo(ctx, repo)
+	})
+}
