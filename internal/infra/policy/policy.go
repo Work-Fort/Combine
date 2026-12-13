@@ -16,23 +16,40 @@ import (
 
 // KnownCapabilities lists all valid capability strings (excluding "*").
 var KnownCapabilities = map[string]struct{}{
-	"repo:read":     {},
-	"repo:write":    {},
-	"repo:admin":    {},
-	"pr:read":       {},
-	"pr:write":      {},
-	"pr:merge":      {},
-	"issue:read":    {},
-	"issue:write":   {},
-	"webhook:admin": {},
-	"key:manage":    {},
+	"repo:read":      {},
+	"repo:write":     {},
+	"repo:admin":     {},
+	"pr:read":        {},
+	"pr:write":       {},
+	"pr:merge":       {},
+	"issue:read":     {},
+	"issue:write":    {},
+	"webhook:admin":  {},
+	"key:manage":     {},
+	CapPolicyRead:    {},
+	CapPolicyOnboard: {},
+	CapPolicyAdmin:   {},
 }
+
+// Capabilities over the authorization policy itself. They are global, so only
+// rules with repo "*" and no branch restriction can grant them.
+const (
+	CapPolicyRead    = "policy:read"
+	CapPolicyOnboard = "policy:onboard"
+	CapPolicyAdmin   = "policy:admin"
+
+	policyCapPrefix = "policy:"
+)
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.
 type Policy struct {
 	Groups  map[string][]string `json:"groups"`
 	Combine []Rule              `json:"combine"`
+
+	// bootstrap principals implicitly hold every capability. They come from
+	// static daemon configuration and are never part of the stored document.
+	bootstrap []string
 }
 
 // Rule grants capabilities on matching repositories (and optional branch globs)
@@ -123,6 +140,9 @@ func Parse(data []byte) (*Policy, error) {
 				return nil, fmt.Errorf("combine[%d].capabilities[%d]: unknown capability %q", i, j, capName)
 			}
 		}
+		if (rule.Repo != "*" || len(rule.Branches) > 0) && hasPolicyCapability(rule.Capabilities) {
+			return nil, fmt.Errorf("combine[%d]: policy:* capabilities require repo \"*\" and no branches", i)
+		}
 		if len(rule.Branches) > 0 {
 			rule.branchGlobs = make([]glob.Glob, 0, len(rule.Branches))
 			for j, br := range rule.Branches {
@@ -207,6 +227,11 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 		return false
 	}
 
+	if p.IsBootstrap(subject, username) {
+		return true
+	}
+
+	global := strings.HasPrefix(capability, policyCapPrefix)
 	groups := p.EffectiveGroups(subject, username, tokenGroups)
 	groupSet := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
@@ -215,6 +240,9 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 
 	for i := range p.Combine {
 		rule := &p.Combine[i]
+		if global && (rule.Repo != "*" || len(rule.Branches) > 0) {
+			continue
+		}
 		if !matchRepo(rule, repo) {
 			continue
 		}
@@ -237,6 +265,39 @@ func (p *Policy) CanWithScopes(subject, username string, tokenGroups, scopes []s
 		return false
 	}
 	return p.Can(subject, username, tokenGroups, capability, repo, branch)
+}
+
+// WithBootstrap returns a copy of p in which principals (subjects or
+// usernames) implicitly hold every capability.
+func (p *Policy) WithBootstrap(principals []string) *Policy {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.bootstrap = principals
+	return &cp
+}
+
+// IsBootstrap reports whether subject or username is a bootstrap admin.
+func (p *Policy) IsBootstrap(subject, username string) bool {
+	if p == nil {
+		return false
+	}
+	for _, b := range p.bootstrap {
+		if (subject != "" && b == subject) || (username != "" && b == username) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPolicyCapability(caps []string) bool {
+	for _, c := range caps {
+		if strings.HasPrefix(c, policyCapPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScopeAllows reports whether token scopes permit capability (empty scopes allow all).

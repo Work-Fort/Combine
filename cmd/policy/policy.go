@@ -8,11 +8,11 @@ import (
 	internalpolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
-// NewCmd creates the policy subcommand for validating HuJSON policy files.
+// NewCmd creates the policy subcommand for validating and managing policy.
 func NewCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "policy",
-		Short: "Validate and test HuJSON permission policy files",
+		Short: "Validate, inspect, and manage authorization policy",
 	}
 
 	checkCmd := &cobra.Command{
@@ -50,5 +50,6 @@ func NewCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(checkCmd)
+	cmd.AddCommand(remoteCommands()...)
 	return cmd
 }

@@ -1,0 +1,232 @@
+package policy_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+)
+
+const sharedDoc = `{
+	// Shared with sibling services; their keys are not Combine's.
+	"hive": {"anything": true},
+	"groups": {
+		"admin": ["kazw"],
+		"agent-operations": ["ops", "uuid-ops2"],
+		"bots": ["bot"],
+	},
+	"combine": [
+		{"repo": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+		{"repo": "*", "principals": ["group:agent-operations"], "capabilities": ["policy:onboard", "repo:read"]},
+		{"repo": "work/*", "principals": ["group:bots"], "capabilities": ["repo:read", "repo:write"], "branches": ["feat/*"]},
+		{"repo": "work/app", "principals": ["group:oidc-leads", "lead"], "capabilities": ["pr:merge"]},
+	],
+}`
+
+func mustParse(t *testing.T, doc string) *policy.Policy {
+	t.Helper()
+	p, err := policy.Parse([]byte(doc))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return p
+}
+
+func TestDatabaseRoundTripParity(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	original := mustParse(t, sharedDoc)
+	if _, err := policy.Save(ctx, st, original, 0, "test", ""); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := policy.Resolve(ctx, st, nil, nil)
+	if err != nil || snap.Source != policy.SourceDatabase || snap.Revision != 1 {
+		t.Fatalf("resolve = %+v, %v", snap, err)
+	}
+
+	callers := []struct {
+		subject, username string
+		groups            []string
+	}{
+		{"s", "kazw", nil},
+		{"s", "ops", nil},
+		{"uuid-ops2", "other", nil},
+		{"s", "bot", nil},
+		{"s", "lead", nil},
+		{"s", "nobody", nil},
+		{"s", "nobody", []string{"oidc-leads"}},
+		{"s", "nobody", []string{"admin"}},
+		{"", "", nil},
+	}
+	for _, c := range callers {
+		for capability := range policy.KnownCapabilities {
+			for _, repo := range []string{"", "work/app", "work/lib", "other"} {
+				for _, branch := range []string{"", "main", "feat/x"} {
+					want := original.Can(c.subject, c.username, c.groups, capability, repo, branch)
+					got := snap.Policy.Can(c.subject, c.username, c.groups, capability, repo, branch)
+					if got != want {
+						t.Errorf("%+v %s %q %q: database=%v file=%v", c, capability, repo, branch, got, want)
+					}
+				}
+			}
+		}
+	}
+
+	if _, err := policy.Save(ctx, st, original, 0, "test", ""); !errors.Is(err, domain.ErrPolicyConflict) {
+		t.Errorf("stale save: got %v, want conflict", err)
+	}
+}
+
+func TestResolvePrecedence(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	file := func() (*policy.Policy, error) { return mustParse(t, sharedDoc), nil }
+	check := func(name string, f func() (*policy.Policy, error), boot []string, want policy.Source) policy.Snapshot {
+		t.Helper()
+		snap, err := policy.Resolve(ctx, st, f, boot)
+		if err != nil || snap.Source != want {
+			t.Fatalf("%s: source %q, err %v; want %q", name, snap.Source, err, want)
+		}
+		return snap
+	}
+
+	if snap := check("nothing", nil, nil, policy.SourceNone); snap.Policy != nil {
+		t.Fatal("legacy mode must have no policy")
+	}
+	snap := check("bootstrap", nil, []string{"root"}, policy.SourceBootstrap)
+	if !snap.Policy.Can("", "root", nil, policy.CapPolicyAdmin, "", "") {
+		t.Error("bootstrap admin must hold policy:admin on an empty database")
+	}
+	if snap.Policy.Can("", "kazw", nil, "repo:read", "x", "") {
+		t.Error("bootstrap-only mode must default deny")
+	}
+	check("file", file, []string{"root"}, policy.SourceFile)
+
+	if _, err := policy.Save(ctx, st, &policy.Policy{}, 0, "test", ""); err != nil {
+		t.Fatal(err)
+	}
+	snap = check("database over file", file, []string{"root"}, policy.SourceDatabase)
+	if snap.Policy.Can("", "kazw", nil, "repo:read", "x", "") || !snap.Policy.Can("", "root", nil, "repo:read", "x", "") {
+		t.Error("database policy must replace the file, keeping bootstrap admins")
+	}
+}
+
+func TestPolicyCapabilitiesAreGlobal(t *testing.T) {
+	for _, doc := range []string{
+		`{"combine":[{"repo":"a","principals":["x"],"capabilities":["policy:admin"]}]}`,
+		`{"combine":[{"repo":"*","principals":["x"],"capabilities":["policy:onboard"],"branches":["main"]}]}`,
+	} {
+		if _, err := policy.Parse([]byte(doc)); err == nil {
+			t.Errorf("expected rejection of %s", doc)
+		}
+	}
+	// A scoped "*" rule grants nothing over the policy itself.
+	p := mustParse(t, `{"combine":[
+		{"repo":"*","principals":["x"],"capabilities":["*"],"branches":["feat/*"]},
+		{"repo":"a","principals":["y"],"capabilities":["*"]}]}`)
+	for _, user := range []string{"x", "y"} {
+		if p.Can("", user, nil, policy.CapPolicyAdmin, "", "") {
+			t.Errorf("%s must not hold policy:admin", user)
+		}
+	}
+}
+
+func TestCheckDelegated(t *testing.T) {
+	old := mustParse(t, sharedDoc).WithBootstrap([]string{"root"})
+	ops := policy.Caller{Subject: "uuid-ops", Username: "ops"}
+	rule := func(principal string, caps ...string) policy.Rule {
+		return policy.Rule{Repo: "work/*", Principals: []string{principal}, Capabilities: caps}
+	}
+	add := func(r policy.Rule) func(*policy.Policy) {
+		return func(p *policy.Policy) { p.Combine = append(p.Combine, r) }
+	}
+	member := func(group string, members ...string) func(*policy.Policy) {
+		return func(p *policy.Policy) { p.Groups[group] = append(p.Groups[group], members...) }
+	}
+
+	allowed := map[string]func(*policy.Policy){
+		"onboard agent":           member("bots", "new-agent"),
+		"offboard agent":          member("bots"),
+		"create group":            member("new-team", "new-agent"),
+		"delete non-protected":    func(p *policy.Policy) { delete(p.Groups, "bots") },
+		"grant agent repo rights": add(rule("new-agent", "repo:read", "repo:write", "pr:write", "key:manage")),
+		"grant group repo rights": add(rule("group:bots", "repo:admin")),
+		"remove non-privileged":   func(p *policy.Policy) { p.Combine = p.Combine[:2] },
+		"reorder is not a change": func(p *policy.Policy) { p.Combine[0], p.Combine[3] = p.Combine[3], p.Combine[0] },
+	}
+	denied := map[string]func(*policy.Policy){
+		"join admin":                member("admin", "new-agent"),
+		"empty admin":               func(p *policy.Policy) { p.Groups["admin"] = nil },
+		"delete admin":              func(p *policy.Policy) { delete(p.Groups, "admin") },
+		"join onboard group":        member("agent-operations", "new-agent"),
+		"leave onboard group":       func(p *policy.Policy) { p.Groups["agent-operations"] = nil },
+		"add self to a group":       member("bots", "ops"),
+		"add self by subject":       member("new-team", "uuid-ops"),
+		"add bootstrap to group":    member("bots", "root"),
+		"add super-admin to group":  member("bots", "kazw"),
+		"add admin peer to group":   member("new-team", "uuid-ops2"),
+		"grant star":                add(rule("new-agent", "*")),
+		"grant policy admin":        add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyAdmin}}),
+		"grant policy onboard":      add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyOnboard}}),
+		"grant policy read":         add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyRead}}),
+		"grant self":                add(rule("ops", "repo:admin")),
+		"grant everyone":            add(rule("*", "repo:write")),
+		"rule for admin group":      add(rule("group:admin", "repo:read")),
+		"rule for own group":        add(rule("group:agent-operations", "repo:admin")),
+		"rule for protected member": add(rule("kazw", "repo:read")),
+		"rule for bootstrap":        add(rule("root", "repo:read")),
+		"remove super-admin rule":   func(p *policy.Policy) { p.Combine = p.Combine[1:] },
+		"widen onboard rule":        func(p *policy.Policy) { p.Combine[1].Capabilities = []string{"*"} },
+		"mixed allowed and denied": func(p *policy.Policy) {
+			p.Groups["bots"] = append(p.Groups["bots"], "a")
+			p.Groups["admin"] = append(p.Groups["admin"], "a")
+		},
+	}
+
+	// A super-admin's memberships in ordinary groups are protected too.
+	shared := old.Clone()
+	shared.Groups["bots"] = append(shared.Groups["bots"], "kazw")
+	sharedOld := shared.WithBootstrap([]string{"root"})
+	for name, change := range map[string]func(*policy.Policy){
+		"remove super-admin from group": func(p *policy.Policy) { p.Groups["bots"] = []string{"bot"} },
+		"delete group of a super-admin": func(p *policy.Policy) { delete(p.Groups, "bots") },
+	} {
+		next := sharedOld.Clone()
+		change(next)
+		if err := policy.CheckDelegated(sharedOld, next, ops); !errors.Is(err, policy.ErrProtected) {
+			t.Errorf("%s: got %v, want ErrProtected", name, err)
+		}
+	}
+
+	for name, change := range allowed {
+		next := old.Clone()
+		if name == "offboard agent" {
+			next.Groups["bots"] = nil
+		} else {
+			change(next)
+		}
+		if err := policy.CheckDelegated(old, next, ops); err != nil {
+			t.Errorf("%s: unexpected denial: %v", name, err)
+		}
+	}
+	for name, change := range denied {
+		next := old.Clone()
+		change(next)
+		if err := policy.CheckDelegated(old, next, ops); !errors.Is(err, policy.ErrProtected) {
+			t.Errorf("%s: got %v, want ErrProtected", name, err)
+		}
+	}
+}

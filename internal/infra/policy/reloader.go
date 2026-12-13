@@ -16,31 +16,6 @@ import (
 
 const defaultDebounce = 100 * time.Millisecond
 
-type reloaderContextKeyType struct{}
-
-var reloaderContextKey = reloaderContextKeyType{}
-
-// ReloaderContextKey returns the context key used for *Reloader.
-func ReloaderContextKey() any {
-	return reloaderContextKey
-}
-
-// WithReloaderContext returns a copy of ctx with r attached.
-func WithReloaderContext(ctx context.Context, r *Reloader) context.Context {
-	return context.WithValue(ctx, reloaderContextKey, r)
-}
-
-// ReloaderFromContext retrieves *Reloader from ctx (or nil if not configured).
-func ReloaderFromContext(ctx interface{ Value(any) any }) *Reloader {
-	if ctx == nil {
-		return nil
-	}
-	if r, ok := ctx.Value(reloaderContextKey).(*Reloader); ok {
-		return r
-	}
-	return nil
-}
-
 // Reloader loads a HuJSON policy file and atomically hot-reloads it on file
 // changes (via fsnotify watching the parent directory so atomic renames work)
 // or explicit Reload() calls (such as on SIGHUP) without restarting the server.

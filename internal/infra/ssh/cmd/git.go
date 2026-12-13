@@ -181,11 +181,11 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	// Check access level: when policy-file is active, evaluate HuJSON policy;
 	// otherwise use identity/public-key DB + admin key checks.
 	var accessLevel domain.AccessLevel
-	policyReloader := policy.ReloaderFromContext(ctx)
+	// One snapshot for the whole command.
+	pol := policy.ActiveFromContext(ctx)
 	authID, hasAuth := auth.IdentityFromContext(ctx)
-	if policyReloader != nil {
-		pol := policyReloader.Current()
-		if pol != nil && hasAuth {
+	if pol != nil {
+		if hasAuth {
 			switch {
 			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, ""):
 				accessLevel = domain.AdminAccess
@@ -276,9 +276,8 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			return git.ErrNotAuthed
 		}
 		if repo == nil {
-			if policyReloader != nil {
-				pol := policyReloader.Current()
-				if pol == nil || !hasAuth || !pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, "") {
+			if pol != nil {
+				if !hasAuth || !pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, "") {
 					return git.ErrNotAuthed
 				}
 			}

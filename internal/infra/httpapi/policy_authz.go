@@ -15,13 +15,11 @@ func authorize(ctx context.Context, capability, repo, branch string) bool {
 		return false
 	}
 
-	reloader := policy.ReloaderFromContext(ctx)
-	if reloader == nil {
+	pol := policy.ActiveFromContext(ctx)
+	if pol == nil {
 		return true
 	}
-
-	pol := reloader.Current()
-	if pol == nil || !hasAuth {
+	if !hasAuth {
 		return false
 	}
 	return pol.CanWithScopes(

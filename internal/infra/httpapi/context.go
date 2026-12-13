@@ -20,7 +20,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	logger := log.FromContext(ctx).WithPrefix("http")
 	datastore := domain.StoreFromContext(ctx)
 	httpAuth := httpAuthFromContext(ctx)
-	policyReloader := policy.ReloaderFromContext(ctx)
+	policyProvider := policy.ProviderFromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -35,8 +35,8 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			if httpAuth != nil {
 				ctx = WithHTTPAuthContext(ctx, httpAuth)
 			}
-			if policyReloader != nil {
-				ctx = policy.WithReloaderContext(ctx, policyReloader)
+			if policyProvider != nil {
+				ctx = policy.WithProviderContext(ctx, policyProvider)
 			}
 			r = r.WithContext(ctx)
 

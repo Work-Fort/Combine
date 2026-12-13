@@ -55,5 +55,6 @@ func init() {
 		migrateCmd,
 		newTokenCmd(),
 		newMigrateRefsCmd(),
+		newPolicyCmd(),
 	)
 }

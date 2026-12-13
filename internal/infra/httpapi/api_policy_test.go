@@ -1,0 +1,150 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
+)
+
+// newPolicyAPI returns a function that calls a router as the named user.
+func newPolicyAPI(t *testing.T, bootstrap []string) func(user, method, path, body string) (int, string) {
+	t.Helper()
+	st := openTestStore(t)
+	cfg := config.DefaultConfig()
+	cfg.DataPath = t.TempDir()
+
+	users := map[string]auth.Identity{}
+	for _, u := range []string{"root", "kazw", "ops", "bot"} {
+		users[u] = auth.Identity{Subject: "sub-" + u, Username: u, Name: u, AuthMethod: "oidc"}
+	}
+	users["scoped"] = auth.Identity{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
+	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
+
+	ctx := config.WithContext(context.Background(), cfg)
+	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{RepoDir: t.TempDir(), DataDir: cfg.DataPath}, log.Default()))
+	ctx = domain.WithStoreContext(ctx, st)
+	ctx = log.WithContext(ctx, log.Default())
+	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, bootstrap))
+	router := NewRouter(ctx, ha)
+
+	return func(user, method, path, body string) (int, string) {
+		req := httptest.NewRequestWithContext(context.Background(), method, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+user)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+}
+
+const apiPolicyDoc = `{
+	// comments are accepted
+	"groups": {"admin": ["kazw"], "agent-operations": ["ops"], "bots": []},
+	"combine": [
+		{"repo": "*", "principals": ["group:admin"], "capabilities": ["*"]},
+		{"repo": "*", "principals": ["group:agent-operations"], "capabilities": ["policy:onboard"]},
+	],
+}`
+
+func TestPolicyAPI_TwoTierBoundary(t *testing.T) {
+	call := newPolicyAPI(t, []string{"root"})
+	expect := func(want int, user, method, path, body string) string {
+		t.Helper()
+		got, resp := call(user, method, path, body)
+		if got != want {
+			t.Errorf("%s %s %s = %d, want %d: %s", user, method, path, got, want, resp)
+		}
+		return resp
+	}
+
+	// Empty database: only the bootstrap admin can act.
+	expect(403, "kazw", "GET", "/policy", "")
+	expect(403, "ops", "PUT", "/policy", apiPolicyDoc)
+	expect(409, "root", "POST", "/policy/groups", `{"name":"x"}`)
+	expect(200, "root", "PUT", "/policy", apiPolicyDoc)
+
+	// Delegated onboarding.
+	expect(200, "ops", "GET", "/policy", "")
+	expect(403, "bot", "GET", "/policy", "")
+	expect(201, "ops", "POST", "/policy/groups", `{"name":"team"}`)
+	expect(200, "ops", "PUT", "/policy/groups/team/members/new-agent", "")
+	expect(201, "ops", "POST", "/policy/rules", `{"repo":"work/*","principals":["group:team"],"capabilities":["repo:write"]}`)
+	expect(200, "ops", "DELETE", "/policy/groups/team/members/new-agent", "")
+
+	// Every escalation is refused.
+	rev := func() string {
+		var out struct {
+			Revision json.Number `json:"revision"`
+		}
+		if err := json.Unmarshal([]byte(expect(200, "ops", "GET", "/policy", "")), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Revision.String()
+	}
+	before := rev()
+	query := "?expected_revision=" + before
+	star := `{"repo":"*","principals":["new-agent"],"capabilities":["*"]}`
+	for _, c := range [][3]string{
+		{"PUT", "/policy", apiPolicyDoc},
+		{"POST", "/policy/rollback", `{"revision":1}`},
+		{"PUT", "/policy/groups/admin/members/new-agent", ""},
+		{"DELETE", "/policy/groups/admin/members/kazw", ""},
+		{"DELETE", "/policy/groups/admin", ""},
+		{"PUT", "/policy/groups/agent-operations/members/new-agent", ""},
+		{"PUT", "/policy/groups/team/members/root", ""},
+		{"PUT", "/policy/groups/team/members/ops", ""},
+		{"POST", "/policy/rules", star},
+		{"POST", "/policy/rules", `{"repo":"*","principals":["new-agent"],"capabilities":["policy:admin"]}`},
+		{"POST", "/policy/rules", `{"repo":"*","principals":["new-agent"],"capabilities":["policy:onboard"]}`},
+		{"PUT", "/policy/rules/0" + query, star},
+		{"DELETE", "/policy/rules/0" + query, ""},
+		{"DELETE", "/policy/rules/1" + query, ""},
+	} {
+		expect(403, "ops", c[0], c[1], c[2])
+	}
+	if after := rev(); after != before {
+		t.Errorf("refused calls changed the policy: revision %s -> %s", before, after)
+	}
+
+	// A token scoped to repo:read carries no policy rights.
+	expect(403, "scoped", "GET", "/policy", "")
+
+	// Concurrency and lockout protection.
+	expect(400, "ops", "DELETE", "/policy/rules/2", "")
+	expect(409, "ops", "DELETE", "/policy/rules/2?expected_revision=1", "")
+	expect(409, "kazw", "PUT", "/policy?expected_revision=1", apiPolicyDoc)
+	expect(400, "kazw", "PUT", "/policy", `{"combine":[{"repo":"*","principals":["kazw"],"capabilities":["pr:of-nothing"]}]}`)
+
+	// Super-admin keeps full control, including rollback.
+	expect(200, "kazw", "PUT", "/policy/groups/admin/members/second", "")
+	expect(200, "kazw", "POST", "/policy/rollback", `{"revision":1}`)
+	if body := expect(200, "ops", "GET", "/policy", ""); strings.Contains(body, "second") {
+		t.Errorf("rollback did not restore revision 1: %s", body)
+	}
+	expect(200, "ops", "GET", "/policy/revisions", "")
+	expect(200, "ops", "GET", "/policy/revisions/1", "")
+	expect(404, "ops", "GET", "/policy/revisions/999", "")
+	if body := expect(200, "ops", "POST", "/policy/check", `{"username":"kazw","capability":"policy:admin"}`); !strings.Contains(body, `"allowed":true`) {
+		t.Errorf("check: %s", body)
+	}
+}
+
+func TestPolicyAPI_LockoutAndLegacyMode(t *testing.T) {
+	// With no policy at all, the legacy fallback never grants policy access.
+	call := newPolicyAPI(t, nil)
+	for _, c := range [][2]string{{"GET", "/policy"}, {"PUT", "/policy"}, {"GET", "/policy/revisions"}} {
+		if code, body := call("kazw", c[0], c[1], apiPolicyDoc); code != http.StatusForbidden {
+			t.Errorf("legacy %v = %d, want 403: %s", c, code, body)
+		}
+	}
+}

@@ -30,6 +30,8 @@ var leakedClientEnv = []string{
 	"COMBINE_SERVER_URL",
 	"COMBINE_TOKEN_FILE",
 	"COMBINE_CREDENTIALS_FILE",
+	"COMBINE_POLICY_FILE",
+	"COMBINE_BOOTSTRAP_ADMINS",
 }
 
 // scrubbedEnviron returns os.Environ() without any leakedClientEnv entries.

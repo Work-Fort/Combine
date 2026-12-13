@@ -86,7 +86,7 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 	routerCtx = backend.WithContext(routerCtx, be)
 	routerCtx = domain.WithStoreContext(routerCtx, st)
 	routerCtx = log.WithContext(routerCtx, logger)
-	routerCtx = policy.WithReloaderContext(routerCtx, rel)
+	routerCtx = policy.WithProviderContext(routerCtx, policy.NewProvider(st, rel, nil))
 	router := NewRouter(routerCtx, ha)
 
 	doReq := func(method, path, tok string, body any) *httptest.ResponseRecorder {

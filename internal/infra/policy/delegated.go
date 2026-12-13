@@ -1,0 +1,171 @@
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// ErrProtected is returned when a delegated (policy:onboard) caller attempts a
+// change reserved for policy:admin.
+var ErrProtected = errors.New("change requires policy:admin")
+
+// adminGroup is protected even when no rule references it.
+const adminGroup = "admin"
+
+// Caller identifies who is asking to change the policy.
+type Caller struct {
+	Subject  string
+	Username string
+	Groups   []string
+}
+
+func (c Caller) is(principal string) bool {
+	return (c.Subject != "" && principal == c.Subject) || (c.Username != "" && principal == c.Username)
+}
+
+// isPrivileged reports whether a rule grants anything a delegated admin may
+// never hand out or take away.
+func isPrivileged(caps []string) bool {
+	return slices.Contains(caps, "*") || hasPolicyCapability(caps)
+}
+
+// protectedGroups returns "admin" plus every group referenced by a rule that
+// grants "*", policy:admin, or policy:onboard.
+func protectedGroups(policies ...*Policy) map[string]bool {
+	out := map[string]bool{adminGroup: true}
+	for _, p := range policies {
+		for _, r := range p.Combine {
+			if !slices.Contains(r.Capabilities, "*") &&
+				!slices.Contains(r.Capabilities, CapPolicyAdmin) &&
+				!slices.Contains(r.Capabilities, CapPolicyOnboard) {
+				continue
+			}
+			for _, pr := range r.Principals {
+				if g, ok := strings.CutPrefix(strings.TrimSpace(pr), "group:"); ok {
+					out[g] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// CheckDelegated verifies that every difference between old and proposed is one
+// a policy:onboard caller may make. old must carry the bootstrap principals.
+// Every error wraps ErrProtected.
+func CheckDelegated(old, proposed *Policy, caller Caller) error {
+	deny := func(format string, args ...any) error {
+		return fmt.Errorf("%w: "+format, append([]any{ErrProtected}, args...)...)
+	}
+
+	protected := protectedGroups(old, proposed)
+
+	// Principals that a delegated admin may not add to or remove from anything.
+	guarded := func(principal string) bool {
+		if caller.is(principal) || slices.Contains(old.bootstrap, principal) {
+			return true
+		}
+		for g := range protected {
+			if slices.Contains(old.Groups[g], principal) {
+				return true
+			}
+		}
+		return false
+	}
+
+	names := map[string]bool{}
+	for n := range old.Groups {
+		names[n] = true
+	}
+	for n := range proposed.Groups {
+		names[n] = true
+	}
+	for name := range names {
+		before, hadBefore := old.Groups[name]
+		after, hasAfter := proposed.Groups[name]
+		changed := symmetricDiff(before, after)
+		if hadBefore == hasAfter && len(changed) == 0 {
+			continue
+		}
+		if protected[name] {
+			return deny("group %q is protected", name)
+		}
+		for _, m := range changed {
+			if guarded(m) {
+				return deny("membership of %q is protected (yourself, a bootstrap admin, or a member of a protected group)", m)
+			}
+		}
+	}
+
+	callerGroups := old.EffectiveGroups(caller.Subject, caller.Username, caller.Groups)
+	changedRules, err := ruleDiff(old.Combine, proposed.Combine)
+	if err != nil {
+		return err
+	}
+	for _, r := range changedRules {
+		if isPrivileged(r.Capabilities) {
+			return deny("rules granting \"*\" or policy:* capabilities are protected")
+		}
+		for _, pr := range r.Principals {
+			pr = strings.TrimSpace(pr)
+			if pr == "*" {
+				return deny("rules for every principal (\"*\") are protected")
+			}
+			if g, ok := strings.CutPrefix(pr, "group:"); ok {
+				if protected[g] {
+					return deny("group %q is protected", g)
+				}
+				if slices.Contains(callerGroups, g) {
+					return deny("you cannot change rules for your own group %q", g)
+				}
+				continue
+			}
+			if guarded(pr) {
+				return deny("rules for principal %q are protected", pr)
+			}
+		}
+	}
+	return nil
+}
+
+func symmetricDiff(a, b []string) []string {
+	var out []string
+	for _, v := range a {
+		if !slices.Contains(b, v) {
+			out = append(out, v)
+		}
+	}
+	for _, v := range b {
+		if !slices.Contains(a, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// ruleDiff returns the rules added or removed between a and b. Rules are
+// allow-only, so reordering them never changes a decision.
+func ruleDiff(a, b []Rule) ([]Rule, error) {
+	count := map[string]int{}
+	byKey := map[string]Rule{}
+	for sign, rules := range map[int][]Rule{-1: a, 1: b} {
+		for _, r := range rules {
+			key, err := json.Marshal(r)
+			if err != nil {
+				return nil, fmt.Errorf("encode rule: %w", err)
+			}
+			count[string(key)] += sign
+			byKey[string(key)] = r
+		}
+	}
+	var out []Rule
+	for key, n := range count {
+		if n != 0 {
+			out = append(out, byKey[key])
+		}
+	}
+	return out, nil
+}

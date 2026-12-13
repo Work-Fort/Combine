@@ -161,7 +161,7 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 			// Authentication middleware.
 			AuthenticationMiddleware,
 			// Context middleware.
-			ContextMiddleware(cfg, datastore, be, policy.ReloaderFromContext(ctx), logger),
+			ContextMiddleware(cfg, datastore, be, policy.ProviderFromContext(ctx), logger),
 		),
 	}
 

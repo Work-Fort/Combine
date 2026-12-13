@@ -48,7 +48,8 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("mtls-client-ca", "", "Client CA PEM bundle path for mTLS listener")
 	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
-	cmd.Flags().String("policy-file", "", "Path to HuJSON permission policy file")
+	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
+	cmd.Flags().StringSlice("bootstrap-admin", nil, "Principals (subject or username) that always hold every capability, including policy:admin")
 	cmd.Flags().String("git-ref-format", "reftable", "Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Maximum concurrent workers for background git maintenance")
@@ -149,16 +150,26 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
 
-	// Hot-reloaded HuJSON policy engine (optional — enabled when policy-file is set)
-	var policyReloader *infrapolicy.Reloader
-	if cfg.PolicyFile != "" {
-		policyReloader, err = infrapolicy.NewReloader(ctx, cfg.PolicyFile, 0)
+	// Authorization policy: database revisions are authoritative; the
+	// HuJSON policy-file is only a fallback until one is imported.
+	latestPolicy, err := store.GetLatestPolicyRevisionNumber(ctx)
+	if err != nil {
+		return fmt.Errorf("read policy revision: %w", err)
+	}
+	var policyFileReloader *infrapolicy.Reloader
+	switch {
+	case cfg.PolicyFile != "" && latestPolicy > 0:
+		logger.Warn("--policy-file is deprecated and ignored: the database holds a policy", "revision", latestPolicy)
+	case cfg.PolicyFile != "":
+		logger.Warn("--policy-file is deprecated: import it with `combine policy import`", "path", cfg.PolicyFile)
+		policyFileReloader, err = infrapolicy.NewReloader(ctx, cfg.PolicyFile, 0)
 		if err != nil {
 			return fmt.Errorf("init policy reloader: %w", err)
 		}
-		defer policyReloader.Close()
-		ctx = infrapolicy.WithReloaderContext(ctx, policyReloader)
+		defer policyFileReloader.Close()
 	}
+	policyProvider := infrapolicy.NewProvider(store, policyFileReloader, cfg.BootstrapAdmins)
+	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
 	// Sync hooks if requested
 	if syncHooksFlag {
@@ -354,10 +365,8 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 						logger.Error("failed to reload mTLS certificates", "err", err)
 					}
 				}
-				if policyReloader != nil {
-					if err := policyReloader.Reload(); err != nil {
-						logger.Error("failed to reload policy file", "err", err)
-					}
+				if err := policyProvider.Reload(); err != nil {
+					logger.Error("failed to reload policy", "err", err)
 				}
 				continue
 			}
