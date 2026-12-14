@@ -18,6 +18,7 @@ import (
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
@@ -101,10 +102,8 @@ var (
 
 			switch cmdName {
 			case hooks.PreReceiveHook:
-				if cfg.PolicyFile != "" {
-					if err := enforcePreReceivePolicy(cfg.PolicyFile, repoName, opts, stderr); err != nil {
-						return err
-					}
+				if err := enforcePreReceivePolicy(ctx, cfg, repoName, opts, stderr); err != nil {
+					return err
 				}
 				if err := enforceTrunkProtection(ctx, hks, repoName, opts, stderr); err != nil {
 					return err
@@ -183,11 +182,19 @@ func runCommand(ctx context.Context, in io.Reader, out, err io.Writer, name stri
 	return cmd.Run()
 }
 
-func enforcePreReceivePolicy(policyFile, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
-	pol, err := policy.LoadFile(policyFile)
+func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+	var file func() (*policy.Policy, error)
+	if cfg.PolicyFile != "" {
+		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
+	}
+	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, cfg.BootstrapAdmins)
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return err
+	}
+	pol := snap.Policy
+	if pol == nil {
+		return nil
 	}
 	subject := os.Getenv("COMBINE_AUTH_SUBJECT")
 	username := os.Getenv("COMBINE_USERNAME")

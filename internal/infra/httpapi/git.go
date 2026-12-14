@@ -242,7 +242,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		}
 
 		accessLevel := be.AccessLevelForIdentity(ctx, repoName, identity)
-		if policy.ReloaderFromContext(ctx) != nil {
+		if policy.ActiveFromContext(ctx) != nil {
 			accessLevel = policyAccessLevel(ctx, repoName)
 		} else if authID.AuthMethod != "" && len(authID.Scopes) > 0 {
 			scopedMax := policyAccessLevel(ctx, repoName)
@@ -265,7 +265,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 			// Create the repo if it doesn't exist.
 			if repo == nil {
-				if policy.ReloaderFromContext(ctx) != nil && !authorize(ctx, "repo:admin", repoName, "") {
+				if policy.ActiveFromContext(ctx) != nil && !authorize(ctx, "repo:admin", repoName, "") {
 					renderForbidden(w, r)
 					return
 				}

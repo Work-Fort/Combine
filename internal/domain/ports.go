@@ -130,6 +130,20 @@ type ReviewStore interface {
 	ListReviewComments(ctx context.Context, reviewID int64) ([]*ReviewComment, error)
 }
 
+// PolicyStore persists immutable authorization policy revisions.
+type PolicyStore interface {
+	// GetLatestPolicyRevision returns ErrNotFound when none exist.
+	GetLatestPolicyRevision(ctx context.Context) (*PolicyRevision, error)
+	// GetLatestPolicyRevisionNumber returns 0 when none exist.
+	GetLatestPolicyRevisionNumber(ctx context.Context) (int64, error)
+	GetPolicyRevision(ctx context.Context, revision int64) (*PolicyRevision, error)
+	// ListPolicyRevisions returns revisions newest first, without PolicyJSON.
+	ListPolicyRevisions(ctx context.Context) ([]*PolicyRevision, error)
+	// CreatePolicyRevision inserts rev.Revision, returning ErrPolicyConflict
+	// if that number is already taken.
+	CreatePolicyRevision(ctx context.Context, rev *PolicyRevision) error
+}
+
 // Store is the composite port for all persistence operations.
 type Store interface {
 	RepoStore
@@ -142,6 +156,7 @@ type Store interface {
 	IssueStore
 	PullRequestStore
 	ReviewStore
+	PolicyStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.

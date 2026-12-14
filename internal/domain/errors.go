@@ -50,4 +50,7 @@ var (
 
 	// ErrReviewNotFound is returned when a review is not found.
 	ErrReviewNotFound = errors.New("review not found")
+
+	// ErrPolicyConflict is returned when the policy changed concurrently.
+	ErrPolicyConflict = errors.New("policy revision conflict")
 )

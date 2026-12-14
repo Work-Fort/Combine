@@ -211,6 +211,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"mtls-san-suffix":          "mtls.san_suffix",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
+		"bootstrap-admin":          "bootstrap_admins",
 		"git-ref-format":           "git.ref_format",
 		"git-maintenance-schedule": "jobs.maintenance",
 		"git-maintenance-workers":  "jobs.maintenance_workers",
@@ -411,6 +412,7 @@ type Config struct {
 	InitialAdminKeys []string
 	DataPath         string
 	PolicyFile       string
+	BootstrapAdmins  []string
 	TestRun          bool
 }
 
@@ -534,6 +536,11 @@ func FromViper() (*Config, error) {
 		policyFile = abs
 	}
 
+	bootstrapAdmins, err := parseBootstrapAdmins(viper.GetStringSlice("bootstrap_admins"))
+	if err != nil {
+		return nil, err
+	}
+
 	gitRefFormat := strings.TrimSpace(viper.GetString("git.ref_format"))
 	if gitRefFormat == "" {
 		gitRefFormat = gitpkg.RefFormatReftable
@@ -569,7 +576,9 @@ func FromViper() (*Config, error) {
 		Name:       viper.GetString("name"),
 		DataPath:   dataPath,
 		PolicyFile: policyFile,
-		TestRun:    viper.GetBool("testrun"),
+
+		BootstrapAdmins: bootstrapAdmins,
+		TestRun:         viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
 			Issuer:        oidcIssuer,
 			ClientID:      strings.TrimSpace(viper.GetString("oidc.client_id")),
@@ -754,6 +763,25 @@ func FromContext(ctx interface{ Value(any) any }) *Config {
 	return nil
 }
 
+// parseBootstrapAdmins splits comma-separated entries. Only individual
+// principals are accepted.
+func parseBootstrapAdmins(raw []string) ([]string, error) {
+	var out []string
+	for _, entry := range raw {
+		for _, p := range strings.Split(entry, ",") {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			if p == "*" || strings.HasPrefix(p, "group:") {
+				return nil, fmt.Errorf("bootstrap admin %q: must be a subject or username, not a wildcard or group", p)
+			}
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // -----------------------------------------------------------------------
 // Environ — produces the env list passed to git hooks.
 // -----------------------------------------------------------------------
@@ -804,6 +832,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_UPSTREAM_ALLOW_PRIVATE=%t", c.Upstream.AllowPrivate),
 		fmt.Sprintf("COMBINE_UPSTREAM_CA_CERT=%s", c.Upstream.CACert),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
+		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 	}...)
 
 	return envs

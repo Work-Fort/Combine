@@ -30,6 +30,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 		api.Use(httpAuth.Middleware)
 		// Issue routes MUST be registered before repo routes — the {repo:.+} pattern
 		// is greedy and will swallow /repos/{repo}/issues paths otherwise.
+		RegisterPolicyRoutes(api)
 		RegisterIssueRoutes(api)
 		RegisterPullRequestRoutes(api)
 		RegisterWebhookRoutes(api)

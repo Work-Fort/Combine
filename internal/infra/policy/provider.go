@@ -1,0 +1,169 @@
+package policy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+// Source says where the active policy came from.
+type Source string
+
+// Policy sources, in order of precedence.
+const (
+	SourceDatabase  Source = "database"
+	SourceFile      Source = "file"
+	SourceBootstrap Source = "bootstrap"
+	// SourceNone means no policy is configured and the legacy
+	// collaborator checks apply.
+	SourceNone Source = "none"
+)
+
+// Snapshot is the active policy at a point in time. Policy is nil only when
+// Source is SourceNone.
+type Snapshot struct {
+	Source   Source
+	Revision int64
+	Policy   *Policy
+}
+
+// Resolve loads the active policy: the latest database revision, else the
+// fallback file policy, else bootstrap-only default deny, else none. An error
+// means the database could not be read; callers must not fall back.
+func Resolve(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap []string) (Snapshot, error) {
+	rev, err := store.GetLatestPolicyRevision(ctx)
+	switch {
+	case err == nil:
+		pol, perr := Parse([]byte(rev.PolicyJSON))
+		if perr != nil {
+			// Deny everyone but bootstrap admins, who can repair it.
+			log.Error("stored policy is invalid; denying", "revision", rev.Revision, "err", perr)
+			pol = &Policy{}
+		}
+		return Snapshot{Source: SourceDatabase, Revision: rev.Revision, Policy: pol.WithBootstrap(bootstrap)}, nil
+	case !errors.Is(err, domain.ErrNotFound):
+		return Snapshot{}, fmt.Errorf("load policy revision: %w", err)
+	}
+
+	if file != nil {
+		pol, err := file()
+		if err != nil {
+			return Snapshot{}, err
+		}
+		return Snapshot{Source: SourceFile, Policy: pol.WithBootstrap(bootstrap)}, nil
+	}
+	if len(bootstrap) > 0 {
+		return Snapshot{Source: SourceBootstrap, Policy: (&Policy{}).WithBootstrap(bootstrap)}, nil
+	}
+	return Snapshot{Source: SourceNone}, nil
+}
+
+// revisionCheckInterval bounds how long an out-of-band database import can go
+// unnoticed by a running daemon.
+const revisionCheckInterval = time.Second
+
+// Provider serves the daemon's active policy, caching the parsed database
+// revision.
+type Provider struct {
+	store     domain.PolicyStore
+	file      *Reloader
+	bootstrap []string
+
+	mu      sync.Mutex
+	cached  Snapshot
+	checked time.Time
+}
+
+// NewProvider returns a Provider. file may be nil.
+func NewProvider(store domain.PolicyStore, file *Reloader, bootstrap []string) *Provider {
+	return &Provider{store: store, file: file, bootstrap: bootstrap}
+}
+
+// Bootstrap returns the configured bootstrap admins.
+func (p *Provider) Bootstrap() []string { return p.bootstrap }
+
+// Snapshot returns the active policy. If the database cannot be read it keeps
+// the last database policy, or denies everyone when there is none.
+func (p *Provider) Snapshot(ctx context.Context) Snapshot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.cached.Source == SourceDatabase {
+		if time.Since(p.checked) < revisionCheckInterval {
+			return p.cached
+		}
+		latest, err := p.store.GetLatestPolicyRevisionNumber(ctx)
+		if err == nil && latest == p.cached.Revision {
+			p.checked = time.Now()
+			return p.cached
+		}
+	}
+
+	var file func() (*Policy, error)
+	if p.file != nil {
+		file = func() (*Policy, error) { return p.file.Current(), nil }
+	}
+	snap, err := Resolve(ctx, p.store, file, p.bootstrap)
+	if err != nil {
+		log.Error("failed to load policy", "err", err)
+		if p.cached.Source == SourceDatabase {
+			return p.cached
+		}
+		return Snapshot{Source: SourceDatabase, Policy: (&Policy{}).WithBootstrap(p.bootstrap)}
+	}
+	p.cached, p.checked = snap, time.Now()
+	return snap
+}
+
+// Invalidate forces the next Snapshot to re-read the database.
+func (p *Provider) Invalidate() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checked = time.Time{}
+}
+
+// Reload re-reads the fallback file (if any) and the database.
+func (p *Provider) Reload() error {
+	p.Invalidate()
+	if p.file != nil && p.Snapshot(context.Background()).Source == SourceFile {
+		return p.file.Reload()
+	}
+	return nil
+}
+
+type providerContextKeyType struct{}
+
+var providerContextKey = providerContextKeyType{}
+
+// ProviderContextKey returns the context key used for *Provider.
+func ProviderContextKey() any { return providerContextKey }
+
+// WithProviderContext returns a copy of ctx with p attached.
+func WithProviderContext(ctx context.Context, p *Provider) context.Context {
+	return context.WithValue(ctx, providerContextKey, p)
+}
+
+// ProviderFromContext retrieves *Provider from ctx (or nil).
+func ProviderFromContext(ctx interface{ Value(any) any }) *Provider {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(providerContextKey).(*Provider)
+	return p
+}
+
+// ActiveFromContext returns the active policy, or nil when none is configured
+// and the legacy collaborator checks apply.
+func ActiveFromContext(ctx context.Context) *Policy {
+	p := ProviderFromContext(ctx)
+	if p == nil {
+		return nil
+	}
+	return p.Snapshot(ctx).Policy
+}

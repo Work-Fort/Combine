@@ -304,7 +304,7 @@ func writeUpstreamError(w http.ResponseWriter, err error) {
 }
 
 func isRepoAdminCaller(ctx context.Context, be *backend.Backend, repoName string) bool {
-	if policy.ReloaderFromContext(ctx) != nil {
+	if policy.ActiveFromContext(ctx) != nil {
 		return authorize(ctx, "repo:admin", repoName, "")
 	}
 	if authID, ok := auth.IdentityFromContext(ctx); ok && !policy.ScopeAllows(authID.Scopes, "repo:admin") {

@@ -1,0 +1,488 @@
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"charm.land/log/v2"
+	"github.com/gorilla/mux"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
+)
+
+const maxPolicyBody = 1 << 20
+
+var (
+	policyReaders = []string{policy.CapPolicyRead, policy.CapPolicyOnboard, policy.CapPolicyAdmin}
+	policyEditors = []string{policy.CapPolicyOnboard, policy.CapPolicyAdmin}
+	policyAdmins  = []string{policy.CapPolicyAdmin}
+)
+
+// RegisterPolicyRoutes registers the runtime authorization policy API.
+func RegisterPolicyRoutes(r *mux.Router) {
+	r.HandleFunc("/policy", handleGetPolicy).Methods("GET")
+	r.HandleFunc("/policy", handlePutPolicy).Methods("PUT")
+	r.HandleFunc("/policy/revisions", handleListPolicyRevisions).Methods("GET")
+	r.HandleFunc("/policy/revisions/{rev:[0-9]+}", handleGetPolicyRevision).Methods("GET")
+	r.HandleFunc("/policy/rollback", handleRollbackPolicy).Methods("POST")
+	r.HandleFunc("/policy/check", handleCheckPolicy).Methods("POST")
+	r.HandleFunc("/policy/groups", handleListPolicyGroups).Methods("GET")
+	r.HandleFunc("/policy/groups", handleCreatePolicyGroup).Methods("POST")
+	r.HandleFunc("/policy/groups/{group}", handleDeletePolicyGroup).Methods("DELETE")
+	r.HandleFunc("/policy/groups/{group}/members/{principal}", handleAddPolicyMember).Methods("PUT")
+	r.HandleFunc("/policy/groups/{group}/members/{principal}", handleRemovePolicyMember).Methods("DELETE")
+	r.HandleFunc("/policy/rules", handleListPolicyRules).Methods("GET")
+	r.HandleFunc("/policy/rules", handleCreatePolicyRule).Methods("POST")
+	r.HandleFunc("/policy/rules/{index:[0-9]+}", handleUpdatePolicyRule).Methods("PUT")
+	r.HandleFunc("/policy/rules/{index:[0-9]+}", handleDeletePolicyRule).Methods("DELETE")
+}
+
+type policyRevisionResponse struct {
+	Revision  int64           `json:"revision"`
+	SHA256    string          `json:"sha256"`
+	CreatedBy string          `json:"created_by"`
+	Note      string          `json:"note"`
+	CreatedAt time.Time       `json:"created_at"`
+	Policy    json.RawMessage `json:"policy,omitempty"`
+}
+
+type policyResponse struct {
+	Source   policy.Source   `json:"source"`
+	Revision int64           `json:"revision"`
+	Policy   json.RawMessage `json:"policy"`
+}
+
+type policyRuleResponse struct {
+	Index int `json:"index"`
+	policy.Rule
+}
+
+func revisionResponse(r *domain.PolicyRevision) policyRevisionResponse {
+	resp := policyRevisionResponse{
+		Revision:  r.Revision,
+		SHA256:    r.SHA256,
+		CreatedBy: r.CreatedBy,
+		Note:      r.Note,
+		CreatedAt: r.CreatedAt,
+	}
+	if r.PolicyJSON != "" {
+		resp.Policy = json.RawMessage(r.PolicyJSON)
+	}
+	return resp
+}
+
+// policyRequest is an authorized call against the policy API.
+type policyRequest struct {
+	provider *policy.Provider
+	snap     policy.Snapshot
+	id       auth.Identity
+}
+
+func (p *policyRequest) holds(capability string) bool {
+	return p.snap.Policy.CanWithScopes(p.id.Subject, p.id.Username, p.id.Groups, p.id.Scopes, capability, "", "")
+}
+
+// authorizePolicy requires one of caps. Unlike authorize, it denies when no
+// policy is active: the legacy fallback never grants policy access.
+func authorizePolicy(w http.ResponseWriter, r *http.Request, caps []string) (*policyRequest, bool) {
+	ctx := r.Context()
+	id, ok := auth.IdentityFromContext(ctx)
+	provider := policy.ProviderFromContext(ctx)
+	if ok && provider != nil {
+		// Writes must be computed against the newest revision.
+		provider.Invalidate()
+		req := &policyRequest{provider: provider, snap: provider.Snapshot(ctx), id: id}
+		if req.snap.Policy != nil && slices.ContainsFunc(caps, req.holds) {
+			return req, true
+		}
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+	return nil, false
+}
+
+func writePolicyError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// expectedRevision parses the optional expected_revision query parameter and
+// rejects the request if it does not match the active revision.
+func expectedRevision(w http.ResponseWriter, r *http.Request, req *policyRequest, required bool) bool {
+	raw := r.URL.Query().Get("expected_revision")
+	if raw == "" {
+		if required {
+			writePolicyError(w, http.StatusBadRequest, "expected_revision is required")
+			return false
+		}
+		return true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, "invalid expected_revision")
+		return false
+	}
+	if n != req.snap.Revision {
+		writePolicyError(w, http.StatusConflict, "policy changed: active revision is "+strconv.FormatInt(req.snap.Revision, 10))
+		return false
+	}
+	return true
+}
+
+// commitPolicy validates proposed, enforces the two-tier admin boundary, and
+// stores it as the revision following req.snap.
+func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, proposed *policy.Policy, status int) {
+	ctx := r.Context()
+	data, err := proposed.Canonical()
+	if err == nil {
+		proposed, err = policy.Parse(data)
+	}
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if req.holds(policy.CapPolicyAdmin) {
+		if len(req.provider.Bootstrap()) == 0 &&
+			!proposed.Can(req.id.Subject, req.id.Username, req.id.Groups, policy.CapPolicyAdmin, "", "") {
+			writePolicyError(w, http.StatusBadRequest, "refusing a policy that removes your own policy:admin; configure --bootstrap-admin or keep a rule granting it to you")
+			return
+		}
+	} else {
+		caller := policy.Caller{Subject: req.id.Subject, Username: req.id.Username, Groups: req.id.Groups}
+		if err := policy.CheckDelegated(req.snap.Policy, proposed, caller); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, policy.ErrProtected) {
+				status = http.StatusForbidden
+			}
+			writePolicyError(w, status, err.Error())
+			return
+		}
+	}
+
+	author := req.id.Username
+	if author == "" {
+		author = req.id.Subject
+	}
+	rev, err := policy.Save(ctx, domain.StoreFromContext(ctx), proposed, req.snap.Revision, author, r.URL.Query().Get("note"))
+	req.provider.Invalidate()
+	switch {
+	case errors.Is(err, domain.ErrPolicyConflict):
+		writePolicyError(w, http.StatusConflict, "policy changed concurrently; retry")
+	case err != nil:
+		log.FromContext(ctx).Error("failed to save policy", "err", err)
+		writePolicyError(w, http.StatusInternalServerError, "failed to save policy")
+	default:
+		log.FromContext(ctx).Info("policy updated", "revision", rev.Revision, "by", rev.CreatedBy, "sha256", rev.SHA256)
+		writeJSON(w, status, revisionResponse(rev))
+	}
+}
+
+// editPolicy authorizes a group or rule change. Those edit the database
+// policy only, so they never cut a file-backed daemon over by accident.
+func editPolicy(w http.ResponseWriter, r *http.Request, indexed bool) (*policyRequest, bool) {
+	req, ok := authorizePolicy(w, r, policyEditors)
+	if !ok {
+		return nil, false
+	}
+	if req.snap.Source != policy.SourceDatabase {
+		writePolicyError(w, http.StatusConflict, "no database policy yet; a policy:admin must import one first")
+		return nil, false
+	}
+	if !expectedRevision(w, r, req, indexed) {
+		return nil, false
+	}
+	return req, true
+}
+
+func handleGetPolicy(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyReaders)
+	if !ok {
+		return
+	}
+	data, err := req.snap.Policy.Canonical()
+	if err != nil {
+		writePolicyError(w, http.StatusInternalServerError, "failed to encode policy")
+		return
+	}
+	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data})
+}
+
+func handlePutPolicy(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyAdmins)
+	if !ok || !expectedRevision(w, r, req, false) {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPolicyBody))
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	proposed, err := policy.Parse(body)
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	commitPolicy(w, r, req, proposed, http.StatusOK)
+}
+
+func handleListPolicyRevisions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := authorizePolicy(w, r, policyReaders); !ok {
+		return
+	}
+	revs, err := domain.StoreFromContext(r.Context()).ListPolicyRevisions(r.Context())
+	if err != nil {
+		writePolicyError(w, http.StatusInternalServerError, "failed to list policy revisions")
+		return
+	}
+	resp := make([]policyRevisionResponse, 0, len(revs))
+	for _, rev := range revs {
+		resp = append(resp, revisionResponse(rev))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func lookupRevision(w http.ResponseWriter, r *http.Request, n int64) (*domain.PolicyRevision, bool) {
+	rev, err := domain.StoreFromContext(r.Context()).GetPolicyRevision(r.Context(), n)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		writePolicyError(w, http.StatusNotFound, "policy revision not found")
+	case err != nil:
+		writePolicyError(w, http.StatusInternalServerError, "failed to load policy revision")
+	default:
+		return rev, true
+	}
+	return nil, false
+}
+
+func handleGetPolicyRevision(w http.ResponseWriter, r *http.Request) {
+	if _, ok := authorizePolicy(w, r, policyReaders); !ok {
+		return
+	}
+	n, err := strconv.ParseInt(mux.Vars(r)["rev"], 10, 64)
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, "invalid revision")
+		return
+	}
+	if rev, ok := lookupRevision(w, r, n); ok {
+		writeJSON(w, http.StatusOK, revisionResponse(rev))
+	}
+}
+
+func handleRollbackPolicy(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyAdmins)
+	if !ok || !expectedRevision(w, r, req, false) {
+		return
+	}
+	var body struct {
+		Revision int64 `json:"revision"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Revision <= 0 {
+		writePolicyError(w, http.StatusBadRequest, "revision is required")
+		return
+	}
+	rev, ok := lookupRevision(w, r, body.Revision)
+	if !ok {
+		return
+	}
+	proposed, err := policy.Parse([]byte(rev.PolicyJSON))
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	commitPolicy(w, r, req, proposed, http.StatusOK)
+}
+
+func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyReaders)
+	if !ok {
+		return
+	}
+	var body struct {
+		Subject    string   `json:"subject"`
+		Username   string   `json:"username"`
+		Groups     []string `json:"groups"`
+		Scopes     []string `json:"scopes"`
+		Capability string   `json:"capability"`
+		Repo       string   `json:"repo"`
+		Branch     string   `json:"branch"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writePolicyError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if _, known := policy.KnownCapabilities[body.Capability]; !known {
+		writePolicyError(w, http.StatusBadRequest, "unknown capability")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"allowed": req.snap.Policy.CanWithScopes(body.Subject, body.Username, body.Groups, body.Scopes,
+			body.Capability, body.Repo, body.Branch),
+		"source":   req.snap.Source,
+		"revision": req.snap.Revision,
+	})
+}
+
+func handleListPolicyGroups(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyReaders)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"source":   req.snap.Source,
+		"revision": req.snap.Revision,
+		"groups":   req.snap.Policy.Clone().Groups,
+	})
+}
+
+func handleCreatePolicyGroup(w http.ResponseWriter, r *http.Request) {
+	req, ok := editPolicy(w, r, false)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name    string   `json:"name"`
+		Members []string `json:"members"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writePolicyError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	next := req.snap.Policy.Clone()
+	if _, exists := next.Groups[body.Name]; exists {
+		writePolicyError(w, http.StatusConflict, "group already exists")
+		return
+	}
+	if body.Members == nil {
+		body.Members = []string{}
+	}
+	next.Groups[body.Name] = body.Members
+	commitPolicy(w, r, req, next, http.StatusCreated)
+}
+
+// editGroup applies change to an existing group's members.
+func editGroup(w http.ResponseWriter, r *http.Request, change func(next *policy.Policy, name string, members []string) bool) {
+	req, ok := editPolicy(w, r, false)
+	if !ok {
+		return
+	}
+	name := mux.Vars(r)["group"]
+	next := req.snap.Policy.Clone()
+	members, exists := next.Groups[name]
+	if !exists {
+		writePolicyError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	if !change(next, name, members) {
+		writePolicyError(w, http.StatusNotFound, "member not found")
+		return
+	}
+	commitPolicy(w, r, req, next, http.StatusOK)
+}
+
+func handleDeletePolicyGroup(w http.ResponseWriter, r *http.Request) {
+	editGroup(w, r, func(next *policy.Policy, name string, _ []string) bool {
+		delete(next.Groups, name)
+		return true
+	})
+}
+
+func handleAddPolicyMember(w http.ResponseWriter, r *http.Request) {
+	principal := mux.Vars(r)["principal"]
+	editGroup(w, r, func(next *policy.Policy, name string, members []string) bool {
+		if !slices.Contains(members, principal) {
+			next.Groups[name] = append(members, principal)
+		}
+		return true
+	})
+}
+
+func handleRemovePolicyMember(w http.ResponseWriter, r *http.Request) {
+	principal := mux.Vars(r)["principal"]
+	editGroup(w, r, func(next *policy.Policy, name string, members []string) bool {
+		if !slices.Contains(members, principal) {
+			return false
+		}
+		next.Groups[name] = slices.DeleteFunc(members, func(m string) bool { return m == principal })
+		return true
+	})
+}
+
+func handleListPolicyRules(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyReaders)
+	if !ok {
+		return
+	}
+	rules := req.snap.Policy.Clone().Combine
+	resp := make([]policyRuleResponse, 0, len(rules))
+	for i, rule := range rules {
+		resp = append(resp, policyRuleResponse{Index: i, Rule: rule})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"source":   req.snap.Source,
+		"revision": req.snap.Revision,
+		"rules":    resp,
+	})
+}
+
+func decodeRule(w http.ResponseWriter, r *http.Request) (policy.Rule, bool) {
+	var rule policy.Rule
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPolicyBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rule); err != nil {
+		writePolicyError(w, http.StatusBadRequest, "invalid rule")
+		return policy.Rule{}, false
+	}
+	return rule, true
+}
+
+func handleCreatePolicyRule(w http.ResponseWriter, r *http.Request) {
+	req, ok := editPolicy(w, r, false)
+	if !ok {
+		return
+	}
+	rule, ok := decodeRule(w, r)
+	if !ok {
+		return
+	}
+	next := req.snap.Policy.Clone()
+	next.Combine = append(next.Combine, rule)
+	commitPolicy(w, r, req, next, http.StatusCreated)
+}
+
+// editRule applies change at an existing rule index. The caller must name the
+// revision the index was read from.
+func editRule(w http.ResponseWriter, r *http.Request, change func(next *policy.Policy, i int)) {
+	req, ok := editPolicy(w, r, true)
+	if !ok {
+		return
+	}
+	next := req.snap.Policy.Clone()
+	i, err := strconv.Atoi(mux.Vars(r)["index"])
+	if err != nil || i >= len(next.Combine) {
+		writePolicyError(w, http.StatusNotFound, "rule not found")
+		return
+	}
+	change(next, i)
+	commitPolicy(w, r, req, next, http.StatusOK)
+}
+
+func handleUpdatePolicyRule(w http.ResponseWriter, r *http.Request) {
+	rule, ok := decodeRule(w, r)
+	if !ok {
+		return
+	}
+	editRule(w, r, func(next *policy.Policy, i int) { next.Combine[i] = rule })
+}
+
+func handleDeletePolicyRule(w http.ResponseWriter, r *http.Request) {
+	editRule(w, r, func(next *policy.Policy, i int) {
+		next.Combine = slices.Delete(next.Combine, i, i+1)
+	})
+}

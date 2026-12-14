@@ -20,6 +20,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
@@ -874,7 +875,12 @@ func serviceLfsLocksDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Force {
-		if !identity.IsAdmin {
+		// With a policy active, repo:admin replaces the legacy admin flag.
+		isAdmin := identity.IsAdmin
+		if policy.ActiveFromContext(ctx) != nil {
+			isAdmin = authorize(ctx, "repo:admin", repo.Name, "")
+		}
+		if !isAdmin {
 			logger.Error("non-admin identity attempted force delete", "username", identity.Username)
 			renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{
 				Message: "admin access required for force delete",
