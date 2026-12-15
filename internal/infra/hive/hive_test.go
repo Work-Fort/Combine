@@ -1,0 +1,281 @@
+package hive
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+)
+
+// selfSigned writes a certificate that serves as its own CA.
+func selfSigned(t *testing.T, dir, name string) (certFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		IsCA:        true, BasicConstraintsValid: true,
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile = filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
+	for path, block := range map[string]*pem.Block{
+		certFile: {Type: "CERTIFICATE", Bytes: der}, keyFile: {Type: "EC PRIVATE KEY", Bytes: keyDER},
+	} {
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return certFile, keyFile
+}
+
+// newHive starts a fake Hive that requires a client certificate.
+func newHive(t *testing.T, h http.HandlerFunc) (*Syncer, *sqlite.Store, Config) {
+	t.Helper()
+	dir := t.TempDir()
+	srvCert, srvKey := selfSigned(t, dir, "hive")
+	cliCert, cliKey := selfSigned(t, dir, "combine")
+	pair, err := tls.LoadX509KeyPair(srvCert, srvKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientPEM, err := os.ReadFile(cliCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(clientPEM)
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ErrorLog = log.New(io.Discard).StandardLog()
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := Config{URL: srv.URL + "/", CertFile: cliCert, KeyFile: cliKey, CACertFile: srvCert}
+	client, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewSyncer(client, st, log.New(io.Discard)), st, cfg
+}
+
+func doc(etag, member string) string {
+	return `{"etag":"` + etag + `","teams":[{"id":"t1","slug":"eng","display_name":"Eng","sharkfin_handle":null,"members":[` +
+		`{"kind":"agent","principal":"` + member + `","username":"` + member + `","can_hold_handle":false}]}]}`
+}
+
+func TestSync(t *testing.T) {
+	var (
+		body, gotPath, gotMatch string
+		respond                 http.HandlerFunc
+	)
+	s, st, _ := newHive(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotMatch = r.URL.Path, r.Header.Get("If-None-Match")
+		if respond != nil {
+			respond(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	ctx := context.Background()
+	clock := time.Unix(1700000000, 0).UTC()
+	s.now = func() time.Time { return clock }
+	get := func() domain.TeamDirectory {
+		t.Helper()
+		d, err := st.GetTeamDirectory(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *d
+	}
+
+	// A failure before the first success leaves "never synced".
+	respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotModified) }
+	if err := s.Sync(ctx); err == nil || !get().CheckedAt.IsZero() {
+		t.Fatalf("unrequested 304 accepted: %v", err)
+	}
+	respond, body = nil, doc("e-9", "bot")
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v1/directory/teams" || gotMatch != "" {
+		t.Errorf("first request: path %q, If-None-Match %q", gotPath, gotMatch)
+	}
+	good := get()
+	if good.ETag != "e-9" || good.Teams[0].Members[0].ID != "bot" || !good.CheckedAt.Equal(clock) || good.LastError != "" {
+		t.Fatalf("directory = %+v", good)
+	}
+
+	// Every bad answer keeps the copy and its age.
+	valid := doc("e-10", "other")
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code); _, _ = io.WriteString(w, valid) }
+	}
+	text := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, s) }
+	}
+	for name, h := range map[string]http.HandlerFunc{
+		"server error": status(500),
+		"forbidden":    status(403),
+		"redirect": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		},
+		"no content": status(204),
+		"cut short with a length": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100000")
+			_, _ = io.WriteString(w, valid)
+		},
+		"cut short JSON":    text(valid[:len(valid)-5]),
+		"empty":             text(""),
+		"not JSON":          text("<html>"),
+		"trailing data":     text(valid + valid),
+		"null":              text("null"),
+		"empty object":      text("{}"),
+		"no teams":          text(`{"etag":"e-10"}`),
+		"null teams":        text(`{"etag":"e-10","teams":null}`),
+		"no etag":           text(`{"teams":[]}`),
+		"etag with a quote": text(`{"etag":"a\"b","teams":[]}`),
+		"no members":        text(`{"etag":"e","teams":[{"id":"t1","slug":"eng"}]}`),
+		"no id":             text(`{"etag":"e","teams":[{"slug":"eng","members":[]}]}`),
+		"bad slug":          text(`{"etag":"e","teams":[{"id":"t1","slug":"Eng ","members":[]}]}`),
+		"duplicate slug":    text(`{"etag":"e","teams":[{"id":"t1","slug":"eng","members":[]},{"id":"t2","slug":"eng","members":[]}]}`),
+		"duplicate id":      text(`{"etag":"e","teams":[{"id":"t1","slug":"eng","members":[]},{"id":"t1","slug":"ops","members":[]}]}`),
+		"unknown kind":      text(strings.Replace(valid, `"agent"`, `"robot"`, 1)),
+		"no principal":      text(strings.Replace(valid, `"principal":"other"`, `"principal":""`, 1)),
+		"wrong type":        text(strings.Replace(valid, `"principal":"other"`, `"principal":7`, 1)),
+	} {
+		respond, clock = h, clock.Add(time.Second)
+		err := s.Sync(ctx)
+		got := get()
+		if err == nil || got.ETag != good.ETag || !reflect.DeepEqual(got.Teams, good.Teams) || !got.CheckedAt.Equal(good.CheckedAt) {
+			t.Errorf("%s: err %v, directory %+v", name, err, got)
+		}
+		if got.LastError == "" || !got.LastAttemptAt.Equal(clock) {
+			t.Errorf("%s: failure not recorded: %+v", name, got)
+		}
+	}
+
+	// A 304 counts as a successful check.
+	clock = clock.Add(time.Minute)
+	respond = func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != `"e-9"` {
+			t.Errorf("If-None-Match = %q", r.Header.Get("If-None-Match"))
+		}
+		w.WriteHeader(http.StatusNotModified)
+	}
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); !got.CheckedAt.Equal(clock) || got.LastError != "" || !reflect.DeepEqual(got.Teams, good.Teams) {
+		t.Errorf("after 304: %+v", got)
+	}
+
+	// An ETag that looks older (a restored Hive) is still a change.
+	respond, body = nil, doc("e-2", "restored")
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.ETag != "e-2" || got.Teams[0].Members[0].ID != "restored" {
+		t.Errorf("older-looking ETag ignored: %+v", got)
+	}
+	body = `{"etag":"e-3","teams":[]}`
+	if err := s.Sync(ctx); err != nil || len(get().Teams) != 0 {
+		t.Errorf("empty directory: %v, %+v", err, get())
+	}
+}
+
+func TestSyncWithoutUsableCertificate(t *testing.T) {
+	s, st, cfg := newHive(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, doc("e", "bot")) })
+	ctx := context.Background()
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Certificates are re-read, so a swapped one takes effect without a restart.
+	other, otherKey := selfSigned(t, t.TempDir(), "stranger")
+	for from, to := range map[string]string{other: cfg.CertFile, otherKey: cfg.KeyFile} {
+		data, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Sync(ctx); err == nil {
+		t.Error("synced with an untrusted client certificate")
+	}
+	if err := os.Remove(cfg.CertFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(ctx); err == nil {
+		t.Error("synced without a client certificate")
+	}
+	if d, err := st.GetTeamDirectory(ctx); err != nil || len(d.Teams) != 1 || strings.Contains(d.LastError, "https://") {
+		t.Errorf("directory = %+v, %v", d, err)
+	}
+}
+
+// testdata/directory.json was captured from Hive's own REST handler.
+func TestParseRealHiveResponse(t *testing.T) {
+	data, err := os.ReadFile("testdata/directory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := parseDirectory(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.etag != "05d78b00149f1c8fd466d535d55beb50-6-5b6d74f7373b7d1d" || len(d.teams) != 2 ||
+		len(d.teams[0].Members) != 0 || len(d.teams[1].Members) != 3 ||
+		d.teams[1].Members[2] != (domain.TeamMember{Principal: domain.Principal{Kind: "user", ID: "sub-alice"}, Username: "alice"}) {
+		t.Errorf("directory = %+v", d)
+	}
+}
+
+func TestNewClientValidation(t *testing.T) {
+	for _, u := range []string{"", "http://hive.example", "hive.example", "https://", "https://u:p@hive.example", "https://hive.example?x=1"} {
+		if _, err := NewClient(Config{URL: u, CertFile: "c", KeyFile: "k"}); err == nil {
+			t.Errorf("accepted URL %q", u)
+		}
+	}
+	if _, err := NewClient(Config{URL: "https://hive.example"}); err == nil {
+		t.Error("accepted a missing client certificate")
+	}
+}
