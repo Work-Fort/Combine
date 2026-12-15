@@ -72,6 +72,10 @@ type ImportUpstreamRequest struct {
 	PublicTags     []string `json:"public_tags,omitempty"`
 	SyncMode       string   `json:"sync_mode,omitempty"`
 	AllowTrunkPush bool     `json:"allow_trunk_push,omitempty"`
+	// UpstreamEvents opts in to polling GitHub for events.
+	UpstreamEvents bool `json:"upstream_events,omitempty"`
+	// ReleaseWorkflow names the Actions workflow that builds releases (default "Release").
+	ReleaseWorkflow string `json:"release_workflow,omitempty"`
 }
 
 // UpdateUpstreamRequest updates selective upstream sync settings for an existing repository.
@@ -81,6 +85,9 @@ type UpdateUpstreamRequest struct {
 	PublicTags     []string `json:"public_tags,omitempty"`
 	SyncMode       *string  `json:"sync_mode,omitempty"`
 	AllowTrunkPush *bool    `json:"allow_trunk_push,omitempty"`
+
+	UpstreamEvents  *bool   `json:"upstream_events,omitempty"`
+	ReleaseWorkflow *string `json:"release_workflow,omitempty"`
 }
 
 // SyncOptions controls selective inbound sync execution.
@@ -452,6 +459,16 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		return nil, nil, err
 	}
 
+	releaseWorkflow := strings.TrimSpace(req.ReleaseWorkflow)
+	if releaseWorkflow == "" {
+		releaseWorkflow = domain.DefaultUpstreamReleaseWorkflow
+	}
+	if err := validateUpstreamEvents(&domain.Repo{
+		UpstreamURL: req.UpstreamURL, UpstreamEvents: req.UpstreamEvents, UpstreamReleaseWorkflow: releaseWorkflow,
+	}); err != nil {
+		return nil, nil, err
+	}
+
 	rp := d.repoPath(name)
 	if _, statErr := os.Stat(rp); statErr == nil {
 		return nil, nil, domain.ErrRepoExist
@@ -494,6 +511,9 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		UpstreamPublicTags:     publicTags,
 		UpstreamSyncMode:       syncMode,
 		UpstreamAllowTrunkPush: req.AllowTrunkPush,
+
+		UpstreamEvents:          req.UpstreamEvents,
+		UpstreamReleaseWorkflow: releaseWorkflow,
 	}
 
 	syncRes, syncErr := d.syncRepoLocked(ctx, r, repoRec, SyncOptions{}, host, scheme)
@@ -514,7 +534,11 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 	}
 
 	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
-		return tx.CreateRepo(ctx, repoRec)
+		if err := tx.CreateRepo(ctx, repoRec); err != nil || !repoRec.UpstreamEvents {
+			return err
+		}
+		_, err := tx.EnsureUpstreamFeed(ctx, repoRec.ID)
+		return err
 	}); err != nil {
 		if errors.Is(err, domain.ErrAlreadyExists) || errors.Is(err, domain.ErrRepoExist) {
 			return nil, nil, domain.ErrRepoExist
@@ -542,6 +566,7 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 		return nil, err
 	}
 
+	oldURL := repo.UpstreamURL
 	if req.UpstreamURL != nil {
 		trimmed := strings.TrimSpace(*req.UpstreamURL)
 		if trimmed != "" {
@@ -575,9 +600,34 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 	if req.AllowTrunkPush != nil {
 		repo.UpstreamAllowTrunkPush = *req.AllowTrunkPush
 	}
+	if req.UpstreamEvents != nil {
+		repo.UpstreamEvents = *req.UpstreamEvents
+	}
+	if req.ReleaseWorkflow != nil {
+		repo.UpstreamReleaseWorkflow = strings.TrimSpace(*req.ReleaseWorkflow)
+		if repo.UpstreamReleaseWorkflow == "" {
+			repo.UpstreamReleaseWorkflow = domain.DefaultUpstreamReleaseWorkflow
+		}
+	}
+	if err := validateUpstreamEvents(repo); err != nil {
+		return nil, err
+	}
 
 	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
-		return tx.UpdateRepo(ctx, repo)
+		if err := tx.UpdateRepo(ctx, repo); err != nil {
+			return err
+		}
+		if !sameGitHubRepo(oldURL, repo.UpstreamURL) {
+			// Another repository's events do not continue this feed.
+			if err := tx.DeleteUpstreamFeed(ctx, repo.ID); err != nil {
+				return err
+			}
+		}
+		if !repo.UpstreamEvents {
+			return nil
+		}
+		_, err := tx.EnsureUpstreamFeed(ctx, repo.ID)
+		return err
 	}); err != nil {
 		return nil, err
 	}

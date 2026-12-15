@@ -27,6 +27,8 @@ type BackendConfig struct {
 	UpstreamAllowedHosts []string
 	UpstreamAllowPrivate bool
 	UpstreamCACert       string
+	// UpstreamGitHubAPIURL overrides https://api.github.com, e.g. in tests.
+	UpstreamGitHubAPIURL string
 }
 
 // Backend is the Combine backend that handles users, repositories, and

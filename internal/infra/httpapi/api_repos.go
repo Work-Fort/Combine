@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -48,6 +49,7 @@ type repoResponse struct {
 	UpstreamLastSyncAt     *time.Time `json:"upstream_last_sync_at,omitempty"`
 	UpstreamLastSyncStatus string     `json:"upstream_last_sync_status,omitempty"`
 	UpstreamLastSyncError  string     `json:"upstream_last_sync_error,omitempty"`
+	UpstreamEvents         bool       `json:"upstream_events"`
 	AllowSquashMerge       bool       `json:"allow_squash_merge"`
 	AllowMergeCommit       bool       `json:"allow_merge_commit"`
 	AllowRebaseMerge       bool       `json:"allow_rebase_merge"`
@@ -70,6 +72,7 @@ func repoToResponse(r *domain.Repo) repoResponse {
 		UpstreamLastSyncAt:     r.UpstreamLastSyncAt,
 		UpstreamLastSyncStatus: r.UpstreamLastSyncStatus,
 		UpstreamLastSyncError:  r.UpstreamLastSyncError,
+		UpstreamEvents:         r.UpstreamEvents,
 		AllowSquashMerge:       r.AllowSquashMerge,
 		AllowMergeCommit:       r.AllowMergeCommit,
 		AllowRebaseMerge:       r.AllowRebaseMerge,
@@ -88,6 +91,7 @@ func RegisterRepoRoutes(r *mux.Router) {
 	r.HandleFunc("/repos", handleCreateRepo).Methods("POST")
 	r.HandleFunc("/repos/import", handleImportRepo).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/upstream/publish", handlePublishUpstreamBranch).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/upstream/events", handleListUpstreamEvents).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream", handleGetRepoUpstream).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream", handleUpdateRepoUpstream).Methods("PATCH")
 	r.HandleFunc("/repos/{repo:.+}/sync", handleSyncRepoUpstream).Methods("POST")
@@ -254,6 +258,43 @@ type upstreamStatusResponse struct {
 	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
 	LastSyncStatus string     `json:"last_sync_status,omitempty"`
 	LastSyncError  string     `json:"last_sync_error,omitempty"`
+
+	UpstreamEvents  bool                     `json:"upstream_events"`
+	ReleaseWorkflow string                   `json:"release_workflow"`
+	EventSources    []upstreamSourceResponse `json:"event_sources"`
+}
+
+// upstreamSourceResponse is the last poll status of one upstream event source.
+type upstreamSourceResponse struct {
+	Source        string     `json:"source"`
+	Status        string     `json:"status"`
+	Error         string     `json:"error,omitempty"`
+	LastPollAt    *time.Time `json:"last_poll_at,omitempty"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// writeUpstreamStatus responds with the repo's upstream settings and status.
+func writeUpstreamStatus(ctx context.Context, w http.ResponseWriter, be *backend.Backend, repo *domain.Repo) {
+	resp := upstreamFromRepo(repo)
+	states, err := be.UpstreamPollStates(ctx, repo)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to read upstream poll status"})
+		return
+	}
+	for _, s := range states {
+		resp.EventSources = append(resp.EventSources, upstreamSourceResponse{
+			Source: s.Source, Status: s.Status, Error: s.Error,
+			LastPollAt: timePtr(s.LastPollAt), LastSuccessAt: timePtr(s.LastSuccessAt),
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type syncUpstreamRequest struct {
@@ -283,6 +324,10 @@ func upstreamFromRepo(r *domain.Repo) upstreamStatusResponse {
 		LastSyncAt:     r.UpstreamLastSyncAt,
 		LastSyncStatus: r.UpstreamLastSyncStatus,
 		LastSyncError:  r.UpstreamLastSyncError,
+
+		UpstreamEvents:  r.UpstreamEvents,
+		ReleaseWorkflow: r.UpstreamReleaseWorkflow,
+		EventSources:    []upstreamSourceResponse{},
 	}
 }
 
@@ -360,7 +405,7 @@ func handleGetRepoUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, upstreamFromRepo(repo))
+	writeUpstreamStatus(ctx, w, be, repo)
 }
 
 func handleUpdateRepoUpstream(w http.ResponseWriter, r *http.Request) {
@@ -383,7 +428,7 @@ func handleUpdateRepoUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, upstreamFromRepo(repo))
+	writeUpstreamStatus(ctx, w, be, repo)
 }
 
 func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
@@ -442,4 +487,46 @@ func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, res)
+}
+
+const (
+	defaultEventsLimit = 100
+	maxEventsLimit     = 500
+)
+
+// handleListUpstreamEvents returns a page of the repo's upstream event feed.
+func handleListUpstreamEvents(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:read", name, "") {
+		return
+	}
+
+	var after int64
+	limit := defaultEventsLimit
+	var err error
+	if v := r.URL.Query().Get("after"); v != "" {
+		if after, err = strconv.ParseInt(v, 10, 64); err != nil || after < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "after must be a non-negative integer"})
+			return
+		}
+	}
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > maxEventsLimit {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be between 1 and 500"})
+			return
+		}
+	}
+
+	page, err := be.UpstreamEvents(ctx, name, after, limit)
+	if errors.Is(err, domain.ErrRepoNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "repository not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list upstream events"})
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }

@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"io"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -34,6 +35,9 @@ type SettingStore interface {
 	SetAnonAccess(ctx context.Context, level AccessLevel) error
 	GetAllowKeylessAccess(ctx context.Context) (bool, error)
 	SetAllowKeylessAccess(ctx context.Context, allow bool) error
+	// GetSetting returns ErrNotFound when the key is not set.
+	GetSetting(ctx context.Context, key string) (string, error)
+	SetSetting(ctx context.Context, key, value string) error
 }
 
 // LFSStore is the port for Git LFS persistence.
@@ -144,6 +148,27 @@ type PolicyStore interface {
 	CreatePolicyRevision(ctx context.Context, rev *PolicyRevision) error
 }
 
+// UpstreamEventStore persists per-repository upstream event feeds.
+type UpstreamEventStore interface {
+	// EnsureUpstreamFeed returns the repo's feed, creating it if needed.
+	EnsureUpstreamFeed(ctx context.Context, repoID int64) (*UpstreamFeed, error)
+	// DeleteUpstreamFeed drops the feed with its events and poll state.
+	DeleteUpstreamFeed(ctx context.Context, repoID int64) error
+	ListUpstreamPollStates(ctx context.Context, repoID int64) ([]*UpstreamPollState, error)
+	// GetUpstreamItem returns ErrNotFound when the item is unknown.
+	GetUpstreamItem(ctx context.Context, repoID int64, kind, key string) (*UpstreamItem, error)
+	ListActiveUpstreamItems(ctx context.Context, repoID int64, kind string) ([]*UpstreamItem, error)
+	// CommitUpstreamPoll atomically stores events, items and poll state, and
+	// advances c.Feed.Version. Events whose ID is already in the feed are
+	// skipped. It returns ErrUpstreamFeedChanged if c.Feed is out of date.
+	CommitUpstreamPoll(ctx context.Context, c *UpstreamPollCommit) error
+	// ListUpstreamEvents returns a consistent page of events after a sequence number.
+	ListUpstreamEvents(ctx context.Context, repoID, after int64, limit int) (*UpstreamEventPage, error)
+	// PruneUpstreamEvents deletes events and inactive items recorded before
+	// the cutoff. The newest event of each feed is always kept.
+	PruneUpstreamEvents(ctx context.Context, before time.Time) (int64, error)
+}
+
 // Store is the composite port for all persistence operations.
 type Store interface {
 	RepoStore
@@ -157,6 +182,7 @@ type Store interface {
 	PullRequestStore
 	ReviewStore
 	PolicyStore
+	UpstreamEventStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.

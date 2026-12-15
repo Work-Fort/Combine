@@ -31,6 +31,8 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 		&lastSyncAt,
 		&r.UpstreamLastSyncStatus,
 		&r.UpstreamLastSyncError,
+		&r.UpstreamEvents,
+		&r.UpstreamReleaseWorkflow,
 		&r.AllowSquashMerge,
 		&r.AllowMergeCommit,
 		&r.AllowRebaseMerge,
@@ -87,7 +89,7 @@ func scanRepos(rows *sql.Rows) ([]*domain.Repo, error) {
 	return repos, rows.Err()
 }
 
-const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, allow_squash_merge, allow_merge_commit, allow_rebase_merge, created_at, updated_at`
+const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, created_at, updated_at`
 
 func getRepoByName(ctx context.Context, q querier, name string) (*domain.Repo, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+repoColumns+` FROM repos WHERE name = $1`, name)
@@ -116,6 +118,13 @@ func listReposByIdentityID(ctx context.Context, q querier, identityID string) ([
 	return scanRepos(rows)
 }
 
+func releaseWorkflow(repo *domain.Repo) string {
+	if repo.UpstreamReleaseWorkflow == "" {
+		return domain.DefaultUpstreamReleaseWorkflow
+	}
+	return repo.UpstreamReleaseWorkflow
+}
+
 func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	repo.ApplyDefaultMergePolicy()
 	var id int64
@@ -128,18 +137,18 @@ func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	}
 	if repo.IdentityID != nil {
 		err = q.QueryRowContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, allow_squash_merge, allow_merge_commit, allow_rebase_merge, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW()) RETURNING id`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, NOW()) RETURNING id`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, *repo.IdentityID,
-			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError,
+			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
 			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge,
 		).Scan(&id)
 	} else {
 		err = q.QueryRowContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, allow_squash_merge, allow_merge_commit, allow_rebase_merge, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW()) RETURNING id`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, NOW()) RETURNING id`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden,
-			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError,
+			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
 			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge,
 		).Scan(&id)
 	}
@@ -161,10 +170,10 @@ func updateRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 		syncMode = domain.UpstreamSyncOff
 	}
 	_, err := q.ExecContext(ctx,
-		`UPDATE repos SET name = $1, project_name = $2, description = $3, private = $4, mirror = $5, hidden = $6, identity_id = $7, upstream_url = $8, upstream_public_branches = $9, upstream_public_tags = $10, upstream_sync_mode = $11, upstream_allow_trunk_push = $12, upstream_last_sync_at = $13, upstream_last_sync_status = $14, upstream_last_sync_error = $15, allow_squash_merge = $16, allow_merge_commit = $17, allow_rebase_merge = $18, updated_at = NOW()
-		 WHERE id = $19`,
+		`UPDATE repos SET name = $1, project_name = $2, description = $3, private = $4, mirror = $5, hidden = $6, identity_id = $7, upstream_url = $8, upstream_public_branches = $9, upstream_public_tags = $10, upstream_sync_mode = $11, upstream_allow_trunk_push = $12, upstream_last_sync_at = $13, upstream_last_sync_status = $14, upstream_last_sync_error = $15, upstream_events = $16, upstream_release_workflow = $17, allow_squash_merge = $18, allow_merge_commit = $19, allow_rebase_merge = $20, updated_at = NOW()
+		 WHERE id = $21`,
 		repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, repo.IdentityID,
-		repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError,
+		repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
 		repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.ID,
 	)
 	return err

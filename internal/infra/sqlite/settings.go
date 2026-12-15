@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -51,6 +52,23 @@ func setAllowKeylessAccess(ctx context.Context, q querier, allow bool) error {
 	return err
 }
 
+func getSetting(ctx context.Context, q querier, key string) (string, error) {
+	var value string
+	err := q.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: setting %s", domain.ErrNotFound, key)
+	}
+	return value, err
+}
+
+func setSetting(ctx context.Context, q querier, key, value string) error {
+	_, err := q.ExecContext(ctx,
+		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value)
+	return err
+}
+
 // Store methods.
 
 func (s *Store) GetAnonAccess(ctx context.Context) (domain.AccessLevel, error) {
@@ -69,6 +87,14 @@ func (s *Store) SetAllowKeylessAccess(ctx context.Context, allow bool) error {
 	return setAllowKeylessAccess(ctx, s.q(), allow)
 }
 
+func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	return getSetting(ctx, s.q(), key)
+}
+
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	return setSetting(ctx, s.q(), key, value)
+}
+
 // txStore methods.
 
 func (ts *txStore) GetAnonAccess(ctx context.Context) (domain.AccessLevel, error) {
@@ -85,4 +111,12 @@ func (ts *txStore) GetAllowKeylessAccess(ctx context.Context) (bool, error) {
 
 func (ts *txStore) SetAllowKeylessAccess(ctx context.Context, allow bool) error {
 	return setAllowKeylessAccess(ctx, ts.q(), allow)
+}
+
+func (ts *txStore) GetSetting(ctx context.Context, key string) (string, error) {
+	return getSetting(ctx, ts.q(), key)
+}
+
+func (ts *txStore) SetSetting(ctx context.Context, key, value string) error {
+	return setSetting(ctx, ts.q(), key, value)
 }
