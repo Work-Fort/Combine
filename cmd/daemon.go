@@ -60,6 +60,8 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("hive-key", "", "Client private key PEM path for Hive")
 	cmd.Flags().String("hive-ca-cert", "", "Optional CA PEM bundle path for verifying Hive")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
+	cmd.Flags().String("allow-keyless", "", "Accept Git over HTTP without credentials and SSH without a key (true or false). Without it the database value applies, or else true")
+	cmd.Flags().String("anon-access", "", "Access without an account to public and not yet existing repositories while no policy is active (no-access, read-only, read-write or admin-access). Without it the database value applies, or else read-only")
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
 	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
 	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "People (OIDC subject or username) who are always super admins. Ignored for agents, services, API keys and SSH credentials")
@@ -154,6 +156,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
 		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")),
+		Access:               cfg.Access,
 		UpstreamTokenFile:    cfg.Upstream.TokenFile,
 		UpstreamOrgTokens:    cfg.Upstream.OrgTokenFiles,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
@@ -163,6 +166,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
+	if err := be.ReportAccessSettings(ctx); err != nil {
+		return err
+	}
 	if err := warnStaticSettings(ctx, cfg, be.Settings(), logger); err != nil {
 		return err
 	}

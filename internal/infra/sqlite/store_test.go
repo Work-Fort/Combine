@@ -311,8 +311,8 @@ func TestSettingStore(t *testing.T) {
 	}
 
 	// Set anon access
-	if err := s.SetAnonAccess(ctx, domain.NoAccess); err != nil {
-		t.Fatalf("SetAnonAccess: %v", err)
+	if err := s.SetSetting(ctx, domain.SettingAnonAccess, "no-access"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
 	}
 	level, _ = s.GetAnonAccess(ctx)
 	if level != domain.NoAccess {
@@ -329,8 +329,8 @@ func TestSettingStore(t *testing.T) {
 	}
 
 	// Set allow keyless
-	if err := s.SetAllowKeylessAccess(ctx, false); err != nil {
-		t.Fatalf("SetAllowKeylessAccess: %v", err)
+	if err := s.SetSetting(ctx, domain.SettingAllowKeyless, "false"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
 	}
 	allow, _ = s.GetAllowKeylessAccess(ctx)
 	if allow {

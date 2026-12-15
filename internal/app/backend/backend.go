@@ -23,7 +23,9 @@ type BackendConfig struct {
 	// if Settings is nil.
 	GitRefFormat string
 	// Settings holds the settings that can change at runtime.
-	Settings          *settings.Service
+	Settings *settings.Service
+	// Access holds the access settings given at startup.
+	Access            domain.AccessSettings
 	UpstreamTokenFile string
 	// UpstreamOrgTokens maps a lowercased upstream owner/org to its token file;
 	// owners without an entry use UpstreamTokenFile.

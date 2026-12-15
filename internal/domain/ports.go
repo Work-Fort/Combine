@@ -32,9 +32,7 @@ type CollabStore interface {
 // SettingStore is the port for settings persistence.
 type SettingStore interface {
 	GetAnonAccess(ctx context.Context) (AccessLevel, error)
-	SetAnonAccess(ctx context.Context, level AccessLevel) error
 	GetAllowKeylessAccess(ctx context.Context) (bool, error)
-	SetAllowKeylessAccess(ctx context.Context, allow bool) error
 	// GetSetting returns ErrNotFound when the key is not set.
 	GetSetting(ctx context.Context, key string) (string, error)
 	SetSetting(ctx context.Context, key, value string) error
