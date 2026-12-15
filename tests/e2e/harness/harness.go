@@ -118,8 +118,7 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 	// Start OIDC discovery + JWKS stub
 	jwksAddr, jwksStop, signJWT := StartJWKSStub()
 
-	cmd := exec.Command(binary, "serve")
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"COMBINE_DATA_PATH="+dataDir,
 		"COMBINE_INITIAL_ADMIN_KEYS="+strings.TrimSpace(string(pubKeyBytes)),
 		"COMBINE_SSH_LISTEN_ADDR="+sshAddr,
@@ -131,21 +130,13 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 		"COMBINE_OIDC_CLIENT_ID=combine",
 		"COMBINE_HTTP_CORS_ALLOWED_METHODS=GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS",
 	)
-	cmd.Env = append(cmd.Env, extraEnv...)
+	env = append(env, extraEnv...)
 
 	stderrFile, err := os.CreateTemp("", "combine-e2e-stderr-*")
 	if err != nil {
 		t.Fatalf("create stderr temp file: %v", err)
 	}
-	// *os.File (not bytes.Buffer) so exec.Cmd does not create a copy
-	// goroutine; Setpgid puts the daemon and any descendants in a
-	// fresh process group; WaitDelay force-closes any inherited fds
-	// after the daemon exits. See the orphan-process hardening
-	// section of go-service-architecture.
-	cmd.Stdout = stderrFile
-	cmd.Stderr = stderrFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 10 * time.Second
+	cmd := newCommand(binary, env, stderrFile)
 
 	// Backend selection: forward COMBINE_DB_* if set; reset Postgres schema
 	// per test so each daemon starts from a clean state.
@@ -182,34 +173,81 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 		jwksStop:    jwksStop,
 	}
 
-	// Poll for readiness
-	readyURL := fmt.Sprintf("http://%s/v1/health", httpAddr)
+	d.waitReady(t)
+
+	t.Cleanup(func() { stopDaemon(t, d) })
+
+	return d
+}
+
+// newCommand prepares a run of the daemon that logs to stderrFile.
+//
+// *os.File (not bytes.Buffer) so exec.Cmd does not create a copy goroutine;
+// Setpgid puts the daemon and any descendants in a fresh process group;
+// WaitDelay force-closes any inherited fds after the daemon exits. See the
+// orphan-process hardening section of go-service-architecture.
+func newCommand(binary string, env []string, stderrFile *os.File) *exec.Cmd {
+	cmd := exec.Command(binary, "serve")
+	cmd.Env = env
+	cmd.Stdout = stderrFile
+	cmd.Stderr = stderrFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 10 * time.Second
+	return cmd
+}
+
+// waitReady polls until the daemon serves requests. If it doesn't, the daemon
+// is killed and the test fails.
+func (d *Daemon) waitReady(t *testing.T) {
+	t.Helper()
+	readyURL := fmt.Sprintf("http://%s/v1/health", d.HTTPAddr)
 	deadline := time.Now().Add(15 * time.Second)
-	ready := false
 	for time.Now().Before(deadline) {
 		resp, err := http.Get(readyURL)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				ready = true
-				break
+				return
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if !ready {
-		pgid := cmd.Process.Pid
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		cmd.Wait()
-		stderrBytes, _ := os.ReadFile(stderrFile.Name())
-		stderrFile.Close()
-		os.Remove(stderrFile.Name())
-		t.Fatalf("daemon not ready after 15s, stderr:\n%s", stderrBytes)
+	_ = syscall.Kill(-d.cmd.Process.Pid, syscall.SIGKILL)
+	_ = d.cmd.Wait()
+	stderrBytes, _ := os.ReadFile(d.stderrFile.Name())
+	d.stderrFile.Close()
+	os.Remove(d.stderrFile.Name())
+	t.Fatalf("daemon not ready after 15s, stderr:\n%s", stderrBytes)
+}
+
+// Restart stops the daemon and starts it again on the same data and addresses,
+// with extra environment overrides. The log continues in the same file.
+func (d *Daemon) Restart(t *testing.T, extraEnv ...string) {
+	t.Helper()
+	d.terminate()
+	d.cmd = newCommand(d.cmd.Path, append(d.cmd.Env, extraEnv...), d.stderrFile)
+	if err := d.cmd.Start(); err != nil {
+		t.Fatalf("restart daemon: %v", err)
 	}
+	d.waitReady(t)
+}
 
-	t.Cleanup(func() { stopDaemon(t, d) })
-
-	return d
+// terminate sends SIGTERM to the daemon's process group, waits up to 10s, then
+// kills the group.
+func (d *Daemon) terminate() {
+	if d.cmd.Process == nil {
+		return
+	}
+	pgid := d.cmd.Process.Pid
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func(cmd *exec.Cmd) { done <- cmd.Wait() }(d.cmd)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		<-done
+	}
 }
 
 // stopDaemon signals the daemon's process group with SIGTERM, waits
@@ -217,18 +255,7 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 // reports DATA RACE if present, and removes the temp file.
 func stopDaemon(t *testing.T, d *Daemon) {
 	t.Helper()
-	if d.cmd.Process != nil {
-		pgid := d.cmd.Process.Pid
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		done := make(chan error, 1)
-		go func() { done <- d.cmd.Wait() }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			<-done
-		}
-	}
+	d.terminate()
 	if d.jwksStop != nil {
 		d.jwksStop()
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,14 +30,19 @@ var KnownCapabilities = map[string]struct{}{
 	CapPolicyRead:    {},
 	CapPolicyOnboard: {},
 	CapPolicyAdmin:   {},
+
+	CapAgentKeyManage: {},
 }
 
-// Capabilities over the authorization policy itself. They are global, so only
-// rules with repo "*" and no branch restriction can grant them.
+// Capabilities over the authorization policy itself and over agents' API keys.
+// They are global, so only rules with repo "*" and no branch restriction can
+// grant them.
 const (
 	CapPolicyRead    = "policy:read"
 	CapPolicyOnboard = "policy:onboard"
 	CapPolicyAdmin   = "policy:admin"
+	// CapAgentKeyManage covers the API keys of agents without those rights.
+	CapAgentKeyManage = "agent-key:manage"
 
 	policyCapPrefix = "policy:"
 )
@@ -148,8 +154,8 @@ func Parse(data []byte) (*Policy, error) {
 				return nil, fmt.Errorf("combine[%d].capabilities[%d]: unknown capability %q", i, j, capName)
 			}
 		}
-		if (rule.Repo != "*" || len(rule.Branches) > 0) && hasPolicyCapability(rule.Capabilities) {
-			return nil, fmt.Errorf("combine[%d]: policy:* capabilities require repo \"*\" and no branches", i)
+		if (rule.Repo != "*" || len(rule.Branches) > 0) && slices.ContainsFunc(rule.Capabilities, IsGlobalCapability) {
+			return nil, fmt.Errorf("combine[%d]: policy:* and agent-key:manage capabilities require repo \"*\" and no branches", i)
 		}
 		if len(rule.Branches) > 0 {
 			rule.branchGlobs = make([]glob.Glob, 0, len(rule.Branches))
@@ -243,7 +249,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 		return true
 	}
 
-	global := strings.HasPrefix(capability, policyCapPrefix)
+	global := IsGlobalCapability(capability)
 	groups := p.EffectiveGroups(c.Subject, c.Username, c.Groups)
 	groupSet := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
@@ -289,9 +295,18 @@ func (p *Policy) IsBootstrap(c Caller) bool {
 	return c.isAny(p.bootstrap.Admins)
 }
 
-func hasPolicyCapability(caps []string) bool {
-	for _, c := range caps {
-		if strings.HasPrefix(c, policyCapPrefix) {
+// IsGlobalCapability reports whether capability is one that only rules for
+// every repository can grant: policy:* or agent-key:manage.
+func IsGlobalCapability(capability string) bool {
+	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage
+}
+
+// ScopesExceed reports whether a credential with the wanted scopes could use a
+// global capability that one with the held scopes cannot. No scopes means no
+// limit.
+func ScopesExceed(held, wanted []string) bool {
+	for c := range KnownCapabilities {
+		if IsGlobalCapability(c) && ScopeAllows(wanted, c) && !ScopeAllows(held, c) {
 			return true
 		}
 	}

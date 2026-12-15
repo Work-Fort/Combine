@@ -122,12 +122,15 @@ func TestSSHServer_PQKEX_P384_And_UserCAHotReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("net.Listen: %v", err)
 	}
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, net.ErrClosed) {
 			t.Logf("ssh serve: %v", err)
 		}
 	}()
-	t.Cleanup(func() { _ = srv.Close() })
+	// Logging after the test has ended would panic.
+	t.Cleanup(func() { _ = srv.Close(); <-served })
 
 	addr := ln.Addr().String()
 

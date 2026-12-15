@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -91,4 +92,49 @@ type SettingChangeStore interface {
 	CreateSettingChange(ctx context.Context, c *SettingChange) error
 	// ListSettingChanges returns up to limit records, newest first.
 	ListSettingChanges(ctx context.Context, limit int) ([]*SettingChange, error)
+}
+
+// LocalOIDC is the sign-in configuration that the seed of local WorkFort mode
+// gave. It is saved because the seed file is deleted after the first start.
+type LocalOIDC struct {
+	Issuer, JWKSURL, Audience string
+}
+
+// Keys in the settings table for LocalOIDC. Only the seed import sets them, and
+// only local mode reads them.
+const (
+	SettingLocalOIDCIssuer   = "local_oidc_issuer"
+	SettingLocalOIDCJWKSURL  = "local_oidc_jwks_url"
+	SettingLocalOIDCAudience = "local_oidc_audience"
+)
+
+func (o *LocalOIDC) settings() map[string]*string {
+	return map[string]*string{
+		SettingLocalOIDCIssuer:   &o.Issuer,
+		SettingLocalOIDCJWKSURL:  &o.JWKSURL,
+		SettingLocalOIDCAudience: &o.Audience,
+	}
+}
+
+// SaveLocalOIDC stores o.
+func SaveLocalOIDC(ctx context.Context, store SettingStore, o LocalOIDC) error {
+	for key, value := range o.settings() {
+		if err := store.SetSetting(ctx, key, *value); err != nil {
+			return fmt.Errorf("save setting %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
+// LoadLocalOIDC returns the stored values. Those never stored are empty.
+func LoadLocalOIDC(ctx context.Context, store SettingStore) (LocalOIDC, error) {
+	var o LocalOIDC
+	for key, value := range o.settings() {
+		stored, err := store.GetSetting(ctx, key)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return LocalOIDC{}, fmt.Errorf("read setting %s: %w", key, err)
+		}
+		*value = stored
+	}
+	return o, nil
 }

@@ -157,6 +157,7 @@ func InitViper() {
 
 	// OIDC
 	viper.SetDefault("oidc.issuer", "")
+	viper.SetDefault("oidc.jwks_url", "")
 	viper.SetDefault("oidc.client_id", "")
 	viper.SetDefault("oidc.audiences", []string{})
 	viper.SetDefault("oidc.groups_claim", "groups")
@@ -166,6 +167,10 @@ func InitViper() {
 
 	// Policy
 	viper.SetDefault("policy_file", "")
+
+	// Local WorkFort mode
+	viper.SetDefault("local_mode", false)
+	viper.SetDefault("seed_file", "")
 
 	// Test run
 	viper.SetDefault("testrun", false)
@@ -288,6 +293,42 @@ func parseTrueFalse(s string) (bool, error) {
 	return s == "true", nil
 }
 
+// parseLocalMode refuses unusable values, because the server would start without
+// the policy that local mode guarantees.
+func parseLocalMode() (bool, error) {
+	v, err := startupValue("local_mode", func(s string) (bool, error) {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			return false, errors.New("must be true or false")
+		}
+		return b, nil
+	})
+	if err != nil || v == nil {
+		return false, err
+	}
+	return v.Value, nil
+}
+
+// CheckLocalMode refuses options that contradict each other.
+func (c *Config) CheckLocalMode() error {
+	if !c.LocalMode {
+		if c.SeedFile != "" {
+			return errors.New("--seed-file requires --local-mode")
+		}
+		return nil
+	}
+	for name, given := range map[string]bool{
+		"--policy-file":           c.PolicyFile != "",
+		"--bootstrap-admin":       len(c.BootstrapAdmins) > 0,
+		"--bootstrap-super-admin": len(c.BootstrapSuperAdmins) > 0,
+	} {
+		if given {
+			return fmt.Errorf("--local-mode cannot be combined with %s, which would override the seeded policy", name)
+		}
+	}
+	return nil
+}
+
 func parseAnonAccess(s string) (domain.AccessLevel, error) {
 	var level domain.AccessLevel
 	if err := level.UnmarshalText([]byte(s)); err != nil {
@@ -303,6 +344,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 	}
 	bindings := map[string]string{
 		"oidc-issuer":              "oidc.issuer",
+		"oidc-jwks-url":            "oidc.jwks_url",
 		"oidc-client-id":           "oidc.client_id",
 		"oidc-audiences":           "oidc.audiences",
 		"oidc-groups-claim":        "oidc.groups_claim",
@@ -319,6 +361,8 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"hive-ca-cert":             "hive.ca_cert",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
+		"local-mode":               "local_mode",
+		"seed-file":                "seed_file",
 		"allow-keyless":            "allow_keyless",
 		"anon-access":              "anon_access",
 		"bootstrap-admin":          "bootstrap_admins",
@@ -514,7 +558,9 @@ type JobsConfig struct {
 
 // OIDCConfig is the configuration for OpenID Connect Bearer JWT validation.
 type OIDCConfig struct {
-	Issuer        string
+	Issuer string
+	// JWKSURL is where to fetch the signing keys without asking the issuer.
+	JWKSURL       string
 	ClientID      string
 	Audiences     []string
 	GroupsClaim   string
@@ -549,7 +595,13 @@ type Config struct {
 	BootstrapAdmins []string
 	// BootstrapSuperAdmins only take effect for people; see policy.Bootstrap.
 	BootstrapSuperAdmins []string
-	TestRun              bool
+
+	// LocalMode sets the server up from SeedFile on its first start, and keeps
+	// it from running without a policy. SeedFile is empty if not configured.
+	LocalMode bool
+	SeedFile  string
+
+	TestRun bool
 }
 
 // -----------------------------------------------------------------------
@@ -626,7 +678,12 @@ func FromViper() (*Config, error) {
 	if jwksCacheFile != "" && !filepath.IsAbs(jwksCacheFile) {
 		jwksCacheFile = filepath.Join(dataPath, jwksCacheFile)
 	}
-	if oidcIssuer != "" && jwksCacheFile == "" {
+	localMode, err := parseLocalMode()
+	if err != nil {
+		return nil, err
+	}
+	// In local mode the issuer may come from the database.
+	if (oidcIssuer != "" || localMode) && jwksCacheFile == "" {
 		jwksCacheFile = filepath.Join(dataPath, "oidc-jwks-cache.json")
 	}
 
@@ -737,9 +794,12 @@ func FromViper() (*Config, error) {
 
 		BootstrapAdmins:      bootstrapAdmins,
 		BootstrapSuperAdmins: bootstrapSuperAdmins,
+		LocalMode:            localMode,
+		SeedFile:             strings.TrimSpace(viper.GetString("seed_file")),
 		TestRun:              viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
 			Issuer:        oidcIssuer,
+			JWKSURL:       strings.TrimSpace(viper.GetString("oidc.jwks_url")),
 			ClientID:      strings.TrimSpace(viper.GetString("oidc.client_id")),
 			Audiences:     oidcAudiences,
 			GroupsClaim:   oidcGroupsClaim,

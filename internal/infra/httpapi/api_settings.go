@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"charm.land/log/v2"
@@ -62,17 +63,26 @@ func toSettingResponse(s settings.Setting) settingResponse {
 // authorizePolicyAdmin requires policy:admin. Like the policy API, it denies
 // when no policy is active.
 func authorizePolicyAdmin(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+	req, ok := authorizeGlobal(w, r, policy.CapPolicyAdmin)
+	if !ok {
+		return auth.Identity{}, false
+	}
+	return req.id, true
+}
+
+// authorizeGlobal requires one of caps. It denies when no policy is active.
+func authorizeGlobal(w http.ResponseWriter, r *http.Request, caps ...string) (*policyRequest, bool) {
 	ctx := r.Context()
 	id, ok := auth.IdentityFromContext(ctx)
 	if provider := policy.ProviderFromContext(ctx); ok && provider != nil {
 		provider.Invalidate()
 		req := &policyRequest{provider: provider, snap: provider.Snapshot(ctx), id: id}
-		if req.snap.Policy != nil && req.holds(policy.CapPolicyAdmin) {
-			return id, true
+		if req.snap.Policy != nil && slices.ContainsFunc(caps, req.holds) {
+			return req, true
 		}
 	}
 	writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-	return auth.Identity{}, false
+	return nil, false
 }
 
 func writeSettingError(w http.ResponseWriter, r *http.Request, err error) {

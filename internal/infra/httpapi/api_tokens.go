@@ -12,6 +12,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 type createTokenRequest struct {
@@ -107,6 +108,12 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	authID, _ := auth.IdentityFromContext(ctx)
+	if policy.ScopesExceed(authID.Scopes, req.Scopes) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this credential's scopes don't include policy:* or agent-key:manage, so the new token needs explicit scopes without them"})
+		return
+	}
+
 	var expiresAt *time.Time
 	if req.ExpiresInDays != nil {
 		if *req.ExpiresInDays <= 0 {
@@ -123,7 +130,6 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authID, _ := auth.IdentityFromContext(ctx)
 	store := domain.StoreFromContext(ctx)
 	created, err := store.CreateAPIKey(ctx, &domain.APIKey{
 		IdentityID: identity.ID,

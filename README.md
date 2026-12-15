@@ -30,6 +30,11 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
 | `COMBINE_ALLOW_KEYLESS` | Accept Git over HTTP without credentials and SSH without a key (`true` or `false`) | database value, or `true` |
+| `COMBINE_OIDC_ISSUER` | OIDC issuer that tokens must name | |
+| `COMBINE_OIDC_AUDIENCES` | Accepted token audiences, comma-separated | |
+| `COMBINE_OIDC_JWKS_URL` | Where to fetch the OIDC signing keys, instead of asking the issuer | |
+| `COMBINE_LOCAL_MODE` | Local WorkFort mode (`true` or `false`) | `false` |
+| `COMBINE_SEED_FILE` | Seed file for local mode | `/seed/seed.json` |
 | `COMBINE_ANON_ACCESS` | Access without an account (`no-access`, `read-only`, `read-write` or `admin-access`) | database value, or `read-only` |
 
 ## Anonymous and keyless access
@@ -62,6 +67,48 @@ overridden.
 Git hooks get the daemon's values. `combine admin` runs separately and sees only
 the environment and config file, so prefer those over flags if you use it.
 
+## Sign-in with a separate key URL
+
+By default Combine finds the signing keys of `--oidc-issuer` through OIDC
+discovery. If the server cannot reach the issuer at the address that tokens
+name, as in a container network, say where the keys are:
+
+```bash
+combine daemon --oidc-issuer http://127.0.0.1:16180 \
+  --oidc-jwks-url http://pylon:18000/.well-known/jwks.json --oidc-audiences workfort-local
+```
+
+Combine then never contacts the issuer. Tokens must still name it exactly,
+including any trailing slash. The key cache on disk is used only for the issuer
+and key URL that filled it.
+
+## Local WorkFort mode
+
+`--local-mode` sets up a new server from the seed file that Pylon writes
+(`workfort.local-seed/v1`), without anyone having to import a policy:
+
+```bash
+combine daemon --local-mode --seed-file /seed/seed.json
+```
+
+- **First start:** while the database has no policy, the seed is imported in one
+  transaction. If it is missing or invalid, nothing is saved and the daemon exits.
+- **Later starts** ignore the seed file, which may be deleted. The issuer, key URL
+  and audience are saved in the database. The `--oidc-*` flags win over them, and
+  without `--local-mode` they are not used.
+- The file must not be accessible to the group or others, and holds plaintext
+  keys. Combine stores only their hashes and never logs any of the file.
+- `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused,
+  since they would override the seeded policy.
+
+The seed creates:
+
+| Who | May do |
+|---|---|
+| The person | Super admin when signed in through OIDC. Their SSH and `cbk_` keys get every repository capability, but none over the policy or agents' keys |
+| Services with the role `admin` (Flow) | Only `agent-key:manage`: create, list and revoke agents' keys |
+| Agents named `<principal_prefix>*` | Read and write repositories, pull requests and issues |
+
 ## Runtime settings
 
 Job schedules, maintenance workers, the default Git ref format and other
@@ -81,7 +128,7 @@ variables, are deprecated. They apply only while the database has no value. See
 
 ## API keys for agents
 
-`/api/v1/api-keys` lets a `policy:admin` create, list and revoke `cbk_` keys for
+`/api/v1/api-keys` lets a `policy:admin` or `agent-key:manage` holder create, list and revoke `cbk_` keys for
 agents, as Flow does for each local worker. A policy rule for a wildcard name
 such as `local-worker-*` grants them access. See `combine skills show
 combine-auth`.

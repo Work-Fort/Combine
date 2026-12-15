@@ -128,6 +128,8 @@ func TestPolicyCapabilitiesAreGlobal(t *testing.T) {
 	for _, doc := range []string{
 		`{"combine":[{"repo":"a","principals":["x"],"capabilities":["policy:admin"]}]}`,
 		`{"combine":[{"repo":"*","principals":["x"],"capabilities":["policy:onboard"],"branches":["main"]}]}`,
+		`{"combine":[{"repo":"a","principals":["x"],"capabilities":["agent-key:manage"]}]}`,
+		`{"combine":[{"repo":"*","principals":["x"],"capabilities":["agent-key:manage"],"branches":["main"]}]}`,
 	} {
 		if _, err := policy.Parse([]byte(doc)); err == nil {
 			t.Errorf("expected rejection of %s", doc)
@@ -138,8 +140,10 @@ func TestPolicyCapabilitiesAreGlobal(t *testing.T) {
 		{"repo":"*","principals":["x"],"capabilities":["*"],"branches":["feat/*"]},
 		{"repo":"a","principals":["y"],"capabilities":["*"]}]}`)
 	for _, user := range []string{"x", "y"} {
-		if p.Can(policy.Caller{Username: user}, policy.CapPolicyAdmin, "", "") {
-			t.Errorf("%s must not hold policy:admin", user)
+		for _, c := range []string{policy.CapPolicyAdmin, policy.CapAgentKeyManage} {
+			if p.Can(policy.Caller{Username: user}, c, "", "") {
+				t.Errorf("%s must not hold %s", user, c)
+			}
 		}
 	}
 }
@@ -186,6 +190,7 @@ func TestCheckDelegated(t *testing.T) {
 		"grant policy admin":        add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyAdmin}}),
 		"grant policy onboard":      add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyOnboard}}),
 		"grant policy read":         add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyRead}}),
+		"grant agent keys":          add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapAgentKeyManage}}),
 		"grant self":                add(rule("ops", "repo:admin")),
 		"grant everyone":            add(rule("*", "repo:write")),
 		"rule for admin group":      add(rule("group:admin", "repo:read")),
@@ -231,6 +236,44 @@ func TestCheckDelegated(t *testing.T) {
 		change(next)
 		if err := policy.CheckDelegated(old, next, ops); !errors.Is(err, policy.ErrProtected) {
 			t.Errorf("%s: got %v, want ErrProtected", name, err)
+		}
+	}
+}
+
+// Holders of agent-key:manage are as protected as those of policy:admin.
+func TestCheckDelegated_AgentKeyManage(t *testing.T) {
+	for _, capability := range []string{policy.CapPolicyAdmin, policy.CapAgentKeyManage} {
+		old := mustParse(t, `{"groups": {"minters": ["flow"], "other": []}, "combine": [
+			{"repo": "*", "principals": ["ops"], "capabilities": ["policy:onboard"]},
+			{"repo": "*", "principals": ["group:minters", "team:core"], "capabilities": ["`+capability+`"]}]}`).
+			WithTeams(policy.NewTeams(true, domain.TeamDirectory{Teams: []domain.Team{
+				{Slug: "core", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "cora"}, Username: "cora"}}},
+			}}, domain.TeamSyncSettings{}))
+		grant := func(principal string) func(*policy.Policy) {
+			return func(p *policy.Policy) {
+				p.Combine = append(p.Combine, policy.Rule{Repo: "a", Principals: []string{principal}, Capabilities: []string{"repo:read"}})
+			}
+		}
+		for name, change := range map[string]func(*policy.Policy){
+			"join the group":       func(p *policy.Policy) { p.Groups["minters"] = append(p.Groups["minters"], "x") },
+			"leave the group":      func(p *policy.Policy) { p.Groups["minters"] = nil },
+			"drop the rule":        func(p *policy.Policy) { p.Combine = p.Combine[:1] },
+			"rule for the group":   grant("group:minters"),
+			"rule for the team":    grant("team:core"),
+			"rule for a member":    grant("flow"),
+			"rule for team member": grant("cora"),
+			"regroup a member":     func(p *policy.Policy) { p.Groups["other"] = []string{"flow"} },
+		} {
+			next := old.Clone()
+			change(next)
+			if err := policy.CheckDelegated(old, next, policy.Caller{Username: "ops"}); !errors.Is(err, policy.ErrProtected) {
+				t.Errorf("%s: %s: got %v, want ErrProtected", capability, name, err)
+			}
+		}
+		for who, want := range map[string]bool{"flow": true, "cora": true, "ops": true, "x": false} {
+			if got := old.NamesPrivileged(policy.Caller{Subject: who, Username: who}); got != want {
+				t.Errorf("%s: NamesPrivileged(%s) = %t, want %t", capability, who, got, want)
+			}
 		}
 	}
 }
