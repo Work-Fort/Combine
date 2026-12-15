@@ -55,7 +55,7 @@ type policyRevisionResponse struct {
 	Note      string          `json:"note"`
 	CreatedAt time.Time       `json:"created_at"`
 	Policy    json.RawMessage `json:"policy,omitempty"`
-	// Warnings lists teams in a newly saved policy that grant nothing.
+	// Warnings lists entries of a newly saved policy that grant nothing.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -194,6 +194,9 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 		err = policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller)
 	}
 	if err == nil {
+		err = policy.CheckWildcards(req.snap.Policy, proposed)
+	}
+	if err == nil {
 		err = policy.CheckTeams(req.snap.Teams, req.snap.Policy, proposed)
 	}
 	if err != nil {
@@ -201,7 +204,7 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 		switch {
 		case errors.Is(err, policy.ErrProtected), errors.Is(err, policy.ErrSuperAdminRequired):
 			status = http.StatusForbidden
-		case errors.Is(err, policy.ErrInvalidSuperAdmins), errors.Is(err, policy.ErrInvalidTeams):
+		case errors.Is(err, policy.ErrInvalidSuperAdmins), errors.Is(err, policy.ErrInvalidTeams), errors.Is(err, policy.ErrInvalidWildcard):
 			status = http.StatusBadRequest
 		default:
 			log.FromContext(ctx).Error("failed to check policy change", "err", err)
@@ -245,7 +248,7 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	default:
 		log.FromContext(ctx).Info("policy updated", "revision", rev.Revision, "by", rev.CreatedBy, "sha256", rev.SHA256)
 		resp := revisionResponse(rev)
-		resp.Warnings = proposed.TeamWarnings()
+		resp.Warnings = proposed.Warnings()
 		writeJSON(w, status, resp)
 	}
 }
@@ -277,7 +280,7 @@ func handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusInternalServerError, "failed to encode policy")
 		return
 	}
-	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data, Warnings: req.snap.Policy.TeamWarnings()})
+	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data, Warnings: req.snap.Policy.Warnings()})
 }
 
 func handlePutPolicy(w http.ResponseWriter, r *http.Request) {
@@ -597,7 +600,7 @@ func handleListPolicyRules(w http.ResponseWriter, r *http.Request) {
 		"source":   req.snap.Source,
 		"revision": req.snap.Revision,
 		"rules":    resp,
-		"warnings": append([]string{}, req.snap.Policy.TeamWarnings()...),
+		"warnings": append([]string{}, req.snap.Policy.Warnings()...),
 	})
 }
 

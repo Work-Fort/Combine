@@ -39,6 +39,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 		RegisterRepoRoutes(api)
 		RegisterKeyRoutes(api)
 		RegisterTokenRoutes(api)
+		RegisterAPIKeyRoutes(api)
 	}
 
 	// Git routes

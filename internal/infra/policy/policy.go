@@ -195,8 +195,9 @@ func LoadFile(filePath string) (*Policy, error) {
 }
 
 // EffectiveGroups returns the deduplicated, sorted union of tokenGroups and any
-// policy groups that list subject or username as a member. Names that look like
-// a team ("team:...") are dropped: only Hive says who is in a team.
+// policy groups that list subject or username as a member, by name or wildcard.
+// Names that look like a team ("team:...") are dropped: only Hive says who is in
+// a team.
 func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string) []string {
 	set := make(map[string]struct{}, len(tokenGroups))
 	for _, g := range tokenGroups {
@@ -205,18 +206,13 @@ func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string)
 		}
 	}
 	if p != nil {
+		c := Caller{Subject: subject, Username: username}
 		for groupName, members := range p.Groups {
 			if isTeamRef(groupName) {
 				continue
 			}
-			for _, m := range members {
-				if isTeamRef(m) {
-					continue
-				}
-				if (subject != "" && m == subject) || (username != "" && m == username) {
-					set[groupName] = struct{}{}
-					break
-				}
+			if groupLists(groupName, members, c) {
+				set[groupName] = struct{}{}
 			}
 		}
 	}
@@ -347,18 +343,18 @@ func (p *Policy) matchesPrincipal(principals []string, c Caller, groupSet map[st
 			return true
 		}
 		if slug, ok := teamSlug(entry); ok {
-			if p.teams.grants(slug, c.Principal) {
+			if !hasWildcard(slug) && p.teams.grants(slug, c.Principal) {
 				return true
 			}
 			continue
 		}
-		if strings.HasPrefix(entry, "group:") {
-			if _, ok := groupSet[strings.TrimPrefix(entry, "group:")]; ok {
+		if g, ok := strings.CutPrefix(entry, groupPrefix); ok {
+			if _, in := groupSet[g]; in && !hasWildcard(g) {
 				return true
 			}
 			continue
 		}
-		if c.is(entry) {
+		if c.matches(entry) {
 			return true
 		}
 	}

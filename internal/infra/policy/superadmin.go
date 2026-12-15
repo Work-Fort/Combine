@@ -65,8 +65,9 @@ func CallerOf(id auth.Identity) Caller {
 	}
 }
 
+// is reports whether principal names c exactly; wildcards never do.
 func (c Caller) is(principal string) bool {
-	if isTeamRef(principal) {
+	if isTeamRef(principal) || hasWildcard(principal) {
 		return false
 	}
 	return (c.Subject != "" && principal == c.Subject) || (c.Username != "" && principal == c.Username)
@@ -175,7 +176,7 @@ func CheckSuperAdmins(ctx context.Context, store domain.IdentityStore, old, prop
 		if isTeamRef(m) {
 			return fmt.Errorf("%w: %q: %w", ErrInvalidSuperAdmins, m, errTeamSuperAdmin)
 		}
-		if m == "*" || strings.HasPrefix(m, "group:") {
+		if hasWildcard(m) || strings.HasPrefix(m, groupPrefix) {
 			return fmt.Errorf("%w: %q must be a subject or username, not a wildcard or group", ErrInvalidSuperAdmins, m)
 		}
 		machine, err := isKnownMachine(ctx, store, m)
@@ -188,8 +189,12 @@ func CheckSuperAdmins(ctx context.Context, store domain.IdentityStore, old, prop
 	}
 
 	if len(change.Removed) > 0 {
-		// Entries for agents and services have no effect, so they don't count.
+		// Entries for agents and services have no effect, nor do wildcards, so
+		// they don't count.
 		for _, m := range slices.Concat(old.bootstrap.SuperAdmins, proposed.Groups[SuperAdminGroup]) {
+			if hasWildcard(m) {
+				continue
+			}
 			machine, err := isKnownMachine(ctx, store, m)
 			if err != nil {
 				return err

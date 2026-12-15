@@ -79,6 +79,13 @@ The flags `--git-maintenance-schedule`, `--git-maintenance-workers`,
 variables, are deprecated. They apply only while the database has no value. See
 [the design](docs/2026-12-15-db-settings-design.md).
 
+## API keys for agents
+
+`/api/v1/api-keys` lets a `policy:admin` create, list and revoke `cbk_` keys for
+agents, as Flow does for each local worker. A policy rule for a wildcard name
+such as `local-worker-*` grants them access. See `combine skills show
+combine-auth`.
+
 ## GitHub upstream events
 
 Combine can poll a repository's GitHub upstream and record what happens there

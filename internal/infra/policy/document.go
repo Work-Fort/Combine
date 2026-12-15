@@ -47,8 +47,10 @@ func (p *Policy) Clone() *Policy {
 // HasAdminGrant reports whether the document gives anyone policy:admin, through
 // a rule or as a super admin.
 func (p *Policy) HasAdminGrant() bool {
-	if len(p.Groups[SuperAdminGroup]) > 0 {
-		return true
+	for _, m := range p.Groups[SuperAdminGroup] {
+		if !hasWildcard(m) {
+			return true
+		}
 	}
 	for _, r := range p.Combine {
 		if r.Repo != "*" || len(r.Branches) > 0 || !matchCapability(r.Capabilities, CapPolicyAdmin) {
@@ -57,7 +59,7 @@ func (p *Policy) HasAdminGrant() bool {
 		for _, pr := range r.Principals {
 			// A group may be populated by token claims, so it counts even
 			// when the document lists no members.
-			if pr != "" {
+			if pr != "" && principalWildcardProblem(pr) == "" {
 				return true
 			}
 		}

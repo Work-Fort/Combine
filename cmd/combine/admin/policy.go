@@ -81,6 +81,9 @@ func newPolicyCmd() *cobra.Command {
 				})
 				return errors.Join(fmt.Errorf("%w; keep it unchanged here and edit it online as a super admin (see --bootstrap-super-admin)", err), auditErr)
 			}
+			if err := policy.CheckWildcards(old, pol); err != nil {
+				return err
+			}
 			if err := policy.CheckTeams(active.Teams, old, pol); err != nil {
 				return err
 			}
@@ -88,7 +91,7 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, w := range pol.WithTeams(active.Teams).TeamWarnings() {
+			for _, w := range pol.WithTeams(active.Teams).Warnings() {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "imported policy revision %d (sha256 %s)\n", rev.Revision, rev.SHA256)

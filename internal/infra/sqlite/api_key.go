@@ -105,15 +105,16 @@ func createAPIKey(ctx context.Context, q querier, key *domain.APIKey) (*domain.A
 	return &out, nil
 }
 
-func getAPIKeyByHash(ctx context.Context, q querier, keyHash string) (*domain.APIKey, *domain.Identity, error) {
+// getAPIKey loads the key whose column, "key_hash" or "id", equals value.
+func getAPIKey(ctx context.Context, q querier, column string, value any) (*domain.APIKey, *domain.Identity, error) {
 	row := q.QueryRowContext(ctx,
 		`SELECT k.id, k.identity_id, k.name, k.key_prefix, k.key_hash, k.scopes,
 		        k.expires_at, k.last_used_at, k.revoked_at, k.created_at, k.principal_kind, k.principal_id,
 		        i.id, i.username, i.display_name, i.type, i.is_admin, i.created_at, i.updated_at
 		 FROM api_keys k
 		 INNER JOIN identities i ON i.id = k.identity_id
-		 WHERE k.key_hash = ?`,
-		keyHash,
+		 WHERE k.`+column+` = ?`,
+		value,
 	)
 	var k domain.APIKey
 	var ident domain.Identity
@@ -199,7 +200,11 @@ func (s *Store) CreateAPIKey(ctx context.Context, key *domain.APIKey) (*domain.A
 }
 
 func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, *domain.Identity, error) {
-	return getAPIKeyByHash(ctx, s.q(), keyHash)
+	return getAPIKey(ctx, s.q(), "key_hash", keyHash)
+}
+
+func (s *Store) GetAPIKey(ctx context.Context, keyID int64) (*domain.APIKey, *domain.Identity, error) {
+	return getAPIKey(ctx, s.q(), "id", keyID)
 }
 
 func (s *Store) ListAPIKeysByIdentity(ctx context.Context, identityID string) ([]*domain.APIKey, error) {
@@ -221,7 +226,11 @@ func (ts *txStore) CreateAPIKey(ctx context.Context, key *domain.APIKey) (*domai
 }
 
 func (ts *txStore) GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, *domain.Identity, error) {
-	return getAPIKeyByHash(ctx, ts.q(), keyHash)
+	return getAPIKey(ctx, ts.q(), "key_hash", keyHash)
+}
+
+func (ts *txStore) GetAPIKey(ctx context.Context, keyID int64) (*domain.APIKey, *domain.Identity, error) {
+	return getAPIKey(ctx, ts.q(), "id", keyID)
 }
 
 func (ts *txStore) ListAPIKeysByIdentity(ctx context.Context, identityID string) ([]*domain.APIKey, error) {

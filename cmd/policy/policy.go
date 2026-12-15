@@ -25,6 +25,9 @@ func NewCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(c.OutOrStdout(), "policy OK: %s (%d groups, %d combine rules)\n", args[0], len(pol.Groups), len(pol.Combine))
+			for _, w := range pol.WildcardWarnings() {
+				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
+			}
 
 			if len(args) == 2 {
 				results, err := internalpolicy.RunTestsFile(pol, args[1])
