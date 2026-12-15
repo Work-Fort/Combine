@@ -146,6 +146,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
+		UpstreamGitHubAPIURL: cfg.Upstream.GitHubAPIURL,
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
@@ -287,6 +288,23 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		go func() {
 			<-done
 			syscall.Kill(syscall.Getpid(), syscall.SIGTERM) //nolint: errcheck
+		}()
+	}
+
+	// Upstream event poller. Idle unless a repository enables upstream_events.
+	if poller, err := be.NewUpstreamPoller(); err != nil {
+		logger.Warn("upstream event polling unavailable", "err", err)
+	} else {
+		pollerCtx, stopPoller := context.WithCancel(ctx)
+		pollerDone := make(chan struct{})
+		go func() {
+			defer close(pollerDone)
+			poller.Run(pollerCtx)
+		}()
+		// Runs before the store closes.
+		defer func() {
+			stopPoller()
+			<-pollerDone
 		}()
 	}
 

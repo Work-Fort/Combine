@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
 )
 
@@ -45,6 +46,7 @@ func NewReposCmd() *cobra.Command {
 		newReposUpstreamCmd(opts),
 		newReposSyncCmd(opts),
 		newReposPublishCmd(opts),
+		newReposEventsCmd(opts),
 	)
 	return reposCmd
 }
@@ -256,6 +258,15 @@ type upstreamStatusItem struct {
 	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
 	LastSyncStatus string     `json:"last_sync_status,omitempty"`
 	LastSyncError  string     `json:"last_sync_error,omitempty"`
+
+	UpstreamEvents  bool   `json:"upstream_events"`
+	ReleaseWorkflow string `json:"release_workflow"`
+	EventSources    []struct {
+		Source     string     `json:"source"`
+		Status     string     `json:"status"`
+		Error      string     `json:"error"`
+		LastPollAt *time.Time `json:"last_poll_at"`
+	} `json:"event_sources"`
 }
 
 type publishBranchResultItem struct {
@@ -278,6 +289,8 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 		allowTrunkPush bool
 		publicBranches []string
 		publicTags     []string
+		events         bool
+		releaseFlow    string
 	)
 
 	importCmd := &cobra.Command{
@@ -317,6 +330,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 			if syncMode != "" {
 				payload["sync_mode"] = syncMode
 			}
+			addEventFlags(c, payload, events, releaseFlow)
 
 			var resp struct {
 				Repo repoItem               `json:"repo"`
@@ -342,6 +356,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 	importCmd.Flags().BoolVar(&private, "private", false, "Make repository private")
 	importCmd.Flags().StringVar(&desc, "description", "", "Repository description")
 	importCmd.Flags().StringVar(&projectName, "project-name", "", "Project display name")
+	bindEventFlags(importCmd, &events, &releaseFlow)
 	return importCmd
 }
 
@@ -352,6 +367,8 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 		allowTrunkPush bool
 		publicBranches []string
 		publicTags     []string
+		events         bool
+		releaseFlow    string
 	)
 
 	upCmd := &cobra.Command{
@@ -375,6 +392,7 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 			if c.Flags().Changed("allow-trunk-push") {
 				payload["allow_trunk_push"] = allowTrunkPush
 			}
+			addEventFlags(c, payload, events, releaseFlow)
 
 			client, err := opts.client()
 			if err != nil {
@@ -398,6 +416,14 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintf(tw, "repo:\t%s\nupstream_url:\t%s\nsync_mode:\t%s\nallow_trunk_push:\t%t\npublic_branches:\t%v\npublic_tags:\t%v\nlast_sync_status:\t%s\n",
 				st.Repo, st.UpstreamURL, st.SyncMode, st.AllowTrunkPush, st.PublicBranches, st.PublicTags, st.LastSyncStatus)
+			_, _ = fmt.Fprintf(tw, "upstream_events:\t%t\nrelease_workflow:\t%s\n", st.UpstreamEvents, st.ReleaseWorkflow)
+			for _, src := range st.EventSources {
+				at := "never"
+				if src.LastPollAt != nil {
+					at = src.LastPollAt.Format(time.RFC3339)
+				}
+				_, _ = fmt.Fprintf(tw, "events[%s]:\t%s at %s %s\n", src.Source, src.Status, at, oneLine(src.Error, 100))
+			}
 			return tw.Flush()
 		},
 	}
@@ -406,6 +432,7 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 	upCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Replace allowlisted public tag patterns")
 	upCmd.Flags().StringVar(&syncMode, "sync-mode", "", "Set sync mode (off, manual, auto)")
 	upCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow direct local trunk push/merge or trunk publish")
+	bindEventFlags(upCmd, &events, &releaseFlow)
 	return upCmd
 }
 
@@ -482,4 +509,67 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 	pubCmd.Flags().StringVar(&asBranch, "as", "", "Target branch name on upstream remote (defaults to local branch name)")
 	pubCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and resolve without pushing to upstream")
 	return pubCmd
+}
+
+func bindEventFlags(c *cobra.Command, events *bool, releaseWorkflow *string) {
+	c.Flags().BoolVar(events, "upstream-events", false, "Poll the GitHub upstream for events (see `combine repos events`)")
+	c.Flags().StringVar(releaseWorkflow, "release-workflow", "", "Name of the GitHub Actions workflow that builds releases (server default: Release)")
+}
+
+func addEventFlags(c *cobra.Command, payload map[string]any, events bool, releaseWorkflow string) {
+	if c.Flags().Changed("upstream-events") {
+		payload["upstream_events"] = events
+	}
+	if c.Flags().Changed("release-workflow") {
+		payload["release_workflow"] = releaseWorkflow
+	}
+}
+
+func newReposEventsCmd(opts *cliOptions) *cobra.Command {
+	var after int64
+	var limit int
+
+	eventsCmd := &cobra.Command{
+		Use:   "events <repo>",
+		Short: "List recorded GitHub upstream events, oldest first",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			var page domain.UpstreamEventPage
+			raw, err := client.DoJSON(c.Context(), http.MethodGet,
+				fmt.Sprintf("%s/upstream/events?after=%d&limit=%d", apiclient.RepoPath(args[0]), after, limit), nil, &page)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			tw := newTabWriter(c.OutOrStdout())
+			_, _ = fmt.Fprintln(tw, "SEQ\tTIME\tEVENT\tRESULT\tREF\tACTOR\tTITLE")
+			for _, e := range page.Events {
+				ref := e.Branch
+				switch {
+				case e.Number != 0:
+					ref = fmt.Sprintf("#%d", e.Number)
+				case e.Tag != "":
+					ref = e.Tag
+				}
+				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s.%s\t%s\t%s\t%s\t%s\n",
+					e.Seq, e.OccurredAt.Format(time.RFC3339), e.Type, e.Action, e.Result, oneLine(ref, 40), e.Actor, oneLine(e.Title, 60))
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			if page.HasMore {
+				_, err = fmt.Fprintf(c.OutOrStdout(), "more events: --after %d\n", page.NextAfter)
+			}
+			return err
+		},
+	}
+	eventsCmd.Flags().Int64Var(&after, "after", 0, "Only events with a higher sequence number")
+	eventsCmd.Flags().IntVar(&limit, "limit", 100, "Maximum number of events (1-500)")
+	return eventsCmd
 }

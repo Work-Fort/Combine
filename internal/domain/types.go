@@ -105,6 +105,10 @@ type Repo struct {
 	UpstreamLastSyncAt     *time.Time
 	UpstreamLastSyncStatus string
 	UpstreamLastSyncError  string
+	// UpstreamEvents opts the repo into polling its GitHub upstream for events.
+	UpstreamEvents bool
+	// UpstreamReleaseWorkflow names the Actions workflow that builds releases.
+	UpstreamReleaseWorkflow string
 	// Merge method policy, mirroring GitHub's per-repository settings.
 	// Squash is disabled by default so conventional-commit history (and the
 	// semver tooling built on it) is preserved.

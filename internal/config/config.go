@@ -141,6 +141,7 @@ func InitViper() {
 	viper.SetDefault("upstream.allowed_hosts", []string{"github.com"})
 	viper.SetDefault("upstream.allow_private", false)
 	viper.SetDefault("upstream.ca_cert", "")
+	viper.SetDefault("upstream.github_api_url", "")
 
 	// Initial admin keys
 	viper.SetDefault("initial_admin_keys", []string{})
@@ -313,6 +314,9 @@ type UpstreamConfig struct {
 	AllowedHosts  []string
 	AllowPrivate  bool
 	CACert        string
+	// GitHubAPIURL overrides the GitHub REST API root (tests only). Its host
+	// must be in AllowedHosts.
+	GitHubAPIURL string
 }
 
 // ParseUpstreamTokenFiles parses the --upstream-token-file value. It accepts a
@@ -600,6 +604,7 @@ func FromViper() (*Config, error) {
 			AllowedHosts:  upstreamAllowedHosts,
 			AllowPrivate:  viper.GetBool("upstream.allow_private"),
 			CACert:        upstreamCACert,
+			GitHubAPIURL:  strings.TrimSpace(viper.GetString("upstream.github_api_url")),
 		},
 		SSH: SSHConfig{
 			Enabled:       viper.GetBool("ssh.enabled"),
@@ -831,6 +836,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_UPSTREAM_ALLOWED_HOSTS=%s", strings.Join(c.Upstream.AllowedHosts, ",")),
 		fmt.Sprintf("COMBINE_UPSTREAM_ALLOW_PRIVATE=%t", c.Upstream.AllowPrivate),
 		fmt.Sprintf("COMBINE_UPSTREAM_CA_CERT=%s", c.Upstream.CACert),
+		fmt.Sprintf("COMBINE_UPSTREAM_GITHUB_API_URL=%s", c.Upstream.GitHubAPIURL),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 	}...)

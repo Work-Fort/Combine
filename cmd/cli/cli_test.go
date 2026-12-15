@@ -58,8 +58,10 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/import":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"repo":{"name":"org/app"},"sync":{"repo":"org/app","branches":[{"ref":"refs/heads/main","action":"created"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/org/app/upstream/events":
+			_, _ = w.Write([]byte(`{"events":[{"seq":42,"type":"ci","action":"completed","result":"failure","branch":"master","occurred_at":"2026-12-15T12:00:00Z"}],"feed_id":"f","next_after":42,"has_more":true}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/org/app/upstream":
-			_, _ = w.Write([]byte(`{"repo":"org/app","upstream_url":"https://github.com/org/app.git","public_branches":["main"],"public_tags":["v*"],"sync_mode":"manual","allow_trunk_push":false}`))
+			_, _ = w.Write([]byte(`{"repo":"org/app","upstream_url":"https://github.com/org/app.git","public_branches":["main"],"public_tags":["v*"],"sync_mode":"manual","allow_trunk_push":false,"upstream_events":true,"event_sources":[{"source":"issues","status":"forbidden"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/sync":
 			_, _ = w.Write([]byte(`{"repo":"org/app","branches":[{"ref":"refs/heads/main","action":"unchanged"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/upstream/publish":
@@ -171,6 +173,13 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 	// repos import / upstream / sync / publish
 	if out, err := runCLICmd(t, NewReposCmd(), "", "import", "org/app", "--upstream", "https://github.com/org/app.git", "--public-branch", "main", "--public-tag", "v*"); err != nil || !strings.Contains(out, "imported org/app") {
 		t.Fatalf("repos import: out=%q err=%v", out, err)
+	}
+	if out, err := runCLICmd(t, NewReposCmd(), "", "events", "org/app", "--after", "41", "--limit", "1"); err != nil ||
+		!strings.Contains(out, "ci.completed") || !strings.Contains(out, "--after 42") || calls[len(calls)-1].Query != "after=41&limit=1" {
+		t.Fatalf("repos events: out=%q err=%v", out, err)
+	}
+	if out, err := runCLICmd(t, NewReposCmd(), "", "upstream", "org/app"); err != nil || !strings.Contains(out, "upstream_events:") || !strings.Contains(out, "events[issues]:") {
+		t.Fatalf("repos upstream events: out=%q err=%v", out, err)
 	}
 	if out, err := runCLICmd(t, NewReposCmd(), "", "upstream", "org/app"); err != nil || !strings.Contains(out, "upstream_url:") {
 		t.Fatalf("repos upstream: out=%q err=%v", out, err)

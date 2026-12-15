@@ -30,6 +30,32 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
 
+## GitHub upstream events
+
+Combine can poll a repository's GitHub upstream and record what happens there
+(issues, pull requests, reviews, workflow runs, an overall CI result per
+commit, releases) in an ordered feed that other services read. It is off by
+default; enable it per repository:
+
+```bash
+combine repos upstream my/repo --upstream-events            # opt in
+combine repos upstream my/repo --release-workflow Publish   # default: Release
+combine repos upstream my/repo                              # settings and poll status
+combine repos events my/repo --after 42 --json              # read the feed
+```
+
+The REST endpoint is `GET /api/v1/repos/{repo}/upstream/events?after=<seq>&limit=<1..500>`
+and needs `repo:read`. Polling uses the tokens from `--upstream-token-file`.
+Server-wide settings live in the database and apply without a restart:
+
+```bash
+combine admin upstream-events --poll-interval 60s --retention-days 30
+```
+
+An interval of `0` disables polling. See
+[the design](docs/2026-12-15-upstream-events-design.md) for event types and
+guarantees.
+
 ## Development
 
 Combine uses [mise](https://mise.jdx.dev/) to manage the Go and
@@ -57,6 +83,9 @@ COMBINE_DB_DRIVER=postgres \
 
 The harness drops and recreates the `public` schema before each
 test so runs are isolated.
+
+Store and poller unit tests also run against Postgres when
+`COMBINE_TEST_POSTGRES_DSN` names a disposable database.
 
 ### git-lfs
 
