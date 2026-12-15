@@ -26,6 +26,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/cron"
+	"github.com/Work-Fort/Combine/internal/infra/hive"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
@@ -47,6 +48,10 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("mtls-key", "", "Server TLS private key PEM path for mTLS listener")
 	cmd.Flags().String("mtls-client-ca", "", "Client CA PEM bundle path for mTLS listener")
 	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
+	cmd.Flags().String("hive-url", "", "Hive base URL (https) to sync teams from. Team grants are off without it")
+	cmd.Flags().String("hive-cert", "", "Client certificate PEM path for Hive")
+	cmd.Flags().String("hive-key", "", "Client private key PEM path for Hive")
+	cmd.Flags().String("hive-ca-cert", "", "Optional CA PEM bundle path for verifying Hive")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
 	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
@@ -182,6 +187,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	policyProvider := infrapolicy.NewProvider(store, policyFileReloader, infrapolicy.Bootstrap{
 		Admins:      cfg.BootstrapAdmins,
 		SuperAdmins: cfg.BootstrapSuperAdmins,
+		HiveTeams:   cfg.Hive.URL != "",
 	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
@@ -321,6 +327,31 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		}()
 	}
 
+	// Hive team sync. Off until a Hive URL is configured.
+	if cfg.Hive.URL != "" {
+		client, err := hive.NewClient(hive.Config{
+			URL:        cfg.Hive.URL,
+			CertFile:   cfg.Hive.Cert,
+			KeyFile:    cfg.Hive.Key,
+			CACertFile: cfg.Hive.CACert,
+		})
+		if err != nil {
+			return fmt.Errorf("configure hive team sync: %w", err)
+		}
+		syncer := hive.NewSyncer(client, store, logger.WithPrefix("hive-teams"))
+		syncCtx, stopSync := context.WithCancel(ctx)
+		syncDone := make(chan struct{})
+		go func() {
+			defer close(syncDone)
+			syncer.Run(syncCtx)
+		}()
+		// Runs before the store closes.
+		defer func() {
+			stopSync()
+			<-syncDone
+		}()
+	}
+
 	// Start servers
 	lch := make(chan error, 1)
 	sigCh := make(chan os.Signal, 1)
@@ -446,7 +477,7 @@ func seedAdminKeyIdentities(ctx context.Context, cfg *config.Config, store domai
 		if err := store.SetIdentityAdmin(ctx, identity.ID, true); err != nil {
 			return fmt.Errorf("set admin flag for %s: %w", id[:12], err)
 		}
-		if err := store.AddIdentityPublicKey(ctx, identity.ID, pk); err != nil &&
+		if err := store.AddIdentityPublicKey(ctx, identity.ID, pk, domain.Principal{}); err != nil &&
 			!errors.Is(err, domain.ErrAlreadyExists) {
 			return fmt.Errorf("register admin key %s: %w", id[:12], err)
 		}

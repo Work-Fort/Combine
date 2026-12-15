@@ -16,6 +16,8 @@ type currentUserResponse struct {
 	AuthMethod string   `json:"auth_method"`
 	Scopes     []string `json:"scopes,omitempty"`
 	SuperAdmin bool     `json:"super_admin"`
+	// Teams lists the Hive teams that count for this credential.
+	Teams []string `json:"teams"`
 	// SuperAdminNote explains why a principal named as a super admin is not
 	// one with the credential used for this request.
 	SuperAdminNote string `json:"super_admin_note,omitempty"`
@@ -34,7 +36,11 @@ func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	pol, caller := policy.ActiveFromContext(ctx), policy.CallerOf(id)
+	var snap policy.Snapshot
+	if p := policy.ProviderFromContext(ctx); p != nil {
+		snap = p.Snapshot(ctx)
+	}
+	pol, caller := snap.Policy, policy.CallerOf(id)
 	resp := currentUserResponse{
 		Subject:    id.Subject,
 		Username:   id.CanonicalName(),
@@ -42,6 +48,7 @@ func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 		AuthMethod: id.AuthMethod,
 		Scopes:     id.Scopes,
 		SuperAdmin: pol.IsSuperAdmin(caller),
+		Teams:      snap.Teams.Of(caller.Principal),
 	}
 	if !resp.SuperAdmin && pol.ListedSuperAdmin(caller) {
 		resp.SuperAdminNote = "listed as a super admin, but this credential does not prove a person is calling; sign in through OIDC"

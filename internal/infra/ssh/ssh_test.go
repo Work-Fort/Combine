@@ -137,7 +137,7 @@ func TestSSHServer_PQKEX_P384_And_UserCAHotReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertIdentity: %v", err)
 	}
-	if err := store.AddIdentityPublicKey(ctx, userIdent.ID, p384UserSigner.PublicKey()); err != nil {
+	if err := store.AddIdentityPublicKey(ctx, userIdent.ID, p384UserSigner.PublicKey(), domain.Principal{}); err != nil {
 		t.Fatalf("AddIdentityPublicKey: %v", err)
 	}
 

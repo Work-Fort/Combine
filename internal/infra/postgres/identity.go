@@ -77,15 +77,21 @@ func getIdentityByPublicKey(ctx context.Context, q querier, pk ssh.PublicKey) (*
 	ak := sshutils.MarshalAuthorizedKey(pk)
 	row := q.QueryRowContext(ctx,
 		`SELECT identities.id, identities.username, identities.display_name, identities.type,
-		        identities.is_admin, identities.created_at, identities.updated_at
+		        identities.is_admin, identities.created_at, identities.updated_at,
+		        identity_public_keys.principal_kind, identity_public_keys.principal_id
 		 FROM identities
 		 INNER JOIN identity_public_keys ON identities.id = identity_public_keys.identity_id
 		 WHERE identity_public_keys.public_key = $1`, ak)
-	ident, err := scanIdentity(row)
+	var ident domain.Identity
+	err := row.Scan(&ident.ID, &ident.Username, &ident.DisplayName, &ident.Type, &ident.IsAdmin, &ident.CreatedAt, &ident.UpdatedAt,
+		&ident.KeyPrincipal.Kind, &ident.KeyPrincipal.ID)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("%w: public key", domain.ErrIdentityNotFound)
 	}
-	return ident, err
+	if err != nil {
+		return nil, err
+	}
+	return &ident, nil
 }
 
 func listIdentities(ctx context.Context, q querier) ([]*domain.Identity, error) {
@@ -104,11 +110,11 @@ func setIdentityAdmin(ctx context.Context, q querier, id string, isAdmin bool) e
 	return err
 }
 
-func addIdentityPublicKey(ctx context.Context, q querier, identityID string, pk ssh.PublicKey) error {
+func addIdentityPublicKey(ctx context.Context, q querier, identityID string, pk ssh.PublicKey, owner domain.Principal) error {
 	ak := sshutils.MarshalAuthorizedKey(pk)
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO identity_public_keys (identity_id, public_key, updated_at) VALUES ($1, $2, NOW())`,
-		identityID, ak)
+		`INSERT INTO identity_public_keys (identity_id, public_key, principal_kind, principal_id, updated_at) VALUES ($1, $2, $3, $4, NOW())`,
+		identityID, ak, owner.Kind, owner.ID)
 	if err != nil && isUniqueViolation(err) {
 		return fmt.Errorf("%w: public key", domain.ErrAlreadyExists)
 	}
@@ -169,8 +175,8 @@ func (s *Store) SetIdentityAdmin(ctx context.Context, id string, isAdmin bool) e
 	return setIdentityAdmin(ctx, s.q(), id, isAdmin)
 }
 
-func (s *Store) AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey) error {
-	return addIdentityPublicKey(ctx, s.q(), identityID, pk)
+func (s *Store) AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey, owner domain.Principal) error {
+	return addIdentityPublicKey(ctx, s.q(), identityID, pk, owner)
 }
 
 func (s *Store) RemoveIdentityPublicKey(ctx context.Context, identityID string, keyID int64) error {
@@ -207,8 +213,8 @@ func (ts *txStore) SetIdentityAdmin(ctx context.Context, id string, isAdmin bool
 	return setIdentityAdmin(ctx, ts.q(), id, isAdmin)
 }
 
-func (ts *txStore) AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey) error {
-	return addIdentityPublicKey(ctx, ts.q(), identityID, pk)
+func (ts *txStore) AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey, owner domain.Principal) error {
+	return addIdentityPublicKey(ctx, ts.q(), identityID, pk, owner)
 }
 
 func (ts *txStore) RemoveIdentityPublicKey(ctx context.Context, identityID string, keyID int64) error {

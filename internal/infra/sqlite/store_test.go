@@ -205,7 +205,7 @@ func TestIdentityStore(t *testing.T) {
 		t.Fatalf("NewPublicKey: %v", err)
 	}
 
-	if err := s.AddIdentityPublicKey(ctx, "uuid-1", sshPub); err != nil {
+	if err := s.AddIdentityPublicKey(ctx, "uuid-1", sshPub, domain.Principal{}); err != nil {
 		t.Fatalf("AddIdentityPublicKey: %v", err)
 	}
 	keys, err := s.ListIdentityPublicKeys(ctx, "uuid-1")

@@ -58,11 +58,11 @@ func TestAuthenticationBypass(t *testing.T) {
 	adminIdentity, err := store.UpsertIdentity(ctx, "uuid-admin", "testadmin", "Test Admin", "user")
 	is.NoErr(err)
 	is.NoErr(store.SetIdentityAdmin(ctx, adminIdentity.ID, true))
-	is.NoErr(store.AddIdentityPublicKey(ctx, adminIdentity.ID, adminPubKey))
+	is.NoErr(store.AddIdentityPublicKey(ctx, adminIdentity.ID, adminPubKey, domain.Principal{}))
 
 	attackerIdentity, err := store.UpsertIdentity(ctx, "uuid-attacker", "testattacker", "Test Attacker", "user")
 	is.NoErr(err)
-	is.NoErr(store.AddIdentityPublicKey(ctx, attackerIdentity.ID, attackerPubKey))
+	is.NoErr(store.AddIdentityPublicKey(ctx, attackerIdentity.ID, attackerPubKey, domain.Principal{}))
 
 	// Test: Verify that looking up identity by key gives correct identity
 	t.Run("identity_lookup_by_key", func(t *testing.T) {

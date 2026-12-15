@@ -38,25 +38,25 @@ func TestParseAndEvaluate(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 
-	if !pol.Can("sub-1", "alice", nil, "repo:admin", "workfort/combine", "") {
+	if !pol.Can(Caller{Subject: "sub-1", Username: "alice"}, "repo:admin", "workfort/combine", "") {
 		t.Error("admin should be allowed repo:admin")
 	}
-	if !pol.Can("", "agent-alpha", nil, "repo:write", "workfort/combine", "feat/oidc") {
+	if !pol.Can(Caller{Username: "agent-alpha"}, "repo:write", "workfort/combine", "feat/oidc") {
 		t.Error("agent-alpha should be allowed repo:write on feat/oidc")
 	}
-	if pol.Can("", "agent-alpha", nil, "repo:write", "workfort/combine", "master") {
+	if pol.Can(Caller{Username: "agent-alpha"}, "repo:write", "workfort/combine", "master") {
 		t.Error("agent-alpha should be denied repo:write on master")
 	}
-	if !pol.Can("", "agent-alpha", nil, "repo:write", "workfort/combine", "") {
+	if !pol.Can(Caller{Username: "agent-alpha"}, "repo:write", "workfort/combine", "") {
 		t.Error("agent-alpha should pass repo-level / tag check (branch == \"\")")
 	}
-	if !pol.Can("", "bob", nil, "repo:write", "docs/handbook", "main") {
+	if !pol.Can(Caller{Username: "bob"}, "repo:write", "docs/handbook", "main") {
 		t.Error("omitted branches should allow any branch")
 	}
-	if pol.Can("", "unknown", nil, "repo:read", "workfort/combine", "") {
+	if pol.Can(Caller{Username: "unknown"}, "repo:read", "workfort/combine", "") {
 		t.Error("unlisted caller should be denied")
 	}
-	if pol.Can("", "alice", nil, "unknown:cap", "workfort/combine", "") {
+	if pol.Can(Caller{Username: "alice"}, "unknown:cap", "workfort/combine", "") {
 		t.Error("unknown capability should be denied")
 	}
 
@@ -129,7 +129,7 @@ func TestReloader_AtomicRenameAndInvalidFallback(t *testing.T) {
 	}
 	defer rel.Close()
 
-	if !rel.Current().Can("", "alice", nil, "repo:read", "r1", "") {
+	if !rel.Current().Can(Caller{Username: "alice"}, "repo:read", "r1", "") {
 		t.Fatal("expected initial policy to allow alice repo:read")
 	}
 
@@ -142,7 +142,7 @@ func TestReloader_AtomicRenameAndInvalidFallback(t *testing.T) {
 		t.Fatalf("rename bad: %v", err)
 	}
 	time.Sleep(80 * time.Millisecond)
-	if !rel.Current().Can("", "alice", nil, "repo:read", "r1", "") {
+	if !rel.Current().Can(Caller{Username: "alice"}, "repo:read", "r1", "") {
 		t.Fatal("expected previous policy to remain active after invalid reload")
 	}
 
@@ -157,15 +157,15 @@ func TestReloader_AtomicRenameAndInvalidFallback(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if rel.Current().Can("", "bob", nil, "repo:write", "r1", "") {
+		if rel.Current().Can(Caller{Username: "bob"}, "repo:write", "r1", "") {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !rel.Current().Can("", "bob", nil, "repo:write", "r1", "") {
+	if !rel.Current().Can(Caller{Username: "bob"}, "repo:write", "r1", "") {
 		t.Fatal("expected policy reload to allow bob repo:write")
 	}
-	if rel.Current().Can("", "alice", nil, "repo:read", "r1", "") {
+	if rel.Current().Can(Caller{Username: "alice"}, "repo:read", "r1", "") {
 		t.Fatal("expected reloaded policy to deny alice")
 	}
 }

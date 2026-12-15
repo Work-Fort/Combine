@@ -27,13 +27,16 @@ var (
 	ErrInvalidSuperAdmins = errors.New("invalid super admins")
 )
 
-// Bootstrap holds the principals (subjects or usernames) that static daemon
-// configuration grants access to, whatever the policy says.
+// Bootstrap holds the static daemon configuration that policy evaluation
+// depends on. Principals are subjects or usernames and have access whatever the
+// policy says.
 type Bootstrap struct {
 	// Admins hold every capability with any credential. Deprecated setting.
 	Admins []string
 	// SuperAdmins are super admins, provided they are people.
 	SuperAdmins []string
+	// HiveTeams enables team grants. It is set when a Hive URL is configured.
+	HiveTeams bool
 }
 
 func (b Bootstrap) empty() bool { return len(b.Admins) == 0 && len(b.SuperAdmins) == 0 }
@@ -44,6 +47,8 @@ type Caller struct {
 	Username string
 	Groups   []string
 	Scopes   []string
+	// Principal is what team members are matched against, never Username.
+	Principal domain.Principal
 	// Human is set only when the credential proves that a person is calling.
 	Human bool
 }
@@ -51,15 +56,19 @@ type Caller struct {
 // CallerOf returns the policy view of an authenticated identity.
 func CallerOf(id auth.Identity) Caller {
 	return Caller{
-		Subject:  id.Subject,
-		Username: id.Username,
-		Groups:   id.Groups,
-		Scopes:   id.Scopes,
-		Human:    id.IsHuman(),
+		Subject:   id.Subject,
+		Username:  id.Username,
+		Groups:    id.Groups,
+		Scopes:    id.Scopes,
+		Principal: id.Principal,
+		Human:     id.IsHuman(),
 	}
 }
 
 func (c Caller) is(principal string) bool {
+	if isTeamRef(principal) {
+		return false
+	}
 	return (c.Subject != "" && principal == c.Subject) || (c.Username != "" && principal == c.Username)
 }
 
@@ -83,7 +92,7 @@ func (p *Policy) Allows(c Caller, capability, repo, branch string) bool {
 	if _, known := KnownCapabilities[capability]; !known || !ScopeAllows(c.Scopes, capability) {
 		return false
 	}
-	return p.IsSuperAdmin(c) || p.Can(c.Subject, c.Username, c.Groups, capability, repo, branch)
+	return p.IsSuperAdmin(c) || p.Can(c, capability, repo, branch)
 }
 
 // salvageSuperAdmins extracts the super admin group from a stored policy that
@@ -163,6 +172,9 @@ func CheckSuperAdmins(ctx context.Context, store domain.IdentityStore, old, prop
 	}
 
 	for _, m := range change.Added {
+		if isTeamRef(m) {
+			return fmt.Errorf("%w: %q: %w", ErrInvalidSuperAdmins, m, errTeamSuperAdmin)
+		}
 		if m == "*" || strings.HasPrefix(m, "group:") {
 			return fmt.Errorf("%w: %q must be a subject or username, not a wildcard or group", ErrInvalidSuperAdmins, m)
 		}

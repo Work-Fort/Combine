@@ -79,6 +79,8 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 				Username:   identity.Username,
 				Name:       identity.DisplayName,
 				AuthMethod: "ssh",
+				// Zero for certificates: their principal may be a username.
+				Principal: identity.KeyPrincipal,
 			})
 		}
 

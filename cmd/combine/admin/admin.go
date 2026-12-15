@@ -57,5 +57,6 @@ func init() {
 		newMigrateRefsCmd(),
 		newPolicyCmd(),
 		newUpstreamEventsCmd(),
+		newTeamSyncCmd(),
 	)
 }

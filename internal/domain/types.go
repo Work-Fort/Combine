@@ -218,6 +218,9 @@ type Identity struct {
 	IsAdmin     bool   // Local admin flag
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// KeyPrincipal is the verified principal that added the public key this
+	// identity was looked up by. It is zero after any other lookup.
+	KeyPrincipal Principal
 }
 
 const (
@@ -238,6 +241,9 @@ type APIKey struct {
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// Principal is the verified caller that created the key, if known. Only
+	// GetAPIKeyByHash loads it.
+	Principal Principal `json:"-"`
 }
 
 // IssueStatus represents the status of an issue.

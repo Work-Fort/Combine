@@ -187,7 +187,7 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins})
+	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != ""})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return err
@@ -201,7 +201,11 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 		Username: os.Getenv("COMBINE_USERNAME"),
 		Groups:   splitComma(os.Getenv("COMBINE_AUTH_GROUPS")),
 		Scopes:   splitComma(os.Getenv("COMBINE_AUTH_SCOPES")),
-		Human:    os.Getenv("COMBINE_AUTH_HUMAN") == "true",
+		Principal: domain.Principal{
+			Kind: os.Getenv("COMBINE_AUTH_PRINCIPAL_KIND"),
+			ID:   os.Getenv("COMBINE_AUTH_PRINCIPAL_ID"),
+		},
+		Human: os.Getenv("COMBINE_AUTH_HUMAN") == "true",
 	}
 
 	for _, opt := range opts {

@@ -50,6 +50,8 @@ type Policy struct {
 	// bootstrap comes from static daemon configuration and is never part of the
 	// stored document.
 	bootstrap Bootstrap
+	// teams is the synced copy of Hive's teams, also not part of the document.
+	teams *Teams
 }
 
 // Rule grants capabilities on matching repositories (and optional branch globs)
@@ -95,6 +97,9 @@ func Parse(data []byte) (*Policy, error) {
 				if strings.TrimSpace(m) == "" {
 					return nil, fmt.Errorf("groups[%q][%d]: empty member", gName, i)
 				}
+				if gName == SuperAdminGroup && isTeamRef(m) {
+					return nil, fmt.Errorf("groups[%q][%d]: %w", gName, i, errTeamSuperAdmin)
+				}
 			}
 		}
 	}
@@ -127,6 +132,9 @@ func Parse(data []byte) (*Policy, error) {
 			}
 			if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
 				return nil, fmt.Errorf("combine[%d].principals[%d]: group name must not be empty", i, j)
+			}
+			if slug, ok := teamSlug(pr); ok && slug == "" {
+				return nil, fmt.Errorf("combine[%d].principals[%d]: team slug must not be empty", i, j)
 			}
 		}
 		if len(rule.Capabilities) == 0 {
@@ -187,17 +195,24 @@ func LoadFile(filePath string) (*Policy, error) {
 }
 
 // EffectiveGroups returns the deduplicated, sorted union of tokenGroups and any
-// policy groups that list subject or username as a member.
+// policy groups that list subject or username as a member. Names that look like
+// a team ("team:...") are dropped: only Hive says who is in a team.
 func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string) []string {
 	set := make(map[string]struct{}, len(tokenGroups))
 	for _, g := range tokenGroups {
-		if g = strings.TrimSpace(g); g != "" {
+		if g = strings.TrimSpace(g); g != "" && !isTeamRef(g) {
 			set[g] = struct{}{}
 		}
 	}
 	if p != nil {
 		for groupName, members := range p.Groups {
+			if isTeamRef(groupName) {
+				continue
+			}
 			for _, m := range members {
+				if isTeamRef(m) {
+					continue
+				}
 				if (subject != "" && m == subject) || (username != "" && m == username) {
 					set[groupName] = struct{}{}
 					break
@@ -216,11 +231,11 @@ func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string)
 	return out
 }
 
-// Can reports whether the caller (identified by subject, username, and tokenGroups)
-// is allowed to exercise capability on repo (and optional branch) by a bootstrap
-// admin entry or a rule. It ignores super admins: use Allows to authorize a call.
-// Default is deny if policy is nil or no rule matches.
-func (p *Policy) Can(subject, username string, tokenGroups []string, capability, repo, branch string) bool {
+// Can reports whether a bootstrap admin entry or a rule allows c to exercise
+// capability on repo (and optional branch). It ignores super admins and token
+// scopes: use Allows to authorize a call. Default is deny if policy is nil or no
+// rule matches.
+func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 	if p == nil {
 		return false
 	}
@@ -228,12 +243,12 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 		return false
 	}
 
-	if p.IsBootstrap(subject, username) {
+	if p.IsBootstrap(c) {
 		return true
 	}
 
 	global := strings.HasPrefix(capability, policyCapPrefix)
-	groups := p.EffectiveGroups(subject, username, tokenGroups)
+	groups := p.EffectiveGroups(c.Subject, c.Username, c.Groups)
 	groupSet := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
 		groupSet[g] = struct{}{}
@@ -253,7 +268,7 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 		if !matchCapability(rule.Capabilities, capability) {
 			continue
 		}
-		if matchesPrincipal(rule.Principals, subject, username, groupSet) {
+		if p.matchesPrincipal(rule.Principals, c, groupSet) {
 			return true
 		}
 	}
@@ -270,12 +285,12 @@ func (p *Policy) WithBootstrap(b Bootstrap) *Policy {
 	return &cp
 }
 
-// IsBootstrap reports whether subject or username is a bootstrap admin.
-func (p *Policy) IsBootstrap(subject, username string) bool {
+// IsBootstrap reports whether c is a bootstrap admin.
+func (p *Policy) IsBootstrap(c Caller) bool {
 	if p == nil {
 		return false
 	}
-	return Caller{Subject: subject, Username: username}.isAny(p.bootstrap.Admins)
+	return c.isAny(p.bootstrap.Admins)
 }
 
 func hasPolicyCapability(caps []string) bool {
@@ -326,10 +341,16 @@ func matchCapability(caps []string, want string) bool {
 	return false
 }
 
-func matchesPrincipal(principals []string, subject, username string, groupSet map[string]struct{}) bool {
+func (p *Policy) matchesPrincipal(principals []string, c Caller, groupSet map[string]struct{}) bool {
 	for _, entry := range principals {
 		if entry == "*" {
 			return true
+		}
+		if slug, ok := teamSlug(entry); ok {
+			if p.teams.grants(slug, c.Principal) {
+				return true
+			}
+			continue
 		}
 		if strings.HasPrefix(entry, "group:") {
 			if _, ok := groupSet[strings.TrimPrefix(entry, "group:")]; ok {
@@ -337,7 +358,7 @@ func matchesPrincipal(principals []string, subject, username string, groupSet ma
 			}
 			continue
 		}
-		if (subject != "" && entry == subject) || (username != "" && entry == username) {
+		if c.is(entry) {
 			return true
 		}
 	}

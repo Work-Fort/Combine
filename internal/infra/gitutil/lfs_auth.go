@@ -12,9 +12,17 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/jwk"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 )
+
+// LFSClaims are the claims of the short-lived tokens issued for Git LFS.
+type LFSClaims struct {
+	jwt.RegisteredClaims
+	// Principal is the team principal of the credential used over SSH.
+	Principal domain.Principal `json:"combine_principal"`
+}
 
 // LFSAuthenticate implements the Git LFS SSH authentication command.
 func LFSAuthenticate(ctx context.Context, cmd ServiceCommand) error {
@@ -51,7 +59,8 @@ func LFSAuthenticate(ctx context.Context, cmd ServiceCommand) error {
 	now := time.Now()
 	expiresIn := time.Minute * 5
 	expiresAt := now.Add(expiresIn)
-	claims := jwt.RegisteredClaims{
+	authID, _ := auth.IdentityFromContext(ctx)
+	claims := LFSClaims{Principal: authID.Principal, RegisteredClaims: jwt.RegisteredClaims{
 		Subject:   fmt.Sprintf("%s#%s", identity.Username, identity.ID),
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
 		NotBefore: jwt.NewNumericDate(now),
@@ -60,7 +69,7 @@ func LFSAuthenticate(ctx context.Context, cmd ServiceCommand) error {
 		Audience: []string{
 			repo.Name,
 		},
-	}
+	}}
 
 	token := jwt.NewWithClaims(jwk.SigningMethod, claims)
 	token.Header["kid"] = kp.JWK().KeyID

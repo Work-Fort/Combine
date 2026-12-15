@@ -18,6 +18,7 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 - **Upstream events:** Opt-in GitHub poller and ordered per-repo event feed (`010_upstream_events.sql`, `GET /api/v1/repos/{repo}/upstream/events`). See `docs/2026-12-15-upstream-events-design.md`.
 - **Decision `0047` — DB-Backed Runtime Authorization Policy:** Added `009_policy.sql` (SQLite + Postgres) revisioned policy storage, `/api/v1/policy*` + `combine policy` / `combine admin policy import`, the two-tier `policy:onboard` vs `policy:admin` / `--bootstrap-admin` boundary, and database evaluation in the `pre-receive` hook. `--policy-file` remains only as a transitional fallback (ignored once the database has a policy) until `@infrastructure` removes the mounted `permissions.hujson`.
 - **Super admin:** Human-only role above `policy:admin` (policy group `super_admin`, `--bootstrap-super-admin`), protected from every other caller and audited in `012_super_admin_audit.sql`. Adds `combine whoami` and `combine policy audit`, and deprecates `--bootstrap-admin`.
+- **Hive teams:** `team:<slug>` policy principals, synced from Hive over mTLS (`--hive-*`, `013_hive_teams.sql`, `combine policy teams`, `combine admin team-sync`). Grants stop after 24 hours without a successful check. API keys and SSH keys now record the verified principal that created them.
 
 ## Remaining
 

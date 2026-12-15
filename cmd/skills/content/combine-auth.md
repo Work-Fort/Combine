@@ -40,6 +40,39 @@ Only people qualify. The caller must be signed in through OIDC with a token issu
 
 `--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, name the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, confirm with `combine whoami` and `combine policy check-live`, then drop the old setting.
 
+## Teams
+
+Rules may name a Hive team as `team:<slug>` wherever they may name `group:<name>`. Hive owns the teams; Combine keeps a copy and gives each member what the rules grant the team.
+
+Team grants are off until these are set (flag / environment):
+
+- `--hive-url` / `COMBINE_HIVE_URL` (must be `https://`)
+- `--hive-cert`, `--hive-key` / `COMBINE_HIVE_CERT`, `COMBINE_HIVE_KEY`: the client certificate for Hive, re-read on every check. Its principal needs `team:read` in Hive.
+- `--hive-ca-cert` / `COMBINE_HIVE_CA_CERT`: optional CA bundle, added to the system roots.
+
+Members are matched by what the credential proves, never by username:
+
+| Credential | Matches |
+|---|---|
+| mTLS certificate | `agent` members, by certificate name |
+| OIDC sign-in of a person | `user` members, by OIDC subject |
+| `cbk_` API key, registered SSH key, LFS token | whoever created the key |
+| SSH user certificate, OIDC token of an agent or service | nothing |
+
+API keys and SSH keys created before Combine supported teams do not record their creator, and neither do keys from `combine admin token create`. They keep their direct and group grants but get no team grants: create a new key, or remove and re-add the SSH key.
+
+- Teams are not groups. A `team:` value in a token's groups claim or a policy group with such a name never matches, and a team cannot be a group member.
+- Teams never make anyone a super admin.
+- Adding a team that Hive does not have is refused, as is adding any team before the first sync. If a team in the policy is deleted later, it grants nothing and the policy API returns a warning, but other edits still work.
+- Combine checks Hive every 30 seconds. While checks fail, the last copy stays in force for 24 hours; then team grants stop everywhere, including in Git hooks. Direct grants and super admins are not affected, so keep one of those for recovery.
+
+```sh
+combine policy teams                                # sync status: state, last success, age, ETag, warnings
+combine whoami                                      # includes the teams that count for your credential
+combine policy check-live --subject new-agent --kind agent --capability repo:write --repo work/app
+combine admin team-sync --interval 30s --stale-after 24h   # on the server host; 5s-15m and 1h-168h
+```
+
 ## Admin Tiers
 
 | Capability | May do |
@@ -50,7 +83,7 @@ Only people qualify. The caller must be signed in through OIDC with a token issu
 
 `policy:*` capabilities only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in. Teams are protected the same way, including their members.
 
 ## Managing Policy
 
