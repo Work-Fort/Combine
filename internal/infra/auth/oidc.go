@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,10 @@ var supportedJWSAlgs = []jose.SignatureAlgorithm{
 
 // OIDCConfig configures generic OpenID Connect discovery and JWKS validation.
 type OIDCConfig struct {
-	Issuer          string
+	Issuer string
+	// JWKSURL is where to fetch the signing keys. When set, the issuer is never
+	// contacted and Issuer is only what tokens must name.
+	JWKSURL         string
 	ClientID        string
 	Audiences       []string
 	GroupsClaim     string
@@ -52,7 +56,9 @@ type DiscoveryDoc struct {
 }
 
 type oidcDiskCache struct {
-	Discovery DiscoveryDoc    `json:"discovery"`
+	Discovery DiscoveryDoc `json:"discovery"`
+	// JWKSURL is the configured key URL, empty if discovery found it.
+	JWKSURL   string          `json:"jwks_url,omitempty"`
 	JWKS      json.RawMessage `json:"jwks"`
 	FetchedAt time.Time       `json:"fetched_at"`
 }
@@ -84,7 +90,11 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 	if strings.TrimSpace(cfg.Issuer) == "" {
 		return nil, errors.New("oidc issuer is required")
 	}
-	cfg.Issuer = strings.TrimRight(cfg.Issuer, "/")
+	if cfg.JWKSURL == "" {
+		cfg.Issuer = strings.TrimRight(cfg.Issuer, "/")
+	} else if err := CheckHTTPURL(cfg.JWKSURL); err != nil {
+		return nil, fmt.Errorf("oidc JWKS URL: %w", err)
+	}
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = "groups"
 	}
@@ -127,14 +137,24 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 	cancel()
 	if err != nil {
 		if p.hasKeys() {
-			log.Warn("oidc: issuer unreachable at startup, using cached JWKS", "issuer", cfg.Issuer, "err", err)
+			log.Warn("oidc: keys unavailable at startup, using cached JWKS", "issuer", cfg.Issuer, "err", err)
 		} else {
-			log.Warn("oidc: issuer unreachable at startup and no cached JWKS available; retrying in background", "issuer", cfg.Issuer, "err", err)
+			log.Warn("oidc: keys unavailable at startup and no cached JWKS available; retrying in background", "issuer", cfg.Issuer, "err", err)
 		}
 	}
 
 	go p.refreshLoop(ctx)
 	return p, nil
+}
+
+// CheckHTTPURL verifies that raw is an absolute http or https URL. Errors don't
+// quote it.
+func CheckHTTPURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an http or https URL")
+	}
+	return nil
 }
 
 // Close stops the background JWKS refresh goroutine.
@@ -249,27 +269,39 @@ func (p *OIDCProvider) refreshLoop(ctx context.Context) {
 	}
 }
 
+// keyLocation returns the configured key URL, or asks the issuer for it.
+func (p *OIDCProvider) keyLocation(ctx context.Context) (DiscoveryDoc, error) {
+	if p.cfg.JWKSURL != "" {
+		return DiscoveryDoc{Issuer: p.cfg.Issuer, JWKSURI: p.cfg.JWKSURL}, nil
+	}
+	clientCtx := oidc.ClientContext(ctx, p.httpClient)
+	prov, err := oidc.NewProvider(clientCtx, p.cfg.Issuer)
+	if err != nil {
+		return DiscoveryDoc{}, fmt.Errorf("oidc discovery %s: %w", p.cfg.Issuer, err)
+	}
+
+	var doc DiscoveryDoc
+	if err := prov.Claims(&doc); err != nil {
+		return DiscoveryDoc{}, fmt.Errorf("decode discovery claims: %w", err)
+	}
+	if doc.JWKSURI == "" {
+		return DiscoveryDoc{}, errors.New("discovery document missing jwks_uri")
+	}
+	if doc.Issuer == "" {
+		doc.Issuer = p.cfg.Issuer
+	}
+	return doc, nil
+}
+
 func (p *OIDCProvider) refresh(ctx context.Context) error {
 	_, err, _ := p.sf.Do("refresh", func() (any, error) {
 		p.mu.Lock()
 		p.lastRefreshAttempt = time.Now()
 		p.mu.Unlock()
 
-		clientCtx := oidc.ClientContext(ctx, p.httpClient)
-		prov, err := oidc.NewProvider(clientCtx, p.cfg.Issuer)
+		doc, err := p.keyLocation(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("oidc discovery %s: %w", p.cfg.Issuer, err)
-		}
-
-		var doc DiscoveryDoc
-		if err := prov.Claims(&doc); err != nil {
-			return nil, fmt.Errorf("decode discovery claims: %w", err)
-		}
-		if doc.JWKSURI == "" {
-			return nil, errors.New("discovery document missing jwks_uri")
-		}
-		if doc.Issuer == "" {
-			doc.Issuer = p.cfg.Issuer
+			return nil, err
 		}
 
 		jwksReq, err := http.NewRequestWithContext(ctx, http.MethodGet, doc.JWKSURI, nil)
@@ -325,6 +357,10 @@ func (p *OIDCProvider) loadCache() error {
 	if len(cached.JWKS) == 0 {
 		return nil
 	}
+	if cached.Discovery.Issuer != p.cfg.Issuer || cached.JWKSURL != p.cfg.JWKSURL {
+		log.Info("oidc: ignoring disk cache of another issuer or key URL", "path", p.cfg.CacheFile)
+		return nil
+	}
 	var set jose.JSONWebKeySet
 	if err := json.Unmarshal(cached.JWKS, &set); err != nil {
 		return err
@@ -347,6 +383,7 @@ func (p *OIDCProvider) saveCache(doc DiscoveryDoc, jwksBody []byte) error {
 	}
 	payload, err := json.Marshal(oidcDiskCache{
 		Discovery: doc,
+		JWKSURL:   p.cfg.JWKSURL,
 		JWKS:      json.RawMessage(jwksBody),
 		FetchedAt: time.Now().UTC(),
 	})

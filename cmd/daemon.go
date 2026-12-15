@@ -45,6 +45,7 @@ const settingsWatchInterval = 5 * time.Second
 func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().BoolVar(syncHooksFlag, "sync-hooks", false, "Synchronize hooks for all repositories before starting")
 	cmd.Flags().String("oidc-issuer", "", "OIDC issuer URL")
+	cmd.Flags().String("oidc-jwks-url", "", "Fetch the OIDC signing keys from this URL and never contact the issuer. Tokens must still match --oidc-issuer exactly")
 	cmd.Flags().String("oidc-client-id", "", "Primary OIDC client ID / audience")
 	cmd.Flags().StringSlice("oidc-audiences", nil, "Additional accepted OIDC JWT audiences")
 	cmd.Flags().String("oidc-groups-claim", "groups", "OIDC JWT claim carrying group names")
@@ -228,9 +229,13 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// OIDC auth (optional — only enabled when oidc-issuer is configured)
 	var oidcValidator infraauth.Validator
+	if cfg.OIDC.JWKSURL != "" && cfg.OIDC.Issuer == "" {
+		return errors.New("--oidc-jwks-url requires --oidc-issuer, which tokens must match")
+	}
 	if cfg.OIDC.Issuer != "" {
 		provider, oidcErr := infraauth.NewOIDCProvider(ctx, infraauth.OIDCConfig{
 			Issuer:      cfg.OIDC.Issuer,
+			JWKSURL:     cfg.OIDC.JWKSURL,
 			ClientID:    cfg.OIDC.ClientID,
 			Audiences:   cfg.OIDC.Audiences,
 			GroupsClaim: cfg.OIDC.GroupsClaim,

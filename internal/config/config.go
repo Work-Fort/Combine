@@ -157,6 +157,7 @@ func InitViper() {
 
 	// OIDC
 	viper.SetDefault("oidc.issuer", "")
+	viper.SetDefault("oidc.jwks_url", "")
 	viper.SetDefault("oidc.client_id", "")
 	viper.SetDefault("oidc.audiences", []string{})
 	viper.SetDefault("oidc.groups_claim", "groups")
@@ -303,6 +304,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 	}
 	bindings := map[string]string{
 		"oidc-issuer":              "oidc.issuer",
+		"oidc-jwks-url":            "oidc.jwks_url",
 		"oidc-client-id":           "oidc.client_id",
 		"oidc-audiences":           "oidc.audiences",
 		"oidc-groups-claim":        "oidc.groups_claim",
@@ -514,7 +516,9 @@ type JobsConfig struct {
 
 // OIDCConfig is the configuration for OpenID Connect Bearer JWT validation.
 type OIDCConfig struct {
-	Issuer        string
+	Issuer string
+	// JWKSURL is where to fetch the signing keys without asking the issuer.
+	JWKSURL       string
 	ClientID      string
 	Audiences     []string
 	GroupsClaim   string
@@ -740,6 +744,7 @@ func FromViper() (*Config, error) {
 		TestRun:              viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
 			Issuer:        oidcIssuer,
+			JWKSURL:       strings.TrimSpace(viper.GetString("oidc.jwks_url")),
 			ClientID:      strings.TrimSpace(viper.GetString("oidc.client_id")),
 			Audiences:     oidcAudiences,
 			GroupsClaim:   oidcGroupsClaim,

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 type testIdP struct {
 	server *httptest.Server
 	signer jose.Signer
+	keys   jose.JSONWebKeySet
 }
 
 func newTestIdP(t *testing.T) *testIdP {
@@ -46,7 +48,7 @@ func newTestIdP(t *testing.T) *testIdP {
 		t.Fatalf("new jose signer: %v", err)
 	}
 
-	idp := &testIdP{signer: signer}
+	idp := &testIdP{signer: signer, keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{pubJWK}}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -57,9 +59,7 @@ func newTestIdP(t *testing.T) *testIdP {
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{
-			Keys: []jose.JSONWebKey{pubJWK},
-		})
+		_ = json.NewEncoder(w).Encode(idp.keys)
 	})
 
 	idp.server = httptest.NewServer(mux)
@@ -206,5 +206,147 @@ func TestOIDCProvider_ValidateAndDiskCache(t *testing.T) {
 	}
 	if cachedID.Subject != "sub-only-456" {
 		t.Fatalf("cached subject = %q, want %q", cachedID.Subject, "sub-only-456")
+	}
+}
+
+// keyServer serves the signing keys of idp at a URL of its own.
+func (i *testIdP) keyServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/keys" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(i.keys)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func claimsFor(issuer, audience string) map[string]any {
+	return map[string]any{
+		"iss": issuer, "sub": "user-1", "aud": audience,
+		"iat": time.Now().Add(-time.Minute).Unix(), "exp": time.Now().Add(time.Hour).Unix(),
+	}
+}
+
+func newTestProvider(t *testing.T, cfg OIDCConfig) *OIDCProvider {
+	t.Helper()
+	cfg.ClientID = "combine"
+	p, err := NewOIDCProvider(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	return p
+}
+
+func TestOIDCProvider_ExplicitKeyURL(t *testing.T) {
+	idp := newTestIdP(t)
+	keys := idp.keyServer(t)
+
+	// The issuer is reachable, so that any contact is noticed.
+	var contacts atomic.Int32
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		contacts.Add(1)
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer issuer.Close()
+	p := newTestProvider(t, OIDCConfig{Issuer: issuer.URL, JWKSURL: keys.URL + "/keys"})
+
+	if _, err := p.Validate(t.Context(), idp.sign(t, claimsFor(issuer.URL, "combine"))); err != nil {
+		t.Errorf("valid token: %v", err)
+	}
+	if err := p.refresh(t.Context()); err != nil {
+		t.Errorf("refresh: %v", err)
+	}
+	for name, token := range map[string]string{
+		"issuer":         idp.sign(t, claimsFor(keys.URL, "combine")),
+		"trailing slash": idp.sign(t, claimsFor(issuer.URL+"/", "combine")),
+		"audience":       idp.sign(t, claimsFor(issuer.URL, "other")),
+		"signature":      newTestIdP(t).sign(t, claimsFor(issuer.URL, "combine")),
+	} {
+		if _, err := p.Validate(t.Context(), token); !errors.Is(err, ErrInvalidToken) {
+			t.Errorf("wrong %s: err = %v, want ErrInvalidToken", name, err)
+		}
+	}
+	if n := contacts.Load(); n != 0 {
+		t.Errorf("the issuer was contacted %d times", n)
+	}
+
+	t.Run("issuer unreachable", func(t *testing.T) {
+		issuer.Close()
+		p := newTestProvider(t, OIDCConfig{Issuer: issuer.URL, JWKSURL: keys.URL + "/keys"})
+		if _, err := p.Validate(t.Context(), idp.sign(t, claimsFor(issuer.URL, "combine"))); err != nil {
+			t.Errorf("valid token: %v", err)
+		}
+	})
+	t.Run("issuer ending in a slash matches exactly", func(t *testing.T) {
+		p := newTestProvider(t, OIDCConfig{Issuer: issuer.URL + "/", JWKSURL: keys.URL + "/keys"})
+		if _, err := p.Validate(t.Context(), idp.sign(t, claimsFor(issuer.URL+"/", "combine"))); err != nil {
+			t.Errorf("valid token: %v", err)
+		}
+		if _, err := p.Validate(t.Context(), idp.sign(t, claimsFor(issuer.URL, "combine"))); err == nil {
+			t.Error("accepted an issuer without the slash")
+		}
+	})
+	t.Run("invalid URL", func(t *testing.T) {
+		for _, raw := range []string{"/keys", "ftp://host/keys", "http://"} {
+			if _, err := NewOIDCProvider(t.Context(), OIDCConfig{Issuer: issuer.URL, JWKSURL: raw}); err == nil {
+				t.Errorf("accepted %q", raw)
+			}
+		}
+	})
+}
+
+func TestOIDCProvider_CacheOfAnotherSource(t *testing.T) {
+	idp := newTestIdP(t)
+	keys := idp.keyServer(t)
+	for name, c := range map[string]struct {
+		writer, reader OIDCConfig
+		usable         bool
+	}{
+		"same key URL": {
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"}, true,
+		},
+		"other issuer": {
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
+			OIDCConfig{Issuer: "http://b", JWKSURL: keys.URL + "/keys"}, false,
+		},
+		"other key URL": {
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/other"}, false,
+		},
+		"key URL removed": {
+			OIDCConfig{Issuer: idp.server.URL, JWKSURL: keys.URL + "/keys"},
+			OIDCConfig{Issuer: idp.server.URL}, false,
+		},
+		"key URL added": {
+			OIDCConfig{Issuer: idp.server.URL},
+			OIDCConfig{Issuer: idp.server.URL, JWKSURL: idp.server.URL + "/jwks"}, false,
+		},
+		"same discovery": {
+			OIDCConfig{Issuer: idp.server.URL},
+			OIDCConfig{Issuer: idp.server.URL}, true,
+		},
+		"discovery with another issuer": {
+			OIDCConfig{Issuer: idp.server.URL},
+			OIDCConfig{Issuer: "http://b"}, false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.writer.CacheFile = filepath.Join(t.TempDir(), "cache.json")
+			newTestProvider(t, c.writer)
+			// Only the cache is under test, so don't fetch anything.
+			p := &OIDCProvider{cfg: c.reader}
+			p.cfg.CacheFile = c.writer.CacheFile
+			if err := p.loadCache(); err != nil {
+				t.Fatal(err)
+			}
+			if p.hasKeys() != c.usable {
+				t.Errorf("cached keys used = %t, want %t", p.hasKeys(), c.usable)
+			}
+		})
 	}
 }
