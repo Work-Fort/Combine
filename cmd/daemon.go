@@ -33,6 +33,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
+	"github.com/Work-Fort/Combine/internal/infra/localseed"
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
@@ -66,6 +67,8 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
 	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
 	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "People (OIDC subject or username) who are always super admins. Ignored for agents, services, API keys and SSH credentials")
+	cmd.Flags().Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, and refuse to run without a policy")
+	cmd.Flags().String("seed-file", "", "Seed file that --local-mode imports on the first start (default "+localseed.DefaultPath+")")
 	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
@@ -115,6 +118,10 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger = log.Default()
 	}
 
+	if err := cfg.CheckLocalMode(); err != nil {
+		return err
+	}
+
 	// Ensure data directories exist
 	for _, dir := range []string{
 		cfg.DataPath,
@@ -141,6 +148,13 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	defer store.Close()
 
 	ctx = domain.WithStoreContext(ctx, store)
+
+	// Before anything else is written, so that a failed import leaves nothing.
+	if cfg.LocalMode {
+		if err := setUpLocalMode(ctx, cfg, store, logger); err != nil {
+			return fmt.Errorf("local mode: %w", err)
+		}
+	}
 
 	// Ensure each config admin key has a corresponding identity in the DB so
 	// that LFS authenticate (which needs a real identity for JWT generation)
@@ -481,6 +495,36 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	})
 
 	return shutdownGroup.Wait()
+}
+
+// setUpLocalMode imports the seed on the first start, then fills in the sign-in
+// values in cfg that were not given explicitly.
+func setUpLocalMode(ctx context.Context, cfg *config.Config, store domain.Store, logger *log.Logger) error {
+	path := cfg.SeedFile
+	if path == "" {
+		path = localseed.DefaultPath
+	}
+	if err := localseed.Apply(ctx, store, path, logger); err != nil {
+		return err
+	}
+	saved, err := domain.LoadLocalOIDC(ctx, store)
+	if err != nil {
+		return err
+	}
+	oidc := &cfg.OIDC
+	if oidc.Issuer == "" {
+		oidc.Issuer = saved.Issuer
+	}
+	if oidc.JWKSURL == "" {
+		oidc.JWKSURL = saved.JWKSURL
+	}
+	if oidc.ClientID == "" && len(oidc.Audiences) == 0 && saved.Audience != "" {
+		oidc.Audiences = []string{saved.Audience}
+	}
+	if oidc.Issuer == "" || oidc.JWKSURL == "" || (oidc.ClientID == "" && len(oidc.Audiences) == 0) {
+		return errors.New("an OIDC issuer, key URL and audience are required, from --oidc-issuer, --oidc-jwks-url and --oidc-audiences or the seed")
+	}
+	return nil
 }
 
 // warnStaticSettings warns about startup values of settings that live in the
