@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,15 @@ func NewAPIClient(httpAddr, token string) *APIClient {
 		baseURL: "http://" + httpAddr,
 		token:   token,
 		http:    &http.Client{Timeout: 10 * time.Second},
+	}
+}
+
+// NewMTLSClient returns an APIClient that authenticates with a client
+// certificate instead of a token.
+func NewMTLSClient(addr string, cfg *tls.Config) *APIClient {
+	return &APIClient{
+		baseURL: "https://" + addr,
+		http:    &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}},
 	}
 }
 
