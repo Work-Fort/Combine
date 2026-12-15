@@ -11,6 +11,11 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
+// vouched is an agent whose issuer assigned it a username.
+func vouched(sub, username string) auth.Identity {
+	return auth.Identity{Subject: sub, Username: username, AuthMethod: "oidc", Type: "agent", NameTrust: auth.NameVouched}
+}
+
 func TestWildcardGrants(t *testing.T) {
 	p := mustParse(t, `{
 		"groups": {"workers": ["ci-*", "named"], "super_admin": ["kaz*"], "lone": ["*"], "literal-*": ["named"]},
@@ -30,7 +35,11 @@ func TestWildcardGrants(t *testing.T) {
 		repo string
 		want bool
 	}{
-		"username":                 {oidc("sub-1", "local-worker-1"), "direct", true},
+		"picked username":          {oidc("sub-1", "local-worker-1"), "direct", false},
+		"picked, in a group":       {oidc("sub-1", "ci-7"), "grouped", false},
+		"picked, named exactly":    {oidc("sub-1", "named"), "grouped", true},
+		"assigned username":        {vouched("sub-1", "local-worker-1"), "direct", true},
+		"assigned, in a group":     {vouched("sub-1", "ci-7"), "grouped", true},
 		"subject":                  {oidc("local-worker-1", "other"), "direct", true},
 		"bare prefix":              {mtls("local-worker-"), "direct", false},
 		"shorter":                  {mtls("local-worker"), "direct", false},
@@ -128,12 +137,12 @@ func TestSuperAdminWildcards(t *testing.T) {
 	}
 	defer st.Close()
 	kaz := policy.CallerOf(oidc("sub-kaz", "kaz"))
-	old := mustParse(t, `{"groups":{"super_admin":["kaz","old*"]}}`)
+	old := mustParse(t, `{"groups":{"super_admin":["sub-kaz","old*"]}}`)
 
 	for doc, want := range map[string]string{
-		`{"groups":{"super_admin":["kaz","old*","new*"]}}`: "not a wildcard",
-		`{"groups":{"super_admin":["old*"]}}`:              "last super admin",
-		`{"groups":{"super_admin":["kaz"]}}`:               "",
+		`{"groups":{"super_admin":["sub-kaz","old*","new*"]}}`: "not a wildcard",
+		`{"groups":{"super_admin":["old*"]}}`:                  "last super admin",
+		`{"groups":{"super_admin":["sub-kaz"]}}`:               "",
 	} {
 		err := policy.CheckSuperAdmins(ctx, st, old, mustParse(t, doc), kaz)
 		if want == "" && err != nil || want != "" && (!errors.Is(err, policy.ErrInvalidSuperAdmins) || !strings.Contains(err.Error(), want)) {
@@ -147,8 +156,8 @@ func TestSuperAdminWildcards(t *testing.T) {
 		`{"combine":[{"repo":"*","principals":["a*b"],"capabilities":["policy:admin"]}]}`:   false,
 		`{"combine":[{"repo":"*","principals":["ops-*"],"capabilities":["policy:admin"]}]}`: true,
 	} {
-		if got := mustParse(t, doc).HasAdminGrant(); got != want {
-			t.Errorf("HasAdminGrant(%s) = %v", doc, got)
+		if got, err := mustParse(t, doc).HasAdminGrant(ctx, st); err != nil || got != want {
+			t.Errorf("HasAdminGrant(%s) = %v, %v", doc, got, err)
 		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 const maxPolicyBody = 1 << 20
@@ -217,7 +218,13 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	}
 	if isAdmin {
 		boot := req.provider.Bootstrap()
-		if len(boot.Admins) == 0 && len(boot.SuperAdmins) == 0 && !proposed.Allows(caller, policy.CapPolicyAdmin, "", "") {
+		bootSuper, err := policy.AnySuperAdmin(ctx, store, boot.SuperAdmins)
+		if err != nil {
+			log.FromContext(ctx).Error("failed to check policy change", "err", err)
+			writePolicyError(w, http.StatusInternalServerError, "failed to check policy change")
+			return
+		}
+		if len(boot.Admins) == 0 && !bootSuper && !proposed.Allows(caller, policy.CapPolicyAdmin, "", "") {
 			writePolicyError(w, http.StatusBadRequest, "refusing a policy that removes your own policy:admin; configure --bootstrap-super-admin or keep a rule granting it to you")
 			return
 		}
@@ -248,7 +255,11 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	default:
 		log.FromContext(ctx).Info("policy updated", "revision", rev.Revision, "by", rev.CreatedBy, "sha256", rev.SHA256)
 		resp := revisionResponse(rev)
-		resp.Warnings = proposed.Warnings()
+		// With the bootstrap principals, whose warnings belong here too.
+		resp.Warnings = policyWarnings(r, proposed.WithBootstrap(req.provider.Bootstrap()))
+		for _, msg := range resp.Warnings {
+			log.FromContext(ctx).Warn("policy saved with a problem", "revision", rev.Revision, "problem", msg)
+		}
 		writeJSON(w, status, resp)
 	}
 }
@@ -280,7 +291,17 @@ func handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusInternalServerError, "failed to encode policy")
 		return
 	}
-	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data, Warnings: req.snap.Policy.Warnings()})
+	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data, Warnings: policyWarnings(r, req.snap.Policy)})
+}
+
+// policyWarnings lists the reasons why entries of pol may grant nothing.
+func policyWarnings(r *http.Request, pol *policy.Policy) []string {
+	ctx := r.Context()
+	super, _, err := pol.SuperAdminWarnings(ctx, domain.StoreFromContext(ctx))
+	if err != nil {
+		log.FromContext(ctx).Error("failed to check super admins", "err", err)
+	}
+	return append(pol.Warnings(), super...)
 }
 
 func handlePutPolicy(w http.ResponseWriter, r *http.Request) {
@@ -428,7 +449,6 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 	if body.Kind == "" && body.Human {
 		body.Kind = domain.PrincipalUser
 	}
-	principal := domain.Principal{Kind: body.Kind, ID: body.Subject}
 	if body.Kind != "" && body.Kind != domain.PrincipalAgent && body.Kind != domain.PrincipalUser {
 		writePolicyError(w, http.StatusBadRequest, "kind must be agent or user")
 		return
@@ -437,17 +457,35 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusBadRequest, "an agent is not human")
 		return
 	}
-	caller := policy.Caller{
-		Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes,
-		Principal: principal, Human: body.Human,
+	ctx := r.Context()
+	id, err := principal.Preview(ctx, domain.StoreFromContext(ctx),
+		auth.Identity{Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes}, body.Kind, body.Human)
+	resp := map[string]any{
+		"allowed": false, "super_admin": false, "teams": []string{},
+		"subject": id.Subject, "username": id.Username,
+		"source": req.snap.Source, "revision": req.snap.Revision,
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"allowed":     req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch),
-		"super_admin": req.snap.Policy.IsSuperAdmin(caller),
-		"teams":       req.snap.Teams.Of(principal),
-		"source":      req.snap.Source,
-		"revision":    req.snap.Revision,
-	})
+	switch {
+	case errors.Is(err, principal.ErrNameTaken):
+		// The request itself would be refused.
+		resp["note"] = err.Error()
+	case err != nil:
+		log.FromContext(ctx).Error("failed to resolve principal", "err", err)
+		writePolicyError(w, http.StatusInternalServerError, "failed to resolve principal")
+		return
+	default:
+		if body.Kind != "" {
+			id.Principal = domain.Principal{Kind: body.Kind, ID: id.Subject}
+		}
+		caller := policy.CallerOf(id)
+		resp["allowed"] = req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch)
+		resp["super_admin"] = req.snap.Policy.IsSuperAdmin(caller)
+		resp["teams"] = req.snap.Teams.Of(caller.Principal)
+		if id.NameTrust == auth.NameForeign {
+			resp["note"] = "the username is the ID of another identity and matches nothing"
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type policyTeam struct {

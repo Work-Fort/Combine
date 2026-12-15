@@ -14,13 +14,14 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
+	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 // authenticate authenticates the identity from the Git HTTP request.
 func authenticate(r *http.Request) (*domain.Identity, auth.Identity, error) {
 	identity, authID, err := parseAuthHdr(r)
 	if err != nil || identity == nil {
-		if errors.Is(err, ErrInvalidToken) {
+		if errors.Is(err, ErrInvalidToken) || errors.Is(err, principal.ErrNameTaken) {
 			return nil, auth.Identity{}, err
 		}
 		return nil, auth.Identity{}, domain.ErrUserNotFound
@@ -38,6 +39,9 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 
 	if httpAuth != nil && httpAuth.opts.MTLSOnly {
 		ident, authID, err := httpAuth.AuthenticateRequest(r)
+		if errors.Is(err, principal.ErrNameTaken) {
+			return nil, auth.Identity{}, err
+		}
 		if err != nil {
 			return nil, auth.Identity{}, ErrInvalidToken
 		}
@@ -99,12 +103,22 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 				return nil, auth.Identity{}, ErrInvalidToken
 			}
 
+			trust, err := principal.Trust(ctx, domain.StoreFromContext(ctx), identity)
+			if err != nil {
+				logger.Error("failed to check username", "err", err)
+				return nil, auth.Identity{}, ErrInvalidToken
+			}
+			if claims.NameVouched {
+				trust = auth.NameVouched
+			}
+
 			authID := auth.Identity{
 				Subject:    identity.ID,
 				Username:   identity.Username,
 				Name:       identity.DisplayName,
 				AuthMethod: "lfs-jwt",
 				Principal:  claims.Principal,
+				NameTrust:  trust,
 			}
 			return identity, authID, nil
 		}
@@ -114,6 +128,9 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 			ident, authID, err := httpAuth.AuthenticateBearer(ctx, cred)
 			if err == nil {
 				return ident, authID, nil
+			}
+			if errors.Is(err, principal.ErrNameTaken) {
+				return nil, auth.Identity{}, err
 			}
 		}
 		return nil, auth.Identity{}, ErrInvalidToken

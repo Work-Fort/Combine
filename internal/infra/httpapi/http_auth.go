@@ -9,6 +9,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 type httpAuthContextKey struct{}
@@ -78,6 +79,11 @@ func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*d
 		return nil, auth.Identity{}, ErrInvalidToken
 	}
 
+	trust, err := principal.Trust(ctx, h.opts.Store, ident)
+	if err != nil {
+		return nil, auth.Identity{}, errInternalAuth
+	}
+
 	_ = h.opts.Store.TouchAPIKeyLastUsed(ctx, key.ID)
 
 	authID := auth.Identity{
@@ -88,6 +94,7 @@ func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*d
 		AuthMethod: "apikey",
 		Type:       ident.Type,
 		Principal:  key.Principal,
+		NameTrust:  trust,
 	}
 	return ident, authID, nil
 }
@@ -115,21 +122,19 @@ func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domai
 	if h.opts.Store == nil {
 		return nil, auth.Identity{}, errInternalAuth
 	}
-	identityType := authID.Type
-	if identityType == "" {
-		identityType = domain.IdentityTypeUser
-	}
-	ident, err := h.opts.Store.UpsertIdentity(
-		ctx,
-		authID.Subject,
-		authID.CanonicalName(),
-		authID.Name,
-		identityType,
-	)
+	ident, authID, err := principal.SignIn(ctx, h.opts.Store, authID)
 	if err != nil {
-		return nil, auth.Identity{}, errInternalAuth
+		return nil, auth.Identity{}, storeError(err)
 	}
 	return ident, authID, nil
+}
+
+// storeError hides the details of err, except from callers whose name is taken.
+func storeError(err error) error {
+	if errors.Is(err, principal.ErrNameTaken) {
+		return err
+	}
+	return errInternalAuth
 }
 
 // AuthenticateRequest authenticates an HTTP request according to the listener mode.
@@ -147,16 +152,9 @@ func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, auth.
 		if h.opts.Store == nil {
 			return nil, auth.Identity{}, errInternalAuth
 		}
-		name := authID.CanonicalName()
-		ident, err := h.opts.Store.GetIdentityByUsername(ctx, name)
+		ident, err := principal.Agent(ctx, h.opts.Store, authID.CanonicalName(), authID.Name)
 		if err != nil {
-			if !errors.Is(err, domain.ErrIdentityNotFound) {
-				return nil, auth.Identity{}, errInternalAuth
-			}
-			ident, err = h.opts.Store.UpsertIdentity(ctx, name, name, authID.Name, domain.IdentityTypeAgent)
-			if err != nil {
-				return nil, auth.Identity{}, errInternalAuth
-			}
+			return nil, auth.Identity{}, storeError(err)
 		}
 		return ident, authID, nil
 	}
@@ -178,6 +176,10 @@ func (h *HTTPAuth) Middleware(next http.Handler) http.Handler {
 		if err != nil {
 			if errors.Is(err, errInternalAuth) {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+				return
+			}
+			if errors.Is(err, principal.ErrNameTaken) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 				return
 			}
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})

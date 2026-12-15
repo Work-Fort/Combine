@@ -68,3 +68,44 @@ func TestPreReceiveTeamGrants(t *testing.T) {
 		})
 	}
 }
+
+// The hook must judge a username as the server did.
+func TestPreReceiveNameTrust(t *testing.T) {
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := domain.WithStoreContext(context.Background(), st)
+	pol, err := policy.Parse([]byte(`{"groups":{"super_admin":["boss"]},"combine":[{"repo":"app","principals":["named","local-worker-*"],"capabilities":["repo:write"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Save(ctx, st, pol, 0, "t", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		subject, user, trust, human string
+		want                        bool
+	}{
+		{"s", "named", "", "", true},
+		{"s", "named", "vouched", "", true},
+		{"s", "named", "foreign", "", false},
+		{"s", "local-worker-1", "", "", false},
+		{"s", "local-worker-1", "bogus", "", false},
+		{"s", "local-worker-1", "vouched", "", true},
+		{"local-worker-1", "local-worker-1", "", "", true},
+		{"s", "boss", "vouched", "true", false},
+		{"boss", "s", "", "true", true},
+		{"boss", "s", "", "", false},
+	} {
+		t.Setenv("COMBINE_USERNAME", c.user)
+		t.Setenv("COMBINE_AUTH_SUBJECT", c.subject)
+		t.Setenv("COMBINE_AUTH_NAME_TRUST", c.trust)
+		t.Setenv("COMBINE_AUTH_HUMAN", c.human)
+		err := enforcePreReceivePolicy(ctx, &config.Config{}, "app", []hooks.HookArg{{RefName: "refs/heads/main"}}, io.Discard)
+		if (err == nil) != c.want {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}

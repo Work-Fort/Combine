@@ -22,6 +22,8 @@ type LFSClaims struct {
 	jwt.RegisteredClaims
 	// Principal is the team principal of the credential used over SSH.
 	Principal domain.Principal `json:"combine_principal"`
+	// NameVouched is set if that credential vouched for the username.
+	NameVouched bool `json:"combine_name_vouched,omitempty"`
 }
 
 // LFSAuthenticate implements the Git LFS SSH authentication command.
@@ -60,7 +62,7 @@ func LFSAuthenticate(ctx context.Context, cmd ServiceCommand) error {
 	expiresIn := time.Minute * 5
 	expiresAt := now.Add(expiresIn)
 	authID, _ := auth.IdentityFromContext(ctx)
-	claims := LFSClaims{Principal: authID.Principal, RegisteredClaims: jwt.RegisteredClaims{
+	claims := LFSClaims{Principal: authID.Principal, NameVouched: authID.NameTrust == auth.NameVouched, RegisteredClaims: jwt.RegisteredClaims{
 		Subject:   fmt.Sprintf("%s#%s", identity.Username, identity.ID),
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
 		NotBefore: jwt.NewNumericDate(now),

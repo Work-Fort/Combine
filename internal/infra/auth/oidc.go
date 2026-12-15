@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,9 @@ const (
 	degradedRetryInterval      = 30 * time.Second
 	maxOIDCResponseBytes       = 1 << 20 // 1 MiB
 )
+
+// typeIDToken is the "type" claim of Pocket ID's ID tokens.
+const typeIDToken = "id-token"
 
 var supportedJWSAlgs = []jose.SignatureAlgorithm{
 	jose.RS256, jose.RS384, jose.RS512,
@@ -442,12 +446,10 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 	}
 
 	preferredUsername, _ := claims["preferred_username"].(string)
-	claimUsername, _ := claims["username"].(string)
-	email, _ := claims["email"].(string)
 	name, _ := claims["name"].(string)
 
-	// Prefer preferred_username, then sub (with username/email as secondary OIDC fallbacks if preferred_username is absent).
-	username := firstNonEmpty(preferredUsername, tok.Subject, claimUsername, email)
+	// Left empty if absent, so that such a token does not rename anyone.
+	username := strings.TrimSpace(preferredUsername)
 	groups := extractStringSlice(claims[p.cfg.GroupsClaim])
 
 	id := Identity{
@@ -458,6 +460,9 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 		AuthMethod: AuthMethodOIDC,
 		Type:       oidcIdentityType(tok.Subject, claims),
 	}
+	if namesMachine(id.Type, claims) {
+		id.NameTrust = NameVouched
+	}
 	if id.IsHuman() {
 		id.Principal = domain.Principal{Kind: domain.PrincipalUser, ID: id.Subject}
 	}
@@ -467,9 +472,10 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 // oidcIdentityType classifies the holder of a verified token from the claims
 // its issuer signed. An explicit "type" claim wins, and an unrecognized one is
 // never treated as a person. Without it, tokens issued to a client rather than
-// to a signed-in user (the client credentials grant) are services.
+// to a signed-in user (the client credentials grant) are services. The type
+// "id-token" describes the token and not its holder, so it counts as absent.
 func oidcIdentityType(subject string, claims map[string]any) string {
-	if raw, ok := claims["type"]; ok {
+	if raw, ok := claims["type"]; ok && raw != typeIDToken {
 		switch t, _ := raw.(string); t {
 		case domain.IdentityTypeUser, domain.IdentityTypeAgent:
 			return t
@@ -477,11 +483,18 @@ func oidcIdentityType(subject string, claims map[string]any) string {
 			return domain.IdentityTypeService
 		}
 	}
-	// RFC 9068: the subject of a client credentials token is the client.
+	// RFC 9068: the subject of a client credentials token is the client. Pocket
+	// ID prefixes it, and may name the client only in the audience.
+	clients := extractStringSlice(claims["aud"])
 	for _, claim := range []string{"azp", "client_id", "cid"} {
-		if client, _ := claims[claim].(string); client == subject {
+		client, _ := claims[claim].(string)
+		if client == subject {
 			return domain.IdentityTypeService
 		}
+		clients = append(clients, client)
+	}
+	if client, ok := strings.CutPrefix(subject, "client-"); ok && client != "" && slices.Contains(clients, client) {
+		return domain.IdentityTypeService
 	}
 	if gty, _ := claims["gty"].(string); gty == "client-credentials" {
 		return domain.IdentityTypeService
@@ -496,6 +509,16 @@ func oidcIdentityType(subject string, claims map[string]any) string {
 		}
 	}
 	return domain.IdentityTypeUser
+}
+
+// namesMachine reports whether the token's username was given to an agent or
+// service. A token with an unrecognized type may still be a person's.
+func namesMachine(identityType string, claims map[string]any) bool {
+	if identityType == domain.IdentityTypeUser {
+		return false
+	}
+	raw, ok := claims["type"]
+	return !ok || raw == typeIDToken || raw == identityType
 }
 
 func firstNonEmpty(vals ...string) string {

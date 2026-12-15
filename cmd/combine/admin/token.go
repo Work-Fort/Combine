@@ -38,6 +38,10 @@ func newTokenCmd() *cobra.Command {
 			}
 
 			ident, err := store.GetIdentityByUsername(ctx, username)
+			if errors.Is(err, domain.ErrIdentityNotFound) {
+				// Creating it would rename an identity with this ID.
+				ident, err = store.GetIdentityByID(ctx, username)
+			}
 			if err != nil {
 				if !errors.Is(err, domain.ErrIdentityNotFound) {
 					return fmt.Errorf("lookup identity %q: %w", username, err)

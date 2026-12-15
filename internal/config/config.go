@@ -741,11 +741,11 @@ func FromViper() (*Config, error) {
 		policyFile = abs
 	}
 
-	bootstrapAdmins, err := parseBootstrapPrincipals("bootstrap admin", viper.GetStringSlice("bootstrap_admins"))
+	bootstrapAdmins, err := parseBootstrapPrincipals("bootstrap admin", "a subject or username", viper.GetStringSlice("bootstrap_admins"))
 	if err != nil {
 		return nil, err
 	}
-	bootstrapSuperAdmins, err := parseBootstrapPrincipals("bootstrap super admin", viper.GetStringSlice("bootstrap_super_admin"))
+	bootstrapSuperAdmins, err := parseBootstrapPrincipals("bootstrap super admin", "an OIDC subject", viper.GetStringSlice("bootstrap_super_admin"))
 	if err != nil {
 		return nil, err
 	}
@@ -987,7 +987,7 @@ func FromContext(ctx interface{ Value(any) any }) *Config {
 
 // parseBootstrapPrincipals splits comma-separated entries. Only individual
 // principals are accepted.
-func parseBootstrapPrincipals(setting string, raw []string) ([]string, error) {
+func parseBootstrapPrincipals(setting, want string, raw []string) ([]string, error) {
 	var out []string
 	for _, entry := range raw {
 		for _, p := range strings.Split(entry, ",") {
@@ -996,7 +996,7 @@ func parseBootstrapPrincipals(setting string, raw []string) ([]string, error) {
 				continue
 			}
 			if strings.Contains(p, "*") || strings.HasPrefix(p, "group:") || strings.HasPrefix(p, "team:") {
-				return nil, fmt.Errorf("%s %q: must be a subject or username, not a wildcard, group or team", setting, p)
+				return nil, fmt.Errorf("%s %q: must be %s, not a wildcard, group or team", setting, p, want)
 			}
 			out = append(out, p)
 		}

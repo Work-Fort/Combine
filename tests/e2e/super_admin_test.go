@@ -31,11 +31,11 @@ func getJSON(t *testing.T, c *harness.APIClient, path string, out any) {
 // transport, but only when signed in as a person.
 func TestSuperAdmin(t *testing.T) {
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
-		"COMBINE_BOOTSTRAP_SUPER_ADMIN=kazw",
+		"COMBINE_BOOTSTRAP_SUPER_ADMIN=uuid-kazw",
 		"COMBINE_BOOTSTRAP_ADMINS=infra",
 	})
 	kaz, infra := d.APIClient(t, "kazw"), d.APIClient(t, "infra")
-	// A token the issuer marks as an agent's, with the super admin's name.
+	// A token the issuer marks as an agent's, with the super admin's subject.
 	impostor := harness.NewAPIClient(d.HTTPAddr, d.SignJWT("uuid-kazw", "kazw", "kazw", "agent"))
 	expect := func(want int, who string, c *harness.APIClient, method, path string, body any) {
 		t.Helper()
@@ -52,23 +52,23 @@ func TestSuperAdmin(t *testing.T) {
 		}
 	}
 
-	// Empty database: the super admin works, an agent with the name does not.
+	// Empty database: the super admin works, an agent with the subject does not.
 	expect(403, "impostor", impostor, "POST", "/repos", map[string]any{"name": "app"})
 	expect(201, "kazw", kaz, "POST", "/repos", map[string]any{"name": "app"})
 
 	// --bootstrap-admin still holds policy:admin, but not over super admins.
-	expect(403, "infra", infra, "PUT", "/policy", doc("infra"))
+	expect(403, "infra", infra, "PUT", "/policy", doc("uuid-infra"))
 	expect(200, "infra", infra, "PUT", "/policy", map[string]any{}) // revision 1
 	expect(403, "infra", infra, "POST", "/policy/groups", map[string]any{"name": "super_admin"})
-	expect(200, "kazw", kaz, "PUT", "/policy", doc("kazw"))        // revision 2
-	expect(200, "kazw", kaz, "PUT", "/policy", doc("kazw", "ann")) // revision 3
+	expect(200, "kazw", kaz, "PUT", "/policy", doc("uuid-kazw"))        // revision 2
+	expect(200, "kazw", kaz, "PUT", "/policy", doc("uuid-kazw", "ann")) // revision 3
 	expect(403, "infra", infra, "PUT", "/policy/groups/super_admin/members/infra", nil)
 	expect(403, "infra", infra, "DELETE", "/policy/groups/super_admin/members/ann", nil)
 	expect(403, "infra", infra, "DELETE", "/policy/groups/super_admin", nil)
-	expect(403, "infra", infra, "PUT", "/policy", doc("infra"))
+	expect(403, "infra", infra, "PUT", "/policy", doc("uuid-infra"))
 	expect(403, "infra", infra, "POST", "/policy/rollback", map[string]any{"revision": 1})
 	expect(403, "infra", infra, "POST", "/policy/rollback", map[string]any{"revision": 2})
-	expect(403, "impostor", impostor, "PUT", "/policy", doc("kazw"))
+	expect(403, "impostor", impostor, "PUT", "/policy", doc("uuid-kazw"))
 	expect(200, "infra", infra, "PUT", "/policy/groups/ops/members/bot", nil)
 
 	// Known agents cannot be listed.
@@ -90,7 +90,7 @@ func TestSuperAdmin(t *testing.T) {
 			"push", fmt.Sprintf("http://%s/app.git", d.HTTPAddr), "HEAD:refs/heads/other")
 	}
 	if push(d.SignJWT("uuid-kazw", "kazw", "kazw", "agent")) {
-		t.Error("agent pushed with the super admin's name")
+		t.Error("agent pushed with the super admin's subject")
 	}
 
 	// API keys and SSH keys of a super admin carry no super admin rights.
@@ -108,7 +108,7 @@ func TestSuperAdmin(t *testing.T) {
 		who := fmt.Sprintf("key with scopes %v", scopes)
 		expect(403, who, c, "GET", "/repos/app", nil)
 		expect(403, who, c, "GET", "/policy", nil)
-		expect(403, who, c, "PUT", "/policy", doc("kazw", "bob"))
+		expect(403, who, c, "PUT", "/policy", doc("uuid-kazw", "bob"))
 		if push(key.Token) {
 			t.Errorf("%s pushed", who)
 		}
@@ -164,7 +164,7 @@ func TestSuperAdmin(t *testing.T) {
 
 func TestLastSuperAdminAndOfflineImport(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "permissions.hujson")
-	const before = `{"groups":{"super_admin":["kazw"]},"combine":[{"repo":"*","principals":["kazw","infra"],"capabilities":["policy:admin"]}]}`
+	const before = `{"groups":{"super_admin":["uuid-kazw"]},"combine":[{"repo":"*","principals":["kazw","infra"],"capabilities":["policy:admin"]}]}`
 	if err := os.WriteFile(file, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +178,8 @@ func TestLastSuperAdminAndOfflineImport(t *testing.T) {
 	}
 	// An unchanged super admin group may be imported by any policy:admin.
 	put(200, d.APIClient(t, "infra"), before)
-	put(400, kaz, strings.Replace(before, `["kazw"]}`, `[]}`, 1))
-	put(200, kaz, strings.Replace(before, `["kazw"]}`, `["kazw","ann"]}`, 1))
+	put(400, kaz, strings.Replace(before, `["uuid-kazw"]}`, `[]}`, 1))
+	put(200, kaz, strings.Replace(before, `["uuid-kazw"]}`, `["uuid-kazw","ann"]}`, 1))
 	put(200, kaz, before)
 
 	// Host access is not a super admin sign-in, so offline import cannot change
@@ -194,7 +194,7 @@ func TestLastSuperAdminAndOfflineImport(t *testing.T) {
 	if out, err := offline(before); err != nil {
 		t.Errorf("offline import keeping super admins: %v\n%s", err, out)
 	}
-	if out, err := offline(strings.Replace(before, `["kazw"]}`, `["infra"]}`, 1)); err == nil || !strings.Contains(out, "requires super admin") {
+	if out, err := offline(strings.Replace(before, `["uuid-kazw"]}`, `["uuid-infra"]}`, 1)); err == nil || !strings.Contains(out, "requires super admin") {
 		t.Errorf("offline import replaced super admins: %v\n%s", err, out)
 	}
 	var audit []map[string]any

@@ -27,6 +27,7 @@ import (
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/principal"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -211,6 +212,9 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		identity, authID, err := authenticate(r)
 		if err != nil {
 			switch {
+			case errors.Is(err, principal.ErrNameTaken):
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
 			case errors.Is(err, ErrInvalidToken):
 			case errors.Is(err, domain.ErrUserNotFound):
 			default:
@@ -412,6 +416,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 	if authID, ok := auth.IdentityFromContext(ctx); ok {
 		cmd.Env = append(cmd.Env,
 			"COMBINE_AUTH_SUBJECT="+authID.Subject,
+			"COMBINE_AUTH_NAME_TRUST="+string(authID.NameTrust),
 			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
 			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
 			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),

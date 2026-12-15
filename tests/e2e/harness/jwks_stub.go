@@ -73,16 +73,19 @@ func StartJWKSStub() (addr string, stop func(), signJWT func(id, username, displ
 
 	signJWT = func(id, username, displayName, userType string) string {
 		now := time.Now()
-		tok, err := jwt.NewBuilder().
+		b := jwt.NewBuilder().
 			Subject(id).
 			Issuer(issuer).
 			Audience([]string{"combine"}).
 			IssuedAt(now).
-			Expiration(now.Add(1*time.Hour)).
-			Claim("preferred_username", username).
-			Claim("name", displayName).
-			Claim("type", userType).
-			Build()
+			Expiration(now.Add(1 * time.Hour))
+		// Empty claims are left out, as in Pocket ID's access tokens.
+		for claim, value := range map[string]string{"preferred_username": username, "name": displayName, "type": userType} {
+			if value != "" {
+				b = b.Claim(claim, value)
+			}
+		}
+		tok, err := b.Build()
 		if err != nil {
 			panic("build JWT: " + err.Error())
 		}
