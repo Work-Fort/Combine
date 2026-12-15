@@ -20,7 +20,13 @@ import (
 // newPolicyAPI returns a function that calls a router as the named user.
 func newPolicyAPI(t *testing.T, bootstrap []string) func(user, method, path, body string) (int, string) {
 	t.Helper()
-	st := openTestStore(t)
+	return newPolicyAPIOn(t, openTestStore(t), policy.Bootstrap{Admins: bootstrap}, log.Default())
+}
+
+// newPolicyAPIOn is newPolicyAPI on the given store. A cbk_ key also works as
+// the user.
+func newPolicyAPIOn(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, logger *log.Logger) func(user, method, path, body string) (int, string) {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.DataPath = t.TempDir()
 
@@ -32,10 +38,10 @@ func newPolicyAPI(t *testing.T, bootstrap []string) func(user, method, path, bod
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
 	ctx := config.WithContext(context.Background(), cfg)
-	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{RepoDir: t.TempDir(), DataDir: cfg.DataPath}, log.Default()))
+	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{RepoDir: t.TempDir(), DataDir: cfg.DataPath}, logger))
 	ctx = domain.WithStoreContext(ctx, st)
-	ctx = log.WithContext(ctx, log.Default())
-	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, policy.Bootstrap{Admins: bootstrap}))
+	ctx = log.WithContext(ctx, logger)
+	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, bootstrap))
 	router := NewRouter(ctx, ha)
 
 	return func(user, method, path, body string) (int, string) {

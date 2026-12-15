@@ -23,7 +23,7 @@ func TestPreReceiveTeamGrants(t *testing.T) {
 	ctx := domain.WithStoreContext(context.Background(), st)
 	pol, err := policy.Parse([]byte(`{"combine":[
 		{"repo":"app","principals":["team:eng"],"capabilities":["repo:write"]},
-		{"repo":"app","principals":["direct"],"capabilities":["repo:write"]}]}`))
+		{"repo":"app","principals":["direct","local-worker-*"],"capabilities":["repo:write"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +45,8 @@ func TestPreReceiveTeamGrants(t *testing.T) {
 		"other kind":          {time.Minute, "https://hive.example", "bot", "user", "bot", "", false},
 		"no proof":            {time.Minute, "https://hive.example", "bot", "", "", "", false},
 		"claimed group":       {time.Minute, "https://hive.example", "eve", "user", "eve", "team:eng,eng", false},
+		"wildcard":            {time.Minute, "", "local-worker-1", "", "", "", true},
+		"wildcard prefix":     {time.Minute, "", "local-worker-", "", "", "", false},
 		"direct while stale":  {25 * time.Hour, "https://hive.example", "direct", "agent", "direct", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
