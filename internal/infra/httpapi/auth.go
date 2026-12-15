@@ -13,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
+	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 )
 
 // authenticate authenticates the identity from the Git HTTP request.
@@ -103,6 +104,7 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 				Username:   identity.Username,
 				Name:       identity.DisplayName,
 				AuthMethod: "lfs-jwt",
+				Principal:  claims.Principal,
 			}
 			return identity, authID, nil
 		}
@@ -124,7 +126,7 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 // ErrInvalidToken is returned when a token is invalid.
 var ErrInvalidToken = errors.New("invalid token")
 
-func parseJWT(ctx context.Context, bearer string) (*jwt.RegisteredClaims, error) {
+func parseJWT(ctx context.Context, bearer string) (*git.LFSClaims, error) {
 	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http.auth")
 	kp, err := config.KeyPair(cfg)
@@ -137,7 +139,7 @@ func parseJWT(ctx context.Context, bearer string) (*jwt.RegisteredClaims, error)
 		return nil, errors.New("missing repository")
 	}
 
-	token, err := jwt.ParseWithClaims(bearer, &jwt.RegisteredClaims{}, func(t *jwt.Token) (interface{}, error) {
+	token, err := jwt.ParseWithClaims(bearer, &git.LFSClaims{}, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodEd25519); !ok {
 			return nil, errors.New("invalid signing method")
 		}
@@ -153,7 +155,7 @@ func parseJWT(ctx context.Context, bearer string) (*jwt.RegisteredClaims, error)
 		return nil, ErrInvalidToken
 	}
 
-	claims, ok := token.Claims.(*jwt.RegisteredClaims)
+	claims, ok := token.Claims.(*git.LFSClaims)
 	if !token.Valid || !ok {
 		return nil, ErrInvalidToken
 	}

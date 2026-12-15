@@ -90,10 +90,11 @@ func createAPIKey(ctx context.Context, q querier, key *domain.APIKey) (*domain.A
 		out.Scopes = []string{}
 	}
 	row := q.QueryRowContext(ctx,
-		`INSERT INTO api_keys (identity_id, name, key_prefix, key_hash, scopes, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		`INSERT INTO api_keys (identity_id, name, key_prefix, key_hash, scopes, expires_at, principal_kind, principal_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		 RETURNING id, created_at`,
 		key.IdentityID, key.Name, key.KeyPrefix, key.KeyHash, scopesRaw, expiresVal,
+		key.Principal.Kind, key.Principal.ID,
 	)
 	if err := row.Scan(&out.ID, &out.CreatedAt); err != nil {
 		if isUniqueViolation(err) {
@@ -107,7 +108,7 @@ func createAPIKey(ctx context.Context, q querier, key *domain.APIKey) (*domain.A
 func getAPIKeyByHash(ctx context.Context, q querier, keyHash string) (*domain.APIKey, *domain.Identity, error) {
 	row := q.QueryRowContext(ctx,
 		`SELECT k.id, k.identity_id, k.name, k.key_prefix, k.key_hash, k.scopes,
-		        k.expires_at, k.last_used_at, k.revoked_at, k.created_at,
+		        k.expires_at, k.last_used_at, k.revoked_at, k.created_at, k.principal_kind, k.principal_id,
 		        i.id, i.username, i.display_name, i.type, i.is_admin, i.created_at, i.updated_at
 		 FROM api_keys k
 		 INNER JOIN identities i ON i.id = k.identity_id
@@ -120,7 +121,7 @@ func getAPIKeyByHash(ctx context.Context, q querier, keyHash string) (*domain.AP
 	var expiresAt, lastUsedAt, revokedAt sql.NullTime
 	if err := row.Scan(
 		&k.ID, &k.IdentityID, &k.Name, &k.KeyPrefix, &k.KeyHash, &scopesRaw,
-		&expiresAt, &lastUsedAt, &revokedAt, &k.CreatedAt,
+		&expiresAt, &lastUsedAt, &revokedAt, &k.CreatedAt, &k.Principal.Kind, &k.Principal.ID,
 		&ident.ID, &ident.Username, &ident.DisplayName, &ident.Type, &ident.IsAdmin, &ident.CreatedAt, &ident.UpdatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {

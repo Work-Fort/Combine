@@ -87,6 +87,7 @@ func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*d
 		Scopes:     key.Scopes,
 		AuthMethod: "apikey",
 		Type:       ident.Type,
+		Principal:  key.Principal,
 	}
 	return ident, authID, nil
 }

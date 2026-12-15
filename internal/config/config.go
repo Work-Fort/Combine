@@ -94,6 +94,12 @@ func InitViper() {
 	viper.SetDefault("mtls.client_ca", "")
 	viper.SetDefault("mtls.san_suffix", "")
 
+	// Hive (team directory; team grants are off without a URL)
+	viper.SetDefault("hive.url", "")
+	viper.SetDefault("hive.cert", "")
+	viper.SetDefault("hive.key", "")
+	viper.SetDefault("hive.ca_cert", "")
+
 	// HTTP
 	viper.SetDefault("http.enabled", true)
 	viper.SetDefault("http.listen_addr", ":23232")
@@ -210,6 +216,10 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"mtls-key":                 "mtls.key",
 		"mtls-client-ca":           "mtls.client_ca",
 		"mtls-san-suffix":          "mtls.san_suffix",
+		"hive-url":                 "hive.url",
+		"hive-cert":                "hive.cert",
+		"hive-key":                 "hive.key",
+		"hive-ca-cert":             "hive.ca_cert",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
 		"bootstrap-admin":          "bootstrap_admins",
@@ -254,6 +264,15 @@ type MTLSConfig struct {
 	Key       string
 	ClientCA  string
 	SANSuffix string
+}
+
+// HiveConfig locates Hive and the client certificate presented to it. Teams are
+// synced, and team grants possible, only when URL is set.
+type HiveConfig struct {
+	URL    string
+	Cert   string
+	Key    string
+	CACert string
 }
 
 // CORSConfig is the CORS configuration for the server.
@@ -413,6 +432,7 @@ type Config struct {
 	Jobs             JobsConfig
 	OIDC             OIDCConfig
 	MTLS             MTLSConfig
+	Hive             HiveConfig
 	Upstream         UpstreamConfig
 	InitialAdminKeys []string
 	DataPath         string
@@ -534,6 +554,18 @@ func FromViper() (*Config, error) {
 		mtlsClientCA = filepath.Join(dataPath, mtlsClientCA)
 	}
 
+	hiveCfg := HiveConfig{
+		URL:    strings.TrimSpace(viper.GetString("hive.url")),
+		Cert:   strings.TrimSpace(viper.GetString("hive.cert")),
+		Key:    strings.TrimSpace(viper.GetString("hive.key")),
+		CACert: strings.TrimSpace(viper.GetString("hive.ca_cert")),
+	}
+	for _, p := range []*string{&hiveCfg.Cert, &hiveCfg.Key, &hiveCfg.CACert} {
+		if *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(dataPath, *p)
+		}
+	}
+
 	policyFile := strings.TrimSpace(viper.GetString("policy_file"))
 	if policyFile != "" && !filepath.IsAbs(policyFile) {
 		abs, err := filepath.Abs(policyFile)
@@ -606,6 +638,7 @@ func FromViper() (*Config, error) {
 			ClientCA:  mtlsClientCA,
 			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
 		},
+		Hive: hiveCfg,
 		Upstream: UpstreamConfig{
 			TokenFile:     upstreamTokenFile,
 			OrgTokenFiles: upstreamOrgTokenFiles,
@@ -786,8 +819,8 @@ func parseBootstrapPrincipals(setting string, raw []string) ([]string, error) {
 			if p == "" {
 				continue
 			}
-			if p == "*" || strings.HasPrefix(p, "group:") {
-				return nil, fmt.Errorf("%s %q: must be a subject or username, not a wildcard or group", setting, p)
+			if p == "*" || strings.HasPrefix(p, "group:") || strings.HasPrefix(p, "team:") {
+				return nil, fmt.Errorf("%s %q: must be a subject or username, not a wildcard, group or team", setting, p)
 			}
 			out = append(out, p)
 		}
@@ -846,6 +879,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_UPSTREAM_CA_CERT=%s", c.Upstream.CACert),
 		fmt.Sprintf("COMBINE_UPSTREAM_GITHUB_API_URL=%s", c.Upstream.GitHubAPIURL),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
+		fmt.Sprintf("COMBINE_HIVE_URL=%s", c.Hive.URL),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_SUPER_ADMIN=%s", strings.Join(c.BootstrapSuperAdmins, ",")),
 	}...)

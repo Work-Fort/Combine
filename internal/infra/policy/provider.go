@@ -31,12 +31,38 @@ type Snapshot struct {
 	Source   Source
 	Revision int64
 	Policy   *Policy
+	// Teams is what Policy evaluates team principals against.
+	Teams *Teams
+}
+
+func (s Snapshot) withTeams(t *Teams) Snapshot {
+	s.Policy, s.Teams = s.Policy.WithTeams(t), t
+	return s
+}
+
+// Store is the persistence that policy evaluation reads.
+type Store interface {
+	domain.PolicyStore
+	domain.SettingStore
+	domain.TeamDirectoryStore
 }
 
 // Resolve loads the active policy: the latest database revision, else the
 // fallback file policy, else bootstrap-only default deny, else none. An error
 // means the database could not be read; callers must not fall back.
-func Resolve(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
+func Resolve(ctx context.Context, store Store, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
+	snap, err := resolvePolicy(ctx, store, file, bootstrap)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	teams, err := LoadTeams(ctx, store, bootstrap.HiveTeams)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return snap.withTeams(teams), nil
+}
+
+func resolvePolicy(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
 	rev, err := store.GetLatestPolicyRevision(ctx)
 	switch {
 	case err == nil:
@@ -64,24 +90,27 @@ func Resolve(ctx context.Context, store domain.PolicyStore, file func() (*Policy
 	return Snapshot{Source: SourceNone}, nil
 }
 
-// revisionCheckInterval bounds how long an out-of-band database import can go
-// unnoticed by a running daemon.
+// revisionCheckInterval bounds how long an out-of-band database import or a
+// team change can go unnoticed by a running daemon.
 const revisionCheckInterval = time.Second
 
 // Provider serves the daemon's active policy, caching the parsed database
 // revision.
 type Provider struct {
-	store     domain.PolicyStore
+	store     Store
 	file      *Reloader
 	bootstrap Bootstrap
 
 	mu      sync.Mutex
 	cached  Snapshot
 	checked time.Time
+
+	teams        *Teams
+	teamsChecked time.Time
 }
 
 // NewProvider returns a Provider. file may be nil.
-func NewProvider(store domain.PolicyStore, file *Reloader, bootstrap Bootstrap) *Provider {
+func NewProvider(store Store, file *Reloader, bootstrap Bootstrap) *Provider {
 	return &Provider{store: store, file: file, bootstrap: bootstrap}
 }
 
@@ -93,7 +122,25 @@ func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.policySnapshot(ctx).withTeams(p.currentTeams(ctx))
+}
 
+// currentTeams keeps the last copy if the database cannot be read; the copy
+// still expires.
+func (p *Provider) currentTeams(ctx context.Context) *Teams {
+	if time.Since(p.teamsChecked) < revisionCheckInterval {
+		return p.teams
+	}
+	teams, err := LoadTeams(ctx, p.store, p.bootstrap.HiveTeams)
+	if err != nil {
+		log.Error("failed to load teams", "err", err)
+		return p.teams
+	}
+	p.teams, p.teamsChecked = teams, time.Now()
+	return teams
+}
+
+func (p *Provider) policySnapshot(ctx context.Context) Snapshot {
 	if p.cached.Source == SourceDatabase {
 		if time.Since(p.checked) < revisionCheckInterval {
 			return p.cached
@@ -109,7 +156,7 @@ func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 	if p.file != nil {
 		file = func() (*Policy, error) { return p.file.Current(), nil }
 	}
-	snap, err := Resolve(ctx, p.store, file, p.bootstrap)
+	snap, err := resolvePolicy(ctx, p.store, file, p.bootstrap)
 	if err != nil {
 		log.Error("failed to load policy", "err", err)
 		if p.cached.Source == SourceDatabase {
@@ -125,7 +172,7 @@ func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 func (p *Provider) Invalidate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.checked = time.Time{}
+	p.checked, p.teamsChecked = time.Time{}, time.Time{}
 }
 
 // Reload re-reads the fallback file (if any) and the database.

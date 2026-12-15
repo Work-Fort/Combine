@@ -70,8 +70,8 @@ func TestDatabaseRoundTripParity(t *testing.T) {
 		for capability := range policy.KnownCapabilities {
 			for _, repo := range []string{"", "work/app", "work/lib", "other"} {
 				for _, branch := range []string{"", "main", "feat/x"} {
-					want := original.Can(c.subject, c.username, c.groups, capability, repo, branch)
-					got := snap.Policy.Can(c.subject, c.username, c.groups, capability, repo, branch)
+					want := original.Can(policy.Caller{Subject: c.subject, Username: c.username, Groups: c.groups}, capability, repo, branch)
+					got := snap.Policy.Can(policy.Caller{Subject: c.subject, Username: c.username, Groups: c.groups}, capability, repo, branch)
 					if got != want {
 						t.Errorf("%+v %s %q %q: database=%v file=%v", c, capability, repo, branch, got, want)
 					}
@@ -107,10 +107,10 @@ func TestResolvePrecedence(t *testing.T) {
 		t.Fatal("legacy mode must have no policy")
 	}
 	snap := check("bootstrap", nil, []string{"root"}, policy.SourceBootstrap)
-	if !snap.Policy.Can("", "root", nil, policy.CapPolicyAdmin, "", "") {
+	if !snap.Policy.Can(policy.Caller{Username: "root"}, policy.CapPolicyAdmin, "", "") {
 		t.Error("bootstrap admin must hold policy:admin on an empty database")
 	}
-	if snap.Policy.Can("", "kazw", nil, "repo:read", "x", "") {
+	if snap.Policy.Can(policy.Caller{Username: "kazw"}, "repo:read", "x", "") {
 		t.Error("bootstrap-only mode must default deny")
 	}
 	check("file", file, []string{"root"}, policy.SourceFile)
@@ -119,7 +119,7 @@ func TestResolvePrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap = check("database over file", file, []string{"root"}, policy.SourceDatabase)
-	if snap.Policy.Can("", "kazw", nil, "repo:read", "x", "") || !snap.Policy.Can("", "root", nil, "repo:read", "x", "") {
+	if snap.Policy.Can(policy.Caller{Username: "kazw"}, "repo:read", "x", "") || !snap.Policy.Can(policy.Caller{Username: "root"}, "repo:read", "x", "") {
 		t.Error("database policy must replace the file, keeping bootstrap admins")
 	}
 }
@@ -138,7 +138,7 @@ func TestPolicyCapabilitiesAreGlobal(t *testing.T) {
 		{"repo":"*","principals":["x"],"capabilities":["*"],"branches":["feat/*"]},
 		{"repo":"a","principals":["y"],"capabilities":["*"]}]}`)
 	for _, user := range []string{"x", "y"} {
-		if p.Can("", user, nil, policy.CapPolicyAdmin, "", "") {
+		if p.Can(policy.Caller{Username: user}, policy.CapPolicyAdmin, "", "") {
 			t.Errorf("%s must not hold policy:admin", user)
 		}
 	}

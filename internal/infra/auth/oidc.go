@@ -413,14 +413,18 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 	username := firstNonEmpty(preferredUsername, tok.Subject, claimUsername, email)
 	groups := extractStringSlice(claims[p.cfg.GroupsClaim])
 
-	return Identity{
+	id := Identity{
 		Subject:    tok.Subject,
 		Username:   username,
 		Name:       firstNonEmpty(name, username),
 		Groups:     groups,
 		AuthMethod: AuthMethodOIDC,
 		Type:       oidcIdentityType(tok.Subject, claims),
-	}, nil
+	}
+	if id.IsHuman() {
+		id.Principal = domain.Principal{Kind: domain.PrincipalUser, ID: id.Subject}
+	}
+	return id, nil
 }
 
 // oidcIdentityType classifies the holder of a verified token from the claims

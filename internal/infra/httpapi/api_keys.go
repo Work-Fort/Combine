@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
@@ -85,8 +86,9 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	authID, _ := auth.IdentityFromContext(ctx)
 	store := domain.StoreFromContext(ctx)
-	if err := store.AddIdentityPublicKey(ctx, identity.ID, pk); err != nil {
+	if err := store.AddIdentityPublicKey(ctx, identity.ID, pk, authID.Principal); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to add key"})
 		return
 	}

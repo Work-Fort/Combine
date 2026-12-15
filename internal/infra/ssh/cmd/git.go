@@ -240,6 +240,8 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
 			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
 			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),
+			"COMBINE_AUTH_PRINCIPAL_KIND="+authID.Principal.Kind,
+			"COMBINE_AUTH_PRINCIPAL_ID="+authID.Principal.ID,
 		)
 	}
 

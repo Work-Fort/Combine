@@ -61,7 +61,7 @@ func newPolicyCmd() *cobra.Command {
 			if cfg.PolicyFile != "" {
 				file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 			}
-			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins})
+			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != ""})
 			if err != nil {
 				return err
 			}
@@ -78,9 +78,15 @@ func newPolicyCmd() *cobra.Command {
 				})
 				return errors.Join(fmt.Errorf("%w; keep it unchanged here and edit it online as a super admin (see --bootstrap-super-admin)", err), auditErr)
 			}
+			if err := policy.CheckTeams(active.Teams, old, pol); err != nil {
+				return err
+			}
 			rev, err := policy.Save(ctx, store, pol, active.Revision, offlineActor, note)
 			if err != nil {
 				return err
+			}
+			for _, w := range pol.WithTeams(active.Teams).TeamWarnings() {
+				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "imported policy revision %d (sha256 %s)\n", rev.Revision, rev.SHA256)
 			return nil

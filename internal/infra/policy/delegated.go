@@ -21,10 +21,12 @@ func isPrivileged(caps []string) bool {
 	return slices.Contains(caps, "*") || hasPolicyCapability(caps)
 }
 
-// protectedGroups returns "admin" and "super_admin" plus every group referenced by a rule that
-// grants "*", policy:admin, or policy:onboard.
-func protectedGroups(policies ...*Policy) map[string]bool {
-	out := map[string]bool{adminGroup: true, SuperAdminGroup: true}
+// protectedPrincipals returns the groups "admin" and "super_admin" plus every
+// group and team referenced by a rule that grants "*", policy:admin, or
+// policy:onboard.
+func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
+	teams = map[string]bool{}
+	groups = map[string]bool{adminGroup: true, SuperAdminGroup: true}
 	for _, p := range policies {
 		for _, r := range p.Combine {
 			if !slices.Contains(r.Capabilities, "*") &&
@@ -34,23 +36,26 @@ func protectedGroups(policies ...*Policy) map[string]bool {
 			}
 			for _, pr := range r.Principals {
 				if g, ok := strings.CutPrefix(strings.TrimSpace(pr), "group:"); ok {
-					out[g] = true
+					groups[g] = true
+				} else if slug, ok := teamSlug(pr); ok {
+					teams[slug] = true
 				}
 			}
 		}
 	}
-	return out
+	return groups, teams
 }
 
 // CheckDelegated verifies that every difference between old and proposed is one
-// a policy:onboard caller may make. old must carry the bootstrap principals.
+// a policy:onboard caller may make. old must carry the bootstrap principals and
+// teams.
 // Every error wraps ErrProtected.
 func CheckDelegated(old, proposed *Policy, caller Caller) error {
 	deny := func(format string, args ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrProtected}, args...)...)
 	}
 
-	protected := protectedGroups(old, proposed)
+	protected, protectedTeams := protectedPrincipals(old, proposed)
 
 	// Principals that a delegated admin may not add to or remove from anything.
 	guarded := func(principal string) bool {
@@ -60,6 +65,11 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 		}
 		for g := range protected {
 			if slices.Contains(old.Groups[g], principal) {
+				return true
+			}
+		}
+		for slug := range protectedTeams {
+			if old.teams.names(slug, principal) {
 				return true
 			}
 		}
@@ -110,6 +120,15 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 				}
 				if slices.Contains(callerGroups, g) {
 					return deny("you cannot change rules for your own group %q", g)
+				}
+				continue
+			}
+			if slug, ok := teamSlug(pr); ok {
+				if protectedTeams[slug] {
+					return deny("team %q is protected", slug)
+				}
+				if old.teams.lists(slug, caller.Principal) {
+					return deny("you cannot change rules for your own team %q", slug)
 				}
 				continue
 			}

@@ -36,6 +36,7 @@ func RegisterPolicyRoutes(r *mux.Router) {
 	r.HandleFunc("/policy/rollback", handleRollbackPolicy).Methods("POST")
 	r.HandleFunc("/policy/audit", handleListPolicyAudit).Methods("GET")
 	r.HandleFunc("/policy/check", handleCheckPolicy).Methods("POST")
+	r.HandleFunc("/policy/teams", handlePolicyTeams).Methods("GET")
 	r.HandleFunc("/policy/groups", handleListPolicyGroups).Methods("GET")
 	r.HandleFunc("/policy/groups", handleCreatePolicyGroup).Methods("POST")
 	r.HandleFunc("/policy/groups/{group}", handleDeletePolicyGroup).Methods("DELETE")
@@ -54,12 +55,15 @@ type policyRevisionResponse struct {
 	Note      string          `json:"note"`
 	CreatedAt time.Time       `json:"created_at"`
 	Policy    json.RawMessage `json:"policy,omitempty"`
+	// Warnings lists teams in a newly saved policy that grant nothing.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type policyResponse struct {
 	Source   policy.Source   `json:"source"`
 	Revision int64           `json:"revision"`
 	Policy   json.RawMessage `json:"policy"`
+	Warnings []string        `json:"warnings,omitempty"`
 }
 
 type policyRuleResponse struct {
@@ -178,6 +182,7 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 		writePolicyError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	proposed = proposed.WithTeams(req.snap.Teams)
 
 	store := domain.StoreFromContext(ctx)
 	caller := policy.CallerOf(req.id)
@@ -188,12 +193,15 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	if err == nil {
 		err = policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller)
 	}
+	if err == nil {
+		err = policy.CheckTeams(req.snap.Teams, req.snap.Policy, proposed)
+	}
 	if err != nil {
 		status := http.StatusInternalServerError
 		switch {
 		case errors.Is(err, policy.ErrProtected), errors.Is(err, policy.ErrSuperAdminRequired):
 			status = http.StatusForbidden
-		case errors.Is(err, policy.ErrInvalidSuperAdmins):
+		case errors.Is(err, policy.ErrInvalidSuperAdmins), errors.Is(err, policy.ErrInvalidTeams):
 			status = http.StatusBadRequest
 		default:
 			log.FromContext(ctx).Error("failed to check policy change", "err", err)
@@ -236,7 +244,9 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 		writePolicyError(w, http.StatusInternalServerError, "failed to save policy")
 	default:
 		log.FromContext(ctx).Info("policy updated", "revision", rev.Revision, "by", rev.CreatedBy, "sha256", rev.SHA256)
-		writeJSON(w, status, revisionResponse(rev))
+		resp := revisionResponse(rev)
+		resp.Warnings = proposed.TeamWarnings()
+		writeJSON(w, status, resp)
 	}
 }
 
@@ -267,7 +277,7 @@ func handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusInternalServerError, "failed to encode policy")
 		return
 	}
-	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data})
+	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data, Warnings: req.snap.Policy.TeamWarnings()})
 }
 
 func handlePutPolicy(w http.ResponseWriter, r *http.Request) {
@@ -392,14 +402,17 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Subject    string   `json:"subject"`
-		Username   string   `json:"username"`
-		Groups     []string `json:"groups"`
-		Scopes     []string `json:"scopes"`
-		Human      bool     `json:"human"`
-		Capability string   `json:"capability"`
-		Repo       string   `json:"repo"`
-		Branch     string   `json:"branch"`
+		Subject  string   `json:"subject"`
+		Username string   `json:"username"`
+		Groups   []string `json:"groups"`
+		Scopes   []string `json:"scopes"`
+		Human    bool     `json:"human"`
+		// Kind says what Subject is for matching team members: "agent" for
+		// a certificate name or "user" for an OIDC subject.
+		Kind       string `json:"kind"`
+		Capability string `json:"capability"`
+		Repo       string `json:"repo"`
+		Branch     string `json:"branch"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writePolicyError(w, http.StatusBadRequest, "invalid request body")
@@ -409,13 +422,80 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusBadRequest, "unknown capability")
 		return
 	}
-	caller := policy.Caller{Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes, Human: body.Human}
+	if body.Kind == "" && body.Human {
+		body.Kind = domain.PrincipalUser
+	}
+	principal := domain.Principal{Kind: body.Kind, ID: body.Subject}
+	if body.Kind != "" && body.Kind != domain.PrincipalAgent && body.Kind != domain.PrincipalUser {
+		writePolicyError(w, http.StatusBadRequest, "kind must be agent or user")
+		return
+	}
+	if body.Human && body.Kind != domain.PrincipalUser {
+		writePolicyError(w, http.StatusBadRequest, "an agent is not human")
+		return
+	}
+	caller := policy.Caller{
+		Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes,
+		Principal: principal, Human: body.Human,
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"allowed":     req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch),
 		"super_admin": req.snap.Policy.IsSuperAdmin(caller),
+		"teams":       req.snap.Teams.Of(principal),
 		"source":      req.snap.Source,
 		"revision":    req.snap.Revision,
 	})
+}
+
+type policyTeam struct {
+	Slug        string `json:"slug"`
+	DisplayName string `json:"display_name"`
+	Members     int    `json:"members"`
+}
+
+// policyTeamsResponse describes the sync of teams from Hive.
+type policyTeamsResponse struct {
+	State        policy.TeamState `json:"state"`
+	GrantsActive bool             `json:"grants_active"`
+	ETag         string           `json:"etag"`
+	LastSuccess  *time.Time       `json:"last_success"`
+	AgeSeconds   *int64           `json:"age_seconds"`
+	LastAttempt  *time.Time       `json:"last_attempt"`
+	LastError    string           `json:"last_error"`
+	Interval     string           `json:"interval"`
+	StaleAfter   string           `json:"stale_after"`
+	Teams        []policyTeam     `json:"teams"`
+	Warnings     []string         `json:"warnings"`
+}
+
+func handlePolicyTeams(w http.ResponseWriter, r *http.Request) {
+	req, ok := authorizePolicy(w, r, policyReaders)
+	if !ok {
+		return
+	}
+	dir, settings := req.snap.Teams.Directory()
+	state := req.snap.Teams.State()
+	resp := policyTeamsResponse{
+		State:        state,
+		GrantsActive: state == policy.TeamsActive,
+		ETag:         dir.ETag,
+		LastError:    dir.LastError,
+		Interval:     settings.Interval.String(),
+		StaleAfter:   settings.StaleAfter.String(),
+		Teams:        make([]policyTeam, 0, len(dir.Teams)),
+		Warnings:     append([]string{}, req.snap.Policy.TeamWarnings()...),
+	}
+	if !dir.CheckedAt.IsZero() {
+		age := int64(time.Since(dir.CheckedAt).Seconds())
+		resp.LastSuccess, resp.AgeSeconds = &dir.CheckedAt, &age
+	}
+	if !dir.LastAttemptAt.IsZero() {
+		resp.LastAttempt = &dir.LastAttemptAt
+	}
+	for _, t := range dir.Teams {
+		resp.Teams = append(resp.Teams, policyTeam{Slug: t.Slug, DisplayName: t.DisplayName, Members: len(t.Members)})
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func handleListPolicyGroups(w http.ResponseWriter, r *http.Request) {
@@ -517,6 +597,7 @@ func handleListPolicyRules(w http.ResponseWriter, r *http.Request) {
 		"source":   req.snap.Source,
 		"revision": req.snap.Revision,
 		"rules":    resp,
+		"warnings": append([]string{}, req.snap.Policy.TeamWarnings()...),
 	})
 }
 

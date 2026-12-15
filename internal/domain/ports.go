@@ -87,10 +87,13 @@ type IdentityStore interface {
 	UpsertIdentity(ctx context.Context, id, username, displayName, identityType string) (*Identity, error)
 	GetIdentityByID(ctx context.Context, id string) (*Identity, error)
 	GetIdentityByUsername(ctx context.Context, username string) (*Identity, error)
+	// GetIdentityByPublicKey also sets KeyPrincipal.
 	GetIdentityByPublicKey(ctx context.Context, pk ssh.PublicKey) (*Identity, error)
 	ListIdentities(ctx context.Context) ([]*Identity, error)
 	SetIdentityAdmin(ctx context.Context, id string, isAdmin bool) error
-	AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey) error
+	// AddIdentityPublicKey stores owner as the verified principal that added
+	// the key; it may be zero.
+	AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey, owner Principal) error
 	RemoveIdentityPublicKey(ctx context.Context, identityID string, keyID int64) error
 	ListIdentityPublicKeys(ctx context.Context, identityID string) ([]*PublicKey, error)
 }
@@ -200,6 +203,7 @@ type Store interface {
 	UpstreamEventStore
 	ForcePublishStore
 	SuperAdminAuditStore
+	TeamDirectoryStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.

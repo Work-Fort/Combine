@@ -184,6 +184,7 @@ func ExtractMTLSIdentity(state *tls.ConnectionState, sanSuffix string) (Identity
 		Name:       name,
 		AuthMethod: "mtls",
 		Type:       domain.IdentityTypeAgent,
+		Principal:  domain.Principal{Kind: domain.PrincipalAgent, ID: name},
 	}, nil
 }
 

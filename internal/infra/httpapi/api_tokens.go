@@ -123,6 +123,7 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	authID, _ := auth.IdentityFromContext(ctx)
 	store := domain.StoreFromContext(ctx)
 	created, err := store.CreateAPIKey(ctx, &domain.APIKey{
 		IdentityID: identity.ID,
@@ -131,6 +132,7 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		KeyHash:    hashHex,
 		Scopes:     req.Scopes,
 		ExpiresAt:  expiresAt,
+		Principal:  authID.Principal,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create token"})

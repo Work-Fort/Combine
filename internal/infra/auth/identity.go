@@ -31,6 +31,11 @@ type Identity struct {
 	// Type is the caller's domain.IdentityType* as established by the
 	// credential itself, or empty when the credential does not say.
 	Type string `json:"type,omitempty"`
+	// Principal is the team principal the credential proves, if any: the
+	// certificate name of an mTLS agent, the subject of a person signed in
+	// through OIDC, or whichever of those created the API key or SSH key.
+	// Never derive it from a username or a stored identity.
+	Principal domain.Principal `json:"-"`
 }
 
 // AuthMethodOIDC marks identities established by an OIDC token.
