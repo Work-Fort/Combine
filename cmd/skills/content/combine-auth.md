@@ -9,8 +9,29 @@ description: Authentication (OIDC, TLS 1.3 mTLS, cbk_ scoped keys, SSH user CA) 
 
 - **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). Identity resolves `preferred_username` -> `sub`.
 - **Agents & Services (`--mtls-*`):** Dedicated TLS 1.3 mTLS listener (`GetConfigForClient` + `SIGHUP` CA bundle reload). Identity extracts a single-label DNS SAN under `--mtls-san-suffix` (or `Subject.CommonName`).
-- **Scoped API Keys (`cbk_`):** Generated via `POST /api/v1/user/tokens` or `combine admin token create --username <user> --name <label> --scopes repo:read,repo:write`, stored SHA-256 hashed at rest.
+- **Scoped API Keys (`cbk_`):** Generated via `POST /api/v1/user/tokens` or `combine admin token create --username <user> --name <label> --scopes repo:read,repo:write`, stored SHA-256 hashed at rest. Admins manage the keys of agents through `/api/v1/api-keys`; see below.
 - **Git over SSH (`--ssh-user-ca`):** Validates OpenSSH user certificates against hot-reloaded CA public keys alongside registered SSH public keys.
+
+## Admin API for Agents' Keys
+
+Flow uses this API to give each local worker its own `cbk_` key. Every call needs `policy:admin`, with any credential, including a `cbk_` key scoped to `policy:admin`. `key:manage` is not enough, and without an active policy every call gets `403`.
+
+| Call | Result |
+|---|---|
+| `POST /api/v1/api-keys` with `name`, `principal`, `scopes` and optional `expires_at` (RFC 3339) | `201` with the key's details and the plaintext `key`, which is never shown again |
+| `GET /api/v1/api-keys?principal=<name>` | `200` with an array, `[]` for an unknown principal. Revoked keys have `revoked_at` |
+| `DELETE /api/v1/api-keys/{id}` | `204`, or `404` if the key is unknown or already revoked |
+
+```sh
+curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Content-Type: application/json' \
+  -d '{"name":"wi-1","principal":"local-worker-wi-1","scopes":["repo:read","repo:write"],"expires_at":"2027-01-01T00:00:00Z"}'
+```
+
+- `id` is a string here, but a number in `/api/v1/user/tokens`.
+- `scopes` must name at least one known capability. `*` is refused.
+- A new `principal` becomes an agent. Names of people, services, super admins and bootstrap principals get `409`.
+- The key can do what its scopes and the rules for its principal both allow, so add a rule for it, for example for `local-worker-*`. It never gets team grants or super admin rights.
+- The daemon logs who created or revoked each key, with the principal and the key ID.
 
 ## Authorization Policy
 
@@ -39,6 +60,22 @@ Only people qualify. The caller must be signed in through OIDC with a token issu
 - `combine whoami` (`GET /api/v1/user`) shows whether you are a super admin with the credential you are using.
 
 `--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, name the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, confirm with `combine whoami` and `combine policy check-live`, then drop the old setting.
+
+## Wildcard Names
+
+A rule principal or group member may end in `*`. `local-worker-*` matches every caller whose subject or username starts with `local-worker-` and has at least one more character, on every transport:
+
+```json
+{"repo": "work/*", "principals": ["local-worker-*"], "capabilities": ["repo:read", "repo:write"], "branches": ["feat/*"]}
+```
+
+- Only one `*` is allowed, at the end of a name. `*` alone means everyone as a rule principal, and is refused as a group member.
+- Teams and groups must be named in full: `team:eng-*` and `group:eng-*` are refused.
+- Super admins must be named individually. Wildcards are refused in the `super_admin` group, `--bootstrap-super-admin` and `--bootstrap-admin`.
+- Only `policy:admin` may add, change or remove a wildcard.
+- A wildcard covers names that do not exist yet. Choose a prefix that people cannot pick as their username, and end it with `-`.
+- A stored policy that already has a malformed entry still loads. The entry matches nothing, the policy API and `combine policy check` warn about it, and other edits still work.
+- Before wildcards were supported, an entry such as `ci-*` matched only that literal name. If a stored policy has one, it takes effect on upgrade.
 
 ## Teams
 
@@ -84,7 +121,7 @@ combine settings set hive_team_stale_after 24h      # 1h to 168h
 
 `policy:*` capabilities only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in. Teams are protected the same way, including their members.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in. They cannot add, change or remove a wildcard either. Teams are protected the same way, including their members.
 
 ## Managing Policy
 
