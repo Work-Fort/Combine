@@ -44,8 +44,12 @@ func (p *Policy) Clone() *Policy {
 	return out
 }
 
-// HasAdminGrant reports whether some rule grants policy:admin to anyone.
+// HasAdminGrant reports whether the document gives anyone policy:admin, through
+// a rule or as a super admin.
 func (p *Policy) HasAdminGrant() bool {
+	if len(p.Groups[SuperAdminGroup]) > 0 {
+		return true
+	}
 	for _, r := range p.Combine {
 		if r.Repo != "*" || len(r.Branches) > 0 || !matchCapability(r.Capabilities, CapPolicyAdmin) {
 			continue

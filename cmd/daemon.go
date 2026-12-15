@@ -49,7 +49,8 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
-	cmd.Flags().StringSlice("bootstrap-admin", nil, "Principals (subject or username) that always hold every capability, including policy:admin")
+	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
+	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "People (OIDC subject or username) who are always super admins. Ignored for agents, services, API keys and SSH credentials")
 	cmd.Flags().String("git-ref-format", "reftable", "Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Maximum concurrent workers for background git maintenance")
@@ -169,7 +170,19 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		}
 		defer policyFileReloader.Close()
 	}
-	policyProvider := infrapolicy.NewProvider(store, policyFileReloader, cfg.BootstrapAdmins)
+	if len(cfg.BootstrapAdmins) > 0 {
+		logger.Warn("--bootstrap-admin is deprecated: use --bootstrap-super-admin for human operators and policy rules for everyone else", "principals", cfg.BootstrapAdmins)
+	}
+	if len(cfg.BootstrapSuperAdmins) > 0 {
+		logger.Info("bootstrap super admins configured", "principals", cfg.BootstrapSuperAdmins)
+		if cfg.OIDC.Issuer == "" {
+			logger.Warn("--bootstrap-super-admin has no effect without --oidc-issuer: only an OIDC sign-in proves a caller is a person")
+		}
+	}
+	policyProvider := infrapolicy.NewProvider(store, policyFileReloader, infrapolicy.Bootstrap{
+		Admins:      cfg.BootstrapAdmins,
+		SuperAdmins: cfg.BootstrapSuperAdmins,
+	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
 	// Sync hooks if requested

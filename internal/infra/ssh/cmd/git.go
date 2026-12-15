@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -187,11 +188,11 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	if pol != nil {
 		if hasAuth {
 			switch {
-			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, ""):
+			case pol.Allows(policy.CallerOf(authID), "repo:admin", name, ""):
 				accessLevel = domain.AdminAccess
-			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:write", name, ""):
+			case pol.Allows(policy.CallerOf(authID), "repo:write", name, ""):
 				accessLevel = domain.ReadWriteAccess
-			case pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:read", name, ""):
+			case pol.Allows(policy.CallerOf(authID), "repo:read", name, ""):
 				accessLevel = domain.ReadOnlyAccess
 			default:
 				accessLevel = domain.NoAccess
@@ -238,6 +239,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			"COMBINE_AUTH_SUBJECT="+authID.Subject,
 			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
 			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
+			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),
 		)
 	}
 
@@ -277,7 +279,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		}
 		if repo == nil {
 			if pol != nil {
-				if !hasAuth || !pol.CanWithScopes(authID.Subject, authID.Username, authID.Groups, authID.Scopes, "repo:admin", name, "") {
+				if !hasAuth || !pol.Allows(policy.CallerOf(authID), "repo:admin", name, "") {
 					return git.ErrNotAuthed
 				}
 			}

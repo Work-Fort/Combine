@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -33,6 +34,7 @@ func RegisterPolicyRoutes(r *mux.Router) {
 	r.HandleFunc("/policy/revisions", handleListPolicyRevisions).Methods("GET")
 	r.HandleFunc("/policy/revisions/{rev:[0-9]+}", handleGetPolicyRevision).Methods("GET")
 	r.HandleFunc("/policy/rollback", handleRollbackPolicy).Methods("POST")
+	r.HandleFunc("/policy/audit", handleListPolicyAudit).Methods("GET")
 	r.HandleFunc("/policy/check", handleCheckPolicy).Methods("POST")
 	r.HandleFunc("/policy/groups", handleListPolicyGroups).Methods("GET")
 	r.HandleFunc("/policy/groups", handleCreatePolicyGroup).Methods("POST")
@@ -87,7 +89,33 @@ type policyRequest struct {
 }
 
 func (p *policyRequest) holds(capability string) bool {
-	return p.snap.Policy.CanWithScopes(p.id.Subject, p.id.Username, p.id.Groups, p.id.Scopes, capability, "", "")
+	return p.snap.Policy.Allows(policy.CallerOf(p.id), capability, "", "")
+}
+
+// auditRecord describes the current request for the super admin audit trail.
+func (p *policyRequest) auditRecord(r *http.Request, result, detail string, revision int64) *domain.SuperAdminAudit {
+	return &domain.SuperAdminAudit{
+		ID:             uuid.NewString(),
+		ActorID:        p.id.Subject,
+		ActorName:      p.id.CanonicalName(),
+		AuthMethod:     p.id.AuthMethod,
+		Action:         r.Method + " " + r.URL.Path,
+		Result:         result,
+		Detail:         detail,
+		PolicyRevision: revision,
+		CreatedAt:      time.Now(),
+	}
+}
+
+// auditRefusal records a refused policy change. The change stays refused if
+// the record cannot be written.
+func (p *policyRequest) auditRefusal(r *http.Request, reason string) {
+	ctx := r.Context()
+	rec := p.auditRecord(r, domain.SuperAdminAuditRefused, reason, p.snap.Revision)
+	log.FromContext(ctx).Warn("refused policy change", "by", rec.ActorName, "auth_method", rec.AuthMethod, "action", rec.Action, "reason", reason)
+	if err := domain.StoreFromContext(ctx).CreateSuperAdminAudit(ctx, rec); err != nil {
+		log.FromContext(ctx).Error("failed to audit refused policy change", "err", err)
+	}
 }
 
 // authorizePolicy requires one of caps. Unlike authorize, it denies when no
@@ -102,6 +130,9 @@ func authorizePolicy(w http.ResponseWriter, r *http.Request, caps []string) (*po
 		req := &policyRequest{provider: provider, snap: provider.Snapshot(ctx), id: id}
 		if req.snap.Policy != nil && slices.ContainsFunc(caps, req.holds) {
 			return req, true
+		}
+		if slices.Equal(caps, policyAdmins) || slices.Equal(caps, policyEditors) {
+			req.auditRefusal(r, "missing capability: needs one of "+strings.Join(caps, ", "))
 		}
 	}
 	writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
@@ -135,7 +166,7 @@ func expectedRevision(w http.ResponseWriter, r *http.Request, req *policyRequest
 	return true
 }
 
-// commitPolicy validates proposed, enforces the two-tier admin boundary, and
+// commitPolicy validates proposed, enforces the admin tiers, and
 // stores it as the revision following req.snap.
 func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, proposed *policy.Policy, status int) {
 	ctx := r.Context()
@@ -148,20 +179,35 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 		return
 	}
 
-	if req.holds(policy.CapPolicyAdmin) {
-		if len(req.provider.Bootstrap()) == 0 &&
-			!proposed.Can(req.id.Subject, req.id.Username, req.id.Groups, policy.CapPolicyAdmin, "", "") {
-			writePolicyError(w, http.StatusBadRequest, "refusing a policy that removes your own policy:admin; configure --bootstrap-admin or keep a rule granting it to you")
+	store := domain.StoreFromContext(ctx)
+	caller := policy.CallerOf(req.id)
+	isAdmin := req.holds(policy.CapPolicyAdmin)
+	if !isAdmin {
+		err = policy.CheckDelegated(req.snap.Policy, proposed, caller)
+	}
+	if err == nil {
+		err = policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller)
+	}
+	if err != nil {
+		status := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, policy.ErrProtected), errors.Is(err, policy.ErrSuperAdminRequired):
+			status = http.StatusForbidden
+		case errors.Is(err, policy.ErrInvalidSuperAdmins):
+			status = http.StatusBadRequest
+		default:
+			log.FromContext(ctx).Error("failed to check policy change", "err", err)
+			writePolicyError(w, status, "failed to check policy change")
 			return
 		}
-	} else {
-		caller := policy.Caller{Subject: req.id.Subject, Username: req.id.Username, Groups: req.id.Groups}
-		if err := policy.CheckDelegated(req.snap.Policy, proposed, caller); err != nil {
-			status := http.StatusInternalServerError
-			if errors.Is(err, policy.ErrProtected) {
-				status = http.StatusForbidden
-			}
-			writePolicyError(w, status, err.Error())
+		req.auditRefusal(r, err.Error())
+		writePolicyError(w, status, err.Error())
+		return
+	}
+	if isAdmin {
+		boot := req.provider.Bootstrap()
+		if len(boot.Admins) == 0 && len(boot.SuperAdmins) == 0 && !proposed.Allows(caller, policy.CapPolicyAdmin, "", "") {
+			writePolicyError(w, http.StatusBadRequest, "refusing a policy that removes your own policy:admin; configure --bootstrap-super-admin or keep a rule granting it to you")
 			return
 		}
 	}
@@ -170,7 +216,17 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	if author == "" {
 		author = req.id.Subject
 	}
-	rev, err := policy.Save(ctx, domain.StoreFromContext(ctx), proposed, req.snap.Revision, author, r.URL.Query().Get("note"))
+	// The audit record commits with the change, so neither exists alone.
+	change := policy.DiffSuperAdmins(req.snap.Policy, proposed)
+	var rev *domain.PolicyRevision
+	err = store.Transaction(ctx, func(tx domain.Store) error {
+		var err error
+		rev, err = policy.Save(ctx, tx, proposed, req.snap.Revision, author, r.URL.Query().Get("note"))
+		if err != nil || change.Empty() {
+			return err
+		}
+		return tx.CreateSuperAdminAudit(ctx, req.auditRecord(r, domain.SuperAdminAuditApplied, change.String(), rev.Revision))
+	})
 	req.provider.Invalidate()
 	switch {
 	case errors.Is(err, domain.ErrPolicyConflict):
@@ -299,6 +355,37 @@ func handleRollbackPolicy(w http.ResponseWriter, r *http.Request) {
 	commitPolicy(w, r, req, proposed, http.StatusOK)
 }
 
+// maxPolicyAudit bounds the audit listing to the most recent records.
+const maxPolicyAudit = 500
+
+type policyAuditResponse struct {
+	ID             string    `json:"id"`
+	ActorID        string    `json:"actor_id"`
+	ActorName      string    `json:"actor_name"`
+	AuthMethod     string    `json:"auth_method"`
+	Action         string    `json:"action"`
+	Result         string    `json:"result"`
+	Detail         string    `json:"detail"`
+	PolicyRevision int64     `json:"policy_revision"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func handleListPolicyAudit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := authorizePolicy(w, r, policyReaders); !ok {
+		return
+	}
+	records, err := domain.StoreFromContext(r.Context()).ListSuperAdminAudit(r.Context(), maxPolicyAudit)
+	if err != nil {
+		writePolicyError(w, http.StatusInternalServerError, "failed to list audit records")
+		return
+	}
+	resp := make([]policyAuditResponse, 0, len(records))
+	for _, a := range records {
+		resp = append(resp, policyAuditResponse(*a))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 	req, ok := authorizePolicy(w, r, policyReaders)
 	if !ok {
@@ -309,6 +396,7 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		Username   string   `json:"username"`
 		Groups     []string `json:"groups"`
 		Scopes     []string `json:"scopes"`
+		Human      bool     `json:"human"`
 		Capability string   `json:"capability"`
 		Repo       string   `json:"repo"`
 		Branch     string   `json:"branch"`
@@ -321,11 +409,12 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusBadRequest, "unknown capability")
 		return
 	}
+	caller := policy.Caller{Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes, Human: body.Human}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"allowed": req.snap.Policy.CanWithScopes(body.Subject, body.Username, body.Groups, body.Scopes,
-			body.Capability, body.Repo, body.Branch),
-		"source":   req.snap.Source,
-		"revision": req.snap.Revision,
+		"allowed":     req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch),
+		"super_admin": req.snap.Policy.IsSuperAdmin(caller),
+		"source":      req.snap.Source,
+		"revision":    req.snap.Revision,
 	})
 }
 

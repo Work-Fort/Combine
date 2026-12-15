@@ -47,9 +47,9 @@ type Policy struct {
 	Groups  map[string][]string `json:"groups"`
 	Combine []Rule              `json:"combine"`
 
-	// bootstrap principals implicitly hold every capability. They come from
-	// static daemon configuration and are never part of the stored document.
-	bootstrap []string
+	// bootstrap comes from static daemon configuration and is never part of the
+	// stored document.
+	bootstrap Bootstrap
 }
 
 // Rule grants capabilities on matching repositories (and optional branch globs)
@@ -217,7 +217,8 @@ func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string)
 }
 
 // Can reports whether the caller (identified by subject, username, and tokenGroups)
-// is allowed to exercise capability on repo (and optional branch).
+// is allowed to exercise capability on repo (and optional branch) by a bootstrap
+// admin entry or a rule. It ignores super admins: use Allows to authorize a call.
 // Default is deny if policy is nil or no rule matches.
 func (p *Policy) Can(subject, username string, tokenGroups []string, capability, repo, branch string) bool {
 	if p == nil {
@@ -259,22 +260,13 @@ func (p *Policy) Can(subject, username string, tokenGroups []string, capability,
 	return false
 }
 
-// CanWithScopes enforces optional token scopes in addition to Policy.Can.
-func (p *Policy) CanWithScopes(subject, username string, tokenGroups, scopes []string, capability, repo, branch string) bool {
-	if !ScopeAllows(scopes, capability) {
-		return false
-	}
-	return p.Can(subject, username, tokenGroups, capability, repo, branch)
-}
-
-// WithBootstrap returns a copy of p in which principals (subjects or
-// usernames) implicitly hold every capability.
-func (p *Policy) WithBootstrap(principals []string) *Policy {
+// WithBootstrap returns a copy of p that honors the bootstrap principals b.
+func (p *Policy) WithBootstrap(b Bootstrap) *Policy {
 	if p == nil {
 		return nil
 	}
 	cp := *p
-	cp.bootstrap = principals
+	cp.bootstrap = b
 	return &cp
 }
 
@@ -283,12 +275,7 @@ func (p *Policy) IsBootstrap(subject, username string) bool {
 	if p == nil {
 		return false
 	}
-	for _, b := range p.bootstrap {
-		if (subject != "" && b == subject) || (username != "" && b == username) {
-			return true
-		}
-	}
-	return false
+	return Caller{Subject: subject, Username: username}.isAny(p.bootstrap.Admins)
 }
 
 func hasPolicyCapability(caps []string) bool {

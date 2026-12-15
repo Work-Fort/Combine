@@ -155,6 +155,7 @@ func remoteCommands() []*cobra.Command {
 				}
 				return o.print(c, http.MethodPost, "/rollback", map[string]int64{"revision": rev})
 			}),
+		leaf("audit", "List super admin changes and refused policy changes", 0, false, get("/audit")),
 		checkLiveCommand(o),
 		group("groups", "Manage policy groups",
 			leaf("list", "List groups", 0, false, get("/groups")),
@@ -199,6 +200,7 @@ func checkLiveCommand(o *remoteOptions) *cobra.Command {
 		Username   string   `json:"username"`
 		Groups     []string `json:"groups"`
 		Scopes     []string `json:"scopes"`
+		Human      bool     `json:"human"`
 		Capability string   `json:"capability"`
 		Repo       string   `json:"repo"`
 		Branch     string   `json:"branch"`
@@ -216,6 +218,7 @@ func checkLiveCommand(o *remoteOptions) *cobra.Command {
 	cmd.Flags().StringVar(&req.Username, "username", "", "Principal username")
 	cmd.Flags().StringSliceVar(&req.Groups, "groups", nil, "Token groups")
 	cmd.Flags().StringSliceVar(&req.Scopes, "scopes", nil, "Token scopes")
+	cmd.Flags().BoolVar(&req.Human, "human", false, "Check as a person signed in through OIDC, which super admin requires")
 	cmd.Flags().StringVar(&req.Capability, "capability", "", "Capability, e.g. repo:write")
 	cmd.Flags().StringVar(&req.Repo, "repo", "", "Repository")
 	cmd.Flags().StringVar(&req.Branch, "branch", "", "Branch")

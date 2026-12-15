@@ -36,15 +36,15 @@ type Snapshot struct {
 // Resolve loads the active policy: the latest database revision, else the
 // fallback file policy, else bootstrap-only default deny, else none. An error
 // means the database could not be read; callers must not fall back.
-func Resolve(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap []string) (Snapshot, error) {
+func Resolve(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
 	rev, err := store.GetLatestPolicyRevision(ctx)
 	switch {
 	case err == nil:
 		pol, perr := Parse([]byte(rev.PolicyJSON))
 		if perr != nil {
-			// Deny everyone but bootstrap admins, who can repair it.
+			// Deny everyone but bootstrap and super admins, who can repair it.
 			log.Error("stored policy is invalid; denying", "revision", rev.Revision, "err", perr)
-			pol = &Policy{}
+			pol = &Policy{Groups: salvageSuperAdmins([]byte(rev.PolicyJSON))}
 		}
 		return Snapshot{Source: SourceDatabase, Revision: rev.Revision, Policy: pol.WithBootstrap(bootstrap)}, nil
 	case !errors.Is(err, domain.ErrNotFound):
@@ -58,7 +58,7 @@ func Resolve(ctx context.Context, store domain.PolicyStore, file func() (*Policy
 		}
 		return Snapshot{Source: SourceFile, Policy: pol.WithBootstrap(bootstrap)}, nil
 	}
-	if len(bootstrap) > 0 {
+	if !bootstrap.empty() {
 		return Snapshot{Source: SourceBootstrap, Policy: (&Policy{}).WithBootstrap(bootstrap)}, nil
 	}
 	return Snapshot{Source: SourceNone}, nil
@@ -73,7 +73,7 @@ const revisionCheckInterval = time.Second
 type Provider struct {
 	store     domain.PolicyStore
 	file      *Reloader
-	bootstrap []string
+	bootstrap Bootstrap
 
 	mu      sync.Mutex
 	cached  Snapshot
@@ -81,12 +81,12 @@ type Provider struct {
 }
 
 // NewProvider returns a Provider. file may be nil.
-func NewProvider(store domain.PolicyStore, file *Reloader, bootstrap []string) *Provider {
+func NewProvider(store domain.PolicyStore, file *Reloader, bootstrap Bootstrap) *Provider {
 	return &Provider{store: store, file: file, bootstrap: bootstrap}
 }
 
-// Bootstrap returns the configured bootstrap admins.
-func (p *Provider) Bootstrap() []string { return p.bootstrap }
+// Bootstrap returns the configured bootstrap principals.
+func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 
 // Snapshot returns the active policy. If the database cannot be read it keeps
 // the last database policy, or denies everyone when there is none.

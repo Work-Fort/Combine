@@ -61,10 +61,10 @@ func TestParseAndEvaluate(t *testing.T) {
 	}
 
 	// Scope narrowing.
-	if pol.CanWithScopes("", "alice", nil, []string{"repo:read"}, "repo:write", "workfort/combine", "main") {
+	if pol.Allows(Caller{Username: "alice", Scopes: []string{"repo:read"}}, "repo:write", "workfort/combine", "main") {
 		t.Error("scoped token repo:read should deny repo:write even for admin")
 	}
-	if !pol.CanWithScopes("", "alice", nil, []string{"repo:read"}, "repo:read", "workfort/combine", "") {
+	if !pol.Allows(Caller{Username: "alice", Scopes: []string{"repo:read"}}, "repo:read", "workfort/combine", "") {
 		t.Error("scoped token repo:read should allow repo:read")
 	}
 }

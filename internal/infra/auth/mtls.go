@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // MTLSConfig configures the dedicated agent/service mutual-TLS listener.
@@ -181,6 +183,7 @@ func ExtractMTLSIdentity(state *tls.ConnectionState, sanSuffix string) (Identity
 		Username:   name,
 		Name:       name,
 		AuthMethod: "mtls",
+		Type:       domain.IdentityTypeAgent,
 	}, nil
 }
 

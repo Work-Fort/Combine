@@ -20,6 +20,7 @@ type TestCase struct {
 	Subject    string   `json:"subject,omitempty"`
 	Username   string   `json:"username,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
+	Human      bool     `json:"human,omitempty"` // signed in through OIDC as a person
 	Repo       string   `json:"repo"`
 	Branch     string   `json:"branch,omitempty"`
 	Capability string   `json:"capability"`
@@ -59,7 +60,7 @@ func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
 		if tc.Expect != "allow" && tc.Expect != "deny" {
 			return nil, fmt.Errorf("test %d (%q): invalid expect %q (want allow or deny)", i, tc.Name, tc.Expect)
 		}
-		allowed := pol.Can(tc.Subject, tc.Username, tc.Groups, tc.Capability, tc.Repo, tc.Branch)
+		allowed := pol.Allows(Caller{Subject: tc.Subject, Username: tc.Username, Groups: tc.Groups, Human: tc.Human}, tc.Capability, tc.Repo, tc.Branch)
 		got := "deny"
 		if allowed {
 			got = "allow"

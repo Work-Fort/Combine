@@ -5,6 +5,8 @@ package auth
 import (
 	"context"
 	"errors"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 var (
@@ -25,7 +27,21 @@ type Identity struct {
 	Name       string   `json:"name,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
 	Scopes     []string `json:"scopes,omitempty"`
-	AuthMethod string   `json:"auth_method"` // "oidc", "mtls", "apikey", "ssh"
+	AuthMethod string   `json:"auth_method"` // "oidc", "mtls", "apikey", "ssh", "lfs-jwt"
+	// Type is the caller's domain.IdentityType* as established by the
+	// credential itself, or empty when the credential does not say.
+	Type string `json:"type,omitempty"`
+}
+
+// AuthMethodOIDC marks identities established by an OIDC token.
+const AuthMethodOIDC = "oidc"
+
+// IsHuman reports whether the credential proves that a person is calling. Only
+// an OIDC sign-in does: client certificates belong to agents and services, and
+// API keys, SSH credentials and the LFS tokens derived from them do not say who
+// holds them. It must never be derived from a name or a stored identity.
+func (id Identity) IsHuman() bool {
+	return id.AuthMethod == AuthMethodOIDC && id.Type == domain.IdentityTypeUser
 }
 
 // CanonicalName returns the preferred canonical identifier for the caller

@@ -213,6 +213,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
 		"bootstrap-admin":          "bootstrap_admins",
+		"bootstrap-super-admin":    "bootstrap_super_admin",
 		"git-ref-format":           "git.ref_format",
 		"git-maintenance-schedule": "jobs.maintenance",
 		"git-maintenance-workers":  "jobs.maintenance_workers",
@@ -417,7 +418,9 @@ type Config struct {
 	DataPath         string
 	PolicyFile       string
 	BootstrapAdmins  []string
-	TestRun          bool
+	// BootstrapSuperAdmins only take effect for people; see policy.Bootstrap.
+	BootstrapSuperAdmins []string
+	TestRun              bool
 }
 
 // -----------------------------------------------------------------------
@@ -540,7 +543,11 @@ func FromViper() (*Config, error) {
 		policyFile = abs
 	}
 
-	bootstrapAdmins, err := parseBootstrapAdmins(viper.GetStringSlice("bootstrap_admins"))
+	bootstrapAdmins, err := parseBootstrapPrincipals("bootstrap admin", viper.GetStringSlice("bootstrap_admins"))
+	if err != nil {
+		return nil, err
+	}
+	bootstrapSuperAdmins, err := parseBootstrapPrincipals("bootstrap super admin", viper.GetStringSlice("bootstrap_super_admin"))
 	if err != nil {
 		return nil, err
 	}
@@ -581,8 +588,9 @@ func FromViper() (*Config, error) {
 		DataPath:   dataPath,
 		PolicyFile: policyFile,
 
-		BootstrapAdmins: bootstrapAdmins,
-		TestRun:         viper.GetBool("testrun"),
+		BootstrapAdmins:      bootstrapAdmins,
+		BootstrapSuperAdmins: bootstrapSuperAdmins,
+		TestRun:              viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
 			Issuer:        oidcIssuer,
 			ClientID:      strings.TrimSpace(viper.GetString("oidc.client_id")),
@@ -768,9 +776,9 @@ func FromContext(ctx interface{ Value(any) any }) *Config {
 	return nil
 }
 
-// parseBootstrapAdmins splits comma-separated entries. Only individual
+// parseBootstrapPrincipals splits comma-separated entries. Only individual
 // principals are accepted.
-func parseBootstrapAdmins(raw []string) ([]string, error) {
+func parseBootstrapPrincipals(setting string, raw []string) ([]string, error) {
 	var out []string
 	for _, entry := range raw {
 		for _, p := range strings.Split(entry, ",") {
@@ -779,7 +787,7 @@ func parseBootstrapAdmins(raw []string) ([]string, error) {
 				continue
 			}
 			if p == "*" || strings.HasPrefix(p, "group:") {
-				return nil, fmt.Errorf("bootstrap admin %q: must be a subject or username, not a wildcard or group", p)
+				return nil, fmt.Errorf("%s %q: must be a subject or username, not a wildcard or group", setting, p)
 			}
 			out = append(out, p)
 		}
@@ -839,6 +847,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_UPSTREAM_GITHUB_API_URL=%s", c.Upstream.GitHubAPIURL),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
+		fmt.Sprintf("COMBINE_BOOTSTRAP_SUPER_ADMIN=%s", strings.Join(c.BootstrapSuperAdmins, ",")),
 	}...)
 
 	return envs

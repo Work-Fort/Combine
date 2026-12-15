@@ -35,7 +35,7 @@ func newPolicyAPI(t *testing.T, bootstrap []string) func(user, method, path, bod
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{RepoDir: t.TempDir(), DataDir: cfg.DataPath}, log.Default()))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, log.Default())
-	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, bootstrap))
+	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, policy.Bootstrap{Admins: bootstrap}))
 	router := NewRouter(ctx, ha)
 
 	return func(user, method, path, body string) (int, string) {

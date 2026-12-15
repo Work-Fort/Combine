@@ -177,6 +177,13 @@ type ForcePublishStore interface {
 	ListForcePublishes(ctx context.Context, repo string) ([]*ForcePublish, error)
 }
 
+// SuperAdminAuditStore persists the audit trail of super admin changes.
+type SuperAdminAuditStore interface {
+	CreateSuperAdminAudit(ctx context.Context, a *SuperAdminAudit) error
+	// ListSuperAdminAudit returns up to limit records, newest first.
+	ListSuperAdminAudit(ctx context.Context, limit int) ([]*SuperAdminAudit, error)
+}
+
 // Store is the composite port for all persistence operations.
 type Store interface {
 	RepoStore
@@ -192,6 +199,7 @@ type Store interface {
 	PolicyStore
 	UpstreamEventStore
 	ForcePublishStore
+	SuperAdminAuditStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.
