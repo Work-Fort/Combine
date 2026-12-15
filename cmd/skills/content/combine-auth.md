@@ -70,7 +70,8 @@ API keys and SSH keys created before Combine supported teams do not record their
 combine policy teams                                # sync status: state, last success, age, ETag, warnings
 combine whoami                                      # includes the teams that count for your credential
 combine policy check-live --subject new-agent --kind agent --capability repo:write --repo work/app
-combine admin team-sync --interval 30s --stale-after 24h   # on the server host; 5s-15m and 1h-168h
+combine settings set hive_sync_interval 30s         # policy:admin; 5s to 15m
+combine settings set hive_team_stale_after 24h      # 1h to 168h
 ```
 
 ## Admin Tiers
@@ -79,7 +80,7 @@ combine admin team-sync --interval 30s --stale-after 24h   # on the server host;
 |---|---|
 | `policy:read` | View the policy and revisions; dry-run checks |
 | `policy:onboard` | Edit ordinary groups and non-privileged rules |
-| `policy:admin` | Everything except super admins, including import and rollback |
+| `policy:admin` | Everything except super admins, including import and rollback; server settings (`combine settings`) |
 
 `policy:*` capabilities only work in rules with `"repo": "*"` and no `branches`.
 

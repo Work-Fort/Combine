@@ -57,6 +57,10 @@ combine reviews submit org/repo 7 --state approved --body "LGTM"
 combine reviews submit org/repo 7 --state changes_requested --comment "main.go:42:right:Handle nil error"
 
 combine prs merge org/repo 7 --method rebase
+
+combine settings list                                       # policy:admin; shows where each value comes from
+combine settings set git_maintenance_schedule "@every 30m"  # applies without a restart
+combine settings changes                                    # who changed what
 ```
 
 Per-repository merge method policy mirrors GitHub: `allow_squash_merge` (default `false`, preserving conventional-commit history), `allow_merge_commit` (default `true`), and `allow_rebase_merge` (default `true`). A disallowed `--method` is rejected with HTTP 405. `--method rebase` replays each commit (author and message preserved) onto the target, fast-forwarding when possible; `--method merge` creates a real two-parent merge commit.
