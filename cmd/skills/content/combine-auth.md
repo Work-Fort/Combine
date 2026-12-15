@@ -20,10 +20,25 @@ Which policy is active, in order:
 
 1. The latest database revision.
 2. `--policy-file` (deprecated), only while the database has no revision.
-3. Default deny with only the bootstrap admins, when `--bootstrap-admin` is set.
+3. Default deny with only the bootstrap principals, when `--bootstrap-super-admin` or `--bootstrap-admin` is set.
 4. No policy: legacy collaborator checks. The policy API stays closed.
 
-`--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` (comma-separated usernames or subjects) always hold every capability.
+## Super Admins
+
+A super admin holds every capability on every repository, whatever the rules say, even if the stored policy is broken. Super admins are:
+
+- members of the policy group `super_admin` (a token's groups claim does not count), and
+- principals in `--bootstrap-super-admin` / `COMBINE_BOOTSTRAP_SUPER_ADMIN` (comma-separated subjects or usernames; prefer OIDC subjects, which cannot be renamed).
+
+Only people qualify. The caller must be signed in through OIDC with a token issued to a person: a `type` claim must be `user`, and without one, client credentials tokens are refused. mTLS certificates, `cbk_` keys (scoped or not) and SSH credentials never carry super admin rights, even for a listed name; they get what the ordinary rules allow. To push with super admin rights, use Git over HTTPS with an OIDC token.
+
+- Only a super admin can change the `super_admin` group or rules naming `group:super_admin`, including by import or rollback.
+- Known agents and services cannot be added, and the last super admin cannot be removed unless `--bootstrap-super-admin` names a person.
+- `combine admin policy import` cannot change the group. To create the first super admin, use `--bootstrap-super-admin`.
+- `combine policy audit` lists super admin changes and refused policy changes.
+- `combine whoami` (`GET /api/v1/user`) shows whether you are a super admin with the credential you are using.
+
+`--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, name the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, confirm with `combine whoami` and `combine policy check-live`, then drop the old setting.
 
 ## Admin Tiers
 
@@ -31,11 +46,11 @@ Which policy is active, in order:
 |---|---|
 | `policy:read` | View the policy and revisions; dry-run checks |
 | `policy:onboard` | Edit ordinary groups and non-privileged rules |
-| `policy:admin` | Everything, including import and rollback |
+| `policy:admin` | Everything except super admins, including import and rollback |
 
 `policy:*` capabilities only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap admin or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in.
 
 ## Managing Policy
 
@@ -55,6 +70,7 @@ combine policy rules list                           # shows indexes and the revi
 combine policy rules delete 2 --expected-revision 7
 
 combine policy check-live --username new-agent --capability repo:write --repo work/app --branch feat/x
+combine policy check-live --username alice --human --capability policy:admin
 ```
 
 On the server host, `combine admin policy import <file>` writes the database directly, for first-time setup or recovery.
