@@ -1,10 +1,13 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/cmd"
@@ -12,6 +15,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
+
+// offlineActor is the recorded author of changes made on the server host.
+const offlineActor = "offline-admin"
 
 // newPolicyCmd returns offline policy maintenance commands that write the
 // database directly, for bootstrap and recovery.
@@ -46,15 +52,33 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(config.FromContext(ctx).BootstrapAdmins) == 0 && !pol.HasAdminGrant() {
+			cfg := config.FromContext(ctx)
+			if len(cfg.BootstrapAdmins) == 0 && len(cfg.BootstrapSuperAdmins) == 0 && !pol.HasAdminGrant() {
 				return fmt.Errorf("refusing a policy that grants policy:admin to nobody without a bootstrap admin")
 			}
 			store := domain.StoreFromContext(ctx)
-			base, err := store.GetLatestPolicyRevisionNumber(ctx)
-			if err != nil {
-				return fmt.Errorf("read policy revision: %w", err)
+			var file func() (*policy.Policy, error)
+			if cfg.PolicyFile != "" {
+				file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 			}
-			rev, err := policy.Save(ctx, store, pol, base, "offline-admin", note)
+			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins})
+			if err != nil {
+				return err
+			}
+			old := active.Policy
+			if old == nil {
+				old = &policy.Policy{}
+			}
+			// Nobody is signed in here, so the caller cannot be a super admin.
+			if err := policy.CheckSuperAdmins(ctx, store, old, pol, policy.Caller{}); err != nil {
+				auditErr := store.CreateSuperAdminAudit(ctx, &domain.SuperAdminAudit{
+					ID: uuid.NewString(), ActorID: offlineActor, ActorName: offlineActor, AuthMethod: "offline",
+					Action: "combine admin policy import", Result: domain.SuperAdminAuditRefused, Detail: err.Error(),
+					PolicyRevision: active.Revision, CreatedAt: time.Now(),
+				})
+				return errors.Join(fmt.Errorf("%w; keep it unchanged here and edit it online as a super admin (see --bootstrap-super-admin)", err), auditErr)
+			}
+			rev, err := policy.Save(ctx, store, pol, active.Revision, offlineActor, note)
 			if err != nil {
 				return err
 			}

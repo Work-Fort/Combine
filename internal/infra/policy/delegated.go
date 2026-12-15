@@ -15,27 +15,16 @@ var ErrProtected = errors.New("change requires policy:admin")
 // adminGroup is protected even when no rule references it.
 const adminGroup = "admin"
 
-// Caller identifies who is asking to change the policy.
-type Caller struct {
-	Subject  string
-	Username string
-	Groups   []string
-}
-
-func (c Caller) is(principal string) bool {
-	return (c.Subject != "" && principal == c.Subject) || (c.Username != "" && principal == c.Username)
-}
-
 // isPrivileged reports whether a rule grants anything a delegated admin may
 // never hand out or take away.
 func isPrivileged(caps []string) bool {
 	return slices.Contains(caps, "*") || hasPolicyCapability(caps)
 }
 
-// protectedGroups returns "admin" plus every group referenced by a rule that
+// protectedGroups returns "admin" and "super_admin" plus every group referenced by a rule that
 // grants "*", policy:admin, or policy:onboard.
 func protectedGroups(policies ...*Policy) map[string]bool {
-	out := map[string]bool{adminGroup: true}
+	out := map[string]bool{adminGroup: true, SuperAdminGroup: true}
 	for _, p := range policies {
 		for _, r := range p.Combine {
 			if !slices.Contains(r.Capabilities, "*") &&
@@ -65,7 +54,8 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 
 	// Principals that a delegated admin may not add to or remove from anything.
 	guarded := func(principal string) bool {
-		if caller.is(principal) || slices.Contains(old.bootstrap, principal) {
+		if caller.is(principal) || slices.Contains(old.bootstrap.Admins, principal) ||
+			slices.Contains(old.bootstrap.SuperAdmins, principal) {
 			return true
 		}
 		for g := range protected {

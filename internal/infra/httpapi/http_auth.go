@@ -86,6 +86,7 @@ func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*d
 		Name:       ident.DisplayName,
 		Scopes:     key.Scopes,
 		AuthMethod: "apikey",
+		Type:       ident.Type,
 	}
 	return ident, authID, nil
 }
@@ -113,12 +114,16 @@ func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domai
 	if h.opts.Store == nil {
 		return nil, auth.Identity{}, errInternalAuth
 	}
+	identityType := authID.Type
+	if identityType == "" {
+		identityType = domain.IdentityTypeUser
+	}
 	ident, err := h.opts.Store.UpsertIdentity(
 		ctx,
 		authID.Subject,
 		authID.CanonicalName(),
 		authID.Name,
-		domain.IdentityTypeUser,
+		identityType,
 	)
 	if err != nil {
 		return nil, auth.Identity{}, errInternalAuth

@@ -47,7 +47,7 @@ func TestDatabaseRoundTripParity(t *testing.T) {
 	if _, err := policy.Save(ctx, st, original, 0, "test", ""); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := policy.Resolve(ctx, st, nil, nil)
+	snap, err := policy.Resolve(ctx, st, nil, policy.Bootstrap{})
 	if err != nil || snap.Source != policy.SourceDatabase || snap.Revision != 1 {
 		t.Fatalf("resolve = %+v, %v", snap, err)
 	}
@@ -96,7 +96,7 @@ func TestResolvePrecedence(t *testing.T) {
 	file := func() (*policy.Policy, error) { return mustParse(t, sharedDoc), nil }
 	check := func(name string, f func() (*policy.Policy, error), boot []string, want policy.Source) policy.Snapshot {
 		t.Helper()
-		snap, err := policy.Resolve(ctx, st, f, boot)
+		snap, err := policy.Resolve(ctx, st, f, policy.Bootstrap{Admins: boot})
 		if err != nil || snap.Source != want {
 			t.Fatalf("%s: source %q, err %v; want %q", name, snap.Source, err, want)
 		}
@@ -145,7 +145,7 @@ func TestPolicyCapabilitiesAreGlobal(t *testing.T) {
 }
 
 func TestCheckDelegated(t *testing.T) {
-	old := mustParse(t, sharedDoc).WithBootstrap([]string{"root"})
+	old := mustParse(t, sharedDoc).WithBootstrap(policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"owner"}})
 	ops := policy.Caller{Subject: "uuid-ops", Username: "ops"}
 	rule := func(principal string, caps ...string) policy.Rule {
 		return policy.Rule{Repo: "work/*", Principals: []string{principal}, Capabilities: caps}
@@ -178,6 +178,10 @@ func TestCheckDelegated(t *testing.T) {
 		"add bootstrap to group":    member("bots", "root"),
 		"add super-admin to group":  member("bots", "kazw"),
 		"add admin peer to group":   member("new-team", "uuid-ops2"),
+		"join super_admin":          member("super_admin", "new-agent"),
+		"create super_admin":        func(p *policy.Policy) { p.Groups["super_admin"] = []string{} },
+		"add bootstrap super admin": member("bots", "owner"),
+		"rule for super_admin":      add(rule("group:super_admin", "repo:read")),
 		"grant star":                add(rule("new-agent", "*")),
 		"grant policy admin":        add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyAdmin}}),
 		"grant policy onboard":      add(policy.Rule{Repo: "*", Principals: []string{"new-agent"}, Capabilities: []string{policy.CapPolicyOnboard}}),
@@ -199,7 +203,7 @@ func TestCheckDelegated(t *testing.T) {
 	// A super-admin's memberships in ordinary groups are protected too.
 	shared := old.Clone()
 	shared.Groups["bots"] = append(shared.Groups["bots"], "kazw")
-	sharedOld := shared.WithBootstrap([]string{"root"})
+	sharedOld := shared.WithBootstrap(policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"owner"}})
 	for name, change := range map[string]func(*policy.Policy){
 		"remove super-admin from group": func(p *policy.Policy) { p.Groups["bots"] = []string{"bot"} },
 		"delete group of a super-admin": func(p *policy.Policy) { delete(p.Groups, "bots") },

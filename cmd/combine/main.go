@@ -41,6 +41,7 @@ func init() {
 		manCmd,
 		hook.Command,
 		admin.Command,
+		cli.NewWhoamiCmd(),
 		cli.NewReposCmd(),
 		cli.NewIssuesCmd(),
 		cli.NewPRsCmd(),

@@ -22,15 +22,7 @@ func authorize(ctx context.Context, capability, repo, branch string) bool {
 	if !hasAuth {
 		return false
 	}
-	return pol.CanWithScopes(
-		authID.Subject,
-		authID.Username,
-		authID.Groups,
-		authID.Scopes,
-		capability,
-		repo,
-		branch,
-	)
+	return pol.Allows(policy.CallerOf(authID), capability, repo, branch)
 }
 
 func checkPolicy(w http.ResponseWriter, r *http.Request, capability, repo, branch string) bool {

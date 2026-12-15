@@ -187,7 +187,7 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, cfg.BootstrapAdmins)
+	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return err
@@ -196,18 +196,21 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	if pol == nil {
 		return nil
 	}
-	subject := os.Getenv("COMBINE_AUTH_SUBJECT")
-	username := os.Getenv("COMBINE_USERNAME")
-	groups := splitComma(os.Getenv("COMBINE_AUTH_GROUPS"))
-	scopes := splitComma(os.Getenv("COMBINE_AUTH_SCOPES"))
+	caller := policy.Caller{
+		Subject:  os.Getenv("COMBINE_AUTH_SUBJECT"),
+		Username: os.Getenv("COMBINE_USERNAME"),
+		Groups:   splitComma(os.Getenv("COMBINE_AUTH_GROUPS")),
+		Scopes:   splitComma(os.Getenv("COMBINE_AUTH_SCOPES")),
+		Human:    os.Getenv("COMBINE_AUTH_HUMAN") == "true",
+	}
 
 	for _, opt := range opts {
 		branch := ""
 		if strings.HasPrefix(opt.RefName, "refs/heads/") {
 			branch = strings.TrimPrefix(opt.RefName, "refs/heads/")
 		}
-		if !pol.CanWithScopes(subject, username, groups, scopes, "repo:write", repoName, branch) {
-			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", username, opt.RefName, repoName)
+		if !pol.Allows(caller, "repo:write", repoName, branch) {
+			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", caller.Username, opt.RefName, repoName)
 			return fmt.Errorf("policy denied push to %s", opt.RefName)
 		}
 	}

@@ -414,6 +414,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 			"COMBINE_AUTH_SUBJECT="+authID.Subject,
 			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
 			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
+			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),
 		)
 	}
 	if len(version) != 0 {

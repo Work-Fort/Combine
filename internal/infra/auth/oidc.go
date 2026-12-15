@@ -17,6 +17,8 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 const (
@@ -416,8 +418,43 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 		Username:   username,
 		Name:       firstNonEmpty(name, username),
 		Groups:     groups,
-		AuthMethod: "oidc",
+		AuthMethod: AuthMethodOIDC,
+		Type:       oidcIdentityType(tok.Subject, claims),
 	}, nil
+}
+
+// oidcIdentityType classifies the holder of a verified token from the claims
+// its issuer signed. An explicit "type" claim wins, and an unrecognized one is
+// never treated as a person. Without it, tokens issued to a client rather than
+// to a signed-in user (the client credentials grant) are services.
+func oidcIdentityType(subject string, claims map[string]any) string {
+	if raw, ok := claims["type"]; ok {
+		switch t, _ := raw.(string); t {
+		case domain.IdentityTypeUser, domain.IdentityTypeAgent:
+			return t
+		default:
+			return domain.IdentityTypeService
+		}
+	}
+	// RFC 9068: the subject of a client credentials token is the client.
+	for _, claim := range []string{"azp", "client_id", "cid"} {
+		if client, _ := claims[claim].(string); client == subject {
+			return domain.IdentityTypeService
+		}
+	}
+	if gty, _ := claims["gty"].(string); gty == "client-credentials" {
+		return domain.IdentityTypeService
+	}
+	if idtyp, _ := claims["idtyp"].(string); idtyp == "app" {
+		return domain.IdentityTypeService
+	}
+	// Keycloak adds these only to service account tokens.
+	for _, claim := range []string{"clientHost", "clientAddress"} {
+		if _, ok := claims[claim]; ok {
+			return domain.IdentityTypeService
+		}
+	}
+	return domain.IdentityTypeUser
 }
 
 func firstNonEmpty(vals ...string) string {
