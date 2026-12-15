@@ -64,7 +64,9 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 			return true
 		}
 		for g := range protected {
-			if slices.Contains(old.Groups[g], principal) {
+			if slices.ContainsFunc(old.Groups[g], func(m string) bool {
+				return m == principal || g != SuperAdminGroup && wildcardMatches(m, principal)
+			}) {
 				return true
 			}
 		}
@@ -94,6 +96,9 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 			return deny("group %q is protected", name)
 		}
 		for _, m := range changed {
+			if hasWildcard(m) {
+				return deny("wildcard member %q is protected", m)
+			}
 			if guarded(m) {
 				return deny("membership of %q is protected (yourself, a bootstrap admin, or a member of a protected group)", m)
 			}
@@ -113,6 +118,9 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 			pr = strings.TrimSpace(pr)
 			if pr == "*" {
 				return deny("rules for every principal (\"*\") are protected")
+			}
+			if hasWildcard(pr) {
+				return deny("rules for wildcard %q are protected", pr)
 			}
 			if g, ok := strings.CutPrefix(pr, "group:"); ok {
 				if protected[g] {

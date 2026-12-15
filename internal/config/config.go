@@ -935,7 +935,7 @@ func parseBootstrapPrincipals(setting string, raw []string) ([]string, error) {
 			if p == "" {
 				continue
 			}
-			if p == "*" || strings.HasPrefix(p, "group:") || strings.HasPrefix(p, "team:") {
+			if strings.Contains(p, "*") || strings.HasPrefix(p, "group:") || strings.HasPrefix(p, "team:") {
 				return nil, fmt.Errorf("%s %q: must be a subject or username, not a wildcard, group or team", setting, p)
 			}
 			out = append(out, p)
