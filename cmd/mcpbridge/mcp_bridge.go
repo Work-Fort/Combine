@@ -43,6 +43,7 @@ func runBridge(cfg apiclient.Config) error {
 	registerPullRequestTools(s, client)
 	registerWebhookTools(s, client)
 	registerKeyTools(s, client)
+	registerSettingTools(s, client)
 
 	return server.ServeStdio(s)
 }

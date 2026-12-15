@@ -38,6 +38,11 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 		identityID = &id
 	}
 
+	refFormat, err := d.gitRefFormat(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo := &domain.Repo{
 			Name:        name,
@@ -52,7 +57,7 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 			return err
 		}
 
-		_, err := git.InitWithRefFormat(ctx, rp, true, d.cfg.GitRefFormat)
+		_, err := git.InitWithRefFormat(ctx, rp, true, refFormat)
 		if err != nil {
 			d.logger.Debug("failed to create repository", "err", err)
 			return err
@@ -127,8 +132,12 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			return err
 		}
 
-		if _, err := git.MigrateRefs(ctx, rp, d.cfg.GitRefFormat); err != nil {
-			d.logger.Error("failed to migrate imported repository refs", "err", err, "format", d.cfg.GitRefFormat, "path", rp)
+		refFormat, err := d.gitRefFormat(ctx)
+		if err == nil {
+			_, err = git.MigrateRefs(ctx, rp, refFormat)
+		}
+		if err != nil {
+			d.logger.Error("failed to migrate imported repository refs", "err", err, "format", refFormat, "path", rp)
 			if rerr := os.RemoveAll(rp); rerr != nil {
 				err = errors.Join(err, rerr)
 			}

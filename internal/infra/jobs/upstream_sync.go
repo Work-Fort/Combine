@@ -8,7 +8,6 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
@@ -21,14 +20,8 @@ type upstreamSync struct {
 	running atomic.Bool
 }
 
-// Spec returns the configured cron expression for background selective inbound sync.
-func (u *upstreamSync) Spec(ctx context.Context) string {
-	cfg := config.FromContext(ctx)
-	if cfg != nil && cfg.Jobs.UpstreamSync != "" {
-		return cfg.Jobs.UpstreamSync
-	}
-	return "disabled"
-}
+// Setting returns the key of the upstream sync schedule.
+func (u *upstreamSync) Setting() string { return domain.SettingUpstreamSyncSchedule }
 
 // Func returns the cron runner performing inbound-only sync for auto-tracked repos.
 func (u *upstreamSync) Func(ctx context.Context) func() {

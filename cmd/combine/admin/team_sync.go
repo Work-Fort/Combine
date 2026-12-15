@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/cmd"
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -16,7 +17,7 @@ func newTeamSyncCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:                "team-sync",
 		Short:              "Show or change the Hive team sync settings",
-		Long:               "Show or change the server-wide Hive team sync settings. They are stored in the database; a running daemon applies them after the current interval.",
+		Long:               "Show or change the server-wide Hive team sync settings. They are stored in the database; a running daemon applies changes within seconds.",
 		Args:               cobra.NoArgs,
 		PersistentPreRunE:  cmd.ChainedInitBackendContext,
 		PersistentPostRunE: cmd.CloseStoreContext,
@@ -38,11 +39,9 @@ func newTeamSyncCmd() *cobra.Command {
 				if err := s.Validate(); err != nil {
 					return err
 				}
-				if err := store.Transaction(ctx, func(tx domain.Store) error {
-					if err := tx.SetSetting(ctx, domain.SettingHiveSyncInterval, s.Interval.String()); err != nil {
-						return err
-					}
-					return tx.SetSetting(ctx, domain.SettingHiveTeamStaleAfter, s.StaleAfter.String())
+				if err := backend.FromContext(ctx).Settings().Set(ctx, offlineSettingActor, map[string]string{
+					domain.SettingHiveSyncInterval:   s.Interval.String(),
+					domain.SettingHiveTeamStaleAfter: s.StaleAfter.String(),
 				}); err != nil {
 					return fmt.Errorf("save team sync settings: %w", err)
 				}

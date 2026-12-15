@@ -967,11 +967,11 @@ func TestUpstreamEvents_SettingsAndOptIn(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		e := newPollEnv(t, st)
 		ctx := t.Context()
-		if err := e.be.SetUpstreamEventSettings(ctx, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
+		if err := e.be.SetUpstreamEventSettings(ctx, domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
 			t.Fatal(err)
 		}
 		for _, bad := range []UpstreamEventSettings{{PollInterval: time.Second}, {PollInterval: -time.Minute}, {RetentionDays: -1}} {
-			if err := e.be.SetUpstreamEventSettings(ctx, bad); !errors.Is(err, ErrInvalidSetting) {
+			if err := e.be.SetUpstreamEventSettings(ctx, domain.SettingActor{Name: "test"}, bad); !errors.Is(err, ErrInvalidSetting) {
 				t.Errorf("%+v accepted: %v", bad, err)
 			}
 		}
@@ -1005,7 +1005,7 @@ func TestUpstreamEvents_SettingsAndOptIn(t *testing.T) {
 func TestUpstreamPoller_Run(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		e := newPollEnv(t, st)
-		if err := e.be.SetUpstreamEventSettings(t.Context(), UpstreamEventSettings{PollInterval: 0, RetentionDays: 30}); err != nil {
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: 0, RetentionDays: 30}); err != nil {
 			t.Fatal(err)
 		}
 		e.g.update(func() { e.g.issue(1, "open", -time.Hour) })
@@ -1026,7 +1026,7 @@ func TestUpstreamPoller_Run(t *testing.T) {
 			t.Fatalf("%d requests while polling is disabled", n)
 		}
 		// Enabling it needs no restart.
-		if err := e.be.SetUpstreamEventSettings(t.Context(), UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
 			t.Fatal(err)
 		}
 		waitEvents := func(want string) {

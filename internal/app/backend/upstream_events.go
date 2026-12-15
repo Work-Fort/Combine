@@ -16,13 +16,12 @@ import (
 const (
 	githubHost = "github.com"
 
-	minUpstreamEventsPollInterval = 10 * time.Second
-	maxReleaseWorkflowLen         = 200
+	maxReleaseWorkflowLen = 200
 )
 
 var (
 	// ErrInvalidSetting indicates a rejected server setting value.
-	ErrInvalidSetting = errors.New("invalid setting")
+	ErrInvalidSetting = domain.ErrInvalidSetting
 
 	githubNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
@@ -36,11 +35,11 @@ type UpstreamEventSettings struct {
 }
 
 func (s UpstreamEventSettings) validate() error {
-	if s.PollInterval != 0 && s.PollInterval < minUpstreamEventsPollInterval {
-		return fmt.Errorf("%w: poll interval must be 0 (disabled) or at least %s", ErrInvalidSetting, minUpstreamEventsPollInterval)
+	if err := domain.ValidateUpstreamEventsPollInterval(s.PollInterval); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSetting, err)
 	}
-	if s.RetentionDays < 0 || s.RetentionDays > 36500 {
-		return fmt.Errorf("%w: retention must be between 0 (forever) and 36500 days", ErrInvalidSetting)
+	if s.RetentionDays < 0 || s.RetentionDays > domain.MaxUpstreamEventsRetentionDays {
+		return fmt.Errorf("%w: retention must be between 0 (forever) and %d days", ErrInvalidSetting, domain.MaxUpstreamEventsRetentionDays)
 	}
 	return nil
 }
@@ -75,15 +74,10 @@ func (d *Backend) UpstreamEventSettings(ctx context.Context) (UpstreamEventSetti
 
 // SetUpstreamEventSettings validates and stores the poller settings. A running
 // daemon picks them up without a restart.
-func (d *Backend) SetUpstreamEventSettings(ctx context.Context, s UpstreamEventSettings) error {
-	if err := s.validate(); err != nil {
-		return err
-	}
-	return d.store.Transaction(ctx, func(tx domain.Store) error {
-		if err := tx.SetSetting(ctx, domain.SettingUpstreamEventsPollInterval, s.PollInterval.String()); err != nil {
-			return err
-		}
-		return tx.SetSetting(ctx, domain.SettingUpstreamEventsRetentionDays, strconv.Itoa(s.RetentionDays))
+func (d *Backend) SetUpstreamEventSettings(ctx context.Context, actor domain.SettingActor, s UpstreamEventSettings) error {
+	return d.cfg.Settings.Set(ctx, actor, map[string]string{
+		domain.SettingUpstreamEventsPollInterval:  s.PollInterval.String(),
+		domain.SettingUpstreamEventsRetentionDays: strconv.Itoa(s.RetentionDays),
 	})
 }
 

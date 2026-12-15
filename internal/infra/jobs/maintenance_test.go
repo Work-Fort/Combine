@@ -104,9 +104,6 @@ func TestGitMaintenance_OverlapGuard(t *testing.T) {
 	ctx = domain.WithStoreContext(ctx, st)
 
 	job := &gitMaintenance{}
-	if got := job.Spec(ctx); got != "@every 1h" {
-		t.Fatalf("Spec=%q, want @every 1h", got)
-	}
 
 	// Simulate an active sweep: Func() should return immediately while running=true.
 	job.running.Store(true)
