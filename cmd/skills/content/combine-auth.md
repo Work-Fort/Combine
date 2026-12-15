@@ -7,14 +7,14 @@ description: Authentication (OIDC, TLS 1.3 mTLS, cbk_ scoped keys, SSH user CA) 
 
 ## Authentication Methods
 
-- **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). Identity resolves `preferred_username` -> `sub`.
+- **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). `--oidc-jwks-url` / `COMBINE_OIDC_JWKS_URL` fetches the keys from that URL without contacting the issuer; tokens must still match `--oidc-issuer` exactly, and the audience. Identity resolves `preferred_username` -> `sub`.
 - **Agents & Services (`--mtls-*`):** Dedicated TLS 1.3 mTLS listener (`GetConfigForClient` + `SIGHUP` CA bundle reload). Identity extracts a single-label DNS SAN under `--mtls-san-suffix` (or `Subject.CommonName`).
 - **Scoped API Keys (`cbk_`):** Generated via `POST /api/v1/user/tokens` or `combine admin token create --username <user> --name <label> --scopes repo:read,repo:write`, stored SHA-256 hashed at rest. Admins manage the keys of agents through `/api/v1/api-keys`; see below.
 - **Git over SSH (`--ssh-user-ca`):** Validates OpenSSH user certificates against hot-reloaded CA public keys alongside registered SSH public keys.
 
 ## Admin API for Agents' Keys
 
-Flow uses this API to give each local worker its own `cbk_` key. Every call needs `policy:admin`, with any credential, including a `cbk_` key scoped to `policy:admin`. `key:manage` is not enough, and without an active policy every call gets `403`.
+Flow uses this API to give each local worker its own `cbk_` key. Every call needs `policy:admin` or `agent-key:manage`, with any credential, including a `cbk_` key scoped to one of them. `key:manage` is not enough, and without an active policy every call gets `403`.
 
 | Call | Result |
 |---|---|
@@ -31,7 +31,20 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 - `scopes` must name at least one known capability. `*` is refused.
 - A new `principal` becomes an agent. Names of people, services, super admins and bootstrap principals get `409`.
 - The key can do what its scopes and the rules for its principal both allow, so add a rule for it, for example for `local-worker-*`. It never gets team grants or super admin rights.
+- Callers with `agent-key:manage` but not `policy:admin` only reach the keys of agents. Anyone else's look like they don't exist (`[]` or `404`). They get `403` for a `policy:*` or `agent-key:manage` scope, and `409` for an agent that the policy gives `*`, `policy:*` or `agent-key:manage`.
 - The daemon logs who created or revoked each key, with the principal and the key ID.
+
+`POST /api/v1/user/tokens` needs `key:manage` and only makes keys for the caller. If the caller's credential has scopes without a `policy:*` capability or `agent-key:manage`, the new token cannot have it either: name explicit scopes, since a token without scopes has no limit.
+
+## Local WorkFort Mode
+
+`--local-mode` / `COMBINE_LOCAL_MODE` imports the seed at `--seed-file` / `COMBINE_SEED_FILE` (default `/seed/seed.json`, schema `workfort.local-seed/v1`) while the database has no policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file and log `seed ignored: already initialized` if it is still there. To start over, use an empty database.
+
+- The seed's issuer, key URL and audience are saved in the database, but are not part of `combine settings`. The `--oidc-*` flags win over them. They only count with `--local-mode`.
+- `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*` and `agent-key:manage`.
+- Services with the role `admin`, such as Flow, get `agent-key:manage` only.
+- `<principal_prefix>*`, such as `local-worker-*`, gets `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read` and `issue:write`.
+- `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused.
 
 ## Authorization Policy
 
@@ -118,10 +131,11 @@ combine settings set hive_team_stale_after 24h      # 1h to 168h
 | `policy:read` | View the policy and revisions; dry-run checks |
 | `policy:onboard` | Edit ordinary groups and non-privileged rules |
 | `policy:admin` | Everything except super admins, including import and rollback; server settings (`combine settings`) |
+| `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
 
-`policy:*` capabilities only work in rules with `"repo": "*"` and no `branches`.
+`policy:*` and `agent-key:manage` only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, or `policy:onboard`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*` or `policy:*`, names one of those principals or groups, names `"*"`, or names a group the caller is in. They cannot add, change or remove a wildcard either. Teams are protected the same way, including their members.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, or `agent-key:manage`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*`, `policy:*` or `agent-key:manage`, names one of those principals or groups, names `"*"`, or names a group the caller is in. They cannot add, change or remove a wildcard either. Teams are protected the same way, including their members.
 
 ## Managing Policy
 
