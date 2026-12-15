@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"charm.land/log/v2"
@@ -26,8 +27,32 @@ type forceFixture struct {
 	upstream string
 	old      string // commit all upstream branches are at
 	rewrite  string // commit all Combine branches are at
-	// onRequest runs before each request the upstream serves.
-	onRequest func()
+
+	// The upstream's server goroutines use these while the test runs.
+	mu        sync.Mutex
+	requests  int               // served since beforeRequest
+	onRequest func(request int) // runs before each request, counted from 1
+}
+
+// beforeRequest runs fn before the nth request the upstream serves from now on.
+func (f *forceFixture) beforeRequest(n int, fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests = 0
+	f.onRequest = func(request int) {
+		if request == n {
+			fn()
+		}
+	}
+}
+
+func (f *forceFixture) countRequest() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests++
+	if f.onRequest != nil {
+		f.onRequest(f.requests)
+	}
 }
 
 func newForceFixture(t *testing.T) *forceFixture {
@@ -48,9 +73,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 	runTestGit(t, f.upstream, "symbolic-ref", "HEAD", "refs/heads/main")
 
 	url, caFile, _ := startTLSGitUpstream(t, f.upstream, func() string {
-		if f.onRequest != nil {
-			f.onRequest()
-		}
+		f.countRequest()
 		return ""
 	})
 	st, err := sqlite.Open("")
@@ -198,12 +221,9 @@ func TestForcePublish_InvalidOrStaleLease(t *testing.T) {
 func TestForcePublish_UpstreamMovesDuringPublish(t *testing.T) {
 	f := newForceFixture(t)
 	moved := runTestGit(t, f.upstream, "rev-parse", f.old+"~1")
-	requests := 0
-	f.onRequest = func() {
-		if requests++; requests == 2 {
-			runTestGit(t, f.upstream, "update-ref", "refs/heads/feat", moved)
-		}
-	}
+	f.beforeRequest(2, func() {
+		runTestGit(t, f.upstream, "update-ref", "refs/heads/feat", moved)
+	})
 	if err := f.publish("feat", "", f.old, true); !errors.Is(err, ErrUpstreamConflict) {
 		t.Fatalf("publish = %v, want ErrUpstreamConflict", err)
 	}
