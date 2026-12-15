@@ -99,6 +99,7 @@ type IdentityStore interface {
 // APIKeyStore persists scoped cbk_ API keys.
 type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, key *APIKey) (*APIKey, error)
+	GetAPIKey(ctx context.Context, keyID int64) (*APIKey, *Identity, error)
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, *Identity, error)
 	ListAPIKeysByIdentity(ctx context.Context, identityID string) ([]*APIKey, error)
 	RevokeAPIKey(ctx context.Context, identityID string, keyID int64) error

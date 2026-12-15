@@ -242,7 +242,7 @@ type APIKey struct {
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	// Principal is the verified caller that created the key, if known. Only
-	// GetAPIKeyByHash loads it.
+	// GetAPIKey and GetAPIKeyByHash load it.
 	Principal Principal `json:"-"`
 }
 

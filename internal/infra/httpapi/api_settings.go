@@ -59,9 +59,9 @@ func toSettingResponse(s settings.Setting) settingResponse {
 	return resp
 }
 
-// authorizeSettings requires policy:admin. Like the policy API, it denies
+// authorizePolicyAdmin requires policy:admin. Like the policy API, it denies
 // when no policy is active.
-func authorizeSettings(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+func authorizePolicyAdmin(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
 	ctx := r.Context()
 	id, ok := auth.IdentityFromContext(ctx)
 	if provider := policy.ProviderFromContext(ctx); ok && provider != nil {
@@ -89,7 +89,7 @@ func writeSettingError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func handleListSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeSettings(w, r); !ok {
+	if _, ok := authorizePolicyAdmin(w, r); !ok {
 		return
 	}
 	list, err := backend.FromContext(r.Context()).Settings().List(r.Context())
@@ -114,13 +114,13 @@ func writeSetting(w http.ResponseWriter, r *http.Request, key string) {
 }
 
 func handleGetSetting(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeSettings(w, r); ok {
+	if _, ok := authorizePolicyAdmin(w, r); ok {
 		writeSetting(w, r, mux.Vars(r)["key"])
 	}
 }
 
 func handlePutSetting(w http.ResponseWriter, r *http.Request) {
-	id, ok := authorizeSettings(w, r)
+	id, ok := authorizePolicyAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -143,7 +143,7 @@ func handlePutSetting(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListSettingChanges(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeSettings(w, r); !ok {
+	if _, ok := authorizePolicyAdmin(w, r); !ok {
 		return
 	}
 	changes, err := backend.FromContext(r.Context()).Settings().Changes(r.Context(), maxSettingChanges)
