@@ -158,6 +158,14 @@ func (t *Teams) names(slug, principal string) bool {
 	return false
 }
 
+// hasMember reports whether id is the certificate name or OIDC subject of a
+// member of any team, however old the copy is.
+func (t *Teams) hasMember(id string) bool {
+	return t != nil && slices.ContainsFunc(t.dir.Teams, func(team domain.Team) bool {
+		return slices.ContainsFunc(team.Members, func(m domain.TeamMember) bool { return m.ID == id })
+	})
+}
+
 // problem describes why team grants are off or about to stop, or returns "".
 func (t *Teams) problem() string {
 	switch t.State() {

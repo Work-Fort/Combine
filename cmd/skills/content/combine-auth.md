@@ -7,7 +7,7 @@ description: Authentication (OIDC, TLS 1.3 mTLS, cbk_ scoped keys, SSH user CA) 
 
 ## Authentication Methods
 
-- **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). `--oidc-jwks-url` / `COMBINE_OIDC_JWKS_URL` fetches the keys from that URL without contacting the issuer; tokens must still match `--oidc-issuer` exactly, and the audience. Identity resolves `preferred_username` -> `sub`.
+- **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). `--oidc-jwks-url` / `COMBINE_OIDC_JWKS_URL` fetches the keys from that URL without contacting the issuer; tokens must still match `--oidc-issuer` exactly, and the audience. The caller's ID is `sub` and their username is `preferred_username`; see [Usernames](#usernames). A token without `preferred_username` keeps the stored username.
 - **Agents & Services (`--mtls-*`):** Dedicated TLS 1.3 mTLS listener (`GetConfigForClient` + `SIGHUP` CA bundle reload). Identity extracts a single-label DNS SAN under `--mtls-san-suffix` (or `Subject.CommonName`).
 - **Scoped API Keys (`cbk_`):** Generated via `POST /api/v1/user/tokens` or `combine admin token create --username <user> --name <label> --scopes repo:read,repo:write`, stored SHA-256 hashed at rest. Admins manage the keys of agents through `/api/v1/api-keys`; see below.
 - **Git over SSH (`--ssh-user-ca`):** Validates OpenSSH user certificates against hot-reloaded CA public keys alongside registered SSH public keys.
@@ -62,21 +62,37 @@ Which policy is active, in order:
 A super admin holds every capability on every repository, whatever the rules say, even if the stored policy is broken. Super admins are:
 
 - members of the policy group `super_admin` (a token's groups claim does not count), and
-- principals in `--bootstrap-super-admin` / `COMBINE_BOOTSTRAP_SUPER_ADMIN` (comma-separated subjects or usernames; prefer OIDC subjects, which cannot be renamed).
+- people listed in `--bootstrap-super-admin` / `COMBINE_BOOTSTRAP_SUPER_ADMIN` (comma-separated).
 
-Only people qualify. The caller must be signed in through OIDC with a token issued to a person: a `type` claim must be `user`, and without one, client credentials tokens are refused. mTLS certificates, `cbk_` keys (scoped or not) and SSH credentials never carry super admin rights, even for a listed name; they get what the ordinary rules allow. To push with super admin rights, use Git over HTTPS with an OIDC token.
+Both take OIDC subjects only. A username grants nothing, because people may be able to change theirs. If an entry is the username of a known person, Combine logs a warning at startup and when a policy is saved, names the setting to fix, and gives the subject to use instead. `combine whoami` shows your own subject.
+
+Only people qualify. The caller must be signed in through OIDC with a token issued to a person: a `type` claim must be `user` or `id-token`, and client credentials tokens are refused, including those with the subject `client-<client ID>`. mTLS certificates, `cbk_` keys (scoped or not) and SSH credentials never carry super admin rights, even for a listed subject; they get what the ordinary rules allow. To push with super admin rights, use Git over HTTPS with an OIDC token.
 
 - Only a super admin can change the `super_admin` group or rules naming `group:super_admin`, including by import or rollback.
-- Known agents and services cannot be added, and the last super admin cannot be removed unless `--bootstrap-super-admin` names a person.
+- Known agents and services cannot be added, and the last super admin cannot be removed unless `--bootstrap-super-admin` lists a person's subject. Entries that are usernames don't count.
 - `combine admin policy import` cannot change the group. To create the first super admin, use `--bootstrap-super-admin`.
 - `combine policy audit` lists super admin changes and refused policy changes.
 - `combine whoami` (`GET /api/v1/user`) shows whether you are a super admin with the credential you are using.
 
-`--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, name the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, confirm with `combine whoami` and `combine policy check-live`, then drop the old setting.
+`--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, list the OIDC subjects of the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, confirm with `combine whoami` and `combine policy check-live`, then drop the old setting.
+
+## Usernames
+
+Rules, groups and `--bootstrap-admin` may name a person by OIDC subject or by username. Since people may be able to choose their username at the issuer, Combine limits what one can match, on every transport and for the person's own `cbk_` and SSH keys:
+
+- A sign-in with a username that is another identity's ID or username gets `403` with the reason. The person must change it at the issuer.
+- A person's username matches no wildcards. Their subject does.
+- A username that has the form of a subject (a UUID, or `client-` and a UUID), or that is the ID of a Hive team member, matches nothing.
+- If a person changes their username to one that the policy already names, Combine logs a warning and keeps the old one. To rename someone in the policy, use their subject, or add the new username after they have signed in with it.
+- If an agent connects with a client certificate and a person already uses its name, the agent gets the name. The person's stored username becomes `displaced-<random>` until they choose another.
+
+Names that certificates or Combine itself give to agents and services match as before, including wildcards.
+
+**Remaining limit:** Combine cannot tell whether a name in the policy that nobody has used yet is meant for a person or an agent. Someone signing in for the first time can take such a name if a rule spells it out. Name people by subject where you can, and connect an agent or create its key before adding its exact name to the policy.
 
 ## Wildcard Names
 
-A rule principal or group member may end in `*`. `local-worker-*` matches every caller whose subject or username starts with `local-worker-` and has at least one more character, on every transport:
+A rule principal or group member may end in `*`. `local-worker-*` matches every agent or service whose name starts with `local-worker-` and has at least one more character, on every transport. For people it is compared with the subject only:
 
 ```json
 {"repo": "work/*", "principals": ["local-worker-*"], "capabilities": ["repo:read", "repo:write"], "branches": ["feat/*"]}
@@ -86,7 +102,7 @@ A rule principal or group member may end in `*`. `local-worker-*` matches every 
 - Teams and groups must be named in full: `team:eng-*` and `group:eng-*` are refused.
 - Super admins must be named individually. Wildcards are refused in the `super_admin` group, `--bootstrap-super-admin` and `--bootstrap-admin`.
 - Only `policy:admin` may add, change or remove a wildcard.
-- A wildcard covers names that do not exist yet. Choose a prefix that people cannot pick as their username, and end it with `-`.
+- A wildcard covers names that do not exist yet. End the prefix with `-`.
 - A stored policy that already has a malformed entry still loads. The entry matches nothing, the policy API and `combine policy check` warn about it, and other edits still work.
 - Before wildcards were supported, an entry such as `ci-*` matched only that literal name. If a stored policy has one, it takes effect on upgrade.
 
@@ -157,6 +173,8 @@ combine policy rules delete 2 --expected-revision 7
 combine policy check-live --username new-agent --capability repo:write --repo work/app --branch feat/x
 combine policy check-live --username alice --human --capability policy:admin
 ```
+
+`check-live` gives the answer that a real request would get, using the stored identities: `--human` asks about an OIDC sign-in, `--kind agent` about a client certificate, and neither about the caller's keys. If the sign-in would be refused because of the username, the answer is no and `note` says why.
 
 On the server host, `combine admin policy import <file>` writes the database directly, for first-time setup or recovery.
 

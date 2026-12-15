@@ -237,6 +237,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	if hasAuth {
 		envs = append(envs,
 			"COMBINE_AUTH_SUBJECT="+authID.Subject,
+			"COMBINE_AUTH_NAME_TRUST="+string(authID.NameTrust),
 			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
 			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
 			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),

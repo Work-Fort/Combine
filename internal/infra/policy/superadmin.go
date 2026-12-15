@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/tailscale/hujson"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -28,12 +29,12 @@ var (
 )
 
 // Bootstrap holds the static daemon configuration that policy evaluation
-// depends on. Principals are subjects or usernames and have access whatever the
-// policy says.
+// depends on. Principals have access whatever the policy says.
 type Bootstrap struct {
-	// Admins hold every capability with any credential. Deprecated setting.
+	// Admins are subjects or usernames that hold every capability with any
+	// credential. Deprecated setting.
 	Admins []string
-	// SuperAdmins are super admins, provided they are people.
+	// SuperAdmins are the OIDC subjects of people who are super admins.
 	SuperAdmins []string
 	// HiveTeams enables team grants. It is set when a Hive URL is configured.
 	HiveTeams bool
@@ -43,10 +44,14 @@ func (b Bootstrap) empty() bool { return len(b.Admins) == 0 && len(b.SuperAdmins
 
 // Caller identifies who is making a request.
 type Caller struct {
-	Subject  string
+	Subject string
+	// Username is empty if it must not match anything.
 	Username string
-	Groups   []string
-	Scopes   []string
+	// NameVouched is set if Username was assigned to the caller. Otherwise the
+	// caller may have picked it, so it matches no wildcards.
+	NameVouched bool
+	Groups      []string
+	Scopes      []string
 	// Principal is what team members are matched against, never Username.
 	Principal domain.Principal
 	// Human is set only when the credential proves that a person is calling.
@@ -55,14 +60,19 @@ type Caller struct {
 
 // CallerOf returns the policy view of an authenticated identity.
 func CallerOf(id auth.Identity) Caller {
-	return Caller{
-		Subject:   id.Subject,
-		Username:  id.Username,
-		Groups:    id.Groups,
-		Scopes:    id.Scopes,
-		Principal: id.Principal,
-		Human:     id.IsHuman(),
+	c := Caller{
+		Subject:     id.Subject,
+		Username:    id.Username,
+		NameVouched: id.NameTrust == auth.NameVouched,
+		Groups:      id.Groups,
+		Scopes:      id.Scopes,
+		Principal:   id.Principal,
+		Human:       id.IsHuman(),
 	}
+	if id.NameTrust == auth.NameForeign {
+		c.Username = ""
+	}
+	return c
 }
 
 // is reports whether principal names c exactly; wildcards never do.
@@ -75,9 +85,21 @@ func (c Caller) is(principal string) bool {
 
 func (c Caller) isAny(principals []string) bool { return slices.ContainsFunc(principals, c.is) }
 
-// ListedSuperAdmin reports whether c is named as a super admin, regardless of
-// whether the credential qualifies.
+// subjectIn reports whether principals name c by subject. Usernames don't count
+// for super admins, because people may be able to change theirs.
+func (c Caller) subjectIn(principals []string) bool {
+	return Caller{Subject: c.Subject}.isAny(principals)
+}
+
+// ListedSuperAdmin reports whether the subject of c is listed as a super admin,
+// regardless of whether the credential qualifies.
 func (p *Policy) ListedSuperAdmin(c Caller) bool {
+	return p != nil && (c.subjectIn(p.bootstrap.SuperAdmins) || c.subjectIn(p.Groups[SuperAdminGroup]))
+}
+
+// NamesSuperAdmin is ListedSuperAdmin, but also true for entries with the
+// username of c. Those grant nothing: use it only to protect or explain them.
+func (p *Policy) NamesSuperAdmin(c Caller) bool {
 	return p != nil && (c.isAny(p.bootstrap.SuperAdmins) || c.isAny(p.Groups[SuperAdminGroup]))
 }
 
@@ -177,52 +199,119 @@ func CheckSuperAdmins(ctx context.Context, store domain.IdentityStore, old, prop
 			return fmt.Errorf("%w: %q: %w", ErrInvalidSuperAdmins, m, errTeamSuperAdmin)
 		}
 		if hasWildcard(m) || strings.HasPrefix(m, groupPrefix) {
-			return fmt.Errorf("%w: %q must be a subject or username, not a wildcard or group", ErrInvalidSuperAdmins, m)
+			return fmt.Errorf("%w: %q must be an OIDC subject, not a wildcard or group", ErrInvalidSuperAdmins, m)
 		}
-		machine, err := isKnownMachine(ctx, store, m)
+		kind, _, err := lookUpSuperAdmin(ctx, store, m)
 		if err != nil {
 			return err
 		}
-		if machine {
+		if kind == entryMachine {
 			return fmt.Errorf("%w: %q is an agent or service; only people can be super admins", ErrInvalidSuperAdmins, m)
 		}
 	}
 
 	if len(change.Removed) > 0 {
-		// Entries for agents and services have no effect, nor do wildcards, so
-		// they don't count.
-		for _, m := range slices.Concat(old.bootstrap.SuperAdmins, proposed.Groups[SuperAdminGroup]) {
-			if hasWildcard(m) {
-				continue
-			}
-			machine, err := isKnownMachine(ctx, store, m)
-			if err != nil {
-				return err
-			}
-			if !machine {
-				return nil
-			}
+		left, err := AnySuperAdmin(ctx, store, slices.Concat(old.bootstrap.SuperAdmins, proposed.Groups[SuperAdminGroup]))
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("%w: refusing to remove the last super admin; add another or configure --bootstrap-super-admin", ErrInvalidSuperAdmins)
+		if !left {
+			return fmt.Errorf("%w: refusing to remove the last super admin; add another by OIDC subject or configure --bootstrap-super-admin", ErrInvalidSuperAdmins)
+		}
 	}
 	return nil
 }
 
-// isKnownMachine reports whether principal names a stored agent or service.
-// Unknown principals may be people who have not signed in yet; every request
-// checks the credential again.
-func isKnownMachine(ctx context.Context, store domain.IdentityStore, principal string) (bool, error) {
-	for _, lookup := range []func(context.Context, string) (*domain.Identity, error){
-		store.GetIdentityByID, store.GetIdentityByUsername,
-	} {
-		ident, err := lookup(ctx, principal)
-		switch {
-		case errors.Is(err, domain.ErrIdentityNotFound):
-		case err != nil:
-			return false, fmt.Errorf("look up %q: %w", principal, err)
-		case ident.Type != domain.IdentityTypeUser:
+// AnySuperAdmin reports whether any of entries can make someone a super admin.
+// Wildcards, usernames, and the IDs of agents and services cannot.
+func AnySuperAdmin(ctx context.Context, store domain.IdentityStore, entries []string) (bool, error) {
+	for _, m := range entries {
+		if hasWildcard(m) || isTeamRef(m) || strings.HasPrefix(m, groupPrefix) {
+			continue
+		}
+		kind, _, err := lookUpSuperAdmin(ctx, store, m)
+		if err != nil {
+			return false, err
+		}
+		if kind == entryPerson || kind == entryUnknown {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// SuperAdminWarnings describes the super admin entries of p that are usernames,
+// which grant nothing. unknown lists the entries that match no stored identity:
+// subjects of people who have not signed in yet, or mistakes.
+func (p *Policy) SuperAdminWarnings(ctx context.Context, store domain.IdentityStore) (warnings, unknown []string, err error) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	for _, src := range []struct {
+		setting string
+		entries []string
+	}{
+		{"--bootstrap-super-admin", p.bootstrap.SuperAdmins},
+		{fmt.Sprintf("the policy group %q", SuperAdminGroup), p.Groups[SuperAdminGroup]},
+	} {
+		for _, m := range missingFrom(nil, src.entries) {
+			if hasWildcard(m) {
+				continue // reported by WildcardWarnings
+			}
+			kind, ident, err := lookUpSuperAdmin(ctx, store, m)
+			switch {
+			case err != nil:
+				return nil, nil, err
+			case kind == entryUsername:
+				warnings = append(warnings, fmt.Sprintf("%s lists the username %q, which grants nothing: super admins are matched by OIDC subject only. Replace it with %q if that is the right person",
+					src.setting, m, ident.ID))
+			case kind == entryUnknown:
+				unknown = append(unknown, m)
+			}
+		}
+	}
+	return warnings, unknown, nil
+}
+
+type superAdminEntry int
+
+const (
+	entryUnknown  superAdminEntry = iota // perhaps someone who has not signed in yet
+	entryPerson                          // the ID of a person
+	entryUsername                        // only the username of a person
+	entryMachine                         // an agent or service
+)
+
+// lookUpSuperAdmin says what a super admin entry refers to. Every request
+// checks the credential again.
+func lookUpSuperAdmin(ctx context.Context, store domain.IdentityStore, entry string) (superAdminEntry, *domain.Identity, error) {
+	for _, l := range []struct {
+		find   func(context.Context, string) (*domain.Identity, error)
+		person superAdminEntry
+	}{{store.GetIdentityByID, entryPerson}, {store.GetIdentityByUsername, entryUsername}} {
+		ident, err := l.find(ctx, entry)
+		switch {
+		case errors.Is(err, domain.ErrIdentityNotFound):
+		case err != nil:
+			return entryUnknown, nil, fmt.Errorf("look up %q: %w", entry, err)
+		case mayBePerson(ident):
+			return l.person, ident, nil
+		default:
+			return entryMachine, ident, nil
+		}
+	}
+	return entryUnknown, nil, nil
+}
+
+// mayBePerson reports whether a stored identity can be a person's. ID tokens
+// used to be stored as services until the next sign-in, so a service only counts
+// as one if its ID is its name, as for those that Combine creates.
+func mayBePerson(ident *domain.Identity) bool {
+	switch ident.Type {
+	case domain.IdentityTypeUser:
+		return true
+	case domain.IdentityTypeService:
+		return ident.ID != ident.Username || uuid.Validate(ident.ID) == nil
+	}
+	return false
 }

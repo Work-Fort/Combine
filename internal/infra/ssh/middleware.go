@@ -18,6 +18,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/principal"
 	"github.com/Work-Fort/Combine/internal/infra/ssh/cmd"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
@@ -58,18 +59,18 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 
 		// Set the auth'd identity, or anon, in the context
 		var identity *domain.Identity
-		if pk != nil {
-			if principal := perms.Extensions["cert-principal"]; principal != "" {
-				var err error
-				identity, err = be.IdentityByUsername(ctx, principal)
-				if err != nil {
-					store := domain.StoreFromContext(ctx)
-					if store != nil {
-						identity, _ = store.UpsertIdentity(ctx, principal, principal, principal, domain.IdentityTypeUser)
-					}
-				}
-			} else {
-				identity, _ = be.IdentityByPublicKey(ctx, pk)
+		var trust auth.NameTrust
+		if store := domain.StoreFromContext(ctx); pk != nil && store != nil {
+			var err error
+			if name := perms.Extensions["cert-principal"]; name != "" {
+				identity, trust, err = principal.Certificate(ctx, store, name)
+			} else if identity, _ = be.IdentityByPublicKey(ctx, pk); identity != nil {
+				trust, err = principal.Trust(ctx, store, identity)
+			}
+			if err != nil {
+				log.FromContext(ctx).Error("failed to resolve identity", "err", err)
+				wish.Fatalln(s, ErrPermissionDenied)
+				return
 			}
 		}
 		ctx.SetValue(domain.IdentityContextKey(), identity)
@@ -81,6 +82,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 				AuthMethod: "ssh",
 				// Zero for certificates: their principal may be a username.
 				Principal: identity.KeyPrincipal,
+				NameTrust: trust,
 			})
 		}
 

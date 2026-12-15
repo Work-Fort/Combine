@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
@@ -196,17 +197,19 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	if pol == nil {
 		return nil
 	}
-	caller := policy.Caller{
-		Subject:  os.Getenv("COMBINE_AUTH_SUBJECT"),
-		Username: os.Getenv("COMBINE_USERNAME"),
-		Groups:   splitComma(os.Getenv("COMBINE_AUTH_GROUPS")),
-		Scopes:   splitComma(os.Getenv("COMBINE_AUTH_SCOPES")),
+	username := os.Getenv("COMBINE_USERNAME")
+	caller := policy.CallerOf(auth.Identity{
+		Subject:   os.Getenv("COMBINE_AUTH_SUBJECT"),
+		Username:  username,
+		NameTrust: auth.NameTrust(os.Getenv("COMBINE_AUTH_NAME_TRUST")),
+		Groups:    splitComma(os.Getenv("COMBINE_AUTH_GROUPS")),
+		Scopes:    splitComma(os.Getenv("COMBINE_AUTH_SCOPES")),
 		Principal: domain.Principal{
 			Kind: os.Getenv("COMBINE_AUTH_PRINCIPAL_KIND"),
 			ID:   os.Getenv("COMBINE_AUTH_PRINCIPAL_ID"),
 		},
-		Human: os.Getenv("COMBINE_AUTH_HUMAN") == "true",
-	}
+	})
+	caller.Human = os.Getenv("COMBINE_AUTH_HUMAN") == "true"
 
 	for _, opt := range opts {
 		branch := ""
@@ -214,7 +217,7 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 			branch = strings.TrimPrefix(opt.RefName, "refs/heads/")
 		}
 		if !pol.Allows(caller, "repo:write", repoName, branch) {
-			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", caller.Username, opt.RefName, repoName)
+			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", username, opt.RefName, repoName)
 			return fmt.Errorf("policy denied push to %s", opt.RefName)
 		}
 	}

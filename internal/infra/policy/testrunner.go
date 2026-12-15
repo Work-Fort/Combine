@@ -60,7 +60,9 @@ func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
 		if tc.Expect != "allow" && tc.Expect != "deny" {
 			return nil, fmt.Errorf("test %d (%q): invalid expect %q (want allow or deny)", i, tc.Name, tc.Expect)
 		}
-		allowed := pol.Allows(Caller{Subject: tc.Subject, Username: tc.Username, Groups: tc.Groups, Human: tc.Human}, tc.Capability, tc.Repo, tc.Branch)
+		// Without a store, names can't be checked against other identities.
+		caller := Caller{Subject: tc.Subject, Username: tc.Username, NameVouched: !tc.Human, Groups: tc.Groups, Human: tc.Human}
+		allowed := pol.Allows(caller, tc.Capability, tc.Repo, tc.Branch)
 		got := "deny"
 		if allowed {
 			got = "allow"

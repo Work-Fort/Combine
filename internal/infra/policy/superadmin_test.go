@@ -3,6 +3,8 @@ package policy_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -13,12 +15,12 @@ import (
 
 func TestSuperAdminEvaluation(t *testing.T) {
 	ctx := context.Background()
-	const listed = `"groups":{"super_admin":["kazw","sub-second"]}`
+	const listed = `"groups":{"super_admin":["sub-kazw","sub-second"]}`
 	policies := map[string]string{
 		"no rules":       `{` + listed + `}`,
 		"denying rules":  `{` + listed + `,"combine":[{"repo":"other","principals":["bob"],"capabilities":["repo:read"]}]}`,
 		"broken rules":   `{` + listed + `,"combine":[{"repo":"*","principals":["bob"],"capabilities":["from:the-future"]}]}`,
-		"broken groups":  `{"groups":{"super_admin":["kazw","sub-second"],"x":"not a list"}}`,
+		"broken groups":  `{"groups":{"super_admin":["sub-kazw","sub-second"],"x":"not a list"}}`,
 		"bootstrap only": `{}`,
 		"unreadable":     `not json`,
 	}
@@ -32,7 +34,7 @@ func TestSuperAdminEvaluation(t *testing.T) {
 		}
 		var boot policy.Bootstrap
 		if name == "bootstrap only" || name == "unreadable" {
-			boot.SuperAdmins = []string{"kazw", "sub-second"}
+			boot.SuperAdmins = []string{"sub-kazw", "sub-second"}
 		}
 		snap, err := policy.Resolve(ctx, st, nil, boot)
 		_ = st.Close()
@@ -44,19 +46,21 @@ func TestSuperAdminEvaluation(t *testing.T) {
 			id   auth.Identity
 			want bool
 		}{
-			"person by username":  {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "oidc", Type: "user"}, true},
-			"person by subject":   {auth.Identity{Subject: "sub-second", Username: "x", AuthMethod: "oidc", Type: "user"}, true},
+			"person by subject":   {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "user"}, true},
+			"borrowed username":   {auth.Identity{Subject: "s", Username: "sub-kazw", AuthMethod: "oidc", Type: "user"}, false},
+			"assigned username":   {auth.Identity{Subject: "s", Username: "sub-kazw", AuthMethod: "oidc", Type: "user", NameTrust: auth.NameVouched}, false},
+			"renamed person":      {auth.Identity{Subject: "sub-second", Username: "x", AuthMethod: "oidc", Type: "user"}, true},
 			"unlisted person":     {auth.Identity{Subject: "s", Username: "bobby", AuthMethod: "oidc", Type: "user"}, false},
 			"token group claim":   {auth.Identity{Subject: "s", Username: "bobby", Groups: []string{"super_admin"}, AuthMethod: "oidc", Type: "user"}, false},
-			"oidc agent":          {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "oidc", Type: "agent"}, false},
-			"oidc service":        {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "oidc", Type: "service"}, false},
-			"unknown type":        {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "oidc"}, false},
-			"client certificate":  {auth.Identity{Subject: "kazw", Username: "kazw", AuthMethod: "mtls", Type: "agent"}, false},
-			"mislabelled cert":    {auth.Identity{Subject: "kazw", Username: "kazw", AuthMethod: "mtls", Type: "user"}, false},
-			"unscoped api key":    {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "apikey", Type: "user"}, false},
-			"scoped api key":      {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "apikey", Type: "user", Scopes: []string{"*"}}, false},
-			"scoped person token": {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "oidc", Type: "user", Scopes: []string{"*"}}, false},
-			"ssh":                 {auth.Identity{Subject: "s", Username: "kazw", AuthMethod: "ssh", Type: "user"}, false},
+			"oidc agent":          {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "agent"}, false},
+			"oidc service":        {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "service"}, false},
+			"unknown type":        {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc"}, false},
+			"client certificate":  {auth.Identity{Subject: "sub-kazw", Username: "sub-kazw", AuthMethod: "mtls", Type: "agent"}, false},
+			"mislabelled cert":    {auth.Identity{Subject: "sub-kazw", Username: "sub-kazw", AuthMethod: "mtls", Type: "user"}, false},
+			"unscoped api key":    {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "apikey", Type: "user"}, false},
+			"scoped api key":      {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "apikey", Type: "user", Scopes: []string{"*"}}, false},
+			"scoped person token": {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "user", Scopes: []string{"*"}}, false},
+			"ssh":                 {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "ssh", Type: "user"}, false},
 			"anonymous":           {auth.Identity{}, false},
 		} {
 			caller := policy.CallerOf(c.id)
@@ -79,12 +83,16 @@ func TestCheckSuperAdmins(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for name, typ := range map[string]string{"kazw": "user", "bot": "agent", "ci": "service"} {
+	for name, typ := range map[string]string{"kazw": "user", "bot": "agent", "old": "service"} {
 		if _, err := st.UpsertIdentity(ctx, "sub-"+name, name, name, typ); err != nil {
 			t.Fatal(err)
 		}
 	}
-	super := policy.Caller{Username: "kazw", Human: true}
+	// Services that Combine creates have their name as their ID.
+	if _, err := st.UpsertIdentity(ctx, "ci", "ci", "ci", "service"); err != nil {
+		t.Fatal(err)
+	}
+	super := policy.Caller{Subject: "sub-kazw", Username: "kazw", Human: true}
 	admin := policy.Caller{Username: "infra"}
 	member := func(names ...string) func(*policy.Policy) {
 		return func(p *policy.Policy) { p.Groups["super_admin"] = names }
@@ -101,28 +109,34 @@ func TestCheckSuperAdmins(t *testing.T) {
 		boot   []string
 		want   error
 	}{
-		"admin ordinary change":       {admin, []string{"kazw"}, func(p *policy.Policy) { p.Groups["x"] = []string{"y"} }, nil, nil},
-		"admin reorders members":      {admin, []string{"kazw", "ann"}, member("ann", "kazw"), nil, nil},
-		"admin adds":                  {admin, []string{"kazw"}, member("kazw", "infra"), nil, policy.ErrSuperAdminRequired},
-		"admin removes":               {admin, []string{"kazw", "ann"}, member("ann"), nil, policy.ErrSuperAdminRequired},
-		"admin replaces":              {admin, []string{"kazw"}, member("infra"), nil, policy.ErrSuperAdminRequired},
-		"admin deletes group":         {admin, []string{"kazw"}, drop, nil, policy.ErrSuperAdminRequired},
+		"admin ordinary change":       {admin, []string{"sub-kazw"}, func(p *policy.Policy) { p.Groups["x"] = []string{"y"} }, nil, nil},
+		"admin reorders members":      {admin, []string{"sub-kazw", "ann"}, member("ann", "sub-kazw"), nil, nil},
+		"admin adds":                  {admin, []string{"sub-kazw"}, member("sub-kazw", "infra"), nil, policy.ErrSuperAdminRequired},
+		"admin removes":               {admin, []string{"sub-kazw", "ann"}, member("ann"), nil, policy.ErrSuperAdminRequired},
+		"admin replaces":              {admin, []string{"sub-kazw"}, member("infra"), nil, policy.ErrSuperAdminRequired},
+		"admin deletes group":         {admin, []string{"sub-kazw"}, drop, nil, policy.ErrSuperAdminRequired},
 		"admin creates group":         {admin, nil, member(), nil, policy.ErrSuperAdminRequired},
-		"admin adds rule for group":   {admin, []string{"kazw"}, rule, nil, policy.ErrSuperAdminRequired},
-		"super without human proof":   {policy.Caller{Username: "kazw"}, []string{"kazw"}, member("kazw", "ann"), nil, policy.ErrSuperAdminRequired},
-		"super adds person":           {super, []string{"kazw"}, member("kazw", "ann"), nil, nil},
-		"super adds rule":             {super, []string{"kazw"}, rule, nil, nil},
-		"super adds agent":            {super, []string{"kazw"}, member("kazw", "bot"), nil, policy.ErrInvalidSuperAdmins},
-		"super adds agent by subject": {super, []string{"kazw"}, member("kazw", "sub-bot"), nil, policy.ErrInvalidSuperAdmins},
-		"super adds service":          {super, []string{"kazw"}, member("kazw", "ci"), nil, policy.ErrInvalidSuperAdmins},
-		"super adds wildcard":         {super, []string{"kazw"}, member("kazw", "*"), nil, policy.ErrInvalidSuperAdmins},
-		"super adds group":            {super, []string{"kazw"}, member("kazw", "group:x"), nil, policy.ErrInvalidSuperAdmins},
-		"super removes other":         {super, []string{"kazw", "ann"}, member("kazw"), nil, nil},
-		"super removes last":          {super, []string{"kazw"}, member(), nil, policy.ErrInvalidSuperAdmins},
-		"super deletes group":         {super, []string{"kazw"}, drop, nil, policy.ErrInvalidSuperAdmins},
-		"super leaves only an agent":  {super, []string{"kazw", "bot"}, member("bot"), nil, policy.ErrInvalidSuperAdmins},
-		"last with bootstrap":         {super, []string{"kazw"}, drop, []string{"kazw"}, nil},
-		"last with agent bootstrap":   {super, []string{"kazw"}, drop, []string{"bot"}, policy.ErrInvalidSuperAdmins},
+		"admin adds rule for group":   {admin, []string{"sub-kazw"}, rule, nil, policy.ErrSuperAdminRequired},
+		"super without human proof":   {policy.Caller{Subject: "sub-kazw", Username: "kazw"}, []string{"sub-kazw"}, member("sub-kazw", "ann"), nil, policy.ErrSuperAdminRequired},
+		"super adds person":           {super, []string{"sub-kazw"}, member("sub-kazw", "ann"), nil, nil},
+		"super adds rule":             {super, []string{"sub-kazw"}, rule, nil, nil},
+		"super adds agent":            {super, []string{"sub-kazw"}, member("sub-kazw", "bot"), nil, policy.ErrInvalidSuperAdmins},
+		"super adds agent by subject": {super, []string{"sub-kazw"}, member("sub-kazw", "sub-bot"), nil, policy.ErrInvalidSuperAdmins},
+		"super adds service":          {super, []string{"sub-kazw"}, member("sub-kazw", "ci"), nil, policy.ErrInvalidSuperAdmins},
+		"super adds wildcard":         {super, []string{"sub-kazw"}, member("sub-kazw", "*"), nil, policy.ErrInvalidSuperAdmins},
+		"super adds group":            {super, []string{"sub-kazw"}, member("sub-kazw", "group:x"), nil, policy.ErrInvalidSuperAdmins},
+		"super adds old service row":  {super, []string{"sub-kazw"}, member("sub-kazw", "sub-old"), nil, nil},
+		"super adds a username":       {super, []string{"sub-kazw"}, member("sub-kazw", "old"), nil, nil},
+		"super leaves a username":     {super, []string{"sub-kazw"}, member("kazw"), nil, policy.ErrInvalidSuperAdmins},
+		"super leaves old service":    {super, []string{"sub-kazw"}, member("sub-old"), nil, nil},
+		"last with username boot":     {super, []string{"sub-kazw"}, drop, []string{"kazw"}, policy.ErrInvalidSuperAdmins},
+		"listed by username only":     {super, []string{"kazw"}, member("kazw", "ann"), nil, policy.ErrSuperAdminRequired},
+		"super removes other":         {super, []string{"sub-kazw", "ann"}, member("sub-kazw"), nil, nil},
+		"super removes last":          {super, []string{"sub-kazw"}, member(), nil, policy.ErrInvalidSuperAdmins},
+		"super deletes group":         {super, []string{"sub-kazw"}, drop, nil, policy.ErrInvalidSuperAdmins},
+		"super leaves only an agent":  {super, []string{"sub-kazw", "bot"}, member("bot"), nil, policy.ErrInvalidSuperAdmins},
+		"last with bootstrap":         {super, []string{"sub-kazw"}, drop, []string{"sub-kazw"}, nil},
+		"last with agent bootstrap":   {super, []string{"sub-kazw"}, drop, []string{"bot"}, policy.ErrInvalidSuperAdmins},
 	} {
 		base := &policy.Policy{Groups: map[string][]string{}}
 		if c.old != nil {
@@ -133,6 +147,32 @@ func TestCheckSuperAdmins(t *testing.T) {
 		err := policy.CheckSuperAdmins(ctx, st, base.WithBootstrap(policy.Bootstrap{Admins: []string{"infra"}, SuperAdmins: c.boot}), next, c.caller)
 		if !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v, want %v", name, err, c.want)
+		}
+	}
+}
+
+func TestSuperAdminWarnings(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for sub, typ := range map[string]string{"sub-kazw": "user", "sub-old": "service", "bot": "agent"} {
+		if _, err := st.UpsertIdentity(ctx, sub, strings.TrimPrefix(sub, "sub-"), "", typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := mustParse(t, `{"groups":{"super_admin":["old","sub-old","new"]}}`).WithBootstrap(policy.Bootstrap{SuperAdmins: []string{"kazw", "sub-kazw"}})
+	warnings, unknown, err := p.SuperAdminWarnings(ctx, st)
+	if err != nil || len(warnings) != 2 || !slices.Equal(unknown, []string{"new"}) {
+		t.Fatalf("got %q, %q, %v", warnings, unknown, err)
+	}
+	for i, want := range [][]string{{"--bootstrap-super-admin", `"kazw"`, `"sub-kazw"`}, {`"super_admin"`, `"old"`, `"sub-old"`}} {
+		for _, s := range want {
+			if !strings.Contains(warnings[i], s) {
+				t.Errorf("warning %q lacks %s", warnings[i], s)
+			}
 		}
 	}
 }

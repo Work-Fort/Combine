@@ -94,7 +94,7 @@ func TestTeamGrants(t *testing.T) {
 }
 
 func TestTeamGrantsExpire(t *testing.T) {
-	doc := `{"groups":{"super_admin":["kazw"]},"combine":[
+	doc := `{"groups":{"super_admin":["sub-kazw"]},"combine":[
 		{"repo":"*","principals":["team:eng"],"capabilities":["repo:read"]},
 		{"repo":"*","principals":["direct"],"capabilities":["repo:read"]}]}`
 	members := team("eng", agent("bot"))
@@ -127,7 +127,7 @@ func TestTeamGrantsExpire(t *testing.T) {
 		}
 		// Direct grants and super admins never depend on Hive.
 		if !p.Allows(policy.CallerOf(mtls("direct")), "repo:read", "app", "") ||
-			!p.Allows(policy.CallerOf(oidc("s", "kazw")), "policy:admin", "", "") {
+			!p.Allows(policy.CallerOf(oidc("sub-kazw", "kazw")), "policy:admin", "", "") {
 			t.Errorf("%s: direct or super admin access lost", name)
 		}
 		if got := strings.Join(p.TeamWarnings(), "\n"); (c.warn == "") != (got == "") || !strings.Contains(got, c.warn) {

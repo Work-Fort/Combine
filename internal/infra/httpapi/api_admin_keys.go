@@ -140,11 +140,11 @@ func (m keyManager) agentForKey(ctx context.Context, store domain.Store, princip
 		return nil, err
 	}
 
-	who := policy.Caller{Subject: principal, Username: principal}
+	who := policy.Caller{Subject: principal, Username: principal, NameVouched: true}
 	if ident != nil {
 		who.Subject = ident.ID
 	}
-	if pol := m.snap.Policy; pol.IsBootstrap(who) || pol.ListedSuperAdmin(who) {
+	if pol := m.snap.Policy; pol.IsBootstrap(who) || pol.NamesSuperAdmin(who) {
 		return nil, fmt.Errorf("%w: %q is a super admin or bootstrap principal", errKeyPrincipal, principal)
 	} else if m.delegated && pol.NamesPrivileged(who) {
 		return nil, fmt.Errorf("%w: the policy gives %q \"*\", policy:* or agent-key:manage; creating its keys requires policy:admin", errKeyPrincipal, principal)

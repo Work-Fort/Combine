@@ -66,7 +66,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("anon-access", "", "Access without an account to public and not yet existing repositories while no policy is active (no-access, read-only, read-write or admin-access). Without it the database value applies, or else read-only")
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
 	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
-	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "People (OIDC subject or username) who are always super admins. Ignored for agents, services, API keys and SSH credentials")
+	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "OIDC subjects of people who are always super admins; usernames do not count. Ignored for agents, services, API keys and SSH credentials")
 	cmd.Flags().Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, and refuse to run without a policy")
 	cmd.Flags().String("seed-file", "", "Seed file that --local-mode imports on the first start (default "+localseed.DefaultPath+")")
 	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
@@ -221,6 +221,16 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		HiveTeams:   cfg.Hive.URL != "",
 	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
+	warnings, unknown, err := policyProvider.Snapshot(ctx).Policy.SuperAdminWarnings(ctx, store)
+	if err != nil {
+		return fmt.Errorf("check super admins: %w", err)
+	}
+	for _, msg := range warnings {
+		logger.Warn(msg)
+	}
+	if len(unknown) > 0 {
+		logger.Info("super admins that have not signed in yet; only OIDC subjects count, not usernames", "entries", unknown)
+	}
 
 	// Sync hooks if requested
 	if syncHooksFlag {

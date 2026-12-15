@@ -11,7 +11,7 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
 ### People / UI — OIDC Bearer JWT (Main Listener, `:23232`)
 - Configured via `--oidc-issuer`, `--oidc-client-id`, `--oidc-audiences`, `--oidc-groups-claim` (default `"groups"`), `--oidc-ca-cert`, and `--jwks-cache-file` (`COMBINE_OIDC_*` / `COMBINE_JWKS_CACHE_FILE`).
 - Uses `coreos/go-oidc/v3` + `go-jose/v4` with disk-cached discovery metadata and JWKS (`0600`), allowing Combine to validate tokens even when the IdP is temporarily unreachable.
-- Canonical identity resolves `preferred_username` first, then `sub` (falling back to `username`/`email` only if both are empty).
+- The identity's ID is `sub` and its username is `preferred_username`. A token without `preferred_username` keeps the stored username, or uses `sub` if there is none. Usernames cannot stand for another identity, and super admins are matched by `sub` only: see `combine skills show combine-auth`.
 - Coarse groups from the configured `groups` claim are attached to the request `auth.Identity` (`AuthMethod: "oidc"`), while the caller is auto-provisioned in Combine's `identities` store.
 
 ### Agents & Services — Dedicated TLS 1.3 mTLS Listener (`--mtls-addr`, e.g. `:23234`)

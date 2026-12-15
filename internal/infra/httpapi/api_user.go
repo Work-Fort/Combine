@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -50,7 +51,11 @@ func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 		SuperAdmin: pol.IsSuperAdmin(caller),
 		Teams:      snap.Teams.Of(caller.Principal),
 	}
-	if !resp.SuperAdmin && pol.ListedSuperAdmin(caller) {
+	switch {
+	case resp.SuperAdmin:
+	case !pol.ListedSuperAdmin(caller) && pol.NamesSuperAdmin(caller):
+		resp.SuperAdminNote = fmt.Sprintf("listed as a super admin by username, which grants nothing; only OIDC subjects count, and yours is %q", id.Subject)
+	case pol.ListedSuperAdmin(caller):
 		resp.SuperAdminNote = "listed as a super admin, but this credential does not prove a person is calling; sign in through OIDC"
 	}
 	writeJSON(w, http.StatusOK, resp)

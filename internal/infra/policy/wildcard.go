@@ -38,15 +38,16 @@ func wildcardMatches(entry, name string) bool {
 }
 
 // matches reports whether a rule principal or group member names c, exactly or
-// by wildcard. Super admins and bootstrap principals are matched with is.
+// by wildcard. A username that the caller may have picked matches no wildcard.
+// Super admins and bootstrap principals are never matched by wildcard.
 func (c Caller) matches(entry string) bool {
-	return c.is(entry) || wildcardMatches(entry, c.Subject) || wildcardMatches(entry, c.Username)
+	return c.is(entry) || wildcardMatches(entry, c.Subject) || c.NameVouched && wildcardMatches(entry, c.Username)
 }
 
 // groupLists reports whether members, those of the named group, include c.
 func groupLists(group string, members []string, c Caller) bool {
 	if group == SuperAdminGroup {
-		return c.isAny(members)
+		return c.subjectIn(members)
 	}
 	return slices.ContainsFunc(members, c.matches)
 }

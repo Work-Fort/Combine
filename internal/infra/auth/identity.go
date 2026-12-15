@@ -20,9 +20,25 @@ type contextKey int
 
 const identityContextKey contextKey = iota
 
+// NameTrust says which policy principals a caller's username may match. The zero
+// value is the safe choice for a name that its holder may have picked.
+type NameTrust string
+
+const (
+	// NameClaimed usernames match principals that name them exactly, but no
+	// wildcards.
+	NameClaimed NameTrust = ""
+	// NameVouched usernames were assigned to the caller, for example by a
+	// certificate. They match wildcards too.
+	NameVouched NameTrust = "vouched"
+	// NameForeign usernames are the ID of another identity and match nothing.
+	NameForeign NameTrust = "foreign"
+)
+
 // Identity represents an authenticated human, agent, or service caller.
 type Identity struct {
-	Subject    string   `json:"subject"`
+	Subject string `json:"subject"`
+	// Username is empty if an OIDC token does not name one.
 	Username   string   `json:"username,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	Groups     []string `json:"groups,omitempty"`
@@ -36,6 +52,8 @@ type Identity struct {
 	// through OIDC, or whichever of those created the API key or SSH key.
 	// Never derive it from a username or a stored identity.
 	Principal domain.Principal `json:"-"`
+	// NameTrust qualifies Username. The subject is always trusted.
+	NameTrust NameTrust `json:"-"`
 }
 
 // AuthMethodOIDC marks identities established by an OIDC token.

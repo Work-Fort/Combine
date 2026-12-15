@@ -1,9 +1,12 @@
 package policy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // Canonical returns the validated JSON form of p as stored in the database.
@@ -46,11 +49,9 @@ func (p *Policy) Clone() *Policy {
 
 // HasAdminGrant reports whether the document gives anyone policy:admin, through
 // a rule or as a super admin.
-func (p *Policy) HasAdminGrant() bool {
-	for _, m := range p.Groups[SuperAdminGroup] {
-		if !hasWildcard(m) {
-			return true
-		}
+func (p *Policy) HasAdminGrant(ctx context.Context, store domain.IdentityStore) (bool, error) {
+	if found, err := AnySuperAdmin(ctx, store, p.Groups[SuperAdminGroup]); found || err != nil {
+		return found, err
 	}
 	for _, r := range p.Combine {
 		if r.Repo != "*" || len(r.Branches) > 0 || !matchCapability(r.Capabilities, CapPolicyAdmin) {
@@ -60,9 +61,9 @@ func (p *Policy) HasAdminGrant() bool {
 			// A group may be populated by token claims, so it counts even
 			// when the document lists no members.
 			if pr != "" && principalWildcardProblem(pr) == "" {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }

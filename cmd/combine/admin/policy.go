@@ -56,10 +56,18 @@ func newPolicyCmd() *cobra.Command {
 				return err
 			}
 			cfg := config.FromContext(ctx)
-			if len(cfg.BootstrapAdmins) == 0 && len(cfg.BootstrapSuperAdmins) == 0 && !pol.HasAdminGrant() {
+			store := domain.StoreFromContext(ctx)
+			granted, err := pol.HasAdminGrant(ctx, store)
+			if err != nil {
+				return err
+			}
+			bootSuper, err := policy.AnySuperAdmin(ctx, store, cfg.BootstrapSuperAdmins)
+			if err != nil {
+				return err
+			}
+			if len(cfg.BootstrapAdmins) == 0 && !bootSuper && !granted {
 				return fmt.Errorf("refusing a policy that grants policy:admin to nobody without a bootstrap admin")
 			}
-			store := domain.StoreFromContext(ctx)
 			var file func() (*policy.Policy, error)
 			if cfg.PolicyFile != "" {
 				file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
@@ -87,11 +95,16 @@ func newPolicyCmd() *cobra.Command {
 			if err := policy.CheckTeams(active.Teams, old, pol); err != nil {
 				return err
 			}
+			bootstrap := policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins}
+			super, _, err := pol.WithBootstrap(bootstrap).SuperAdminWarnings(ctx, store)
+			if err != nil {
+				return err
+			}
 			rev, err := policy.Save(ctx, store, pol, active.Revision, offlineActor, note)
 			if err != nil {
 				return err
 			}
-			for _, w := range pol.WithTeams(active.Teams).Warnings() {
+			for _, w := range append(pol.WithTeams(active.Teams).Warnings(), super...) {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "imported policy revision %d (sha256 %s)\n", rev.Revision, rev.SHA256)

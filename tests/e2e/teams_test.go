@@ -86,7 +86,7 @@ func TestTeamGrants(t *testing.T) {
 	rules := func(principals ...string) json.RawMessage {
 		out, err := json.Marshal(map[string]any{"combine": []any{
 			map[string]any{"repo": "app", "principals": principals, "capabilities": []string{"repo:read", "repo:write"}},
-			map[string]any{"repo": "*", "principals": []string{"alice", "bot"}, "capabilities": []string{"key:manage"}},
+			map[string]any{"repo": "*", "principals": []string{"uuid-alice", "alice", "bot"}, "capabilities": []string{"key:manage"}},
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -138,18 +138,24 @@ func TestTeamGrants(t *testing.T) {
 	expect(200, "alice", aliceAPI, "GET", "/repos/app", nil)
 	expect(200, "bot", botAPI, "GET", "/repos/app", nil)
 	expect(403, "outsider", d.APIClient(t, "eve"), "GET", "/repos/app", nil)
-	expect(403, "agent named like a username", byName, "GET", "/repos/app", nil)
 	expect(403, "agent in no team", otherBot, "GET", "/repos/app", nil)
 	// Shows that the certificate itself works when a later push is denied.
 	if !pushMTLS(botGit) || !pushHTTP(t, d, dir, "alice", "app", "main") {
 		t.Error("team member push denied")
 	}
+
+	// An agent takes its name back from a person, who must then choose another
+	// and keeps their team.
+	expect(403, "agent named like a username", byName, "GET", "/repos/app", nil)
+	expect(403, "person with an agent's name", aliceAPI, "GET", "/repos/app", nil)
+	aliceAPI = harness.NewAPIClient(d.HTTPAddr, d.SignJWT("uuid-alice", "alicia", "Alice", "user"))
+	expect(200, "alice renamed", aliceAPI, "GET", "/repos/app", nil)
 	if pushMTLS(byNameGit) {
 		t.Error("agent pushed with a person's username")
 	}
 
-	// Credentials act for whoever created them, also when an agent shares a
-	// person's identity record.
+	// Credentials act for whoever created them, also when an agent has the name
+	// that a person had before.
 	token := func(c *harness.APIClient) string {
 		t.Helper()
 		resp := c.DoRequest(t, "POST", "/api/v1/user/tokens", map[string]any{"name": "k"})

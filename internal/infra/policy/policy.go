@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gobwas/glob"
+	"github.com/google/uuid"
 	"github.com/tailscale/hujson"
 )
 
@@ -200,19 +201,52 @@ func LoadFile(filePath string) (*Policy, error) {
 	return Parse(data)
 }
 
-// EffectiveGroups returns the deduplicated, sorted union of tokenGroups and any
-// policy groups that list subject or username as a member, by name or wildcard.
+// settle drops the username of c if it evidently belongs to someone else: it has
+// the form of a subject, or Hive knows an agent or user with that ID. This
+// catches names that no stored identity has yet.
+func (p *Policy) settle(c Caller) Caller {
+	if !c.NameVouched && c.Username != c.Subject && (looksLikeSubject(c.Username) || p.teams.hasMember(c.Username)) {
+		c.Username = ""
+	}
+	return c
+}
+
+// looksLikeSubject reports whether name is a UUID, as the subjects of people
+// are, or the subject of a Pocket ID client.
+func looksLikeSubject(name string) bool {
+	return uuid.Validate(strings.TrimPrefix(name, "client-")) == nil
+}
+
+// Mentions reports whether p names name anywhere, exactly or by wildcard.
+func (p *Policy) Mentions(name string) bool {
+	if p == nil {
+		return false
+	}
+	names := func(entry string) bool { return entry == name || wildcardMatches(entry, name) }
+	if slices.ContainsFunc(slices.Concat(p.bootstrap.Admins, p.bootstrap.SuperAdmins, p.principals()), names) {
+		return true
+	}
+	for _, members := range p.Groups {
+		if slices.ContainsFunc(members, names) {
+			return true
+		}
+	}
+	return false
+}
+
+// EffectiveGroups returns the deduplicated, sorted union of the token groups of
+// c and any policy groups that list c as a member, by name or wildcard.
 // Names that look like a team ("team:...") are dropped: only Hive says who is in
 // a team.
-func (p *Policy) EffectiveGroups(subject, username string, tokenGroups []string) []string {
-	set := make(map[string]struct{}, len(tokenGroups))
-	for _, g := range tokenGroups {
+func (p *Policy) EffectiveGroups(c Caller) []string {
+	set := make(map[string]struct{}, len(c.Groups))
+	for _, g := range c.Groups {
 		if g = strings.TrimSpace(g); g != "" && !isTeamRef(g) {
 			set[g] = struct{}{}
 		}
 	}
 	if p != nil {
-		c := Caller{Subject: subject, Username: username}
+		c = p.settle(c)
 		for groupName, members := range p.Groups {
 			if isTeamRef(groupName) {
 				continue
@@ -245,12 +279,13 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 		return false
 	}
 
+	c = p.settle(c)
 	if p.IsBootstrap(c) {
 		return true
 	}
 
 	global := IsGlobalCapability(capability)
-	groups := p.EffectiveGroups(c.Subject, c.Username, c.Groups)
+	groups := p.EffectiveGroups(c)
 	groupSet := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
 		groupSet[g] = struct{}{}
@@ -292,7 +327,7 @@ func (p *Policy) IsBootstrap(c Caller) bool {
 	if p == nil {
 		return false
 	}
-	return c.isAny(p.bootstrap.Admins)
+	return p.settle(c).isAny(p.bootstrap.Admins)
 }
 
 // IsGlobalCapability reports whether capability is one that only rules for

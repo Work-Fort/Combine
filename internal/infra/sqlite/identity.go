@@ -52,7 +52,11 @@ func upsertIdentity(ctx context.Context, q querier, id, username, displayName, i
 		   updated_at=datetime('now')
 		 RETURNING `+identityColumns,
 		id, username, displayName, identityType)
-	return scanIdentity(row)
+	ident, err := scanIdentity(row)
+	if isUniqueViolation(err) {
+		return nil, fmt.Errorf("%w: username %q", domain.ErrAlreadyExists, username)
+	}
+	return ident, err
 }
 
 func getIdentityByID(ctx context.Context, q querier, id string) (*domain.Identity, error) {

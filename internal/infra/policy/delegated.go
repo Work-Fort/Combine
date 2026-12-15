@@ -28,8 +28,9 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 	if p == nil {
 		return false
 	}
+	c = p.settle(c)
 	groups := map[string]struct{}{}
-	for _, g := range p.EffectiveGroups(c.Subject, c.Username, c.Groups) {
+	for _, g := range p.EffectiveGroups(c) {
 		groups[g] = struct{}{}
 	}
 	return slices.ContainsFunc(p.Combine, func(r Rule) bool {
@@ -126,7 +127,7 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 		}
 	}
 
-	callerGroups := old.EffectiveGroups(caller.Subject, caller.Username, caller.Groups)
+	callerGroups := old.EffectiveGroups(caller)
 	changedRules, err := ruleDiff(old.Combine, proposed.Combine)
 	if err != nil {
 		return err
