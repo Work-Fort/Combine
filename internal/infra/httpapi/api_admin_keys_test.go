@@ -352,3 +352,150 @@ func TestPolicyAPI_Wildcards(t *testing.T) {
 		k.expect(200, "root", "DELETE", "/policy/groups/broken", "")
 	})
 }
+
+// agent-key:manage reaches the keys of ordinary agents and nothing else.
+func TestAgentKeyManage(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		ctx := t.Context()
+		k := newKeyAPI(t, st)
+		for _, i := range [][3]string{
+			{"flow", "flow", domain.IdentityTypeService},
+			{"sub-alice", "alice", domain.IdentityTypeUser},
+			{"svc", "svc", domain.IdentityTypeService},
+			{"id-chief", "chief", domain.IdentityTypeAgent},
+		} {
+			if _, err := st.UpsertIdentity(ctx, i[0], i[1], i[1], i[2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pol, err := policy.Parse([]byte(`{
+			"groups": {"super_admin": ["boss"], "leads": ["lead-*"], "minters": ["peer"]},
+			"combine": [
+				{"repo": "*", "principals": ["kazw"], "capabilities": ["policy:admin"]},
+				{"repo": "*", "principals": ["flow", "group:minters", "bot"], "capabilities": ["agent-key:manage"]},
+				{"repo": "*", "principals": ["ops"], "capabilities": ["policy:onboard", "key:manage"]},
+				{"repo": "*", "principals": ["id-chief"], "capabilities": ["policy:read"]},
+				{"repo": "*", "principals": ["group:leads"], "capabilities": ["policy:onboard"]},
+				{"repo": "one", "principals": ["star"], "capabilities": ["*"]},
+				{"repo": "*", "principals": ["local-worker-*"], "capabilities": ["repo:read", "key:manage"]}
+			]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := policy.Save(ctx, st, pol, 1, "test", ""); err != nil {
+			t.Fatal(err)
+		}
+		seedKey := func(owner string, scopes ...string) (string, string) {
+			t.Helper()
+			plaintext, prefix, hash, err := auth.GenerateAPIKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, err := st.CreateAPIKey(ctx, &domain.APIKey{IdentityID: owner, Name: "n", KeyPrefix: prefix, KeyHash: hash, Scopes: scopes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fmt.Sprint(key.ID), plaintext
+		}
+		flowID, flow := seedKey("flow", policy.CapAgentKeyManage)
+
+		// Agents: everything works.
+		id, worker := k.create(flow, "local-worker-1", `"repo:read","key:manage"`, "")
+		if keys := k.list(flow, "local-worker-1"); len(keys) != 1 || keys[0].ID != id {
+			t.Errorf("keys = %+v", keys)
+		}
+		_, other := k.create("bot", "local-worker-2", `"repo:read"`, "")
+		k.expect(403, other, "GET", "/api-keys?principal=local-worker-2", "")
+
+		// Everyone else's keys look like they don't exist.
+		aliceID, _ := seedKey("sub-alice", "repo:read")
+		svcID, _ := seedKey("svc", "repo:read")
+		for principal, keyID := range map[string]string{"alice": aliceID, "svc": svcID, "flow": flowID} {
+			if keys := k.list(flow, principal); len(keys) != 0 {
+				t.Errorf("flow sees the keys of %s: %+v", principal, keys)
+			}
+			if keys := k.list("kazw", principal); len(keys) != 1 {
+				t.Errorf("policy:admin sees %d keys of %s, want 1", len(keys), principal)
+			}
+			got := k.expect(404, flow, "DELETE", "/api-keys/"+keyID, "")
+			if want := k.expect(404, flow, "DELETE", "/api-keys/999999", ""); got != want {
+				t.Errorf("revoking a key of %s = %q, want %q as for a missing one", principal, got, want)
+			}
+			k.expect(409, flow, "POST", "/api-keys", fmt.Sprintf(`{"name":"n","principal":%q,"scopes":["repo:read"]}`, principal))
+		}
+
+		for _, scope := range []string{"policy:read", "policy:onboard", "policy:admin", "agent-key:manage"} {
+			body := fmt.Sprintf(`{"name":"n","principal":"fresh","scopes":["repo:read",%q]}`, scope)
+			k.expect(403, flow, "POST", "/api-keys", body)
+		}
+		for _, principal := range []string{"chief", "lead-1", "peer", "star", "boss", "boot"} {
+			k.expect(409, flow, "POST", "/api-keys", fmt.Sprintf(`{"name":"n","principal":%q,"scopes":["repo:read"]}`, principal))
+		}
+		for _, name := range []string{"fresh", "lead-1", "peer", "star"} {
+			if _, err := st.GetIdentityByUsername(ctx, name); err == nil {
+				t.Errorf("a refused request created %s", name)
+			}
+		}
+		// policy:admin keeps all of that.
+		k.create("kazw", "peer", `"agent-key:manage"`, "")
+		k.create("kazw", "star", `"repo:read"`, "")
+
+		// The policy and settings stay out of reach, as do the caller's own keys.
+		for _, c := range [][3]string{
+			{"GET", "/policy", ""}, {"PUT", "/policy", `{}`}, {"GET", "/policy/rules", ""}, {"GET", "/policy/revisions", ""},
+			{"POST", "/policy/rollback", `{"revision":1}`}, {"POST", "/policy/groups", `{"name":"g"}`},
+			{"POST", "/policy/rules", `{"repo":"*","principals":["flow"],"capabilities":["*"]}`},
+			{"POST", "/policy/check", `{}`}, {"GET", "/policy/audit", ""}, {"GET", "/settings", ""},
+			{"POST", "/user/tokens", `{"name":"n"}`}, {"GET", "/user/tokens", ""},
+		} {
+			k.expect(403, flow, c[0], c[1], c[2])
+		}
+		// Neither the rule nor the scope is enough alone.
+		_, narrow := seedKey("flow", "repo:read")
+		_, scopeOnly := seedKey("id-chief", policy.CapAgentKeyManage)
+		for _, key := range []string{narrow, scopeOnly, worker, "ops"} {
+			k.expect(403, key, "GET", "/api-keys?principal=local-worker-1", "")
+		}
+
+		// policy:onboard cannot hand it out, take it away or change who has it.
+		for _, c := range [][3]string{
+			{"POST", "/policy/rules", `{"repo":"*","principals":["new"],"capabilities":["agent-key:manage"]}`},
+			{"DELETE", "/policy/rules/1?expected_revision=2", ""},
+			{"PUT", "/policy/rules/1?expected_revision=2", `{"repo":"*","principals":["flow"],"capabilities":["repo:read"]}`},
+			{"PUT", "/policy/groups/minters/members/new", ""},
+			{"DELETE", "/policy/groups/minters/members/peer", ""},
+			{"DELETE", "/policy/groups/minters", ""},
+			{"POST", "/policy/rules", `{"repo":"x","principals":["peer"],"capabilities":["repo:read"]}`},
+		} {
+			k.expect(403, "ops", c[0], c[1], c[2])
+		}
+
+		k.expect(204, flow, "DELETE", "/api-keys/"+id, "")
+		k.expect(401, worker, "GET", "/user/tokens", "")
+	})
+}
+
+// A key with key:manage cannot make itself one that reaches the key or policy
+// API, even if its owner may use them.
+func TestUserTokens_KeepGlobalCapabilities(t *testing.T) {
+	st := openTestStore(t)
+	k := newKeyAPI(t, st)
+	pol, err := policy.Parse([]byte(`{"combine": [
+		{"repo": "*", "principals": ["kazw"], "capabilities": ["policy:admin"]},
+		{"repo": "*", "principals": ["minter"], "capabilities": ["agent-key:manage", "policy:read", "key:manage"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Save(t.Context(), st, pol, 1, "test", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, narrow := k.create("kazw", "minter", `"key:manage","policy:read"`, "")
+	for _, scopes := range []string{`["agent-key:manage"]`, `["*"]`, `[]`, `null`, `["repo:read","policy:admin"]`} {
+		k.expect(403, narrow, "POST", "/user/tokens", `{"name":"n","scopes":`+scopes+`}`)
+	}
+	k.expect(403, narrow, "POST", "/user/tokens", `{"name":"n"}`)
+	k.expect(201, narrow, "POST", "/user/tokens", `{"name":"n","scopes":["repo:read","policy:read"]}`)
+
+	_, wide := k.create("kazw", "minter", `"key:manage","agent-key:manage"`, "")
+	k.expect(201, wide, "POST", "/user/tokens", `{"name":"n","scopes":["agent-key:manage"]}`)
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,28 @@ func RegisterAPIKeyRoutes(r *mux.Router) {
 	r.HandleFunc("/api-keys", handleListAPIKeys).Methods("GET")
 	r.HandleFunc("/api-keys", handleCreateAPIKey).Methods("POST")
 	r.HandleFunc("/api-keys/{id}", handleRevokeAPIKey).Methods("DELETE")
+}
+
+// keyManager is an authorized caller of the key API.
+type keyManager struct {
+	*policyRequest
+	// delegated is set for callers with agent-key:manage but not policy:admin.
+	// They only reach the keys of agents, and create none with rights over the
+	// policy or over keys.
+	delegated bool
+}
+
+func authorizeKeyManager(w http.ResponseWriter, r *http.Request) (keyManager, bool) {
+	req, ok := authorizeGlobal(w, r, policy.CapPolicyAdmin, policy.CapAgentKeyManage)
+	if !ok {
+		return keyManager{}, false
+	}
+	return keyManager{policyRequest: req, delegated: !req.holds(policy.CapPolicyAdmin)}, true
+}
+
+// sees reports whether the caller may know about the keys of owner.
+func (m keyManager) sees(owner *domain.Identity) bool {
+	return !m.delegated || owner.Type == domain.IdentityTypeAgent
 }
 
 type apiKeyResponse struct {
@@ -99,8 +122,9 @@ func cleanKeyScopes(raw []string) ([]string, error) {
 
 // agentForKey returns the agent identity named principal, creating it if the
 // name is new. It returns errKeyPrincipal for a person, a service, and anyone
-// with bootstrap or super admin rights under pol.
-func agentForKey(ctx context.Context, store domain.Store, pol *policy.Policy, principal string) (*domain.Identity, error) {
+// with bootstrap or super admin rights. Delegated callers also get it for agents
+// with rights over the policy or over keys.
+func (m keyManager) agentForKey(ctx context.Context, store domain.Store, principal string) (*domain.Identity, error) {
 	ident, err := store.GetIdentityByUsername(ctx, principal)
 	if errors.Is(err, domain.ErrIdentityNotFound) {
 		// The name may be the ID of an identity with another username, which
@@ -120,8 +144,10 @@ func agentForKey(ctx context.Context, store domain.Store, pol *policy.Policy, pr
 	if ident != nil {
 		who.Subject = ident.ID
 	}
-	if pol.IsBootstrap(who) || pol.ListedSuperAdmin(who) {
+	if pol := m.snap.Policy; pol.IsBootstrap(who) || pol.ListedSuperAdmin(who) {
 		return nil, fmt.Errorf("%w: %q is a super admin or bootstrap principal", errKeyPrincipal, principal)
+	} else if m.delegated && pol.NamesPrivileged(who) {
+		return nil, fmt.Errorf("%w: the policy gives %q \"*\", policy:* or agent-key:manage; creating its keys requires policy:admin", errKeyPrincipal, principal)
 	}
 	if ident == nil {
 		return store.UpsertIdentity(ctx, principal, principal, principal, domain.IdentityTypeAgent)
@@ -133,7 +159,7 @@ func agentForKey(ctx context.Context, store domain.Store, pol *policy.Policy, pr
 }
 
 func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
-	admin, ok := authorizePolicyAdmin(w, r)
+	caller, ok := authorizeKeyManager(w, r)
 	if !ok {
 		return
 	}
@@ -164,6 +190,10 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeAPIKeyError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if caller.delegated && slices.ContainsFunc(scopes, policy.IsGlobalCapability) {
+		writeAPIKeyError(w, http.StatusForbidden, "policy:* and agent-key:manage scopes require policy:admin")
+		return
+	}
 	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
 		writeAPIKeyError(w, http.StatusBadRequest, "expires_at must be in the future")
 		return
@@ -175,12 +205,11 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	pol := policy.ActiveFromContext(ctx)
 	var owner *domain.Identity
 	var key *domain.APIKey
 	err = domain.StoreFromContext(ctx).Transaction(ctx, func(tx domain.Store) error {
 		var err error
-		if owner, err = agentForKey(ctx, tx, pol, req.Principal); err != nil {
+		if owner, err = caller.agentForKey(ctx, tx, req.Principal); err != nil {
 			return err
 		}
 		// Principal stays empty: the key belongs to the agent, not to the admin
@@ -203,12 +232,13 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		apiKeyFailure(w, r, "failed to create API key", err)
 		return
 	}
-	logAPIKey(r, "API key created", admin, owner.Username, key.ID)
+	logAPIKey(r, "API key created", caller.id, owner.Username, key.ID)
 	writeJSON(w, http.StatusCreated, createAPIKeyResponse{apiKeyResponse: toAPIKeyResponse(key, owner), Key: plaintext})
 }
 
 func handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizePolicyAdmin(w, r); !ok {
+	caller, ok := authorizeKeyManager(w, r)
+	if !ok {
 		return
 	}
 	principal := r.URL.Query().Get("principal")
@@ -219,7 +249,7 @@ func handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	owner, err := store.GetIdentityByUsername(ctx, principal)
-	if errors.Is(err, domain.ErrIdentityNotFound) {
+	if errors.Is(err, domain.ErrIdentityNotFound) || err == nil && !caller.sees(owner) {
 		writeJSON(w, http.StatusOK, []apiKeyResponse{})
 		return
 	}
@@ -240,7 +270,7 @@ func handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
-	admin, ok := authorizePolicyAdmin(w, r)
+	caller, ok := authorizeKeyManager(w, r)
 	if !ok {
 		return
 	}
@@ -251,7 +281,11 @@ func handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		err = domain.ErrAPIKeyNotFound
 	} else if _, owner, err = store.GetAPIKey(ctx, keyID); err == nil {
-		err = store.RevokeAPIKey(ctx, owner.ID, keyID)
+		if caller.sees(owner) {
+			err = store.RevokeAPIKey(ctx, owner.ID, keyID)
+		} else {
+			err = domain.ErrAPIKeyNotFound
+		}
 	}
 	switch {
 	case errors.Is(err, domain.ErrAPIKeyNotFound):
@@ -259,7 +293,7 @@ func handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		apiKeyFailure(w, r, "failed to revoke API key", err)
 	default:
-		logAPIKey(r, "API key revoked", admin, owner.Username, keyID)
+		logAPIKey(r, "API key revoked", caller.id, owner.Username, keyID)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
