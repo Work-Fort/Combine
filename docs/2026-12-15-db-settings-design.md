@@ -80,12 +80,29 @@ The daemon also compares the table with what it last applied every 5 seconds. Th
 | `hive.url`, `hive.cert`, `hive.key`, `hive.ca_cert` | Static | Source of team grants, and certificate paths |
 | `upstream.allowed_hosts`, `upstream.allow_private`, `upstream.ca_cert`, `upstream.github_api_url` | Static | Limit where GitHub tokens are sent; an administrator at runtime must not widen them |
 | `bootstrap_super_admin`, `bootstrap_admins`, `initial_admin_keys` | Static | The operator can always recover access |
+| `allow_keyless`, `anon_access` | Static | Decide who gets in without an account; see below |
 | `policy_file` | Static | Deprecated fallback, already replaced by the database policy |
 | `http.cors.*` | Static | Browser security boundary |
 | `lfs.enabled`, `lfs.ssh_enabled` | Static | Decide which protocols are exposed |
 | `log.*` | Static | Needed before the database opens |
 | `testrun` | Static | Tests only |
 
-## Open question
+## Anonymous and keyless access
 
-`allow_keyless` and `anon_access` are in the same table but control access, so this API neither shows nor changes them. Should they become manageable, and if so, only by super admins?
+`allow_keyless` and `anon_access` have rows in the same table but control access. They are startup settings, and this API, the CLI and MCP neither show nor change them. Changing them at runtime would need a new decision.
+
+| Flag | Environment | Config file | Values | Default |
+|---|---|---|---|---|
+| `--allow-keyless` | `COMBINE_ALLOW_KEYLESS` | `allow_keyless` | `true`, `false` | `true` |
+| `--anon-access` | `COMBINE_ANON_ACCESS` | `anon_access` | `no-access`, `read-only`, `read-write`, `admin-access` | `read-only` |
+
+The order is the opposite of the managed settings:
+
+1. flag, environment or config file
+2. the existing database row, so that an upgrade changes nobody's access
+3. the default, if there is no row
+
+- **Invalid values:** any other startup value, even an empty one, stops the process. So does an unusable row when the daemon starts without a startup value. If a row becomes unusable while the daemon runs, access is denied.
+- **Logs:** at startup the daemon logs each value and its source. It warns if a value other than the default comes from the database, and if a startup value overrides a different row.
+- **Processes:** the daemon passes explicit values to Git hooks in their environment. Without one, every process reads the row each time, as before. `combine admin` does not see the daemon's flags, only the environment and config file; none of its commands checks these settings today.
+- **Rows:** nothing writes them any more. They stay because they hold the values to preserve.

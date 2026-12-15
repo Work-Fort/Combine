@@ -29,6 +29,38 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_HTTP_LISTEN_ADDR` | HTTP listen address | `:23232` |
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
+| `COMBINE_ALLOW_KEYLESS` | Accept Git over HTTP without credentials and SSH without a key (`true` or `false`) | database value, or `true` |
+| `COMBINE_ANON_ACCESS` | Access without an account (`no-access`, `read-only`, `read-write` or `admin-access`) | database value, or `read-only` |
+
+## Anonymous and keyless access
+
+To turn both off, start the daemon with:
+
+```bash
+combine daemon --allow-keyless=false --anon-access=no-access
+```
+
+The environment variables above and the config file keys `allow_keyless` and
+`anon_access` do the same. A flag wins over the environment, which wins over the
+config file. Changes need a restart.
+
+- `--allow-keyless=false` refuses Git over HTTP without valid credentials and
+  SSH without a key. An SSH key that nobody registered still counts as a key, so
+  its holder gets anonymous access. Set `--anon-access=no-access` to stop that too.
+- `--anon-access` applies to callers without an account, on public repositories
+  and on ones that do not exist yet. Signed-in users can still read public
+  repositories. Private repositories are never open to anonymous callers.
+- While an authorization policy is active, it decides access to repositories
+  and `--anon-access` has no effect on Git over HTTP or SSH.
+
+Any other value, even an empty one, stops the daemon from starting. Without a
+startup value, the `allow_keyless` and `anon_access` rows in the `settings` table
+still apply, so upgrading changes nothing. The daemon logs each value and its
+source at startup, and warns if a row holds a value other than the default or is
+overridden.
+
+Git hooks get the daemon's values. `combine admin` runs separately and sees only
+the environment and config file, so prefer those over flags if you use it.
 
 ## Runtime settings
 

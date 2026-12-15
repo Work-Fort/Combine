@@ -20,6 +20,7 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 - **Super admin:** Human-only role above `policy:admin` (policy group `super_admin`, `--bootstrap-super-admin`), protected from every other caller and audited in `012_super_admin_audit.sql`. Adds `combine whoami` and `combine policy audit`, and deprecates `--bootstrap-admin`.
 - **Hive teams:** `team:<slug>` policy principals, synced from Hive over mTLS (`--hive-*`, `013_hive_teams.sql`, `combine policy teams`, `combine admin team-sync`). Grants stop after 24 hours without a successful check. API keys and SSH keys now record the verified principal that created them.
 - **Database settings:** Job schedules, maintenance workers, the default ref format and the event and Hive sync tuning change at runtime through `/api/v1/settings`, `combine settings` and MCP, audited in `014_setting_changes.sql`. The matching flags are deprecated. See `docs/2026-12-15-db-settings-design.md`.
+- **Anonymous and keyless access:** `--anon-access` and `--allow-keyless` set access without an account at startup. They win over the old rows in the `settings` table, which apply only where no startup value is given.
 
 ## Remaining
 
