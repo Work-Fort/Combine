@@ -62,7 +62,7 @@ func selfSigned(t *testing.T, dir, name string) (certFile, keyFile string) {
 }
 
 // newHive starts a fake Hive that requires a client certificate.
-func newHive(t *testing.T, h http.HandlerFunc) (*Syncer, *sqlite.Store, Config) {
+func newHive(t *testing.T, h http.HandlerFunc) (*Syncer, domain.Store, Config) {
 	t.Helper()
 	dir := t.TempDir()
 	srvCert, srvKey := selfSigned(t, dir, "hive")

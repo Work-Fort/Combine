@@ -36,7 +36,7 @@ func TestTeamDirectory(t *testing.T) {
 		}
 	}
 	testTeamDirectory(t, st, func() error {
-		_, err := st.db.Exec("UPDATE team_directory SET teams = '[{' WHERE id = 1")
+		_, err := st.db.ExecContext(t.Context(), "UPDATE team_directory SET teams = '[{' WHERE id = 1")
 		return err
 	})
 	testCredentialPrincipals(t, st)

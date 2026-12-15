@@ -59,7 +59,7 @@ Members are matched by what the credential proves, never by username:
 | `cbk_` API key, registered SSH key, LFS token | whoever created the key |
 | SSH user certificate, OIDC token of an agent or service | nothing |
 
-API keys and SSH keys created before v0.8 do not record their creator, and neither do keys from `combine admin token create`. They keep their direct and group grants but get no team grants: create a new key, or remove and re-add the SSH key.
+API keys and SSH keys created before Combine supported teams do not record their creator, and neither do keys from `combine admin token create`. They keep their direct and group grants but get no team grants: create a new key, or remove and re-add the SSH key.
 
 - Teams are not groups. A `team:` value in a token's groups claim or a policy group with such a name never matches, and a team cannot be a group member.
 - Teams never make anyone a super admin.

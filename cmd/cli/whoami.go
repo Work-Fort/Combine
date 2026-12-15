@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -28,11 +29,12 @@ func NewWhoamiCmd() *cobra.Command {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
 			var user struct {
-				Subject        string `json:"subject"`
-				Username       string `json:"username"`
-				AuthMethod     string `json:"auth_method"`
-				SuperAdmin     bool   `json:"super_admin"`
-				SuperAdminNote string `json:"super_admin_note"`
+				Subject        string   `json:"subject"`
+				Username       string   `json:"username"`
+				AuthMethod     string   `json:"auth_method"`
+				SuperAdmin     bool     `json:"super_admin"`
+				SuperAdminNote string   `json:"super_admin_note"`
+				Teams          []string `json:"teams"`
 			}
 			if err := json.Unmarshal(raw, &user); err != nil {
 				return fmt.Errorf("decode response: %w", err)
@@ -42,6 +44,9 @@ func NewWhoamiCmd() *cobra.Command {
 				user.Username, user.Subject, user.AuthMethod, user.SuperAdmin)
 			if user.SuperAdminNote != "" {
 				fmt.Fprintf(w, "Note:\t%s\n", user.SuperAdminNote)
+			}
+			if len(user.Teams) > 0 {
+				fmt.Fprintf(w, "Teams:\t%s\n", strings.Join(user.Teams, ", "))
 			}
 			return w.Flush()
 		},
