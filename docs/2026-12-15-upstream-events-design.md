@@ -50,7 +50,12 @@ Semantics worth knowing:
 - **`actor`** is empty where the API does not say who acted: `updated`, `reopened`, `ci`. `author_association` is empty on runs and releases, because the API has none there.
 - **`head_repo`** equals `upstream_repo` for our own branches. It is empty if the fork was deleted.
 - **`workflow_run`:** a run waiting for approval (`action_required`) is reported by GitHub as completed, and later runs as the same attempt. It is treated as unfinished. Skipped runs have no `started`.
-- **`ci`:** one result per head repo, branch and commit, once all known runs have finished and a further poll shows nothing new. Any `failure`, `timed_out` or `startup_failure` gives `failure`; otherwise any success gives `success`. Cancelled, skipped, neutral and stale runs are ignored, so a commit with one successful and one cancelled run is a `success`. Emitted again only when the result changes.
+- **`ci`:** one result per head repo, branch and commit, once all known runs have finished and a further poll shows nothing new. The first match decides:
+  1. `failure`: any run ended in `failure`, `timed_out` or `startup_failure`.
+  2. `cancelled`: the latest run of any workflow was cancelled, for example by a job's time limit. A cancelled run does not count once a newer run of the same workflow exists for the same head repo, branch and commit, whatever that run's result. Workflows are told apart by their GitHub id, because two files may share a name; runs stored before ids were recorded are compared by name.
+  3. `success`: any run succeeded.
+
+  Otherwise there is no event: skipped, neutral and stale runs say nothing themselves. `url` links to the newest run that decided the result, and `title` names the workflows that did. Emitted again, with a new id, only when the result changes.
 - **`release/ready`:** the release exists and the newest release workflow run on the tag's commit succeeded. Runs for pull requests or forks do not count. Watched for 7 days after publishing.
 - **`release/failed`:** the release workflow failed. This often happens before a release, or even a tag, exists; `tag` is then empty.
 - **Backfill:** the first poll records open issues and pull requests, the latest 20 runs with their CI results, and the latest 5 releases, with `backfill: true`. Older objects produce events only for things that happen after that.
