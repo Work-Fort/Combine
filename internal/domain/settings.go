@@ -40,6 +40,34 @@ type StaticSetting struct {
 	Name string
 }
 
+// Keys in the settings table that control access. The rows only hold values
+// from before the settings had flags; nothing but startup options sets them.
+const (
+	SettingAllowKeyless = "allow_keyless"
+	SettingAnonAccess   = "anon_access"
+)
+
+// Access used if neither the operator nor the database says otherwise.
+const (
+	DefaultAllowKeyless = true
+	DefaultAnonAccess   = ReadOnlyAccess
+)
+
+// StartupValue is a value given by flag, environment or config file.
+type StartupValue[T any] struct {
+	Value  T
+	Source SettingSource
+	// Name is what the operator set, e.g. "--anon-access".
+	Name string
+}
+
+// AccessSettings are the access settings given at startup. Unlike a
+// StaticSetting they win over the database, which applies where one is nil.
+type AccessSettings struct {
+	AllowKeyless *StartupValue[bool]
+	AnonAccess   *StartupValue[AccessLevel]
+}
+
 // SettingActor is who changes a setting.
 type SettingActor struct {
 	ID         string

@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -219,21 +220,80 @@ func staticSettings(cfg *Config) map[string]domain.StaticSetting {
 		if s.value == "" {
 			continue // an empty value has always meant the default
 		}
-		env := EnvPrefix + "_" + strings.ToUpper(strings.ReplaceAll(s.viperKey, ".", "_"))
-		static := domain.StaticSetting{Value: s.value}
-		switch {
-		case changedFlags[s.viperKey] != "":
-			static.Source, static.Name = domain.SettingFromFlag, changedFlags[s.viperKey]
-		case os.Getenv(env) != "":
-			static.Source, static.Name = domain.SettingFromEnvironment, env
-		case viper.InConfig(s.viperKey):
-			static.Source, static.Name = domain.SettingFromConfigFile, s.viperKey
-		default:
+		source, name := settingSource(s.viperKey)
+		if source == domain.SettingFromDefault {
 			continue
 		}
-		out[s.setting] = static
+		out[s.setting] = domain.StaticSetting{Value: s.value, Source: source, Name: name}
 	}
 	return out
+}
+
+func envName(viperKey string) string {
+	return EnvPrefix + "_" + strings.ToUpper(strings.ReplaceAll(viperKey, ".", "_"))
+}
+
+// settingSource tells where viper's value for a key comes from, and what the
+// operator set there.
+func settingSource(viperKey string) (domain.SettingSource, string) {
+	switch env := envName(viperKey); {
+	case changedFlags[viperKey] != "":
+		return domain.SettingFromFlag, changedFlags[viperKey]
+	case os.Getenv(env) != "":
+		return domain.SettingFromEnvironment, env
+	case viper.InConfig(viperKey):
+		return domain.SettingFromConfigFile, viperKey
+	default:
+		return domain.SettingFromDefault, ""
+	}
+}
+
+// accessSettings returns the explicitly configured access settings.
+func accessSettings() (domain.AccessSettings, error) {
+	var out domain.AccessSettings
+	var err error
+	if out.AllowKeyless, err = startupValue("allow_keyless", parseTrueFalse); err != nil {
+		return out, err
+	}
+	out.AnonAccess, err = startupValue("anon_access", parseAnonAccess)
+	return out, err
+}
+
+// startupValue returns nil if the key is not configured. Anything configured
+// but unusable is an error, even an empty value: falling back could allow more
+// access than the operator meant to.
+func startupValue[T any](viperKey string, parse func(string) (T, error)) (*domain.StartupValue[T], error) {
+	source, name := settingSource(viperKey)
+	raw := viper.GetString(viperKey)
+	if source != domain.SettingFromFlag {
+		// Viper treats an empty variable as unset.
+		if v, ok := os.LookupEnv(envName(viperKey)); ok && v == "" {
+			source, name, raw = domain.SettingFromEnvironment, envName(viperKey), ""
+		}
+	}
+	if source == domain.SettingFromDefault {
+		return nil, nil
+	}
+	value, err := parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("%s: invalid value %q: %w", name, raw, err)
+	}
+	return &domain.StartupValue[T]{Value: value, Source: source, Name: name}, nil
+}
+
+func parseTrueFalse(s string) (bool, error) {
+	if s != "true" && s != "false" {
+		return false, errors.New("must be true or false")
+	}
+	return s == "true", nil
+}
+
+func parseAnonAccess(s string) (domain.AccessLevel, error) {
+	var level domain.AccessLevel
+	if err := level.UnmarshalText([]byte(s)); err != nil {
+		return domain.NoAccess, errors.New("must be no-access, read-only, read-write or admin-access")
+	}
+	return level, nil
 }
 
 // BindDaemonFlags binds daemon/serve CLI flags present on flags to viper keys.
@@ -259,6 +319,8 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"hive-ca-cert":             "hive.ca_cert",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
+		"allow-keyless":            "allow_keyless",
+		"anon-access":              "anon_access",
 		"bootstrap-admin":          "bootstrap_admins",
 		"bootstrap-super-admin":    "bootstrap_super_admin",
 		"git-ref-format":           "git.ref_format",
@@ -478,7 +540,10 @@ type Config struct {
 	InitialAdminKeys []string
 	// StaticSettings are the settings kept in the database that were also given
 	// by flag, environment or config file, by setting key.
-	StaticSettings  map[string]domain.StaticSetting
+	StaticSettings map[string]domain.StaticSetting
+	// Access holds the access settings given the same way. They win over the
+	// database.
+	Access          domain.AccessSettings
 	DataPath        string
 	PolicyFile      string
 	BootstrapAdmins []string
@@ -659,7 +724,13 @@ func FromViper() (*Config, error) {
 		}
 	}
 
+	access, err := accessSettings()
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &Config{
+		Access:     access,
 		Name:       viper.GetString("name"),
 		DataPath:   dataPath,
 		PolicyFile: policyFile,
@@ -928,6 +999,13 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_SUPER_ADMIN=%s", strings.Join(c.BootstrapSuperAdmins, ",")),
 	}...)
+	// Left out if not configured, so that hooks use the database value too.
+	if v := c.Access.AllowKeyless; v != nil {
+		envs = append(envs, fmt.Sprintf("%s=%t", envName("allow_keyless"), v.Value))
+	}
+	if v := c.Access.AnonAccess; v != nil {
+		envs = append(envs, fmt.Sprintf("%s=%s", envName("anon_access"), v.Value))
+	}
 
 	return envs
 }
