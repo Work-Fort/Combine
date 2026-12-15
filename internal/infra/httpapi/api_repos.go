@@ -55,6 +55,8 @@ type repoResponse struct {
 	AllowRebaseMerge       bool       `json:"allow_rebase_merge"`
 	CreatedAt              time.Time  `json:"created_at"`
 	UpdatedAt              time.Time  `json:"updated_at"`
+
+	UpstreamAllowTrunkForcePush bool `json:"upstream_allow_trunk_force_push,omitempty"`
 }
 
 func repoToResponse(r *domain.Repo) repoResponse {
@@ -78,6 +80,8 @@ func repoToResponse(r *domain.Repo) repoResponse {
 		AllowRebaseMerge:       r.AllowRebaseMerge,
 		CreatedAt:              r.CreatedAt,
 		UpdatedAt:              r.UpdatedAt,
+
+		UpstreamAllowTrunkForcePush: r.UpstreamAllowTrunkForcePush,
 	}
 	if r.UpstreamURL != "" {
 		resp.UpstreamSyncMode = r.UpstreamSyncMode
@@ -259,6 +263,8 @@ type upstreamStatusResponse struct {
 	LastSyncStatus string     `json:"last_sync_status,omitempty"`
 	LastSyncError  string     `json:"last_sync_error,omitempty"`
 
+	AllowTrunkForcePush bool `json:"allow_trunk_force_push"`
+
 	UpstreamEvents  bool                     `json:"upstream_events"`
 	ReleaseWorkflow string                   `json:"release_workflow"`
 	EventSources    []upstreamSourceResponse `json:"event_sources"`
@@ -324,6 +330,8 @@ func upstreamFromRepo(r *domain.Repo) upstreamStatusResponse {
 		LastSyncAt:     r.UpstreamLastSyncAt,
 		LastSyncStatus: r.UpstreamLastSyncStatus,
 		LastSyncError:  r.UpstreamLastSyncError,
+
+		AllowTrunkForcePush: r.UpstreamAllowTrunkForcePush,
 
 		UpstreamEvents:  r.UpstreamEvents,
 		ReleaseWorkflow: r.UpstreamReleaseWorkflow,
@@ -479,6 +487,7 @@ func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.CallerIsAdmin = isRepoAdminCaller(ctx, be, name)
+	req.Caller = domain.IdentityFromContext(ctx)
 
 	res, err := be.PublishBranch(ctx, name, req)
 	if err != nil {

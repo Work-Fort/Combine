@@ -301,6 +301,40 @@ func TestSelectiveUpstreamSyncAndPublish(t *testing.T) {
 		t.Fatalf("expected 200 publishing feat/pr-ready, got %d: %s", code, body)
 	}
 
+	// Rewrite the published branch: a plain publish conflicts, a lease updates it.
+	oldSHA, _ := runGitE2E(t, localWork, nil, "rev-parse", "HEAD")
+	oldSHA = strings.TrimSpace(oldSHA)
+	_, _ = runGitE2E(t, localWork, nil, "commit", "--amend", "-m", "reworded feature commit")
+	newSHA, _ := runGitE2E(t, localWork, nil, "rev-parse", "HEAD")
+	newSHA = strings.TrimSpace(newSHA)
+	if out, err := runGitE2E(t, localWork, nil, "push", "--force", "origin", "feat/pr-ready"); err != nil {
+		t.Fatalf("push rewritten feat/pr-ready: %v\n%s", err, out)
+	}
+	for _, tc := range []struct {
+		lease  any
+		target string
+		want   int
+	}{
+		{nil, "feat/pr-ready", http.StatusConflict},
+		{"", "feat/pr-ready", http.StatusBadRequest},
+		{oldSHA[:12], "feat/pr-ready", http.StatusBadRequest},
+		{newSHA, "feat/pr-ready", http.StatusConflict},
+		{oldSHA, "main", http.StatusForbidden},
+		{oldSHA, "feat/pr-ready", http.StatusOK},
+	} {
+		req := map[string]any{"branch": "feat/pr-ready", "upstream_branch": tc.target}
+		if tc.lease != nil {
+			req["force_with_lease"] = tc.lease
+		}
+		code, body = doCombineAPI(t, d, tok, http.MethodPost, "/api/v1/repos/sync-repo/upstream/publish", req)
+		if code != tc.want {
+			t.Fatalf("publish to %s with lease %v = %d, want %d: %s", tc.target, tc.lease, code, tc.want, body)
+		}
+	}
+	if got, _ := runGitE2E(t, upstreamBare, nil, "rev-parse", "refs/heads/feat/pr-ready"); strings.TrimSpace(got) != newSHA {
+		t.Fatalf("upstream feat/pr-ready = %q, want %s", got, newSHA)
+	}
+
 	// Verify ONLY feat/pr-ready reached upstream (wip/scratch stays strictly local inside Combine).
 	upRefs, err := runGitE2E(t, upstreamBare, nil, "for-each-ref", "--format=%(refname)", "refs/heads")
 	if err != nil {

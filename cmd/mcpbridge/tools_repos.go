@@ -148,6 +148,7 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithArray("public_tags", mcp.Description("Allowlisted public tag patterns (e.g. v*)"), mcp.WithStringItems()),
 			mcp.WithString("sync_mode", mcp.Description("Inbound sync mode: off, manual, or auto")),
 			mcp.WithBoolean("allow_trunk_push", mcp.Description("Allow pushing/merging directly to local trunk branch")),
+			mcp.WithBoolean("allow_trunk_force_push", mcp.Description("Let repo admins force-publish trunk with a lease; also needs allow_trunk_push (default false)")),
 			mcp.WithBoolean("upstream_events", mcp.Description("Poll the GitHub upstream for events (default false)")),
 			mcp.WithString("release_workflow", mcp.Description("GitHub Actions workflow that builds releases (default Release)")),
 			mcp.WithBoolean("private", mcp.Description("Whether the repository is private")),
@@ -167,7 +168,7 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 				"upstream_url": upstreamURL,
 			}
 			if args := request.GetArguments(); args != nil {
-				for _, k := range []string{"public_branches", "public_tags", "allow_trunk_push", "private", "upstream_events", "release_workflow"} {
+				for _, k := range []string{"public_branches", "public_tags", "allow_trunk_push", "allow_trunk_force_push", "private", "upstream_events", "release_workflow"} {
 					if v, ok := args[k]; ok {
 						payload[k] = v
 					}
@@ -196,6 +197,7 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithArray("public_tags", mcp.Description("Allowlisted public tag patterns"), mcp.WithStringItems()),
 			mcp.WithString("sync_mode", mcp.Description("Inbound sync mode: off, manual, or auto")),
 			mcp.WithBoolean("allow_trunk_push", mcp.Description("Allow pushing/merging directly to local trunk branch")),
+			mcp.WithBoolean("allow_trunk_force_push", mcp.Description("Let repo admins force-publish trunk with a lease; also needs allow_trunk_push (default false)")),
 			mcp.WithBoolean("upstream_events", mcp.Description("Poll the GitHub upstream for events (default false)")),
 			mcp.WithString("release_workflow", mcp.Description("GitHub Actions workflow that builds releases (default Release)")),
 		),
@@ -212,7 +214,7 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 				payload["sync_mode"] = v
 			}
 			if args := request.GetArguments(); args != nil {
-				for _, k := range []string{"public_branches", "public_tags", "allow_trunk_push", "upstream_events", "release_workflow"} {
+				for _, k := range []string{"public_branches", "public_tags", "allow_trunk_push", "allow_trunk_force_push", "upstream_events", "release_workflow"} {
 					if v, ok := args[k]; ok {
 						payload[k] = v
 					}
@@ -264,6 +266,7 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithString("branch", mcp.Required(), mcp.Description("Local branch name in Combine")),
 			mcp.WithString("upstream_branch", mcp.Description("Target branch name on upstream (defaults to branch)")),
 			mcp.WithBoolean("dry_run", mcp.Description("Validate without pushing to upstream")),
+			mcp.WithString("force_with_lease", mcp.Description("Publish a rewritten (non-fast-forward) branch, only if the upstream branch is still at this full commit SHA")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			repo, err := request.RequireString("repo")
@@ -281,6 +284,9 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 			if args := request.GetArguments(); args != nil {
 				if v, ok := args["dry_run"]; ok {
 					payload["dry_run"] = v
+				}
+				if v, ok := args["force_with_lease"]; ok {
+					payload["force_with_lease"] = v
 				}
 			}
 			body, status, err := client.do(ctx, "POST", apiclient.RepoPath(repo)+"/upstream/publish", payload)

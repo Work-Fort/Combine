@@ -43,3 +43,23 @@ func TestUpstreamEventsAPI(t *testing.T) {
 	}
 	expect(400, "root", "PATCH", "/repos/org/app/upstream", `{"upstream_events":true}`) // no upstream_url
 }
+
+func TestTrunkForcePushSettingAPI(t *testing.T) {
+	call := newPolicyAPI(t, []string{"root"})
+	expect := func(want int, user, method, path, body, contains string) {
+		t.Helper()
+		got, resp := call(user, method, path, body)
+		if got != want || !strings.Contains(resp, contains) {
+			t.Errorf("%s %s %s = %d, want %d containing %q: %s", user, method, path, got, want, contains, resp)
+		}
+	}
+	expect(200, "root", "PUT", "/policy", `{"combine": [{"repo": "org/*", "principals": ["bot"], "capabilities": ["repo:read", "repo:write", "pr:write"]}]}`, "")
+	expect(201, "root", "POST", "/repos", `{"name":"org/app"}`, "")
+
+	const on = `{"allow_trunk_force_push":true}`
+	expect(200, "bot", "GET", "/repos/org/app/upstream", "", `"allow_trunk_force_push":false`)
+	expect(403, "bot", "PATCH", "/repos/org/app/upstream", on, "")
+	expect(200, "bot", "GET", "/repos/org/app/upstream", "", `"allow_trunk_force_push":false`)
+	expect(200, "root", "PATCH", "/repos/org/app/upstream", on, `"allow_trunk_force_push":true`)
+	expect(200, "bot", "GET", "/repos/org/app", "", `"upstream_allow_trunk_force_push":true`)
+}

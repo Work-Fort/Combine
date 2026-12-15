@@ -102,9 +102,11 @@ type Repo struct {
 	UpstreamPublicTags     []string
 	UpstreamSyncMode       string
 	UpstreamAllowTrunkPush bool
-	UpstreamLastSyncAt     *time.Time
-	UpstreamLastSyncStatus string
-	UpstreamLastSyncError  string
+	// UpstreamAllowTrunkForcePush additionally lets repo admins force-publish trunk.
+	UpstreamAllowTrunkForcePush bool
+	UpstreamLastSyncAt          *time.Time
+	UpstreamLastSyncStatus      string
+	UpstreamLastSyncError       string
 	// UpstreamEvents opts the repo into polling its GitHub upstream for events.
 	UpstreamEvents bool
 	// UpstreamReleaseWorkflow names the Actions workflow that builds releases.

@@ -259,6 +259,8 @@ type upstreamStatusItem struct {
 	LastSyncStatus string     `json:"last_sync_status,omitempty"`
 	LastSyncError  string     `json:"last_sync_error,omitempty"`
 
+	AllowTrunkForcePush bool `json:"allow_trunk_force_push"`
+
 	UpstreamEvents  bool   `json:"upstream_events"`
 	ReleaseWorkflow string `json:"release_workflow"`
 	EventSources    []struct {
@@ -287,6 +289,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 		syncMode       string
 		private        bool
 		allowTrunkPush bool
+		trunkForcePush bool
 		publicBranches []string
 		publicTags     []string
 		events         bool
@@ -321,6 +324,9 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 			if c.Flags().Changed("allow-trunk-push") {
 				payload["allow_trunk_push"] = allowTrunkPush
 			}
+			if c.Flags().Changed("allow-trunk-force-push") {
+				payload["allow_trunk_force_push"] = trunkForcePush
+			}
 			if len(publicBranches) > 0 {
 				payload["public_branches"] = publicBranches
 			}
@@ -353,6 +359,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 	importCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Allowlisted public tag pattern (repeatable, e.g. v*)")
 	importCmd.Flags().StringVar(&syncMode, "sync-mode", "manual", "Inbound sync mode: off, manual, or auto")
 	importCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow pushing/merging directly to local trunk branch")
+	importCmd.Flags().BoolVar(&trunkForcePush, "allow-trunk-force-push", false, "Let repo admins force-publish trunk with a lease (also needs --allow-trunk-push)")
 	importCmd.Flags().BoolVar(&private, "private", false, "Make repository private")
 	importCmd.Flags().StringVar(&desc, "description", "", "Repository description")
 	importCmd.Flags().StringVar(&projectName, "project-name", "", "Project display name")
@@ -365,6 +372,7 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 		upstreamURL    string
 		syncMode       string
 		allowTrunkPush bool
+		trunkForcePush bool
 		publicBranches []string
 		publicTags     []string
 		events         bool
@@ -392,6 +400,9 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 			if c.Flags().Changed("allow-trunk-push") {
 				payload["allow_trunk_push"] = allowTrunkPush
 			}
+			if c.Flags().Changed("allow-trunk-force-push") {
+				payload["allow_trunk_force_push"] = trunkForcePush
+			}
 			addEventFlags(c, payload, events, releaseFlow)
 
 			client, err := opts.client()
@@ -414,8 +425,8 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
 			tw := newTabWriter(c.OutOrStdout())
-			_, _ = fmt.Fprintf(tw, "repo:\t%s\nupstream_url:\t%s\nsync_mode:\t%s\nallow_trunk_push:\t%t\npublic_branches:\t%v\npublic_tags:\t%v\nlast_sync_status:\t%s\n",
-				st.Repo, st.UpstreamURL, st.SyncMode, st.AllowTrunkPush, st.PublicBranches, st.PublicTags, st.LastSyncStatus)
+			_, _ = fmt.Fprintf(tw, "repo:\t%s\nupstream_url:\t%s\nsync_mode:\t%s\nallow_trunk_push:\t%t\nallow_trunk_force_push:\t%t\npublic_branches:\t%v\npublic_tags:\t%v\nlast_sync_status:\t%s\n",
+				st.Repo, st.UpstreamURL, st.SyncMode, st.AllowTrunkPush, st.AllowTrunkForcePush, st.PublicBranches, st.PublicTags, st.LastSyncStatus)
 			_, _ = fmt.Fprintf(tw, "upstream_events:\t%t\nrelease_workflow:\t%s\n", st.UpstreamEvents, st.ReleaseWorkflow)
 			for _, src := range st.EventSources {
 				at := "never"
@@ -432,6 +443,7 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 	upCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Replace allowlisted public tag patterns")
 	upCmd.Flags().StringVar(&syncMode, "sync-mode", "", "Set sync mode (off, manual, auto)")
 	upCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow direct local trunk push/merge or trunk publish")
+	upCmd.Flags().BoolVar(&trunkForcePush, "allow-trunk-force-push", false, "Let repo admins force-publish trunk with a lease (also needs --allow-trunk-push)")
 	bindEventFlags(upCmd, &events, &releaseFlow)
 	return upCmd
 }
@@ -471,7 +483,7 @@ func newReposSyncCmd(opts *cliOptions) *cobra.Command {
 }
 
 func newReposPublishCmd(opts *cliOptions) *cobra.Command {
-	var asBranch string
+	var asBranch, lease string
 	var dryRun bool
 
 	pubCmd := &cobra.Command{
@@ -489,6 +501,10 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 			}
 			if asBranch != "" {
 				payload["upstream_branch"] = asBranch
+			}
+			// Sent even when empty, so the server refuses it rather than ignoring it.
+			if c.Flags().Changed("force-with-lease") {
+				payload["force_with_lease"] = lease
 			}
 			var res publishBranchResultItem
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/upstream/publish", payload, &res)
@@ -508,6 +524,7 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 	}
 	pubCmd.Flags().StringVar(&asBranch, "as", "", "Target branch name on upstream remote (defaults to local branch name)")
 	pubCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and resolve without pushing to upstream")
+	pubCmd.Flags().StringVar(&lease, "force-with-lease", "", "Publish a rewritten branch, only if the upstream branch is still at this full commit `SHA`")
 	return pubCmd
 }
 
