@@ -1054,6 +1054,55 @@ func TestUpstreamPoller_Run(t *testing.T) {
 	})
 }
 
+// A changed setting applies at once, not at the next tick.
+func TestUpstreamPoller_Wake(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.g.update(func() { e.g.issue(1, "open", -time.Hour) })
+		e.poller.tick = time.Hour
+		e.poller.jitter = func() float64 { return 0 }
+		e.be.Settings().OnChange(e.poller.Wake)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); e.poller.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
+			t.Fatal(err)
+		}
+		for range 500 {
+			if len(e.unread()) > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("the change did not start a poll")
+	})
+}
+
+// The ref format setting applies to repositories created after the change.
+func TestRefFormatSetting(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		dir := t.TempDir()
+		be := New(t.Context(), st, BackendConfig{RepoDir: filepath.Join(dir, "repos"), DataDir: dir}, log.New(io.Discard))
+		for _, format := range []string{"files", "reftable"} {
+			if err := be.Settings().Set(t.Context(), domain.SettingActor{Name: "test"}, map[string]string{domain.SettingGitRefFormat: format}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := be.CreateRepository(t.Context(), format, nil, domain.RepoOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			r, err := be.OpenRepo(format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := r.RefFormat(t.Context()); err != nil || got != format {
+				t.Errorf("new repository uses %q, %v; want %q", got, err, format)
+			}
+		}
+	})
+}
+
 func TestGitHubRepoFromURL(t *testing.T) {
 	for url, want := range map[string]string{
 		"https://github.com/Work-Fort/Combine.git": "Work-Fort/Combine",
