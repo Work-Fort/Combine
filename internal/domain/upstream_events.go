@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -20,6 +21,20 @@ const (
 	DefaultUpstreamEventsRetentionDays = 30
 	DefaultUpstreamReleaseWorkflow     = "Release"
 )
+
+// Bounds of the upstream event settings.
+const (
+	MinUpstreamEventsPollInterval  = 10 * time.Second
+	MaxUpstreamEventsRetentionDays = 36500
+)
+
+// ValidateUpstreamEventsPollInterval checks the bounds.
+func ValidateUpstreamEventsPollInterval(d time.Duration) error {
+	if d != 0 && d < MinUpstreamEventsPollInterval {
+		return fmt.Errorf("poll interval must be 0 (disabled) or at least %s", MinUpstreamEventsPollInterval)
+	}
+	return nil
+}
 
 // ErrUpstreamFeedChanged means the feed was reset, deleted or advanced by
 // someone else since the poll began, so the poll's results must be dropped.

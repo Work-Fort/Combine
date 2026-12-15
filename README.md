@@ -30,6 +30,23 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
 
+## Runtime settings
+
+Job schedules, maintenance workers, the default Git ref format and other
+operational settings live in the database and change without a restart.
+Managing them needs `policy:admin`:
+
+```bash
+combine settings list                                          # values and where each comes from
+combine settings set git_maintenance_schedule "@every 30m"
+combine settings changes                                       # who changed what
+```
+
+The flags `--git-maintenance-schedule`, `--git-maintenance-workers`,
+`--upstream-sync-schedule` and `--git-ref-format`, and their environment
+variables, are deprecated. They apply only while the database has no value. See
+[the design](docs/2026-12-15-db-settings-design.md).
+
 ## GitHub upstream events
 
 Combine can poll a repository's GitHub upstream and record what happens there
@@ -49,7 +66,8 @@ and needs `repo:read`. Polling uses the tokens from `--upstream-token-file`.
 Server-wide settings live in the database and apply without a restart:
 
 ```bash
-combine admin upstream-events --poll-interval 60s --retention-days 30
+combine settings set upstream_events_poll_interval 60s
+combine settings set upstream_events_retention_days 30
 ```
 
 An interval of `0` disables polling. See

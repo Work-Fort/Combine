@@ -1,0 +1,73 @@
+package jobs
+
+import (
+	"context"
+	"strings"
+	"sync"
+
+	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/settings"
+	"github.com/Work-Fort/Combine/internal/infra/cron"
+)
+
+// Schedules keeps the registered jobs running at the times their settings say.
+type Schedules struct {
+	ctx      context.Context
+	sched    *cron.Scheduler
+	settings *settings.Service
+	logger   *log.Logger
+
+	mu     sync.Mutex
+	active map[string]scheduled
+}
+
+type scheduled struct {
+	id   int // 0 if the job is disabled
+	spec string
+}
+
+// NewSchedules returns Schedules that run the jobs with ctx.
+func NewSchedules(ctx context.Context, sched *cron.Scheduler) *Schedules {
+	return &Schedules{
+		ctx:      ctx,
+		sched:    sched,
+		settings: backend.FromContext(ctx).Settings(),
+		logger:   log.FromContext(ctx).WithPrefix("jobs"),
+		active:   make(map[string]scheduled),
+	}
+}
+
+// Apply reschedules the jobs whose schedule changed. A running job finishes.
+// If a schedule cannot be used, the job keeps its current one.
+func (s *Schedules) Apply() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, job := range List() {
+		spec, err := s.settings.Usable(s.ctx, job.Runner.Setting())
+		if err != nil {
+			s.logger.Error("error reading job schedule", "job", name, "err", err)
+			continue
+		}
+		spec = strings.TrimSpace(spec)
+		cur, known := s.active[name]
+		if known && cur.spec == spec {
+			continue
+		}
+		next := scheduled{spec: spec}
+		if !settings.ScheduleDisabled(spec) {
+			if next.id, err = s.sched.AddFunc(spec, job.Runner.Func(s.ctx)); err != nil {
+				s.logger.Warn("error adding cron job", "job", name, "schedule", spec, "err", err)
+				continue
+			}
+		}
+		if cur.id != 0 {
+			s.sched.Remove(cur.id)
+		}
+		s.active[name] = next
+		if known {
+			s.logger.Info("job rescheduled", "job", name, "schedule", spec)
+		}
+	}
+}

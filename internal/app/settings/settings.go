@@ -1,0 +1,218 @@
+// Package settings manages the operational server settings that administrators
+// change while the daemon runs.
+package settings
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"charm.land/log/v2"
+	"github.com/google/uuid"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+const applyTimeout = 10 * time.Second
+
+// Setting is a managed setting and its current value.
+type Setting struct {
+	Definition
+	Value  string
+	Source domain.SettingSource
+	// Invalid explains why a value found in the database is unusable, which
+	// only happens if it was not saved through Service.
+	Invalid error
+}
+
+// Service reads and changes settings. The database wins over the values given
+// at startup, which win over the defaults.
+type Service struct {
+	store  domain.Store
+	static map[string]domain.StaticSetting
+	logger *log.Logger
+
+	// mu serializes changes, so listeners see them in order.
+	mu        sync.Mutex
+	listeners []func()
+	applied   map[string]string
+	lastErr   string
+}
+
+// New returns a Service. static holds the values given at startup by key.
+func New(store domain.Store, static map[string]domain.StaticSetting, logger *log.Logger) *Service {
+	return &Service{store: store, static: static, logger: logger}
+}
+
+// Get returns a managed setting, or ErrNotFound for any other key.
+func (s *Service) Get(ctx context.Context, key string) (Setting, error) {
+	def, err := definition(key)
+	if err != nil {
+		return Setting{}, err
+	}
+	raw, err := s.store.GetSetting(ctx, key)
+	if errors.Is(err, domain.ErrNotFound) {
+		return s.fallback(def), nil
+	}
+	if err != nil {
+		return Setting{}, fmt.Errorf("read setting %s: %w", key, err)
+	}
+	set := Setting{Definition: def, Value: raw, Source: domain.SettingFromDatabase}
+	if v, err := def.parse(strings.TrimSpace(raw)); err != nil {
+		set.Invalid = err
+	} else {
+		set.Value = v
+	}
+	return set, nil
+}
+
+func (s *Service) fallback(def Definition) Setting {
+	if static, ok := s.static[def.Key]; ok {
+		return Setting{Definition: def, Value: static.Value, Source: static.Source}
+	}
+	return Setting{Definition: def, Value: def.Default, Source: domain.SettingFromDefault}
+}
+
+// Usable returns the value of a setting. If the one in the database is
+// invalid, it logs that and returns the startup value or the default.
+func (s *Service) Usable(ctx context.Context, key string) (string, error) {
+	set, err := s.Get(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if set.Invalid != nil {
+		fallback := s.fallback(set.Definition)
+		s.logger.Error("ignoring invalid setting in the database", "setting", key, "value", set.Value, "err", set.Invalid, "using", fallback.Value)
+		return fallback.Value, nil
+	}
+	return set.Value, nil
+}
+
+// List returns every managed setting.
+func (s *Service) List(ctx context.Context) ([]Setting, error) {
+	out := make([]Setting, 0, len(definitions))
+	for _, def := range definitions {
+		set, err := s.Get(ctx, def.Key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, set)
+	}
+	return out, nil
+}
+
+// Set validates values, then saves them and who changed them in one
+// transaction. Running jobs have been rescheduled when it returns.
+func (s *Service) Set(ctx context.Context, actor domain.SettingActor, values map[string]string) error {
+	parsed := make(map[string]string, len(values))
+	for key, raw := range values {
+		def, err := definition(key)
+		if err != nil {
+			return err
+		}
+		v, err := def.parse(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", domain.ErrInvalidSetting, key, err)
+		}
+		parsed[key] = v
+	}
+	keys := slices.Sorted(maps.Keys(parsed))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.Transaction(ctx, func(tx domain.Store) error {
+		for _, key := range keys {
+			old, err := tx.GetSetting(ctx, key)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+			if err := tx.SetSetting(ctx, key, parsed[key]); err != nil {
+				return err
+			}
+			id, err := uuid.NewV7()
+			if err != nil {
+				return err
+			}
+			if err := tx.CreateSettingChange(ctx, &domain.SettingChange{
+				ID: id.String(), Key: key, Actor: actor, OldValue: old, NewValue: parsed[key], CreatedAt: time.Now(),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("save settings: %w", err)
+	}
+	for _, key := range keys {
+		s.logger.Info("setting changed", "setting", key, "value", parsed[key], "by", actor.Name)
+	}
+
+	// The change is saved, so apply it even if the caller has gone away.
+	applyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), applyTimeout)
+	defer cancel()
+	s.refresh(applyCtx)
+	return nil
+}
+
+// Changes returns up to limit changes, newest first.
+func (s *Service) Changes(ctx context.Context, limit int) ([]*domain.SettingChange, error) {
+	return s.store.ListSettingChanges(ctx, limit)
+}
+
+// OnChange registers fn to be called after settings changed. It must not block
+// or call Set.
+func (s *Service) OnChange(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listeners = append(s.listeners, fn)
+}
+
+// Watch applies changes made by other processes, such as combine admin on the
+// same host or another daemon on the same database, until ctx is done.
+func (s *Service) Watch(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		s.mu.Lock()
+		s.refresh(ctx)
+		s.mu.Unlock()
+	}
+}
+
+// refresh calls the listeners if the stored values differ from those last
+// seen. The caller holds mu.
+func (s *Service) refresh(ctx context.Context) {
+	stored := make(map[string]string, len(definitions))
+	for _, def := range definitions {
+		v, err := s.store.GetSetting(ctx, def.Key)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			if ctx.Err() == nil && err.Error() != s.lastErr {
+				s.logger.Error("failed to read settings, changes are applied once this works again", "err", err)
+				s.lastErr = err.Error()
+			}
+			return
+		}
+		stored[def.Key] = v
+	}
+	s.lastErr = ""
+	if s.applied != nil && maps.Equal(stored, s.applied) {
+		return
+	}
+	s.applied = stored
+	for _, fn := range s.listeners {
+		fn()
+	}
+}

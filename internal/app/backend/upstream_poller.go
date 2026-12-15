@@ -66,6 +66,7 @@ type UpstreamPoller struct {
 	// jitter returns a number in [0, 1).
 	jitter func() float64
 	tick   time.Duration
+	wake   chan struct{}
 }
 
 // NewUpstreamPoller validates the API configuration and returns a poller.
@@ -101,6 +102,7 @@ func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
 		now:    time.Now,
 		jitter: rand.Float64,
 		tick:   pollerTick,
+		wake:   make(chan struct{}, 1),
 	}
 	cfg.Now = func() time.Time { return p.now() }
 	client, err := github.New(cfg)
@@ -149,6 +151,14 @@ func (s *pollSchedule) due(now time.Time, interval time.Duration) bool {
 	return !now.Before(s.last.Add(wait))
 }
 
+// Wake makes Run look at the settings now instead of at its next tick.
+func (p *UpstreamPoller) Wake() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Run polls until ctx is canceled, then waits for running polls to stop.
 func (p *UpstreamPoller) Run(ctx context.Context) {
 	var (
@@ -168,6 +178,7 @@ func (p *UpstreamPoller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-p.wake:
 		}
 
 		settings, err := p.be.UpstreamEventSettings(ctx)

@@ -221,6 +221,32 @@ func TestSync(t *testing.T) {
 	}
 }
 
+// A shorter interval applies to the current wait, not after it.
+func TestWakeAppliesInterval(t *testing.T) {
+	s, st, _ := newHive(t, func(http.ResponseWriter, *http.Request) {})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := st.SetSetting(ctx, domain.SettingHiveSyncInterval, "15m"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool)
+	last := time.Now().Add(-time.Minute)
+	go func() { done <- s.wait(ctx, last) }()
+	s.Wake()
+	select {
+	case <-done:
+		t.Fatal("waking alone ended the wait")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := st.SetSetting(ctx, domain.SettingHiveSyncInterval, "5s"); err != nil {
+		t.Fatal(err)
+	}
+	s.Wake()
+	if !<-done {
+		t.Error("the new interval was not applied")
+	}
+}
+
 func TestSyncWithoutUsableCertificate(t *testing.T) {
 	s, st, cfg := newHive(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, doc("e", "bot")) })
 	ctx := context.Background()

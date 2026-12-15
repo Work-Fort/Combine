@@ -13,7 +13,7 @@ Off by default. Opt in per repository with `upstream_events` (REST `PATCH /api/v
 | `upstream_events_poll_interval` (Go duration, `0` disables, minimum `10s`) | `settings` table | `60s` |
 | `upstream_events_retention_days` (`0` keeps forever) | `settings` table | `30` |
 
-The daemon re-reads the `settings` table every few seconds, so changes need no restart. `combine admin upstream-events` changes them until there is a general settings API. An invalid value pauses polling and is logged.
+The daemon re-reads the `settings` table every few seconds, so changes need no restart. Change them with `combine settings set` or, on the server host, `combine admin upstream-events`; see `2026-12-15-db-settings-design.md`. An invalid value pauses polling and is logged.
 
 `COMBINE_UPSTREAM_GITHUB_API_URL` overrides the API root for tests. It must be https.
 

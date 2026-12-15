@@ -11,6 +11,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
@@ -22,14 +23,8 @@ func init() {
 
 type mirrorPull struct{}
 
-// Spec derives the spec used for pull mirrors and implements Runner.
-func (m mirrorPull) Spec(ctx context.Context) string {
-	cfg := config.FromContext(ctx)
-	if cfg.Jobs.MirrorPull != "" {
-		return cfg.Jobs.MirrorPull
-	}
-	return "@every 10m"
-}
+// Setting returns the key of the mirror schedule and implements Runner.
+func (m mirrorPull) Setting() string { return domain.SettingMirrorPullSchedule }
 
 // Func runs the (pull) mirror job task and implements Runner.
 func (m mirrorPull) Func(ctx context.Context) func() {

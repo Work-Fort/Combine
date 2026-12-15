@@ -71,8 +71,9 @@ func TestTeamGrants(t *testing.T) {
 	}
 	synced := func() { // until the latest change of the fake Hive is stored
 		t.Helper()
-		before, _ := hive.Counts()
-		waitFor("sync", func() bool { n, _ := hive.Counts(); return n > before && st.LastError == "" })
+		// The stored ETag, not Hive having answered, shows that Combine uses it.
+		want := hive.ETag()
+		waitFor("sync", func() bool { return st.ETag == want && st.LastError == "" })
 	}
 
 	root.CreateRepo(t, "app", false)

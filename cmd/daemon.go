@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,6 +23,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
@@ -34,6 +37,10 @@ import (
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 )
+
+// settingsWatchInterval is how often the daemon looks for settings changed by
+// other processes.
+const settingsWatchInterval = 5 * time.Second
 
 func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().BoolVar(syncHooksFlag, "sync-hooks", false, "Synchronize hooks for all repositories before starting")
@@ -56,10 +63,10 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
 	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
 	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "People (OIDC subject or username) who are always super admins. Ignored for agents, services, API keys and SSH credentials")
-	cmd.Flags().String("git-ref-format", "reftable", "Git ref storage format for new and imported repositories (reftable or files)")
-	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Cron schedule for background git maintenance (set to disabled to skip)")
-	cmd.Flags().Int("git-maintenance-workers", 2, "Maximum concurrent workers for background git maintenance")
-	cmd.Flags().String("upstream-sync-schedule", "disabled", "Cron schedule for background selective upstream inbound sync (set to disabled to skip)")
+	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
+	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
+	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
+	cmd.Flags().String("upstream-sync-schedule", "disabled", "Deprecated: use `combine settings set upstream_sync_schedule`. Cron schedule for background selective upstream inbound sync (set to disabled to skip)")
 	cmd.Flags().String("upstream-token-file", "", "Server-held upstream Git token file(s), re-read per sync/publish: PATH for a default token and/or comma-separated OWNER=PATH entries for per-owner/org tokens (e.g. Work-Fort=/run/secrets/gh-work-fort,KazW=/run/secrets/gh-kazw)")
 	cmd.Flags().StringSlice("upstream-allowed-hosts", []string{"github.com"}, "Allowlisted upstream hostnames permitted for sync and credential injection")
 	cmd.Flags().Bool("upstream-allow-private", false, "Allow loopback, link-local, RFC1918, and CGNAT upstream URLs")
@@ -146,7 +153,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		AdminKeys:            cfg.AdminKeys(),
 		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		GitRefFormat:         cfg.Git.RefFormat,
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")),
 		UpstreamTokenFile:    cfg.Upstream.TokenFile,
 		UpstreamOrgTokens:    cfg.Upstream.OrgTokenFiles,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
@@ -156,6 +163,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
+	if err := warnStaticSettings(ctx, cfg, be.Settings(), logger); err != nil {
+		return err
+	}
 
 	// Authorization policy: database revisions are authoritative; the
 	// HuJSON policy-file is only a fallback until one is imported.
@@ -200,18 +210,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Cron jobs
 	sched := cron.NewScheduler(ctx)
-	for n, j := range jobs.List() {
-		spec := strings.TrimSpace(j.Runner.Spec(ctx))
-		if spec == "" || strings.EqualFold(spec, "disabled") || strings.EqualFold(spec, "off") {
-			logger.Debug("cron job disabled", "job", n)
-			continue
-		}
-		id, err := sched.AddFunc(spec, j.Runner.Func(ctx))
-		if err != nil {
-			logger.Warn("error adding cron job", "job", n, "err", err)
-		}
-		j.ID = id
-	}
+	schedules := jobs.NewSchedules(ctx, sched)
+	schedules.Apply()
+	be.Settings().OnChange(schedules.Apply)
 
 	// Create SSH server
 	sshServer, err := sshsrv.NewSSHServer(ctx)
@@ -314,6 +315,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if poller, err := be.NewUpstreamPoller(); err != nil {
 		logger.Warn("upstream event polling unavailable", "err", err)
 	} else {
+		be.Settings().OnChange(poller.Wake)
 		pollerCtx, stopPoller := context.WithCancel(ctx)
 		pollerDone := make(chan struct{})
 		go func() {
@@ -339,6 +341,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			return fmt.Errorf("configure hive team sync: %w", err)
 		}
 		syncer := hive.NewSyncer(client, store, logger.WithPrefix("hive-teams"))
+		be.Settings().OnChange(syncer.Wake)
 		syncCtx, stopSync := context.WithCancel(ctx)
 		syncDone := make(chan struct{})
 		go func() {
@@ -351,6 +354,20 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			<-syncDone
 		}()
 	}
+
+	// Changes through the API apply at once; this catches those made by other
+	// processes.
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		be.Settings().Watch(watchCtx, settingsWatchInterval)
+	}()
+	// Runs before the store closes.
+	defer func() {
+		stopWatch()
+		<-watchDone
+	}()
 
 	// Start servers
 	lch := make(chan error, 1)
@@ -448,14 +465,29 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	shutdownGroup.Go(func() error { return sshServer.Shutdown(shutdownCtx) })
 	shutdownGroup.Go(func() error { return statsServer.Shutdown(shutdownCtx) })
 	shutdownGroup.Go(func() error {
-		for _, j := range jobs.List() {
-			sched.Remove(j.ID)
-		}
 		sched.Stop()
 		return nil
 	})
 
 	return shutdownGroup.Wait()
+}
+
+// warnStaticSettings warns about startup values of settings that live in the
+// database.
+func warnStaticSettings(ctx context.Context, cfg *config.Config, s *settings.Service, logger *log.Logger) error {
+	for _, key := range slices.Sorted(maps.Keys(cfg.StaticSettings)) {
+		static := cfg.StaticSettings[key]
+		set, err := s.Get(ctx, key)
+		if err != nil {
+			return err
+		}
+		if set.Source == domain.SettingFromDatabase {
+			logger.Warn(static.Name+" is deprecated and ignored: the database holds a value", "setting", key, "value", set.Value)
+			continue
+		}
+		logger.Warn(static.Name+" is deprecated: save it in the database with `combine settings set`", "setting", key, "value", static.Value)
+	}
+	return nil
 }
 
 // seedAdminKeyIdentities upserts a synthetic admin identity for each public key

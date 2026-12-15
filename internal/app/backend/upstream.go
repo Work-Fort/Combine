@@ -491,7 +491,11 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		identityID = &id
 	}
 
-	r, err := git.InitWithRefFormat(ctx, rp, true, d.cfg.GitRefFormat)
+	refFormat, err := d.gitRefFormat(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err := git.InitWithRefFormat(ctx, rp, true, refFormat)
 	if err != nil {
 		_ = os.RemoveAll(rp)
 		return nil, nil, fmt.Errorf("init bare repo: %w", err)

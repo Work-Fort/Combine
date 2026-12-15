@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
@@ -56,7 +57,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		AdminKeys:            cfg.AdminKeys(),
 		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		GitRefFormat:         cfg.Git.RefFormat,
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")),
 		UpstreamTokenFile:    cfg.Upstream.TokenFile,
 		UpstreamOrgTokens:    cfg.Upstream.OrgTokenFiles,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,

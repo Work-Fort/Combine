@@ -1,0 +1,136 @@
+package settings
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/robfig/cron/v3"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/git"
+)
+
+// Bounds of the values that may be saved. They do not apply to flags, which
+// keep working as they always did.
+const (
+	MinScheduleInterval   = time.Minute
+	MaxMaintenanceWorkers = 64
+
+	maxScheduleLen   = 200
+	scheduleDisabled = "disabled"
+)
+
+// Definition describes a setting that administrators may change.
+type Definition struct {
+	Key         string
+	Description string
+	Default     string
+	// parse validates a value and returns its canonical form.
+	parse func(string) (string, error)
+}
+
+// definitions lists the managed settings. allow_keyless and anon_access share
+// the table but control access, so they are deliberately absent.
+var definitions = []Definition{
+	{domain.SettingGitMaintenanceSchedule, "Cron schedule of the background git maintenance, or disabled", "@every 1h", parseSchedule},
+	{domain.SettingGitMaintenanceWorkers, fmt.Sprintf("Repositories maintained at once (1 to %d), from the next run", MaxMaintenanceWorkers), "2", intParser(1, MaxMaintenanceWorkers)},
+	{domain.SettingUpstreamSyncSchedule, "Cron schedule of the upstream sync of auto-tracked repositories, or disabled", scheduleDisabled, parseSchedule},
+	{domain.SettingMirrorPullSchedule, "Cron schedule for updating pull mirrors, or disabled", "@every 10m", parseSchedule},
+	{domain.SettingGitRefFormat, "Ref storage of new and imported repositories (reftable or files)", git.RefFormatReftable, parseRefFormat},
+	{
+		domain.SettingUpstreamEventsPollInterval, "How often to poll each GitHub upstream for events (0 disables, minimum 10s)", domain.DefaultUpstreamEventsPollInterval.String(),
+		durationParser(domain.ValidateUpstreamEventsPollInterval),
+	},
+	{
+		domain.SettingUpstreamEventsRetentionDays, "Days to keep upstream events (0 keeps them forever)", strconv.Itoa(domain.DefaultUpstreamEventsRetentionDays),
+		intParser(0, domain.MaxUpstreamEventsRetentionDays),
+	},
+	{
+		domain.SettingHiveSyncInterval, fmt.Sprintf("How often to sync teams from Hive (%s to %s)", domain.MinHiveSyncInterval, domain.MaxHiveSyncInterval), domain.DefaultHiveSyncInterval.String(),
+		durationParser(func(d time.Duration) error {
+			return domain.TeamSyncSettings{Interval: d, StaleAfter: domain.DefaultHiveTeamStaleAfter}.Validate()
+		}),
+	},
+	{
+		domain.SettingHiveTeamStaleAfter, fmt.Sprintf("How long team grants outlive the last successful sync (%s to %s)", domain.MinHiveTeamStaleAfter, domain.MaxHiveTeamStaleAfter), domain.DefaultHiveTeamStaleAfter.String(),
+		durationParser(func(d time.Duration) error {
+			return domain.TeamSyncSettings{Interval: domain.DefaultHiveSyncInterval, StaleAfter: d}.Validate()
+		}),
+	},
+}
+
+func definition(key string) (Definition, error) {
+	for _, d := range definitions {
+		if d.Key == key {
+			return d, nil
+		}
+	}
+	return Definition{}, fmt.Errorf("%w: setting %q", domain.ErrNotFound, key)
+}
+
+// ScheduleDisabled reports whether a schedule turns its job off.
+func ScheduleDisabled(spec string) bool {
+	return spec == "" || strings.EqualFold(spec, scheduleDisabled) || strings.EqualFold(spec, "off")
+}
+
+func parseSchedule(spec string) (string, error) {
+	if spec == "" {
+		return "", errors.New("must be a cron schedule or disabled")
+	}
+	if ScheduleDisabled(spec) {
+		return scheduleDisabled, nil
+	}
+	if len(spec) > maxScheduleLen {
+		return "", fmt.Errorf("must be at most %d characters", maxScheduleLen)
+	}
+	// The cron parser panics on a time zone without a schedule.
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
+		return "", errors.New("a time zone must be followed by a schedule")
+	}
+	schedule, err := cron.ParseStandard(spec)
+	if err != nil {
+		return "", err
+	}
+	// The parser silently raises shorter, even negative, intervals to a
+	// second, so check what was written.
+	if i := strings.Index(spec, "@every "); i >= 0 {
+		d, err := time.ParseDuration(strings.TrimSpace(spec[i+len("@every "):]))
+		if err != nil {
+			return "", err
+		}
+		if d < MinScheduleInterval {
+			return "", fmt.Errorf("interval must be at least %s", MinScheduleInterval)
+		}
+	}
+	if schedule.Next(time.Now()).IsZero() {
+		return "", errors.New("schedule never runs")
+	}
+	return spec, nil
+}
+
+func parseRefFormat(v string) (string, error) {
+	return v, git.ValidateRefFormat(v)
+}
+
+func intParser(lowest, highest int) func(string) (string, error) {
+	return func(v string) (string, error) {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lowest || n > highest {
+			return "", fmt.Errorf("must be a whole number from %d to %d", lowest, highest)
+		}
+		return strconv.Itoa(n), nil
+	}
+}
+
+func durationParser(validate func(time.Duration) error) func(string) (string, error) {
+	return func(v string) (string, error) {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return "", errors.New("must be a duration such as 30s or 1h")
+		}
+		return d.String(), validate(d)
+	}
+}

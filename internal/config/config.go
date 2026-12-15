@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/viper"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/Work-Fort/Combine/internal/domain"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
@@ -199,6 +201,41 @@ func LoadConfig() error {
 	return nil
 }
 
+// changedFlags maps viper keys to the flags given on the command line. Viper
+// itself does not tell where a value came from.
+var changedFlags map[string]string
+
+// staticSettings returns the explicitly configured values of settings that
+// live in the database.
+func staticSettings(cfg *Config) map[string]domain.StaticSetting {
+	out := make(map[string]domain.StaticSetting)
+	for _, s := range []struct{ setting, viperKey, value string }{
+		{domain.SettingGitMaintenanceSchedule, "jobs.maintenance", cfg.Jobs.Maintenance},
+		{domain.SettingGitMaintenanceWorkers, "jobs.maintenance_workers", strconv.Itoa(cfg.Jobs.MaintenanceWorkers)},
+		{domain.SettingUpstreamSyncSchedule, "jobs.upstream_sync", cfg.Jobs.UpstreamSync},
+		{domain.SettingMirrorPullSchedule, "jobs.mirror_pull", strings.TrimSpace(cfg.Jobs.MirrorPull)},
+		{domain.SettingGitRefFormat, "git.ref_format", cfg.Git.RefFormat},
+	} {
+		if s.value == "" {
+			continue // an empty value has always meant the default
+		}
+		env := EnvPrefix + "_" + strings.ToUpper(strings.ReplaceAll(s.viperKey, ".", "_"))
+		static := domain.StaticSetting{Value: s.value}
+		switch {
+		case changedFlags[s.viperKey] != "":
+			static.Source, static.Name = domain.SettingFromFlag, changedFlags[s.viperKey]
+		case os.Getenv(env) != "":
+			static.Source, static.Name = domain.SettingFromEnvironment, env
+		case viper.InConfig(s.viperKey):
+			static.Source, static.Name = domain.SettingFromConfigFile, s.viperKey
+		default:
+			continue
+		}
+		out[s.setting] = static
+	}
+	return out
+}
+
 // BindDaemonFlags binds daemon/serve CLI flags present on flags to viper keys.
 func BindDaemonFlags(flags *pflag.FlagSet) {
 	if flags == nil {
@@ -233,9 +270,13 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"upstream-allow-private":   "upstream.allow_private",
 		"upstream-ca-cert":         "upstream.ca_cert",
 	}
+	changedFlags = make(map[string]string)
 	for flagName, viperKey := range bindings {
 		if f := flags.Lookup(flagName); f != nil {
 			_ = viper.BindPFlag(viperKey, f)
+			if f.Changed {
+				changedFlags[viperKey] = "--" + flagName
+			}
 		}
 	}
 }
@@ -435,9 +476,12 @@ type Config struct {
 	Hive             HiveConfig
 	Upstream         UpstreamConfig
 	InitialAdminKeys []string
-	DataPath         string
-	PolicyFile       string
-	BootstrapAdmins  []string
+	// StaticSettings are the settings kept in the database that were also given
+	// by flag, environment or config file, by setting key.
+	StaticSettings  map[string]domain.StaticSetting
+	DataPath        string
+	PolicyFile      string
+	BootstrapAdmins []string
 	// BootstrapSuperAdmins only take effect for people; see policy.Bootstrap.
 	BootstrapSuperAdmins []string
 	TestRun              bool
@@ -697,6 +741,7 @@ func FromViper() (*Config, error) {
 		},
 		InitialAdminKeys: pks,
 	}
+	cfg.StaticSettings = staticSettings(cfg)
 
 	return cfg, nil
 }

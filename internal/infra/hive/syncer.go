@@ -34,25 +34,46 @@ type Syncer struct {
 	failing  bool
 	stopped  bool
 	lastWarn time.Time
+	wake     chan struct{}
 }
 
 // NewSyncer returns a Syncer.
 func NewSyncer(client *Client, store Store, logger *log.Logger) *Syncer {
-	return &Syncer{client: client, store: store, logger: logger, now: time.Now}
+	return &Syncer{client: client, store: store, logger: logger, now: time.Now, wake: make(chan struct{}, 1)}
+}
+
+// Wake makes Run apply a changed interval to the current wait.
+func (s *Syncer) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Run syncs until ctx is done.
 func (s *Syncer) Run(ctx context.Context) {
 	for {
 		s.report(ctx, s.Sync(ctx))
+		if !s.wait(ctx, time.Now()) {
+			return
+		}
+	}
+}
+
+// wait returns true once the interval has passed since last, or false if ctx
+// is done.
+func (s *Syncer) wait(ctx context.Context, last time.Time) bool {
+	for {
 		interval := domain.DefaultHiveSyncInterval
 		if settings, err := domain.LoadTeamSyncSettings(ctx, s.store); err == nil {
 			interval = settings.Interval
 		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(interval):
+			return false
+		case <-time.After(time.Until(last.Add(interval))):
+			return true
+		case <-s.wake:
 		}
 	}
 }

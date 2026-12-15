@@ -37,7 +37,7 @@ func newUpstreamEventsCmd() *cobra.Command {
 				s.RetentionDays = retentionDays
 			}
 			if setInterval || setRetention {
-				if err := be.SetUpstreamEventSettings(ctx, s); err != nil {
+				if err := be.SetUpstreamEventSettings(ctx, offlineSettingActor, s); err != nil {
 					return err
 				}
 			}

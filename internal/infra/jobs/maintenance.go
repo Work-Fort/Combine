@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
@@ -50,18 +51,11 @@ type gitMaintenance struct {
 	running atomic.Bool
 }
 
-// Spec returns the configured cron expression for background Git maintenance.
-func (m *gitMaintenance) Spec(ctx context.Context) string {
-	cfg := config.FromContext(ctx)
-	if cfg != nil && cfg.Jobs.Maintenance != "" {
-		return cfg.Jobs.Maintenance
-	}
-	return "@every 1h"
-}
+// Setting returns the key of the maintenance schedule.
+func (m *gitMaintenance) Setting() string { return domain.SettingGitMaintenanceSchedule }
 
 // Func returns the cron runner for decoupled background Git maintenance.
 func (m *gitMaintenance) Func(ctx context.Context) func() {
-	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("jobs.maintenance")
 	b := backend.FromContext(ctx)
 
@@ -83,9 +77,18 @@ func (m *gitMaintenance) Func(ctx context.Context) func() {
 			return
 		}
 
-		workers := 2
-		if cfg != nil && cfg.Jobs.MaintenanceWorkers > 0 {
-			workers = cfg.Jobs.MaintenanceWorkers
+		// Read for each sweep, so a change applies from the next one.
+		rawWorkers, err := b.Settings().Usable(ctx, domain.SettingGitMaintenanceWorkers)
+		if err != nil {
+			logger.Error("error reading maintenance workers", "err", err)
+			maintenanceRunsTotal.WithLabelValues("error").Inc()
+			return
+		}
+		workers, err := strconv.Atoi(rawWorkers)
+		if err != nil {
+			logger.Error("invalid maintenance workers", "err", err)
+			maintenanceRunsTotal.WithLabelValues("error").Inc()
+			return
 		}
 
 		wq := sync.NewWorkPool(ctx, workers,

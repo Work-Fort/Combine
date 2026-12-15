@@ -42,6 +42,7 @@ func init() {
 		hook.Command,
 		admin.Command,
 		cli.NewWhoamiCmd(),
+		cli.NewSettingsCmd(),
 		cli.NewReposCmd(),
 		cli.NewIssuesCmd(),
 		cli.NewPRsCmd(),

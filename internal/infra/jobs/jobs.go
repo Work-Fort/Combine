@@ -7,13 +7,13 @@ import (
 
 // Job is a job that can be registered with the scheduler.
 type Job struct {
-	ID     int
 	Runner Runner
 }
 
 // Runner is a job runner.
 type Runner interface {
-	Spec(context.Context) string
+	// Setting is the key of the setting that holds the cron schedule.
+	Setting() string
 	Func(context.Context) func()
 }
 

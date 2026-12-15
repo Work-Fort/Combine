@@ -165,6 +165,15 @@ func (h *FakeHive) Break(body string) {
 	h.raw = body
 }
 
+// ETag returns the ETag of the current teams.
+func (h *FakeHive) ETag() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.etag()
+}
+
+func (h *FakeHive) etag() string { return "epoch-" + strconv.Itoa(h.rev) + "-hash" }
+
 // Counts returns how many full and 304 answers were sent.
 func (h *FakeHive) Counts() (full, notModified int) {
 	h.mu.Lock()
@@ -188,7 +197,7 @@ func (h *FakeHive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, h.raw)
 		return
 	}
-	etag := "epoch-" + strconv.Itoa(h.rev) + "-hash"
+	etag := h.etag()
 	w.Header().Set("ETag", `"`+etag+`"`)
 	if r.Header.Get("If-None-Match") == `"`+etag+`"` {
 		h.unmod++

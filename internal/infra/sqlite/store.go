@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"strings"
 
 	"github.com/pressly/goose/v3"
 
@@ -40,6 +41,16 @@ type Store struct {
 func Open(dsn string) (*Store, error) {
 	if dsn == "" {
 		dsn = ":memory:"
+	}
+
+	// Take the write lock when a transaction begins. One that reads first and
+	// then writes cannot wait for another process: SQLite fails it at once.
+	if !strings.Contains(dsn, "_txlock=") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		dsn += sep + "_txlock=immediate"
 	}
 
 	db, err := sql.Open("sqlite", dsn)

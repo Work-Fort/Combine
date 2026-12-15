@@ -19,6 +19,9 @@ import (
 // offlineActor is the recorded author of changes made on the server host.
 const offlineActor = "offline-admin"
 
+// offlineSettingActor is the recorded author of settings changed there.
+var offlineSettingActor = domain.SettingActor{ID: offlineActor, Name: offlineActor, AuthMethod: "offline"}
+
 // newPolicyCmd returns offline policy maintenance commands that write the
 // database directly, for bootstrap and recovery.
 func newPolicyCmd() *cobra.Command {

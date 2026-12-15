@@ -967,11 +967,11 @@ func TestUpstreamEvents_SettingsAndOptIn(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		e := newPollEnv(t, st)
 		ctx := t.Context()
-		if err := e.be.SetUpstreamEventSettings(ctx, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
+		if err := e.be.SetUpstreamEventSettings(ctx, domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
 			t.Fatal(err)
 		}
 		for _, bad := range []UpstreamEventSettings{{PollInterval: time.Second}, {PollInterval: -time.Minute}, {RetentionDays: -1}} {
-			if err := e.be.SetUpstreamEventSettings(ctx, bad); !errors.Is(err, ErrInvalidSetting) {
+			if err := e.be.SetUpstreamEventSettings(ctx, domain.SettingActor{Name: "test"}, bad); !errors.Is(err, ErrInvalidSetting) {
 				t.Errorf("%+v accepted: %v", bad, err)
 			}
 		}
@@ -1005,7 +1005,7 @@ func TestUpstreamEvents_SettingsAndOptIn(t *testing.T) {
 func TestUpstreamPoller_Run(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		e := newPollEnv(t, st)
-		if err := e.be.SetUpstreamEventSettings(t.Context(), UpstreamEventSettings{PollInterval: 0, RetentionDays: 30}); err != nil {
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: 0, RetentionDays: 30}); err != nil {
 			t.Fatal(err)
 		}
 		e.g.update(func() { e.g.issue(1, "open", -time.Hour) })
@@ -1026,7 +1026,7 @@ func TestUpstreamPoller_Run(t *testing.T) {
 			t.Fatalf("%d requests while polling is disabled", n)
 		}
 		// Enabling it needs no restart.
-		if err := e.be.SetUpstreamEventSettings(t.Context(), UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
 			t.Fatal(err)
 		}
 		waitEvents := func(want string) {
@@ -1050,6 +1050,55 @@ func TestUpstreamPoller_Run(t *testing.T) {
 		case <-done:
 		case <-time.After(5 * time.Second):
 			t.Fatal("poller did not stop")
+		}
+	})
+}
+
+// A changed setting applies at once, not at the next tick.
+func TestUpstreamPoller_Wake(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.g.update(func() { e.g.issue(1, "open", -time.Hour) })
+		e.poller.tick = time.Hour
+		e.poller.jitter = func() float64 { return 0 }
+		e.be.Settings().OnChange(e.poller.Wake)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); e.poller.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: time.Minute, RetentionDays: 30}); err != nil {
+			t.Fatal(err)
+		}
+		for range 500 {
+			if len(e.unread()) > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("the change did not start a poll")
+	})
+}
+
+// The ref format setting applies to repositories created after the change.
+func TestRefFormatSetting(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		dir := t.TempDir()
+		be := New(t.Context(), st, BackendConfig{RepoDir: filepath.Join(dir, "repos"), DataDir: dir}, log.New(io.Discard))
+		for _, format := range []string{"files", "reftable"} {
+			if err := be.Settings().Set(t.Context(), domain.SettingActor{Name: "test"}, map[string]string{domain.SettingGitRefFormat: format}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := be.CreateRepository(t.Context(), format, nil, domain.RepoOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			r, err := be.OpenRepo(format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := r.RefFormat(t.Context()); err != nil || got != format {
+				t.Errorf("new repository uses %q, %v; want %q", got, err, format)
+			}
 		}
 	})
 }
