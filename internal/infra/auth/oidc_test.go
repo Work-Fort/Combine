@@ -308,31 +308,38 @@ func TestOIDCProvider_CacheOfAnotherSource(t *testing.T) {
 	}{
 		"same key URL": {
 			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
-			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"}, true,
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
+			true,
 		},
 		"other issuer": {
 			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
-			OIDCConfig{Issuer: "http://b", JWKSURL: keys.URL + "/keys"}, false,
+			OIDCConfig{Issuer: "http://b", JWKSURL: keys.URL + "/keys"},
+			false,
 		},
 		"other key URL": {
 			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/keys"},
-			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/other"}, false,
+			OIDCConfig{Issuer: "http://a", JWKSURL: keys.URL + "/other"},
+			false,
 		},
 		"key URL removed": {
 			OIDCConfig{Issuer: idp.server.URL, JWKSURL: keys.URL + "/keys"},
-			OIDCConfig{Issuer: idp.server.URL}, false,
+			OIDCConfig{Issuer: idp.server.URL},
+			false,
 		},
 		"key URL added": {
 			OIDCConfig{Issuer: idp.server.URL},
-			OIDCConfig{Issuer: idp.server.URL, JWKSURL: idp.server.URL + "/jwks"}, false,
+			OIDCConfig{Issuer: idp.server.URL, JWKSURL: idp.server.URL + "/jwks"},
+			false,
 		},
 		"same discovery": {
 			OIDCConfig{Issuer: idp.server.URL},
-			OIDCConfig{Issuer: idp.server.URL}, true,
+			OIDCConfig{Issuer: idp.server.URL},
+			true,
 		},
 		"discovery with another issuer": {
 			OIDCConfig{Issuer: idp.server.URL},
-			OIDCConfig{Issuer: "http://b"}, false,
+			OIDCConfig{Issuer: "http://b"},
+			false,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

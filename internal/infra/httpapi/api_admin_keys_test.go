@@ -442,11 +442,18 @@ func TestAgentKeyManage(t *testing.T) {
 
 		// The policy and settings stay out of reach, as do the caller's own keys.
 		for _, c := range [][3]string{
-			{"GET", "/policy", ""}, {"PUT", "/policy", `{}`}, {"GET", "/policy/rules", ""}, {"GET", "/policy/revisions", ""},
-			{"POST", "/policy/rollback", `{"revision":1}`}, {"POST", "/policy/groups", `{"name":"g"}`},
+			{"GET", "/policy", ""},
+			{"PUT", "/policy", `{}`},
+			{"GET", "/policy/rules", ""},
+			{"GET", "/policy/revisions", ""},
+			{"POST", "/policy/rollback", `{"revision":1}`},
+			{"POST", "/policy/groups", `{"name":"g"}`},
 			{"POST", "/policy/rules", `{"repo":"*","principals":["flow"],"capabilities":["*"]}`},
-			{"POST", "/policy/check", `{}`}, {"GET", "/policy/audit", ""}, {"GET", "/settings", ""},
-			{"POST", "/user/tokens", `{"name":"n"}`}, {"GET", "/user/tokens", ""},
+			{"POST", "/policy/check", `{}`},
+			{"GET", "/policy/audit", ""},
+			{"GET", "/settings", ""},
+			{"POST", "/user/tokens", `{"name":"n"}`},
+			{"GET", "/user/tokens", ""},
 		} {
 			k.expect(403, flow, c[0], c[1], c[2])
 		}
