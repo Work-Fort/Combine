@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -219,7 +220,7 @@ func (g *fakeGitHub) pull(n int, sha string, created time.Duration) obj {
 
 func (g *fakeGitHub) run(id int, name, branch, sha, status, conclusion string) obj {
 	it := obj{
-		"id": id, "name": name, "path": ".github/workflows/" + strings.ToLower(name) + ".yml", "event": "push", "status": status,
+		"id": id, "workflow_id": crc32.ChecksumIEEE([]byte(name)), "name": name, "path": ".github/workflows/" + strings.ToLower(name) + ".yml", "event": "push", "status": status,
 		"conclusion": conclusion, "run_attempt": 1, "html_url": fmt.Sprintf("https://github.com/%s/actions/runs/%d", fakeRepo, id),
 		"head_branch": branch, "head_sha": sha, "created_at": g.ts(0), "run_started_at": g.ts(0), "updated_at": g.ts(0),
 		"actor": obj{"login": "octocat"}, "head_repository": obj{"full_name": fakeRepo}, "repository": obj{"full_name": fakeRepo},
@@ -563,11 +564,6 @@ func TestUpstreamEvents_CI(t *testing.T) {
 			t.Errorf("per-repo results = %v", results)
 		}
 
-		// Cancelled runs alone say nothing.
-		e.step(func() { e.g.run(30, "CI", "feat", "def", "completed", "cancelled") },
-			"workflow_run.started", "workflow_run.completed=cancelled")
-		e.step(nil)
-
 		// A run awaiting approval has not completed, whatever its status says.
 		var wait obj
 		e.step(func() { wait = e.g.run(40, "CI", "feat", "ghi", "completed", "action_required") })
@@ -575,6 +571,173 @@ func TestUpstreamEvents_CI(t *testing.T) {
 		e.step(func() { finish(wait, "success") }, "workflow_run.started", "workflow_run.completed=success")
 		e.step(nil, "ci.completed=success")
 	})
+}
+
+func TestUpstreamEvents_CICancelled(t *testing.T) {
+	// run is a finished run of the workflow with the given id.
+	type run struct {
+		name, conclusion string
+		workflow         int
+	}
+	const noEvent = ""
+	for name, tc := range map[string]struct {
+		runs   []run // oldest first, ids from 1
+		result string
+		title  string
+		decide int // id of the run that url links to
+	}{
+		"one success, one cancelled":   {[]run{{"Screen readers", "success", 1}, {"CI", "cancelled", 2}}, "cancelled", "CI", 2},
+		"cancelled before the success": {[]run{{"CI", "cancelled", 2}, {"Screen readers", "success", 1}}, "cancelled", "CI", 1},
+		"only cancelled":               {[]run{{"CI", "cancelled", 1}}, "cancelled", "CI", 1},
+		"several cancelled":            {[]run{{"CI", "cancelled", 1}, {"Docs", "success", 2}, {"Lint", "cancelled", 3}}, "cancelled", "CI, Lint", 3},
+		"failure and cancelled":        {[]run{{"CI", "failure", 1}, {"Lint", "cancelled", 2}}, "failure", "CI", 1},
+		"replaced by a success":        {[]run{{"CI", "cancelled", 1}, {"CI", "success", 1}}, "success", "CI", 2},
+		"replaced by a skipped run":    {[]run{{"Lint", "success", 2}, {"CI", "cancelled", 1}, {"CI", "skipped", 1}}, "success", "Lint", 1},
+		"only a skipped replacement":   {[]run{{"CI", "cancelled", 1}, {"CI", "neutral", 1}}, noEvent, "", 0},
+		"cancelled after a success":    {[]run{{"CI", "success", 1}, {"CI", "cancelled", 1}}, "cancelled", "CI", 2},
+		"renamed workflow":             {[]run{{"CI", "cancelled", 1}, {"Build", "success", 1}}, "success", "Build", 2},
+		"other workflow, same name":    {[]run{{"CI", "cancelled", 1}, {"CI", "success", 2}}, "cancelled", "CI", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T, st domain.Store) {
+				e := newPollEnv(t, st)
+				e.step(nil)
+				e.g.update(func() {
+					for i, r := range tc.runs {
+						e.g.run(i+1, r.name, "feat", "abc", "completed", r.conclusion)["workflow_id"] = r.workflow
+					}
+				})
+				for _, ev := range e.poll() {
+					if ev.Type != "workflow_run" {
+						t.Fatalf("event before the runs settled: %+v", ev)
+					}
+				}
+				if tc.result == noEvent {
+					e.step(nil)
+					return
+				}
+				ev := e.step(nil, "ci.completed="+tc.result)[0]
+				if want := fmt.Sprintf("https://github.com/%s/actions/runs/%d", fakeRepo, tc.decide); ev.URL != want || ev.Title != tc.title {
+					t.Errorf("url, title = %q, %q; want %q, %q", ev.URL, ev.Title, want, tc.title)
+				}
+				e.step(nil)
+			})
+		})
+	}
+}
+
+func (e *pollEnv) rerun(r obj, conclusion string) func() {
+	return func() {
+		r["run_attempt"] = r["run_attempt"].(int) + 1
+		r["conclusion"], r["run_started_at"], r["updated_at"] = conclusion, e.g.ts(0), e.g.ts(0)
+	}
+}
+
+func TestUpstreamEvents_CICancelledRerun(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.step(nil)
+		var ci obj
+		e.step(func() {
+			e.g.run(1, "Lint", "feat", "abc", "completed", "success")
+			ci = e.g.run(2, "CI", "feat", "abc", "completed", "cancelled")
+		}, "workflow_run.started", "workflow_run.completed=success", "workflow_run.started", "workflow_run.completed=cancelled")
+		ids := map[string]bool{e.step(nil, "ci.completed=cancelled")[0].ID: true}
+		for _, result := range []string{"success", "cancelled"} {
+			e.step(e.rerun(ci, result), "workflow_run.started", "workflow_run.completed="+result)
+			ids[e.step(nil, "ci.completed="+result)[0].ID] = true
+		}
+		if len(ids) != 3 {
+			t.Errorf("changed results reused event ids: %v", ids)
+		}
+		// Cancelled again: nothing new.
+		e.step(e.rerun(ci, "cancelled"), "workflow_run.started", "workflow_run.completed=cancelled")
+		e.step(nil)
+	})
+}
+
+// downgradeCommit rewrites a commit's stored state to what versions without
+// the cancelled result left behind.
+func (e *pollEnv) downgradeCommit(branch, sha, result string) {
+	e.t.Helper()
+	ctx, st, id := e.t.Context(), e.be.store, e.repo().ID
+	it, err := st.GetUpstreamItem(ctx, id, itemCommit, commitKey(fakeRepo, branch, sha))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	c := &commitState{}
+	if err := json.Unmarshal([]byte(it.Data), c); err != nil {
+		e.t.Fatal(err)
+	}
+	c.Result = result
+	for _, r := range c.Runs {
+		r.WorkflowID = 0
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if strings.Contains(string(data), "workflow_id") {
+		e.t.Fatalf("not the old format: %s", data)
+	}
+	it.Data = string(data)
+	feed, err := st.EnsureUpstreamFeed(ctx, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := st.CommitUpstreamPoll(ctx, &domain.UpstreamPollCommit{
+		Feed: feed, State: e.status("workflow_runs"), Items: []*domain.UpstreamItem{it}, RecordedAt: e.g.clock(),
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	e.restart()
+}
+
+func TestUpstreamEvents_CIStoredByOlderVersion(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.step(nil)
+		// Two files share the name CI; the first one's run was cancelled.
+		var second obj
+		e.step(func() {
+			e.g.run(1, "CI", "feat", "abc", "completed", "cancelled")["workflow_id"] = 1
+			second = e.g.run(2, "CI", "feat", "abc", "completed", "success")
+			second["workflow_id"] = 2
+		}, "workflow_run.started", "workflow_run.completed=cancelled", "workflow_run.started", "workflow_run.completed=success")
+		e.step(nil, "ci.completed=cancelled")
+		e.downgradeCommit("feat", "abc", "success")
+
+		// Nothing new, neither from an unchanged listing nor from one that
+		// changed because of another commit.
+		e.step(nil)
+		e.step(func() { e.g.run(3, "CI", "feat", "other", "completed", "skipped") }, "workflow_run.completed=skipped")
+		e.step(nil)
+		// Once a run changes, the result is decided by the current rules, and
+		// the listing has told which workflow each run belongs to.
+		e.step(e.rerun(second, "success"), "workflow_run.started", "workflow_run.completed=success")
+		if ev := e.step(nil, "ci.completed=cancelled")[0]; !strings.HasSuffix(ev.URL, "/runs/1") {
+			t.Errorf("url = %s", ev.URL)
+		}
+	})
+
+	// Runs that are no longer listed keep no workflow id, so the name decides.
+	for name, want := range map[string]string{"CI": "success", "Lint": "cancelled"} {
+		t.Run("by name/"+name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T, st domain.Store) {
+				e := newPollEnv(t, st)
+				e.step(nil)
+				e.step(func() { e.g.run(1, "CI", "feat", "abc", "completed", "cancelled") },
+					"workflow_run.started", "workflow_run.completed=cancelled")
+				e.step(nil, "ci.completed=cancelled")
+				e.downgradeCommit("feat", "abc", "")
+				e.step(func() { e.g.runs = nil })
+				e.step(nil)
+				e.step(func() { e.g.run(2, name, "feat", "abc", "completed", "success") },
+					"workflow_run.started", "workflow_run.completed=success")
+				e.step(nil, "ci.completed="+want)
+			})
+		})
+	}
 }
 
 // ciOrder returns ci results in the order their commit keys sort in.

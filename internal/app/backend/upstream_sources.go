@@ -421,6 +421,7 @@ func (rp *repoPoll) reviews(ctx context.Context, key string, pr *pullState) erro
 
 type ghRun struct {
 	ID              int64     `json:"id"`
+	WorkflowID      int64     `json:"workflow_id"`
 	Name            string    `json:"name"`
 	Path            string    `json:"path"`
 	Event           string    `json:"event"`
@@ -490,15 +491,25 @@ func (rp *repoPoll) isRelease(r *ghRun) bool {
 }
 
 type runState struct {
-	Attempt   int64  `json:"attempt"`
-	Finished  bool   `json:"finished,omitempty"`
-	Started   bool   `json:"started,omitempty"`
-	Result    string `json:"result,omitempty"`
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
-	CheckedAt int64  `json:"checked_at,omitempty"`
+	Attempt    int64  `json:"attempt"`
+	Finished   bool   `json:"finished,omitempty"`
+	Started    bool   `json:"started,omitempty"`
+	Result     string `json:"result,omitempty"`
+	WorkflowID int64  `json:"workflow_id,omitempty"` // 0 if stored by an older version
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+	CheckedAt  int64  `json:"checked_at,omitempty"`
+}
+
+// sameWorkflow compares workflow ids, because two workflow files may share a
+// name. The name has to do if either run was stored without an id.
+func (r *runState) sameWorkflow(o *runState) bool {
+	if r.WorkflowID != 0 && o.WorkflowID != 0 {
+		return r.WorkflowID == o.WorkflowID
+	}
+	return r.Name == o.Name
 }
 
 // commitState is the set of known runs of one commit on one branch.
@@ -536,18 +547,44 @@ func (c *commitState) lastUpdate() int64 {
 	return t
 }
 
-// result is success or failure, or empty if no run says either.
-func (c *commitState) result() string {
-	result := ""
-	for _, r := range c.Runs {
-		if failedConclusion(r.Result) {
-			return "failure"
-		}
-		if r.Result == "success" {
-			result = "success"
+// result is the commit's overall result and the runs that decided it, oldest
+// first. A failed run decides before a cancelled one, and that before a
+// successful one. The result is empty if there are none of these.
+func (c *commitState) result() (string, []*runState) {
+	var failed, cancelled, succeeded []*runState
+	for _, id := range slices.Sorted(maps.Keys(c.Runs)) {
+		r := c.Runs[id]
+		switch {
+		case failedConclusion(r.Result):
+			failed = append(failed, r)
+		case r.Result == "cancelled" && !c.replaced(id):
+			cancelled = append(cancelled, r)
+		case r.Result == "success":
+			succeeded = append(succeeded, r)
 		}
 	}
-	return result
+	switch {
+	case len(failed) > 0:
+		return "failure", failed
+	case len(cancelled) > 0:
+		return "cancelled", cancelled
+	case len(succeeded) > 0:
+		return "success", succeeded
+	}
+	return "", nil
+}
+
+// replaced reports whether a newer run of the same workflow exists, whatever
+// its result.
+func (c *commitState) replaced(id int64) bool {
+	r := c.Runs[id]
+	for oid, o := range c.Runs {
+		newer := o.CreatedAt > r.CreatedAt || o.CreatedAt == r.CreatedAt && oid > id
+		if newer && o.sameWorkflow(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // trim forgets the oldest runs of a commit that has very many.
@@ -679,7 +716,7 @@ func (rp *repoPoll) run(ctx context.Context, c *commitState, r *ghRun, floor int
 		return nil // an older answer than the one we have
 	}
 	cur := &runState{
-		Attempt: attempt, Name: cleanText(r.name(), maxPollNameLen), URL: r.HTMLURL,
+		Attempt: attempt, WorkflowID: r.WorkflowID, Name: cleanText(r.name(), maxPollNameLen), URL: r.HTMLURL,
 		CreatedAt: r.CreatedAt.Unix(), UpdatedAt: r.UpdatedAt.Unix(),
 		Started: r.started(), Finished: r.finished(),
 	}
@@ -688,6 +725,11 @@ func (rp *repoPoll) run(ctx context.Context, c *commitState, r *ghRun, floor int
 	}
 	same := prev != nil && prev.Attempt == attempt
 	if same && prev.Started == cur.Started && prev.Finished == cur.Finished && prev.Result == cur.Result {
+		if prev.WorkflowID == 0 && cur.WorkflowID != 0 {
+			// Stored by an older version. Not a change, so the commit's
+			// result is not decided again.
+			prev.WorkflowID, c.dirty = cur.WorkflowID, true
+		}
 		return nil
 	}
 	c.Runs[r.ID] = cur
@@ -771,24 +813,19 @@ func (rp *repoPoll) settle(key string, c *commitState, date int64) {
 		return
 	}
 	c.pending, c.dirty = false, true
-	result := c.result()
+	result, deciding := c.result()
 	if result == "" || result == c.Result {
 		return
 	}
 	c.Result = result
 	c.Emitted++
 
-	// Link to a run that decided the result.
-	ids := slices.Sorted(maps.Keys(c.Runs))
-	var link string
+	// Link to the newest run that decided the result, and name them all.
+	link := deciding[len(deciding)-1].URL
 	var names []string
-	for _, id := range ids {
-		r := c.Runs[id]
-		if failedConclusion(r.Result) == (result == "failure") && (result == "failure" || r.Result == "success") {
-			link = r.URL
-			if !slices.Contains(names, r.Name) {
-				names = append(names, r.Name)
-			}
+	for _, r := range deciding {
+		if !slices.Contains(names, r.Name) {
+			names = append(names, r.Name)
 		}
 	}
 	rp.emit(domain.UpstreamEvent{

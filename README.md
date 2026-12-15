@@ -137,8 +137,8 @@ combine-auth`.
 
 Combine can poll a repository's GitHub upstream and record what happens there
 (issues, pull requests, reviews, workflow runs, an overall CI result per
-commit, releases) in an ordered feed that other services read. It is off by
-default; enable it per repository:
+commit (`failure`, `cancelled` or `success`), releases) in an ordered feed that
+other services read. It is off by default; enable it per repository:
 
 ```bash
 combine repos upstream my/repo --upstream-events            # opt in
