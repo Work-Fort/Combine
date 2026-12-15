@@ -86,6 +86,7 @@ func TestRepoStore(t *testing.T) {
 	got.UpstreamPublicTags = []string{"v*"}
 	got.UpstreamSyncMode = domain.UpstreamSyncAuto
 	got.UpstreamAllowTrunkPush = true
+	got.UpstreamAllowTrunkForcePush = true
 	got.UpstreamLastSyncAt = &syncTime
 	got.UpstreamLastSyncStatus = "ok"
 	if err := s.UpdateRepo(ctx, got); err != nil {
@@ -98,7 +99,7 @@ func TestRepoStore(t *testing.T) {
 	if updated.Private {
 		t.Error("expected Private = false after update")
 	}
-	if updated.UpstreamURL != "https://github.com/example/repo.git" || updated.UpstreamSyncMode != domain.UpstreamSyncAuto || !updated.UpstreamAllowTrunkPush {
+	if updated.UpstreamURL != "https://github.com/example/repo.git" || updated.UpstreamSyncMode != domain.UpstreamSyncAuto || !updated.UpstreamAllowTrunkPush || !updated.UpstreamAllowTrunkForcePush {
 		t.Errorf("unexpected upstream fields after update: %+v", updated)
 	}
 	if len(updated.UpstreamPublicBranches) != 1 || updated.UpstreamPublicBranches[0] != "main" {

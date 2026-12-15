@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gobwas/glob"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
@@ -72,6 +73,8 @@ type ImportUpstreamRequest struct {
 	PublicTags     []string `json:"public_tags,omitempty"`
 	SyncMode       string   `json:"sync_mode,omitempty"`
 	AllowTrunkPush bool     `json:"allow_trunk_push,omitempty"`
+	// AllowTrunkForcePush lets repo admins force-publish trunk; it also needs AllowTrunkPush.
+	AllowTrunkForcePush bool `json:"allow_trunk_force_push,omitempty"`
 	// UpstreamEvents opts in to polling GitHub for events.
 	UpstreamEvents bool `json:"upstream_events,omitempty"`
 	// ReleaseWorkflow names the Actions workflow that builds releases (default "Release").
@@ -85,6 +88,8 @@ type UpdateUpstreamRequest struct {
 	PublicTags     []string `json:"public_tags,omitempty"`
 	SyncMode       *string  `json:"sync_mode,omitempty"`
 	AllowTrunkPush *bool    `json:"allow_trunk_push,omitempty"`
+
+	AllowTrunkForcePush *bool `json:"allow_trunk_force_push,omitempty"`
 
 	UpstreamEvents  *bool   `json:"upstream_events,omitempty"`
 	ReleaseWorkflow *string `json:"release_workflow,omitempty"`
@@ -118,7 +123,12 @@ type PublishBranchOptions struct {
 	Branch         string `json:"branch"`
 	UpstreamBranch string `json:"upstream_branch,omitempty"`
 	DryRun         bool   `json:"dry_run,omitempty"`
-	CallerIsAdmin  bool   `json:"-"`
+	// ForceWithLease allows a non-fast-forward push, provided the upstream
+	// branch is still at this full commit SHA. Nil means fast-forward only.
+	ForceWithLease *string `json:"force_with_lease,omitempty"`
+
+	CallerIsAdmin bool             `json:"-"`
+	Caller        *domain.Identity `json:"-"`
 }
 
 // PublishResult reports the outcome of promoting a single branch to upstream.
@@ -130,6 +140,7 @@ type PublishResult struct {
 	UpstreamURL    string `json:"upstream_url"`
 	DryRun         bool   `json:"dry_run"`
 	Pushed         bool   `json:"pushed"`
+	Forced         bool   `json:"forced,omitempty"`
 }
 
 // ValidateSyncMode verifies that mode is one of off, manual, or auto.
@@ -512,6 +523,8 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		UpstreamSyncMode:       syncMode,
 		UpstreamAllowTrunkPush: req.AllowTrunkPush,
 
+		UpstreamAllowTrunkForcePush: req.AllowTrunkForcePush,
+
 		UpstreamEvents:          req.UpstreamEvents,
 		UpstreamReleaseWorkflow: releaseWorkflow,
 	}
@@ -599,6 +612,9 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 	}
 	if req.AllowTrunkPush != nil {
 		repo.UpstreamAllowTrunkPush = *req.AllowTrunkPush
+	}
+	if req.AllowTrunkForcePush != nil {
+		repo.UpstreamAllowTrunkForcePush = *req.AllowTrunkForcePush
 	}
 	if req.UpstreamEvents != nil {
 		repo.UpstreamEvents = *req.UpstreamEvents
@@ -814,6 +830,7 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 
 // PublishBranch explicitly pushes a single local branch from Combine to upstream GitHub
 // via server-held credentials, blocking trunk targets unless allow_trunk_push && CallerIsAdmin.
+// Only ForceWithLease permits a non-fast-forward push; see checkTrunkForcePublish for trunk.
 func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBranchOptions) (*PublishResult, error) {
 	name = utils.SanitizeRepo(name)
 	branch := strings.TrimPrefix(strings.TrimSpace(opts.Branch), "refs/heads/")
@@ -870,6 +887,21 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		return nil, fmt.Errorf("%w: cannot publish to trunk branch %q unless allow_trunk_push is enabled and caller has repo:admin", ErrTrunkProtected, target)
 	}
 
+	var lease string
+	if opts.ForceWithLease != nil {
+		lease = *opts.ForceWithLease
+		if err := validateLease(lease, len(commitOID)); err != nil {
+			upstreamPublishTotal.WithLabelValues("error").Inc()
+			return nil, err
+		}
+		if isTrunk || target == "main" || target == "master" {
+			if err := checkTrunkForcePublish(repo, opts, target); err != nil {
+				upstreamPublishTotal.WithLabelValues("denied").Inc()
+				return nil, err
+			}
+		}
+	}
+
 	res := &PublishResult{
 		Repo:           name,
 		Branch:         branch,
@@ -878,8 +910,9 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		UpstreamURL:    repo.UpstreamURL,
 		DryRun:         opts.DryRun,
 		Pushed:         false,
+		Forced:         lease != "",
 	}
-	if opts.DryRun {
+	if opts.DryRun && lease == "" {
 		upstreamPublishTotal.WithLabelValues("dry_run").Inc()
 		return res, nil
 	}
@@ -890,9 +923,49 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		return nil, err
 	}
 
-	// Explicit non-force single-branch push only (never --all, --mirror, or --tags).
-	refspec := fmt.Sprintf("refs/heads/%s:refs/heads/%s", branch, target)
-	cmd := exec.CommandContext(ctx, "git", "push", repo.UpstreamURL, refspec)
+	if lease != "" {
+		upstreamDefault, current, err := lsRemoteHeadAndBranch(ctx, r.Path, repo.UpstreamURL, target, env)
+		if err != nil {
+			upstreamPublishTotal.WithLabelValues("error").Inc()
+			return nil, err
+		}
+		// The upstream's default branch can differ from Combine's. If it is
+		// unknown, any branch could be it.
+		if upstreamDefault == "" || upstreamDefault == target {
+			if err := checkTrunkForcePublish(repo, opts, target); err != nil {
+				upstreamPublishTotal.WithLabelValues("denied").Inc()
+				return nil, err
+			}
+		}
+		if current != lease {
+			upstreamPublishTotal.WithLabelValues("error").Inc()
+			if current == "" {
+				return nil, fmt.Errorf("%w: stale lease: upstream has no branch %q", ErrUpstreamConflict, target)
+			}
+			return nil, fmt.Errorf("%w: stale lease: upstream branch %q is at %s, not the expected %s", ErrUpstreamConflict, target, current, lease)
+		}
+	}
+	if opts.DryRun {
+		upstreamPublishTotal.WithLabelValues("dry_run").Inc()
+		return res, nil
+	}
+
+	finishAudit := func(string) {}
+	if lease != "" {
+		if finishAudit, err = d.auditForcePublish(ctx, res, lease, opts.Caller); err != nil {
+			upstreamPublishTotal.WithLabelValues("error").Inc()
+			return nil, err
+		}
+	}
+
+	// Push the resolved commit to exactly one branch (never --all, --mirror,
+	// --tags or --force), so what is recorded is what is pushed.
+	args := []string{"push"}
+	if lease != "" {
+		args = append(args, fmt.Sprintf("--force-with-lease=refs/heads/%s:%s", target, lease))
+	}
+	args = append(args, repo.UpstreamURL, fmt.Sprintf("%s:refs/heads/%s", commitOID, target))
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = r.Path
 	cmd.Env = env
 	if out, pushErr := cmd.CombinedOutput(); pushErr != nil {
@@ -900,14 +973,101 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		outStr := strings.TrimSpace(string(out))
 		lower := strings.ToLower(outStr)
 		if strings.Contains(lower, "non-fast-forward") || strings.Contains(lower, "rejected") {
+			finishAudit(domain.ForcePublishRejected)
+			if lease == "" && (strings.Contains(lower, "non-fast-forward") || strings.Contains(lower, "fetch first")) {
+				return nil, fmt.Errorf("%w: %s\nIf the branch was rewritten on purpose, retry with force_with_lease (--force-with-lease=<sha>) set to the full commit SHA the upstream branch is expected to be at", ErrUpstreamConflict, outStr)
+			}
 			return nil, fmt.Errorf("%w: %s", ErrUpstreamConflict, outStr)
 		}
+		finishAudit(domain.ForcePublishError)
 		return nil, fmt.Errorf("git push upstream: %w: %s", pushErr, outStr)
 	}
 
+	finishAudit(domain.ForcePublishPushed)
 	res.Pushed = true
 	upstreamPublishTotal.WithLabelValues("success").Inc()
 	return res, nil
+}
+
+// validateLease requires a full, non-zero commit SHA of oidLen hex digits.
+func validateLease(lease string, oidLen int) error {
+	if len(lease) != oidLen || strings.Trim(lease, "0123456789abcdef") != "" || strings.Trim(lease, "0") == "" {
+		return fmt.Errorf("%w: force_with_lease must be the full %d-digit lowercase commit SHA expected on the upstream branch, got %q", ErrUpstreamValidation, oidLen, lease)
+	}
+	return nil
+}
+
+// checkTrunkForcePublish refuses to force-publish the trunk branch target
+// unless the repository settings and the caller both allow it.
+func checkTrunkForcePublish(repo *domain.Repo, opts PublishBranchOptions, target string) error {
+	if repo.UpstreamAllowTrunkPush && repo.UpstreamAllowTrunkForcePush && opts.CallerIsAdmin {
+		return nil
+	}
+	return fmt.Errorf("%w: cannot force-publish to trunk branch %q unless allow_trunk_push and allow_trunk_force_push are enabled and caller has repo:admin", ErrTrunkProtected, target)
+}
+
+// auditForcePublish logs and durably records a force-publish that is about to
+// start. The returned function records its outcome.
+func (d *Backend) auditForcePublish(ctx context.Context, res *PublishResult, oldSHA string, caller *domain.Identity) (func(result string), error) {
+	rec := &domain.ForcePublish{
+		ID:             uuid.NewString(),
+		Repo:           res.Repo,
+		UpstreamURL:    res.UpstreamURL,
+		Branch:         res.Branch,
+		UpstreamBranch: res.UpstreamBranch,
+		OldSHA:         oldSHA,
+		NewSHA:         res.Commit,
+		Result:         domain.ForcePublishPending,
+		StartedAt:      time.Now(),
+	}
+	if caller != nil {
+		rec.ActorID, rec.ActorName = caller.ID, caller.Username
+	}
+	if err := d.store.CreateForcePublish(ctx, rec); err != nil {
+		return nil, fmt.Errorf("force-publish refused, cannot write audit record: %w", err)
+	}
+	logger := d.logger.With("audit_id", rec.ID, "actor", rec.ActorName, "actor_id", rec.ActorID, "repo", rec.Repo,
+		"branch", rec.Branch, "upstream_branch", rec.UpstreamBranch, "old_sha", rec.OldSHA, "new_sha", rec.NewSHA)
+
+	return func(result string) {
+		logger.Info("force-publish to upstream", "result", result)
+		// The caller may have disconnected during the push.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := d.store.FinishForcePublish(ctx, rec.ID, result, time.Now()); err != nil {
+			logger.Error("failed to record force-publish outcome", "result", result, "err", err)
+		}
+	}, nil
+}
+
+// lsRemoteHeadAndBranch returns the upstream's default branch and the commit
+// branch is at. Either is empty if the upstream does not advertise it.
+func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env []string) (defaultBranch, oid string, err error) {
+	ref := "refs/heads/" + branch
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--symref", rawURL, "HEAD", ref)
+	cmd.Dir = dir
+	cmd.Env = env
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("git ls-remote upstream: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		value, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		// Patterns also match longer refs that end in them, so compare exactly.
+		if head, isSymref := strings.CutPrefix(value, "ref: refs/heads/"); isSymref {
+			if name == "HEAD" {
+				defaultBranch = head
+			}
+		} else if name == ref {
+			oid = value
+		}
+	}
+	return defaultBranch, oid, nil
 }
 
 func (d *Backend) detectUpstreamDefaultBranch(ctx context.Context, rawURL, host, scheme string) string {

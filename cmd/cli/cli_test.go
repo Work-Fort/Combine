@@ -190,4 +190,19 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 	if out, err := runCLICmd(t, NewReposCmd(), "", "publish", "org/app", "feat/x", "--as", "pr/x"); err != nil || !strings.Contains(out, "published feat/x") {
 		t.Fatalf("repos publish: out=%q err=%v", out, err)
 	}
+	if v, ok := calls[len(calls)-1].Body["force_with_lease"]; ok {
+		t.Fatalf("plain publish sent force_with_lease=%v", v)
+	}
+	sha := strings.Repeat("a", 40)
+	for _, lease := range []string{sha, ""} {
+		if _, err := runCLICmd(t, NewReposCmd(), "", "publish", "org/app", "feat/x", "--force-with-lease="+lease); err != nil {
+			t.Fatalf("repos publish with lease %q: %v", lease, err)
+		}
+		if v, ok := calls[len(calls)-1].Body["force_with_lease"]; !ok || v != lease {
+			t.Fatalf("force_with_lease = %v (sent: %t), want %q", v, ok, lease)
+		}
+	}
+	if _, err := runCLICmd(t, NewReposCmd(), "", "import", "org/app", "--upstream", "https://github.com/org/app.git", "--allow-trunk-force-push"); err != nil || calls[len(calls)-1].Body["allow_trunk_force_push"] != true {
+		t.Fatalf("repos import --allow-trunk-force-push: body=%v err=%v", calls[len(calls)-1].Body, err)
+	}
 }

@@ -15,7 +15,8 @@ All settings use generic flags, `COMBINE_*` environment variables, and per-repos
    - When `upstream_url` is set and `allow_trunk_push` is `false` (default), Combine rejects both direct agent pushes (`pre-receive`) and local PR merges (`handleMergePullRequest`) targeting allowlisted trunk branches or `HEAD`.
 3. **Explicit PR Branch Promotion (`Combine -> GitHub`):**
    - Operators and agents explicitly promote a vetted branch via `POST /api/v1/repos/{repo}/upstream/publish` (`combine repos publish <repo> <branch> [--as <upstream-branch>]` or `publish_repo_branch` MCP tool).
-   - Pushes **only** `refs/heads/<branch>:refs/heads/<target>` non-force using server-held credentials; refuses targeting trunk/default branches unless `allow_trunk_push: true` **and** caller holds `repo:admin`.
+   - Pushes **only** `refs/heads/<branch>:refs/heads/<target>` using server-held credentials, fast-forward only by default; refuses targeting trunk/default branches unless `allow_trunk_push: true` **and** caller holds `repo:admin`.
+   - A branch rewritten after publishing needs the opt-in `force_with_lease` (see [Force-Publish With a Lease](#force-publish-with-a-lease)).
 
 ---
 
@@ -28,6 +29,8 @@ SQLite and Postgres extend `repos` with:
 - `upstream_sync_mode TEXT NOT NULL DEFAULT 'off'` (`"off"` | `"manual"` | `"auto"`)
 - `upstream_allow_trunk_push BOOLEAN NOT NULL DEFAULT 0 / FALSE`
 - `upstream_last_sync_at`, `upstream_last_sync_status`, `upstream_last_sync_error`
+
+`011_force_publish.sql` adds `upstream_allow_trunk_force_push BOOLEAN NOT NULL DEFAULT 0 / FALSE` to `repos`, and the `force_publish_audit` table.
 
 ---
 
@@ -46,3 +49,14 @@ Every pattern in `upstream_public_branches` and `upstream_public_tags` requires 
 - Inbound branch updates require `git merge-base --is-ancestor` (fast-forward only) and commit via `UpdateRefCAS`, returning `ErrUpstreamConflict` (HTTP `409 Conflict`) if local history diverged.
 - Inbound tag updates are strictly create-only (`ZeroOID`); pre-existing tags with differing OIDs return `ErrUpstreamConflict` rather than silently overwriting.
 - Upstream sync and publish serialize per repository via per-repo locks and report `combine_upstream_sync_runs_total`, `combine_upstream_sync_duration_seconds`, and `combine_upstream_publish_total`.
+
+### Force-Publish With a Lease
+A feature branch rewritten after it was published (for example to reword commits) cannot be fast-forwarded on GitHub, so a plain publish returns `409 Conflict`. The caller can opt in to replacing it:
+
+- `force_with_lease: "<sha>"` on `POST /api/v1/repos/{repo}/upstream/publish` and the `publish_repo_branch` MCP tool, or `combine repos publish --force-with-lease=<sha>`. The value is the full commit SHA the caller expects the upstream branch to be at. Empty, abbreviated, all-zero and non-SHA values return `400`; there is no plain force.
+- Combine pushes with `--force-with-lease=refs/heads/<target>:<sha>`, so GitHub's branch changes only if it is still at that commit. Otherwise the result is `409` and the branch is unchanged. `dry_run` checks the lease without pushing.
+- Feature branches need the same permission as a plain publish (`repo:admin` or `pr:write`).
+- Trunk is refused with `403` by default. Here trunk means the default branch in Combine or on the upstream, anything matching `upstream_public_branches`, and any branch called `main` or `master`. If the upstream's default branch cannot be determined, every target counts as trunk. A trunk force-publish needs **all** of `allow_trunk_force_push: true`, `allow_trunk_push: true`, a `repo:admin` caller and the exact expected SHA.
+- `allow_trunk_force_push` (`--allow-trunk-force-push`) is a per-repository setting that only `repo:admin` can change, through the same import and upstream settings calls as `allow_trunk_push`. GitHub's own branch protection still applies.
+
+Each attempted force-push is recorded in `force_publish_audit`: actor, repository, upstream URL, source and target branch, old SHA, new SHA, start and finish times, and result. The record is written as `pending` before the push, and the push does not happen if that fails. Afterwards the result becomes `pushed`, `rejected` (upstream unchanged) or `error` (upstream state unknown); a record still `pending` means Combine stopped before it could store the outcome. Requests refused before the push are not recorded. Records have no foreign keys, so they outlive the repository, and nothing prunes them. They are read from the database; there is no API for them. The same fields are logged.

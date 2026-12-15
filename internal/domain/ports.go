@@ -169,6 +169,14 @@ type UpstreamEventStore interface {
 	PruneUpstreamEvents(ctx context.Context, before time.Time) (int64, error)
 }
 
+// ForcePublishStore persists the audit trail of force-publishes.
+type ForcePublishStore interface {
+	CreateForcePublish(ctx context.Context, p *ForcePublish) error
+	FinishForcePublish(ctx context.Context, id, result string, at time.Time) error
+	// ListForcePublishes returns the records of a repository name, newest first.
+	ListForcePublishes(ctx context.Context, repo string) ([]*ForcePublish, error)
+}
+
 // Store is the composite port for all persistence operations.
 type Store interface {
 	RepoStore
@@ -183,6 +191,7 @@ type Store interface {
 	ReviewStore
 	PolicyStore
 	UpstreamEventStore
+	ForcePublishStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.
