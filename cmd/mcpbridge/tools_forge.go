@@ -41,7 +41,8 @@ func registerForgeTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithDescription("Store new desired forge settings for a repository (needs repo:forge_admin). Nothing is written to the forge. "+
 				`settings is a JSON object: {"settings": {"default_branch", "description", "homepage", "topics", "merge_methods", "delete_branch_on_merge"}, `+
 				`"branch_rules": [{"name", "targets", "require_pull_request", "required_approvals", "required_status_checks", "block_force_push", "block_deletion", "linear_history", "bypass_actors": [{"type", "id", "mode"}]}]}. `+
-				"Omitted fields are not managed. Rules that would lock Combine out of branches it publishes to are refused."),
+				"Omitted fields are not managed. Rules that would lock Combine out of branches it publishes to are refused. "+
+				"Only super admins may change the bypass_actors of a rule on a trunk branch or override the lockout guard."),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithString("settings", mcp.Required(), mcp.Description("Desired settings as a JSON object")),
 			mcp.WithString("note", mcp.Description("Note recorded with the revision")),

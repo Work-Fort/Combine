@@ -395,7 +395,7 @@ func CheckForgeLockout(rules []ForgeBranchRule, t ForgePublishTarget) error {
 		trunk := ""
 		if t.AllowTrunkPush {
 			for _, b := range append([]string{t.DefaultBranch}, t.Trunks...) {
-				if b != "" && ruleMatches(r.Targets, b, t.DefaultBranch) {
+				if b != "" && t.matchesTrunk(r.Targets, b) {
 					trunk = b
 					break
 				}
@@ -518,4 +518,66 @@ func ForgePublishIdentitiesFor(all map[string][]ForgeBypassActor, owner string) 
 		return ids
 	}
 	return all[""]
+}
+
+// TrunkBranches returns the trunk branches of t: its default branch and the
+// upstream public branches, the same ones CheckForgeLockout treats as trunk,
+// whether or not Combine publishes to them.
+func (t ForgePublishTarget) TrunkBranches() []string {
+	out := make([]string, 0, len(t.Trunks)+1)
+	for _, b := range append([]string{t.DefaultBranch}, t.Trunks...) {
+		if b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// matchesTrunk reports whether targets cover the trunk branch b. If the
+// default branch is unknown, every trunk counts as ~DEFAULT_BRANCH.
+func (t ForgePublishTarget) matchesTrunk(targets []string, b string) bool {
+	return ruleMatches(targets, b, cmp.Or(t.DefaultBranch, b))
+}
+
+// TrunkBypassChanges returns the names of the rules in next that apply to a
+// trunk branch of t and whose bypass actors differ from those of the rule of
+// the same name in prev (none if prev had no such trunk rule). An unset and an
+// empty bypass list differ: the first leaves the forge's list alone.
+func TrunkBypassChanges(prev, next []ForgeBranchRule, t ForgePublishTarget) []string {
+	trunks := t.TrunkBranches()
+	onTrunk := func(r ForgeBranchRule) bool {
+		return slices.ContainsFunc(trunks, func(b string) bool { return t.matchesTrunk(r.Targets, b) })
+	}
+	before := map[string]*[]ForgeBypassActor{}
+	for _, r := range prev {
+		if onTrunk(r) {
+			before[r.Name] = r.BypassActors
+		}
+	}
+	var out []string
+	for _, r := range next {
+		if onTrunk(r) && !sameBypass(before[r.Name], r.BypassActors) {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
+
+func sameBypass(a, b *[]ForgeBypassActor) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	key := func(list []ForgeBypassActor) []string {
+		out := make([]string, len(list))
+		for i, x := range list {
+			mode := x.Mode
+			if mode == "" {
+				mode = "always"
+			}
+			out[i] = x.Type + "\x00" + x.ID + "\x00" + mode
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(key(*a), key(*b))
 }

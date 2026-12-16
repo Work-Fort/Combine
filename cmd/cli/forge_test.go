@@ -66,8 +66,12 @@ branch_rules:
 	if out := run("forge", "desired", "org/app", "--set-file", file, "--note", "why"); !strings.Contains(out, "stored revision 4") {
 		t.Errorf("set output = %q", out)
 	}
-	if put["note"] != "why" {
+	if put["note"] != "why" || put["allow_lockout"] != nil {
 		t.Errorf("payload = %v", put)
+	}
+	run("forge", "desired", "org/app", "--set-file", file, "--allow-lockout")
+	if put["allow_lockout"] != true {
+		t.Errorf("--allow-lockout payload = %v", put)
 	}
 	// The server decodes the payload into the domain model, numeric ids included.
 	data, _ := json.Marshal(put["settings"])
@@ -93,5 +97,8 @@ branch_rules:
 	}
 	if _, err := runCLICmd(t, NewReposCmd(), "", "forge", "desired", "org/app", "--note", "x", "--server-url", srv.URL); err == nil {
 		t.Error("--note without --set-file accepted")
+	}
+	if _, err := runCLICmd(t, NewReposCmd(), "", "forge", "desired", "org/app", "--allow-lockout", "--server-url", srv.URL); err == nil {
+		t.Error("--allow-lockout without --set-file accepted")
 	}
 }

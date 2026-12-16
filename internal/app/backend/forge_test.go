@@ -3,9 +3,11 @@ package backend
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"charm.land/log/v2"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -37,10 +39,10 @@ func TestForgeDriftSweep(t *testing.T) {
 		}
 	}
 	desc := "Something else"
-	if _, err := be.SetForgeDesired(ctx, "drift/app", domain.ForgeDesiredSettings{Settings: &domain.ForgeRepoSettings{Description: &desc}}, "kaz", ""); err != nil {
+	if _, err := be.SetForgeDesired(ctx, "drift/app", ForgeDesiredChange{Settings: domain.ForgeDesiredSettings{Settings: &domain.ForgeRepoSettings{Description: &desc}}, CreatedBy: "kaz"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := be.SetForgeDesired(ctx, "drift/gone", domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{}}, "kaz", ""); err != nil {
+	if _, err := be.SetForgeDesired(ctx, "drift/gone", ForgeDesiredChange{Settings: domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{}}, CreatedBy: "kaz"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -69,4 +71,70 @@ func TestForgeDriftSweep(t *testing.T) {
 	if _, err := be.ForgeDiff(ctx, "drift/unmanaged"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("diff without desired settings = %v, want ErrNotFound", err)
 	}
+}
+
+// Changing a trunk rule's bypass list and overriding the lockout guard are
+// for super admins; both are audited, refused or applied, on every store.
+func TestSetForgeDesiredSuperAdminOnly(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		ctx := t.Context()
+		f := fake.New()
+		f.Put(domain.ForgeRepoRef{Host: githubHost, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
+		dp := t.TempDir()
+		be := New(ctx, st, BackendConfig{RepoDir: filepath.Join(dp, "repos"), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
+		repo := "sa/app-" + uuid.NewString()[:8]
+		if err := st.CreateRepo(ctx, &domain.Repo{Name: repo, UpstreamURL: "https://github.com/acme/app", UpstreamAllowTrunkPush: true}); err != nil {
+			t.Fatal(err)
+		}
+		yes := true
+		trunk := func(bypass ...domain.ForgeBypassActor) domain.ForgeDesiredSettings {
+			r := domain.ForgeBranchRule{Name: "trunk", Targets: []string{domain.ForgeTargetDefaultBranch}, BlockDeletion: &yes}
+			if bypass != nil {
+				r.BypassActors = &bypass
+			}
+			return domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{r}}
+		}
+		team := domain.ForgeBypassActor{Type: "team", ID: "9"}
+		admin := ForgeDesiredChange{Settings: trunk(team), CreatedBy: "adm", ActorID: "sub-adm", Action: "test"}
+		if _, err := be.SetForgeDesired(ctx, repo, admin); !errors.Is(err, domain.ErrSuperAdminRequired) {
+			t.Fatalf("admin bypass change: %v", err)
+		}
+		boss := admin
+		boss.CreatedBy, boss.ActorID, boss.SuperAdmin = "boss", "sub-boss", true
+		if d, err := be.SetForgeDesired(ctx, repo, boss); err != nil || d.Revision != 1 {
+			t.Fatalf("super admin bypass change: %+v, %v", d, err)
+		}
+		// Unchanged bypass lists are not reserved.
+		if d, err := be.SetForgeDesired(ctx, repo, admin); err != nil || d.Revision != 2 {
+			t.Fatalf("admin keeping the bypass list: %+v, %v", d, err)
+		}
+
+		// A lockout, refused unless a super admin overrides it.
+		locked := domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{{Name: "pr", Targets: []string{"main"}, RequirePullRequest: &yes}}}
+		admin.Settings, boss.Settings = locked, locked
+		if _, err := be.SetForgeDesired(ctx, repo, admin); !errors.Is(err, domain.ErrForgeLockout) {
+			t.Fatalf("admin lockout: %v", err)
+		}
+		admin.AllowLockout, boss.AllowLockout = true, true
+		if _, err := be.SetForgeDesired(ctx, repo, admin); !errors.Is(err, domain.ErrSuperAdminRequired) {
+			t.Fatalf("admin override: %v", err)
+		}
+		if d, err := be.SetForgeDesired(ctx, repo, boss); err != nil || d.Revision != 3 {
+			t.Fatalf("super admin override: %+v, %v", d, err)
+		}
+
+		records, err := st.ListSuperAdminAudit(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int{}
+		for _, a := range records {
+			if strings.Contains(a.Detail, repo) {
+				got[a.ActorID+" "+a.Result]++
+			}
+		}
+		if got["sub-adm refused"] != 2 || got["sub-boss applied"] != 2 || len(got) != 2 {
+			t.Errorf("audit = %v", got)
+		}
+	})
 }

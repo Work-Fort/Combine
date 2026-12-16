@@ -124,6 +124,7 @@ func TestCheckForgeLockout(t *testing.T) {
 		{"bypass by PR only", withBypass(rule("main"), ForgeBypassActor{Type: "app", ID: "42", Mode: ForgeBypassModePROnly}), target, true},
 		{"other actor", withBypass(rule("main"), ForgeBypassActor{Type: "app", ID: "7"}), target, true},
 		{"no trunk push", rule("main"), ForgePublishTarget{DefaultBranch: "main"}, false},
+		{"unknown default branch", rule(ForgeTargetDefaultBranch), ForgePublishTarget{Trunks: []string{"main", "master"}, AllowTrunkPush: true, Identities: target.Identities}, true},
 		{"only deletion", ForgeBranchRule{Name: "r", Targets: []string{"main"}, BlockDeletion: ptr(true), LinearHistory: ptr(true)}, target, false},
 		{"force push trunk", ForgeBranchRule{Name: "r", Targets: []string{"main"}, BlockForcePush: ptr(true)}, target, false},
 		{"force push trunk allowed", ForgeBranchRule{Name: "r", Targets: []string{"main"}, BlockForcePush: ptr(true)}, ForgePublishTarget{DefaultBranch: "main", AllowTrunkPush: true, AllowTrunkForcePush: true}, true},
@@ -156,5 +157,41 @@ func TestParseForgePublishIdentities(t *testing.T) {
 		if _, err := ParseForgePublishIdentities(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+func TestTrunkBypassChanges(t *testing.T) {
+	target := ForgePublishTarget{DefaultBranch: "main", Trunks: []string{"stable"}}
+	app := ForgeBypassActor{Type: ForgeActorApp, ID: "42"}
+	rule := func(name string, bypass *[]ForgeBypassActor, targets ...string) ForgeBranchRule {
+		return ForgeBranchRule{Name: name, Targets: targets, RequirePullRequest: ptr(true), BypassActors: bypass}
+	}
+	list := func(a ...ForgeBypassActor) *[]ForgeBypassActor { return &a }
+	cases := []struct {
+		name       string
+		prev, next []ForgeBranchRule
+		want       []string
+	}{
+		{"no bypass list", nil, []ForgeBranchRule{rule("t", nil, ForgeTargetDefaultBranch)}, nil},
+		{"new trunk bypass", nil, []ForgeBranchRule{rule("t", list(app), ForgeTargetDefaultBranch)}, []string{"t"}},
+		{"unset to empty", []ForgeBranchRule{rule("t", nil, "main")}, []ForgeBranchRule{rule("t", list(), "main")}, []string{"t"}},
+		{"unchanged", []ForgeBranchRule{rule("t", list(app), "main")}, []ForgeBranchRule{rule("t", list(ForgeBypassActor{Type: "app", ID: "42", Mode: "always"}), ForgeTargetDefaultBranch)}, nil},
+		{"removed actor", []ForgeBranchRule{rule("t", list(app), "main")}, []ForgeBranchRule{rule("t", list(), "main")}, []string{"t"}},
+		{"mode changed", []ForgeBranchRule{rule("t", list(app), "main")}, []ForgeBranchRule{rule("t", list(ForgeBypassActor{Type: "app", ID: "42", Mode: ForgeBypassModePROnly}), "main")}, []string{"t"}},
+		{"public branch", nil, []ForgeBranchRule{rule("s", list(app), "st*")}, []string{"s"}},
+		{"retargeted onto trunk", []ForgeBranchRule{rule("t", list(app), "release/*")}, []ForgeBranchRule{rule("t", list(app), "main")}, []string{"t"}},
+		{"not a trunk", nil, []ForgeBranchRule{rule("r", list(app), "release/*")}, nil},
+		{"trunk excluded", nil, []ForgeBranchRule{rule("r", list(app), "*", "!main", "!stable")}, nil},
+		{"rule removed", []ForgeBranchRule{rule("t", list(app), "main")}, nil, nil},
+	}
+	for _, tc := range cases {
+		if got := TrunkBypassChanges(tc.prev, tc.next, target); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// With the default branch unknown, the fallback trunks stand for it.
+	unknown := ForgePublishTarget{Trunks: []string{"main", "master"}}
+	if got := TrunkBypassChanges(nil, []ForgeBranchRule{rule("t", list(app), ForgeTargetDefaultBranch)}, unknown); !reflect.DeepEqual(got, []string{"t"}) {
+		t.Errorf("unknown default branch: got %v", got)
 	}
 }

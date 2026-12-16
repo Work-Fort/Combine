@@ -59,6 +59,7 @@ func newForgeGetCmd(opts *cliOptions) *cobra.Command {
 
 func newForgeDesiredCmd(opts *cliOptions) *cobra.Command {
 	var setFile, note string
+	var allowLockout bool
 	cmd := &cobra.Command{
 		Use:   "desired <repo>",
 		Short: "Show the desired forge settings, or set them with --set-file (repo:forge_admin)",
@@ -88,7 +89,13 @@ The file has two optional keys; fields left out are not managed:
 
 Rules that would stop Combine publishing (pull requests, approvals or status checks
 required on a branch Combine pushes to) are refused unless bypass_actors lists
-Combine's identity from the forge_publish_identity setting.`,
+Combine's identity from the forge_publish_identity setting.
+
+Super admins only (people listed in the super_admin policy group, signed in
+as themselves): changing the bypass_actors of a rule on a trunk branch (the
+default branch and the upstream public branches), and --allow-lockout, which
+stores rules the guard refuses. Both are recorded in the super admin audit
+trail (combine policy audit).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			client, err := opts.client()
@@ -107,13 +114,16 @@ Combine's identity from the forge_publish_identity setting.`,
 				if note != "" {
 					payload["note"] = note
 				}
+				if allowLockout {
+					payload["allow_lockout"] = true
+				}
 				raw, err = client.DoJSON(c.Context(), http.MethodPut, path, payload, &desired)
 				if err != nil {
 					return err
 				}
 			} else {
-				if c.Flags().Changed("note") {
-					return fmt.Errorf("--note needs --set-file")
+				if c.Flags().Changed("note") || allowLockout {
+					return fmt.Errorf("--note and --allow-lockout need --set-file")
 				}
 				raw, err = client.DoJSON(c.Context(), http.MethodGet, path, nil, &desired)
 				if err != nil {
@@ -143,6 +153,7 @@ Combine's identity from the forge_publish_identity setting.`,
 	}
 	cmd.Flags().StringVar(&setFile, "set-file", "", "Store the desired settings from this YAML or JSON `file` (- for stdin)")
 	cmd.Flags().StringVar(&note, "note", "", "Note recorded with the new revision")
+	cmd.Flags().BoolVar(&allowLockout, "allow-lockout", false, "Store branch rules even if they would lock Combine out (super admins only, audited)")
 	return cmd
 }
 

@@ -58,6 +58,7 @@ func TestForgeDesiredAndDiff(t *testing.T) {
 	}
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
 		"COMBINE_BOOTSTRAP_ADMINS=kazw",
+		"COMBINE_BOOTSTRAP_SUPER_ADMIN=uuid-boss",
 		"COMBINE_UPSTREAM_ALLOWED_HOSTS=github.com,127.0.0.1",
 		"COMBINE_UPSTREAM_ALLOW_PRIVATE=true",
 		"COMBINE_UPSTREAM_CA_CERT=" + ca,
@@ -78,7 +79,10 @@ func TestForgeDesiredAndDiff(t *testing.T) {
 	}
 	admin.CreateRepo(t, "app", false)
 	expect(admin, http.StatusOK, "PATCH", "/api/v1/repos/app/upstream", map[string]any{"upstream_url": "https://github.com/acme/app", "allow_trunk_push": true})
-	expect(admin, http.StatusOK, "PUT", "/api/v1/policy", map[string]any{"combine": []map[string]any{
+	// infra is a person in the admin group, which holds repo:forge_admin;
+	// boss is the super admin.
+	expect(admin, http.StatusOK, "PUT", "/api/v1/policy", map[string]any{"groups": map[string]any{"admin": []string{"infra"}}, "combine": []map[string]any{
+		{"repo": "*", "principals": []string{"group:admin"}, "capabilities": []string{"repo:forge_admin"}},
 		{"repo": "*", "principals": []string{"lead"}, "capabilities": []string{"*"}, "branches": []string{"feat/*"}},
 		{"repo": "app", "principals": []string{"lead"}, "capabilities": []string{"*"}},
 	}})
@@ -126,12 +130,34 @@ branch_rules:
 		t.Fatalf("lead set desired settings: %v\n%s", err, out)
 	}
 	// The lockout guard needs Combine's publish identity.
-	if out, err := cli("kazw", "forge", "desired", "app", "--set-file", desiredFile); err == nil || !strings.Contains(out, "forge_publish_identity") {
+	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile); err == nil || !strings.Contains(out, "forge_publish_identity") {
 		t.Fatalf("set without a publish identity: %v\n%s", err, out)
 	}
 	expect(admin, http.StatusOK, "PUT", "/api/v1/settings/forge_publish_identity", map[string]any{"value": "app:777"})
-	if out, err := cli("kazw", "forge", "desired", "app", "--set-file", desiredFile, "--note", "first"); err != nil || !strings.Contains(out, "stored revision 1") {
+	// Setting the bypass list of a trunk rule, or overriding the guard, is
+	// for super admins only: an admin is refused, even signed in as a person.
+	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile); err == nil || !strings.Contains(out, "requires super admin") {
+		t.Fatalf("admin changed a trunk bypass list: %v\n%s", err, out)
+	}
+	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile, "--allow-lockout"); err == nil || !strings.Contains(out, "allow_lockout") {
+		t.Fatalf("admin overrode the lockout guard: %v\n%s", err, out)
+	}
+	if out, err := cli("boss", "forge", "desired", "app", "--set-file", desiredFile, "--note", "first"); err != nil || !strings.Contains(out, "stored revision 1") {
 		t.Fatalf("set desired settings: %v\n%s", err, out)
+	}
+	var audit []struct {
+		ActorName string `json:"actor_name"`
+		Result    string `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(expect(admin, http.StatusOK, "GET", "/api/v1/policy/audit", nil)), &audit); err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]int{}
+	for _, a := range audit {
+		results[a.ActorName+" "+a.Result]++
+	}
+	if results["infra refused"] != 2 || results["boss applied"] != 1 {
+		t.Errorf("super admin audit = %+v", audit)
 	}
 
 	out, err := cli("lead", "forge", "diff", "app")
@@ -175,7 +201,7 @@ branch_rules:
 		}
 	}
 
-	if out, err := cli("lead", "forge", "history", "app"); err != nil || !strings.Contains(out, "first") || !strings.Contains(out, "kazw") {
+	if out, err := cli("lead", "forge", "history", "app"); err != nil || !strings.Contains(out, "first") || !strings.Contains(out, "boss") {
 		t.Errorf("forge history: %v\n%s", err, out)
 	}
 }

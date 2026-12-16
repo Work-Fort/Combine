@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
@@ -209,14 +212,35 @@ func (d *Backend) ForgeHistory(ctx context.Context, name string) ([]*ForgeDesire
 	return out, nil
 }
 
-// SetForgeDesired validates settings and stores them as a new revision. It
-// refuses branch rules that would lock Combine out of the branches it
-// publishes to. Nothing is written to the forge.
-func (d *Backend) SetForgeDesired(ctx context.Context, name string, settings domain.ForgeDesiredSettings, createdBy, note string) (*ForgeDesired, error) {
+// ForgeDesiredChange is a request to replace a repository's desired forge
+// settings.
+type ForgeDesiredChange struct {
+	Settings domain.ForgeDesiredSettings
+	Note     string
+	// CreatedBy names the author of the revision.
+	CreatedBy string
+	// ActorID, AuthMethod and Action describe the request for the super admin
+	// audit trail.
+	ActorID, AuthMethod, Action string
+	// SuperAdmin is set when the caller is a super admin (policy.IsSuperAdmin).
+	SuperAdmin bool
+	// AllowLockout stores branch rules that fail the lockout guard. Only
+	// super admins may set it.
+	AllowLockout bool
+}
+
+// SetForgeDesired validates the settings and stores them as a new revision.
+// It refuses branch rules that would lock Combine out of the branches it
+// publishes to unless a super admin overrides the guard, and lets only super
+// admins change the bypass actors of rules on a trunk branch. Both are
+// recorded in the super admin audit trail, refused or applied. Nothing is
+// written to the forge.
+func (d *Backend) SetForgeDesired(ctx context.Context, name string, change ForgeDesiredChange) (*ForgeDesired, error) {
+	settings := change.Settings
 	if err := domain.ValidateForgeDesired(&settings); err != nil {
 		return nil, err
 	}
-	if len(note) > 1024 {
+	if len(change.Note) > 1024 {
 		return nil, fmt.Errorf("%w: note is longer than 1024 characters", domain.ErrInvalidForgeSettings)
 	}
 	repo, ref, err := d.forgeRepo(ctx, name)
@@ -227,36 +251,96 @@ func (d *Backend) SetForgeDesired(ctx context.Context, name string, settings dom
 	if err != nil {
 		return nil, err
 	}
-	if err := domain.CheckForgeLockout(settings.BranchRules, target); err != nil {
-		return nil, err
+	var reserved []string
+	lockout := domain.CheckForgeLockout(settings.BranchRules, target)
+	switch {
+	case lockout != nil && !change.AllowLockout:
+		return nil, fmt.Errorf("%w (a super admin may override the guard with allow_lockout)", lockout)
+	case change.AllowLockout && (lockout != nil || !change.SuperAdmin):
+		reserved = append(reserved, "overriding the lockout guard (allow_lockout)")
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err
 	}
 
-	rev := &domain.ForgeDesiredRevision{RepoID: repo.ID, SettingsJSON: string(data), CreatedBy: createdBy, Note: note}
+	rev := &domain.ForgeDesiredRevision{RepoID: repo.ID, SettingsJSON: string(data), CreatedBy: change.CreatedBy, Note: change.Note}
+	var refused error
 	for attempt := 0; ; attempt++ {
-		latest, err := d.store.GetLatestForgeDesired(ctx, repo.ID)
-		switch {
-		case errors.Is(err, domain.ErrNotFound):
-			rev.Revision = 1
-		case err != nil:
-			return nil, err
-		default:
-			rev.Revision = latest.Revision + 1
+		var detail string
+		err := d.store.Transaction(ctx, func(tx domain.Store) error {
+			latest, err := tx.GetLatestForgeDesired(ctx, repo.ID)
+			var prev []domain.ForgeBranchRule
+			switch {
+			case errors.Is(err, domain.ErrNotFound):
+				rev.Revision = 1
+			case err != nil:
+				return err
+			default:
+				rev.Revision = latest.Revision + 1
+				var old domain.ForgeDesiredSettings
+				if err := json.Unmarshal([]byte(latest.SettingsJSON), &old); err != nil {
+					return fmt.Errorf("decode desired forge settings revision %d: %w", latest.Revision, err)
+				}
+				prev = old.BranchRules
+			}
+			reasons := reserved
+			if names := domain.TrunkBypassChanges(prev, settings.BranchRules, target); len(names) > 0 {
+				reasons = append(slices.Clip(reasons), fmt.Sprintf("changing the bypass_actors of trunk branch rule %q", strings.Join(names, `", "`)))
+			}
+			if len(reasons) == 0 {
+				return tx.CreateForgeDesiredRevision(ctx, stamp(rev))
+			}
+			detail = fmt.Sprintf("forge settings of %s: %s", repo.Name, strings.Join(reasons, "; "))
+			if !change.SuperAdmin {
+				refused = fmt.Errorf("%w: %s", domain.ErrSuperAdminRequired, strings.Join(reasons, "; "))
+				return refused
+			}
+			if lockout != nil {
+				detail += " (" + lockout.Error() + ")"
+			}
+			if err := tx.CreateForgeDesiredRevision(ctx, stamp(rev)); err != nil {
+				return err
+			}
+			return tx.CreateSuperAdminAudit(ctx, d.forgeAudit(change, domain.SuperAdminAuditApplied, fmt.Sprintf("%s, desired revision %d", detail, rev.Revision)))
+		})
+		if refused != nil {
+			if aerr := d.store.CreateSuperAdminAudit(ctx, d.forgeAudit(change, domain.SuperAdminAuditRefused, detail)); aerr != nil {
+				d.logger.Error("failed to audit refused forge settings change", "err", aerr)
+			}
+			d.logger.Warn("refused forge settings change", "repo", repo.Name, "by", change.CreatedBy, "reason", detail)
+			return nil, refused
 		}
-		rev.CreatedAt = time.Now().UTC().Truncate(time.Second)
-		err = d.store.CreateForgeDesiredRevision(ctx, rev)
 		if err == nil {
+			if detail != "" {
+				d.logger.Warn("super admin changed reserved forge settings", "repo", repo.Name, "by", change.CreatedBy, "reason", detail)
+			}
 			break
 		}
 		if !errors.Is(err, domain.ErrForgeDesiredConflict) || attempt+1 >= forgeRevisionRetries {
 			return nil, err
 		}
 	}
-	d.logger.Info("desired forge settings changed", "repo", repo.Name, "revision", rev.Revision, "by", createdBy)
+	d.logger.Info("desired forge settings changed", "repo", repo.Name, "revision", rev.Revision, "by", change.CreatedBy)
 	return forgeDesiredFromRevision(repo.Name, rev)
+}
+
+func stamp(rev *domain.ForgeDesiredRevision) *domain.ForgeDesiredRevision {
+	rev.CreatedAt = time.Now().UTC().Truncate(time.Second)
+	return rev
+}
+
+func (d *Backend) forgeAudit(change ForgeDesiredChange, result, detail string) *domain.SuperAdminAudit {
+	return &domain.SuperAdminAudit{
+		ID:         uuid.NewString(),
+		ActorID:    change.ActorID,
+		ActorName:  change.CreatedBy,
+		AuthMethod: change.AuthMethod,
+		Action:     change.Action,
+		Result:     result,
+		Detail:     detail,
+		CreatedAt:  time.Now(),
+	}
 }
 
 // forgePublishTarget describes where Combine publishes repo's branches.

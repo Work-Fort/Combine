@@ -54,6 +54,8 @@ func writeForgeError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	case errors.Is(err, domain.ErrInvalidForgeSettings), errors.Is(err, backend.ErrUpstreamValidation):
 		status = http.StatusBadRequest
+	case errors.Is(err, domain.ErrSuperAdminRequired):
+		status = http.StatusForbidden
 	case errors.Is(err, domain.ErrForgeLockout):
 		status = http.StatusUnprocessableEntity
 	case errors.Is(err, domain.ErrForgeRepoNotFound):
@@ -100,6 +102,8 @@ func handleGetForgeDesired(w http.ResponseWriter, r *http.Request) {
 type setForgeDesiredRequest struct {
 	Settings *domain.ForgeDesiredSettings `json:"settings"`
 	Note     string                       `json:"note,omitempty"`
+	// AllowLockout overrides the lockout guard. Super admins only.
+	AllowLockout bool `json:"allow_lockout,omitempty"`
 }
 
 func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
@@ -125,13 +129,21 @@ func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "settings is required"})
 		return
 	}
-	by := ""
-	if id, ok := auth.IdentityFromContext(ctx); ok {
-		by = id.CanonicalName()
-	} else if id := domain.IdentityFromContext(ctx); id != nil {
-		by = id.Username
+	change := backend.ForgeDesiredChange{
+		Settings:     *req.Settings,
+		Note:         req.Note,
+		Action:       r.Method + " " + r.URL.Path,
+		AllowLockout: req.AllowLockout,
 	}
-	desired, err := backend.FromContext(ctx).SetForgeDesired(ctx, name, *req.Settings, by, req.Note)
+	if id, ok := auth.IdentityFromContext(ctx); ok {
+		change.CreatedBy, change.ActorID, change.AuthMethod = id.CanonicalName(), id.Subject, id.AuthMethod
+		// Only people listed in super_admin, signed in as themselves, are
+		// super admins; being human or an admin is not enough.
+		change.SuperAdmin = policy.ActiveFromContext(ctx).IsSuperAdmin(policy.CallerOf(id))
+	} else if id := domain.IdentityFromContext(ctx); id != nil {
+		change.CreatedBy = id.Username
+	}
+	desired, err := backend.FromContext(ctx).SetForgeDesired(ctx, name, change)
 	if err != nil {
 		writeForgeError(w, r, err)
 		return
