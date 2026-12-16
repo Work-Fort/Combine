@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 // TestUpstreamEvents runs the daemon against a fake GitHub API, from opting in
 // to reading the feed.
 func TestUpstreamEvents(t *testing.T) {
+	t.Parallel()
 	const token = "ghp_e2e_events_token"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
@@ -52,6 +54,11 @@ func TestUpstreamEvents(t *testing.T) {
 		"COMBINE_UPSTREAM_TOKEN_FILE=acme=" + tokenFile,
 		"COMBINE_UPSTREAM_GITHUB_API_URL=" + srv.URL,
 	})
+	cli := exec.Command(combineBin, "admin", "upstream-events", "--poll-interval", "10s")
+	cli.Env = append(scrubbedEnviron(), d.DataEnv()...)
+	if out, err := cli.CombinedOutput(); err != nil {
+		t.Fatalf("upstream-events: %v\n%s", err, out)
+	}
 	tok := d.SignJWT("user-alice", "alice", "Alice", "user")
 	call := func(method, path string, body any) string {
 		t.Helper()
@@ -64,9 +71,9 @@ func TestUpstreamEvents(t *testing.T) {
 	call(http.MethodPost, "/api/v1/repos", map[string]any{"name": "app"})
 	call(http.MethodPatch, "/api/v1/repos/app/upstream", map[string]any{"upstream_url": "https://github.com/acme/app", "upstream_events": true})
 
-	// The first poll starts at a random point of the 60s interval.
+	// The first poll starts at a random point of the interval.
 	var status string
-	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(500 * time.Millisecond) {
 		if status = call(http.MethodGet, "/api/v1/repos/app/upstream", nil); strings.Contains(status, `"source":"release_runs"`) {
 			break
 		}

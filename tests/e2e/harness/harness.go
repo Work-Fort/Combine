@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"fmt"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,23 +15,62 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/ssh"
 )
 
-// FreePort returns a free TCP address on localhost.
+// Ports are handed out from below the range that the kernel uses for outgoing
+// connections and for listeners on port 0 (from 32768 on Linux), so that nothing
+// takes a port between FreePort and its use, or while a daemon restarts.
+const (
+	firstPort = 20000
+	lastPort  = 32000
+)
+
+var (
+	portsMu   sync.Mutex
+	usedPorts = map[int]bool{}
+)
+
+// FreePort returns a free TCP address on localhost. It never returns the same
+// one twice, so parallel tests don't get each other's.
 func FreePort() string {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		panic(fmt.Sprintf("failed to get free port: %v", err))
+	portsMu.Lock()
+	defer portsMu.Unlock()
+	for range 1000 {
+		port := firstPort + mathrand.IntN(lastPort-firstPort)
+		if usedPorts[port] {
+			continue
+		}
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue
+		}
+		l.Close()
+		usedPorts[port] = true
+		return addr
 	}
-	addr := l.Addr().String()
-	l.Close()
-	return addr
+	panic("failed to get free port")
+}
+
+// ShortenRaceExit makes the race-enabled binaries that the tests start exit
+// after 50ms instead of the race detector's default of 1s. A push runs four
+// hooks, so the default costs over 4s per push. Call it from TestMain.
+func ShortenRaceExit() {
+	opts := os.Getenv("GORACE")
+	if strings.Contains(opts, "atexit_sleep_ms") {
+		return
+	}
+	if err := os.Setenv("GORACE", strings.TrimSpace(opts+" atexit_sleep_ms=50")); err != nil {
+		panic("setenv: " + err.Error())
+	}
 }
 
 // GenerateSSHKey generates an ed25519 SSH key pair in dir.
@@ -78,6 +118,7 @@ type Daemon struct {
 	DataDir     string
 	PrivKeyPath string
 	SignJWT     func(id, username, displayName, userType string) string
+	dsn         string // own Postgres database, or empty for SQLite in DataDir
 	cmd         *exec.Cmd
 	stderrFile  *os.File // *os.File (not bytes.Buffer) — see hardening notes
 	jwksStop    func()
@@ -89,6 +130,16 @@ func (d *Daemon) StderrPath() string {
 		return ""
 	}
 	return d.stderrFile.Name()
+}
+
+// DataEnv returns the environment that points an offline command at the daemon's
+// data directory and database.
+func (d *Daemon) DataEnv() []string {
+	env := []string{"COMBINE_DATA_PATH=" + d.DataDir}
+	if d.dsn != "" {
+		env = append(env, "COMBINE_DB_DATA_SOURCE="+d.dsn)
+	}
+	return env
 }
 
 // StartDaemon starts a combine server and waits for it to become ready.
@@ -130,6 +181,12 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 		"COMBINE_OIDC_CLIENT_ID=combine",
 		"COMBINE_HTTP_CORS_ALLOWED_METHODS=GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS",
 	)
+	// Any other COMBINE_DB_* settings reach the daemon through os.Environ().
+	dsn := ""
+	if os.Getenv("COMBINE_DB_DRIVER") == "postgres" {
+		dsn = createPostgresDB(t)
+		env = append(env, "COMBINE_DB_DATA_SOURCE="+dsn)
+	}
 	env = append(env, extraEnv...)
 
 	stderrFile, err := os.CreateTemp("", "combine-e2e-stderr-*")
@@ -137,24 +194,6 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 		t.Fatalf("create stderr temp file: %v", err)
 	}
 	cmd := newCommand(binary, env, stderrFile)
-
-	// Backend selection: forward COMBINE_DB_* if set; reset Postgres schema
-	// per test so each daemon starts from a clean state.
-	// The daemon dispatches on DSN prefix alone; COMBINE_DB_DRIVER is a
-	// test-side gate that selects the reset path. Both env vars still flow
-	// to the daemon via os.Environ() inheritance, which is harmless.
-	if dsn := os.Getenv("COMBINE_DB_DATA_SOURCE"); dsn != "" {
-		driver := os.Getenv("COMBINE_DB_DRIVER")
-		if driver == "postgres" {
-			if err := resetPostgres(dsn); err != nil {
-				stderrFile.Close()
-				os.Remove(stderrFile.Name())
-				t.Fatalf("reset postgres: %v", err)
-			}
-		}
-		// COMBINE_DB_DATA_SOURCE and COMBINE_DB_DRIVER already inherited
-		// via os.Environ(); no need to re-append.
-	}
 
 	if err := cmd.Start(); err != nil {
 		stderrFile.Close()
@@ -168,6 +207,7 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 		DataDir:     dataDir,
 		PrivKeyPath: privKeyPath,
 		SignJWT:     signJWT,
+		dsn:         dsn,
 		cmd:         cmd,
 		stderrFile:  stderrFile,
 		jwksStop:    jwksStop,
@@ -210,7 +250,7 @@ func (d *Daemon) waitReady(t *testing.T) {
 				return
 			}
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	_ = syscall.Kill(-d.cmd.Process.Pid, syscall.SIGKILL)
 	_ = d.cmd.Wait()
@@ -418,77 +458,40 @@ func runGitExpectFail(t *testing.T, dir string, extraEnv []string, args ...strin
 	}
 }
 
-// resetPostgres drops and recreates the public schema so each test
-// starts from a clean database. Goose migrations re-run on daemon startup.
-// All three DDL statements run in a single transaction to avoid a window
-// where a concurrent connection sees the schema but lacks permissions.
-func resetPostgres(dsn string) error {
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return fmt.Errorf("open: %w", err)
-	}
-	defer db.Close()
-	_, err = db.Exec(`
-		DROP SCHEMA IF EXISTS public CASCADE;
-		CREATE SCHEMA public;
-		GRANT ALL ON SCHEMA public TO PUBLIC;
-	`)
-	if err != nil {
-		return fmt.Errorf("reset schema: %w", err)
-	}
-	return nil
-}
-
-// AltDB returns a second DB DSN for use by a second daemon in the same test.
-// Under SQLite (COMBINE_DB_DATA_SOURCE not set or driver != postgres) it
-// returns a fresh tempfile path inside t.TempDir() — the file does not yet
-// exist, so the daemon will seed it on first open. Under Postgres it
-// constructs a sibling database DSN by appending "_b" to the database name,
-// resets its schema, and registers a t.Cleanup that resets it again.
-func AltDB(t *testing.T) string {
+// createPostgresDB creates an empty database next to the one that
+// COMBINE_DB_DATA_SOURCE names, and drops it when the test ends. Each daemon gets
+// its own, so tests can run in parallel. It returns the new database's DSN.
+func createPostgresDB(t *testing.T) string {
 	t.Helper()
-	if os.Getenv("COMBINE_DB_DRIVER") != "postgres" {
-		return filepath.Join(t.TempDir(), "alt.db")
-	}
 	envDSN := os.Getenv("COMBINE_DB_DATA_SOURCE")
 	if envDSN == "" {
-		t.Fatalf("AltDB: COMBINE_DB_DRIVER=postgres but COMBINE_DB_DATA_SOURCE is empty")
+		t.Fatal("COMBINE_DB_DRIVER=postgres but COMBINE_DB_DATA_SOURCE is empty")
 	}
-
+	// Errors must not include the DSN, which has a password.
 	u, err := url.Parse(envDSN)
 	if err != nil {
-		t.Fatalf("AltDB: parse COMBINE_DB_DATA_SOURCE %q: %v", envDSN, err)
+		t.Fatal("COMBINE_DB_DATA_SOURCE is not a URL")
 	}
-	origDB := strings.TrimPrefix(u.Path, "/")
-	siblingDB := origDB + "_b"
-	u.Path = "/" + siblingDB
-	siblingDSN := u.String()
+	name := strings.TrimPrefix(u.Path, "/") + "_" + strings.ToLower(rand.Text()[:12])
+	u.Path = "/" + name
 
-	adminDB, err := sql.Open("pgx", envDSN)
-	if err != nil {
-		t.Fatalf("AltDB: open admin connection: %v", err)
-	}
-	defer adminDB.Close()
-
-	var exists bool
-	if err := adminDB.QueryRow(
-		"SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)", siblingDB,
-	).Scan(&exists); err != nil {
-		t.Fatalf("AltDB: check sibling db existence: %v", err)
-	}
-	if !exists {
-		if _, err := adminDB.Exec("CREATE DATABASE " + siblingDB); err != nil {
-			t.Fatalf("AltDB: create sibling db %q: %v", siblingDB, err)
+	exec := func(query string) error {
+		db, err := sql.Open("pgx", envDSN)
+		if err != nil {
+			return err
 		}
+		defer db.Close()
+		_, err = db.Exec(query)
+		return err
 	}
-
-	if err := resetPostgres(siblingDSN); err != nil {
-		t.Fatalf("AltDB: reset sibling postgres %q: %v", siblingDSN, err)
+	quoted := pgx.Identifier{name}.Sanitize()
+	if err := exec("CREATE DATABASE " + quoted); err != nil {
+		t.Fatalf("create database %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		if err := resetPostgres(siblingDSN); err != nil {
-			t.Logf("AltDB cleanup: reset sibling postgres: %v", err)
+		if err := exec("DROP DATABASE " + quoted + " WITH (FORCE)"); err != nil {
+			t.Errorf("drop database %s: %v", name, err)
 		}
 	})
-	return siblingDSN
+	return u.String()
 }

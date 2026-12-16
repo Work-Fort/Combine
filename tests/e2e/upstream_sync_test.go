@@ -137,6 +137,7 @@ func doCombineAPI(t *testing.T, d *harness.Daemon, tok, method, path string, bod
 }
 
 func TestSelectiveUpstreamSyncAndPublish(t *testing.T) {
+	t.Parallel()
 	// 1. Create bare upstream repo seeded with main and v0.1.0.
 	upstreamBare := filepath.Join(t.TempDir(), "upstream.git")
 	if out, err := runGitE2E(t, filepath.Dir(upstreamBare), nil, "init", "--bare", upstreamBare); err != nil {

@@ -16,6 +16,7 @@ import (
 // Settings change through the API, CLI and MCP, and the running daemon follows
 // without a restart.
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
 		"COMBINE_BOOTSTRAP_ADMINS=root",
 		"COMBINE_JOBS_MAINTENANCE=@every 3h",
@@ -84,7 +85,7 @@ func TestSettings(t *testing.T) {
 	}
 	cli := func(args ...string) (string, error) {
 		cmd := exec.Command(combineBin, args...)
-		cmd.Env = append(scrubbedEnviron(), "COMBINE_DATA_PATH="+d.DataDir)
+		cmd.Env = append(scrubbedEnviron(), d.DataEnv()...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}

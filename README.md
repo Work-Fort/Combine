@@ -206,8 +206,9 @@ COMBINE_DB_DRIVER=postgres \
   mise run e2e
 ```
 
-The harness drops and recreates the `public` schema before each
-test so runs are isolated.
+The harness creates a database next to that one for each daemon it
+starts and drops it afterwards, so tests can run in parallel. The
+role needs the `CREATEDB` privilege.
 
 Store and poller unit tests also run against Postgres when
 `COMBINE_TEST_POSTGRES_DSN` names a disposable database.

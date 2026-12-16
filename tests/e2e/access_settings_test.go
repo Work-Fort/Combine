@@ -16,6 +16,7 @@ import (
 // Who can read public and private repositories over HTTP and SSH with each
 // access setting locked down.
 func TestAccessSettings(t *testing.T) {
+	t.Parallel()
 	type access struct{ public, private bool }
 	var (
 		none   = access{}
@@ -57,6 +58,7 @@ func TestAccessSettings(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := harness.StartDaemonWithEnv(t, combineBin, tc.env)
 			owner := d.APIClient(t, "owner")
 			key := func(c *harness.APIClient) string {
@@ -139,6 +141,7 @@ func TestAccessSettings(t *testing.T) {
 }
 
 func TestInvalidAccessSettingsRefuseToStart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		want string
 		env  string
@@ -150,6 +153,7 @@ func TestInvalidAccessSettingsRefuseToStart(t *testing.T) {
 		{want: "COMBINE_ANON_ACCESS: invalid value", env: "COMBINE_ANON_ACCESS=none"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
