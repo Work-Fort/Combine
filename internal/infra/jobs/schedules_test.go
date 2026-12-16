@@ -60,13 +60,14 @@ func TestSchedulesFollowSettings(t *testing.T) {
 		}
 	}
 
-	expect("flag", 2*time.Hour)
+	// The upstream sync of auto repositories runs every 10 minutes by default.
+	expect("flag", 10*time.Minute, 2*time.Hour)
 	set(domain.SettingGitMaintenanceSchedule, "@every 10m", true)
-	expect("database", 10*time.Minute)
+	expect("database", 10*time.Minute, 10*time.Minute)
 	set(domain.SettingGitMaintenanceSchedule, "@every 1s", false)
-	expect("rejected", 10*time.Minute)
+	expect("rejected", 10*time.Minute, 10*time.Minute)
 	set(domain.SettingUpstreamSyncSchedule, "@every 5m", true)
-	expect("enabled", 5*time.Minute, 10*time.Minute)
+	expect("changed", 5*time.Minute, 10*time.Minute)
 
 	id := s.active["git-maintenance"].id
 	set(domain.SettingMirrorPullSchedule, "@every 20m", true)
@@ -78,4 +79,6 @@ func TestSchedulesFollowSettings(t *testing.T) {
 	set(domain.SettingGitMaintenanceSchedule, "off", true)
 	set(domain.SettingMirrorPullSchedule, "disabled", true)
 	expect("disabled", 5*time.Minute)
+	set(domain.SettingUpstreamSyncSchedule, "disabled", true)
+	expect("all disabled")
 }

@@ -8,7 +8,7 @@
 |---|---|---|
 | `git_maintenance_schedule` | `@every 1h` | schedule |
 | `git_maintenance_workers` | `2` | 1 to 64 |
-| `upstream_sync_schedule` | `disabled` | schedule |
+| `upstream_sync_schedule` | `@every 10m` | schedule |
 | `mirror_pull_schedule` | `@every 10m` | schedule |
 | `git_ref_format` | `reftable` | `reftable`, `files` |
 | `upstream_events_poll_interval` | `1m0s` | `0` (off) or at least `10s` |

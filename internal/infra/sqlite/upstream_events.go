@@ -136,6 +136,10 @@ func commitUpstreamPoll(ctx context.Context, q querier, c *domain.UpstreamPollCo
 		if err != nil {
 			return err
 		}
+		e.Seq = 0
+		if n == 1 {
+			e.Seq = seq + 1
+		}
 		seq += n
 	}
 	if _, err := q.ExecContext(ctx,

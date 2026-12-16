@@ -23,7 +23,10 @@ type upstreamSync struct {
 // Setting returns the key of the upstream sync schedule.
 func (u *upstreamSync) Setting() string { return domain.SettingUpstreamSyncSchedule }
 
-// Func returns the cron runner performing inbound-only sync for auto-tracked repos.
+// Func returns the cron runner performing inbound-only sync for auto-tracked
+// repos. It is the fallback of the sync that follows a new upstream release:
+// it brings branch updates and releases the event poller missed, including in
+// repositories without upstream events.
 func (u *upstreamSync) Func(ctx context.Context) func() {
 	logger := log.FromContext(ctx).WithPrefix("jobs.upstream_sync")
 	b := backend.FromContext(ctx)
@@ -51,9 +54,9 @@ func (u *upstreamSync) Func(ctx context.Context) func() {
 			}
 			name := repo.Name
 			wq.Add(name, func() {
-				if _, err := b.SyncUpstream(ctx, name, backend.SyncOptions{}); err != nil {
-					logger.Error("upstream inbound sync failed", "repo", name, "err", err)
-				}
+				// Logs, counts and records its own failures; a failed
+				// repository is retried by the next sweep.
+				b.AutoSyncUpstream(ctx, name, backend.AutoSyncSchedule)
 			})
 		}
 

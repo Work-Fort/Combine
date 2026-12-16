@@ -9,7 +9,7 @@ All settings use generic flags, `COMBINE_*` environment variables, and per-repos
 ## 1. Three-Part Architecture
 
 1. **Inbound Trunk & Tag Sync (`GitHub -> Combine`):**
-   - `POST /api/v1/repos/import`, `POST /api/v1/repos/{repo}/sync` (`dry_run`), and optional background `upstream-sync` cron (`--upstream-sync-schedule`, default `disabled`) pull allowlisted upstream branches (`main`/`master`) and newly created release tags (`v*`) into Combine using `UpdateRefCAS` fast-forward and create-only tag writes.
+   - `POST /api/v1/repos/import`, `POST /api/v1/repos/{repo}/sync` (`dry_run`), and the automatic sync of `auto` repositories (see [Sync Modes](#sync-modes)) pull allowlisted upstream branches (`main`/`master`) and newly created release tags (`v*`) into Combine using `UpdateRefCAS` fast-forward and create-only tag writes.
 2. **Local Multi-Agent Scratchpad & Trunk Protection (`allow_trunk_push: false` default):**
    - Arbitrary working, integration, and feature branches stay 100% local inside Combine for cross-repo agent testing and local Combine PRs.
    - When `upstream_url` is set and `allow_trunk_push` is `false` (default), Combine rejects both direct agent pushes (`pre-receive`) and local PR merges (`handleMergePullRequest`) targeting allowlisted trunk branches or `HEAD`.
@@ -29,6 +29,23 @@ SQLite and Postgres extend `repos` with:
 - `upstream_sync_mode TEXT NOT NULL DEFAULT 'off'` (`"off"` | `"manual"` | `"auto"`)
 - `upstream_allow_trunk_push BOOLEAN NOT NULL DEFAULT 0 / FALSE`
 - `upstream_last_sync_at`, `upstream_last_sync_status`, `upstream_last_sync_error`
+
+### Sync Modes
+
+`upstream_sync_mode` (`--sync-mode` of `combine repos import` and `combine repos upstream`) decides who runs the inbound sync:
+
+| Mode | Behaviour |
+|---|---|
+| `off` | Nothing syncs the repository automatically. |
+| `manual` | Only `POST /api/v1/repos/{repo}/sync` (`combine repos sync <repo>`) syncs it. |
+| `auto` | Combine also syncs it on its own, as below. A manual sync still works. |
+
+An `auto` repository is synced:
+
+1. **On release:** when the upstream event poller records a new `release` event (`published` or `ready`) that is not `backfill`, the repository is synced right after that poll, so the tag arrives within one poll interval (`upstream_events_poll_interval`). This needs `upstream_events`. A release seen again by a later poll does not sync again.
+2. **On a schedule:** the `upstream-sync` job syncs every `auto` repository on the `upstream_sync_schedule` setting (default `@every 10m`; `disabled` turns it off; see [the settings design](2026-12-15-db-settings-design.md)). This brings branch updates and any release the poller missed, and also covers repositories without `upstream_events`.
+
+Both run the same sync as the manual one, under the same per-repository lock, and only inbound: nothing is pushed to GitHub. A failure, such as a branch that cannot fast-forward, is recorded in `upstream_last_sync_status`/`upstream_last_sync_error` like any sync, logged, and counted in `combine_upstream_auto_syncs_total{trigger="release"|"schedule",result}`. There is no immediate retry: the next release or schedule tries again.
 
 `011_force_publish.sql` adds `upstream_allow_trunk_force_push BOOLEAN NOT NULL DEFAULT 0 / FALSE` to `repos`, and the `force_publish_audit` table.
 

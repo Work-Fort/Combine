@@ -281,6 +281,11 @@ type publishBranchResultItem struct {
 	Pushed         bool   `json:"pushed"`
 }
 
+// syncModeHelp describes the sync modes for --sync-mode.
+const syncModeHelp = "inbound sync mode: off (never synced automatically), manual (synced only by combine repos sync) " +
+	"or auto (also synced by the server after each new upstream release, which needs upstream events, " +
+	"and on its upstream_sync_schedule, every 10 minutes by default)"
+
 func newReposImportCmd(opts *cliOptions) *cobra.Command {
 	var (
 		upstreamURL    string
@@ -357,7 +362,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 	importCmd.Flags().StringVar(&upstreamURL, "upstream", "", "Upstream Git URL (required)")
 	importCmd.Flags().StringSliceVar(&publicBranches, "public-branch", nil, "Allowlisted public branch pattern (repeatable, default detected HEAD)")
 	importCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Allowlisted public tag pattern (repeatable, e.g. v*)")
-	importCmd.Flags().StringVar(&syncMode, "sync-mode", "manual", "Inbound sync mode: off, manual, or auto")
+	importCmd.Flags().StringVar(&syncMode, "sync-mode", "manual", "The "+syncModeHelp)
 	importCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow pushing/merging directly to local trunk branch")
 	importCmd.Flags().BoolVar(&trunkForcePush, "allow-trunk-force-push", false, "Let repo admins force-publish trunk with a lease (also needs --allow-trunk-push)")
 	importCmd.Flags().BoolVar(&private, "private", false, "Make repository private")
@@ -441,7 +446,7 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 	upCmd.Flags().StringVar(&upstreamURL, "url", "", "Set upstream Git URL")
 	upCmd.Flags().StringSliceVar(&publicBranches, "public-branch", nil, "Replace allowlisted public branch patterns")
 	upCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Replace allowlisted public tag patterns")
-	upCmd.Flags().StringVar(&syncMode, "sync-mode", "", "Set sync mode (off, manual, auto)")
+	upCmd.Flags().StringVar(&syncMode, "sync-mode", "", "Set the "+syncModeHelp)
 	upCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow direct local trunk push/merge or trunk publish")
 	upCmd.Flags().BoolVar(&trunkForcePush, "allow-trunk-force-push", false, "Let repo admins force-publish trunk with a lease (also needs --allow-trunk-push)")
 	bindEventFlags(upCmd, &events, &releaseFlow)

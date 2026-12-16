@@ -65,6 +65,8 @@ type UpstreamPoller struct {
 	jitter func() float64
 	tick   time.Duration
 	wake   chan struct{}
+	// sync syncs an auto-mode repository after a poll recorded a release.
+	sync func(ctx context.Context, name string)
 }
 
 // NewUpstreamPoller validates the API configuration and returns a poller.
@@ -86,6 +88,9 @@ func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
 		jitter: rand.Float64,
 		tick:   pollerTick,
 		wake:   make(chan struct{}, 1),
+		sync: func(ctx context.Context, name string) {
+			d.AutoSyncUpstream(ctx, name, AutoSyncRelease)
+		},
 	}
 	cfg.Now = func() time.Time { return p.now() }
 	client, err := github.New(cfg)
@@ -305,6 +310,8 @@ type repoPoll struct {
 	st      *sourceState
 	batch   *pollBatch
 	tags    map[string]string // commit -> tag lookups of this poll
+	// released means this poll recorded a new, non-backfill release.
+	released bool
 }
 
 type pollSource struct {
@@ -325,18 +332,29 @@ var pollSources = []pollSource{
 // PollRepo polls every source of one repository once. Failures of a source are
 // recorded in its poll status and do not stop the others, except rate limits,
 // which are returned. It also returns the token used.
+//
+// If the poll recorded a new release and the repository's sync mode is auto,
+// the repository is synced from its upstream right after the poll.
 func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (string, error) {
+	rp, token, err := p.pollRepo(ctx, repo, retentionDays)
+	if rp != nil && rp.released && repo.UpstreamSyncMode == domain.UpstreamSyncAuto && ctx.Err() == nil {
+		p.sync(ctx, repo.Name)
+	}
+	return token, err
+}
+
+func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, string, error) {
 	owner, name, ok := githubRepo(repo.UpstreamURL)
 	if !repo.UpstreamEvents || !ok {
-		return "", nil
+		return nil, "", nil
 	}
 	feed, err := p.store.EnsureUpstreamFeed(ctx, repo.ID)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	stored, err := p.store.ListUpstreamPollStates(ctx, repo.ID)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	states := make(map[string]*domain.UpstreamPollState, len(stored))
 	for _, s := range stored {
@@ -374,7 +392,7 @@ func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retent
 
 	for _, src := range pollSources {
 		if err := ctx.Err(); err != nil {
-			return token, err
+			return rp, token, err
 		}
 		prev := states[src.name]
 		if prev == nil {
@@ -384,10 +402,16 @@ func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retent
 			continue
 		}
 		if err := rp.pollSource(ctx, src, prev, setupErr); err != nil {
-			return token, err
+			return rp, token, err
 		}
 	}
-	return token, nil
+	return rp, token, nil
+}
+
+// isNewRelease reports whether e announces a release that was not history
+// when its source was first polled.
+func isNewRelease(e *domain.UpstreamEvent) bool {
+	return e.Type == "release" && (e.Action == "published" || e.Action == "ready") && !e.Backfill
 }
 
 func deniedStatus(s string) bool {
@@ -449,6 +473,11 @@ func (rp *repoPoll) pollSource(ctx context.Context, src pollSource, prev *domain
 	defer cancel()
 	if err := rp.p.store.CommitUpstreamPoll(commitCtx, commit); err != nil {
 		return err
+	}
+	for _, e := range commit.Events {
+		if e.Seq > 0 && isNewRelease(e) {
+			rp.released = true
+		}
 	}
 	var limited *github.RateLimitError
 	if errors.As(pollErr, &limited) {

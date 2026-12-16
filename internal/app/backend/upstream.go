@@ -46,6 +46,13 @@ var (
 		Help:      "Total selective upstream inbound sync runs by result",
 	}, []string{"result"})
 
+	upstreamAutoSyncsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "combine",
+		Subsystem: "upstream",
+		Name:      "auto_syncs_total",
+		Help:      "Total automatic upstream inbound syncs of auto-mode repositories by trigger and result",
+	}, []string{"trigger", "result"})
+
 	upstreamSyncDurationSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
 		Namespace: "combine",
 		Subsystem: "upstream",
@@ -686,6 +693,39 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 // SyncUpstream performs inbound-only selective sync (GitHub -> Combine) of allowlisted
 // public branches (UpdateRefCAS fast-forward) and tags (create-only import).
 func (d *Backend) SyncUpstream(ctx context.Context, name string, opts SyncOptions) (*SyncResult, error) {
+	return d.syncUpstream(ctx, name, opts, false)
+}
+
+// Triggers of automatic upstream syncs, as counted in metrics.
+const (
+	AutoSyncRelease  = "release"
+	AutoSyncSchedule = "schedule"
+)
+
+// AutoSyncUpstream runs SyncUpstream for a repository whose sync mode is auto
+// and leaves every other repository alone. Failures are logged, counted and,
+// like any sync, recorded in the repository's last sync status. It reports
+// whether a sync ran and succeeded.
+func (d *Backend) AutoSyncUpstream(ctx context.Context, name, trigger string) bool {
+	_, err := d.syncUpstream(ctx, name, SyncOptions{}, true)
+	switch {
+	case errors.Is(err, errNotAutoSync):
+		return false
+	case err != nil:
+		if ctx.Err() == nil {
+			d.logger.Error("automatic upstream sync failed", "repo", name, "trigger", trigger, "err", err)
+		}
+		upstreamAutoSyncsTotal.WithLabelValues(trigger, "error").Inc()
+		return false
+	}
+	upstreamAutoSyncsTotal.WithLabelValues(trigger, "success").Inc()
+	return true
+}
+
+// errNotAutoSync means a repository has no upstream or its mode is not auto.
+var errNotAutoSync = errors.New("upstream sync mode is not auto")
+
+func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOptions, autoOnly bool) (*SyncResult, error) {
 	name = utils.SanitizeRepo(name)
 	mu := d.repoSyncLock(name)
 	mu.Lock()
@@ -697,6 +737,10 @@ func (d *Backend) SyncUpstream(ctx context.Context, name string, opts SyncOption
 			return nil, domain.ErrRepoNotFound
 		}
 		return nil, err
+	}
+	// Checked under the lock, so a mode changed meanwhile is respected.
+	if autoOnly && (repo.UpstreamURL == "" || repo.UpstreamSyncMode != domain.UpstreamSyncAuto) {
+		return nil, errNotAutoSync
 	}
 	if repo.UpstreamURL == "" {
 		return nil, fmt.Errorf("%w: repository %q has no upstream_url configured", ErrUpstreamValidation, name)
