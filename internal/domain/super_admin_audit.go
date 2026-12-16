@@ -1,6 +1,13 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrSuperAdminRequired is returned when anyone but a super admin attempts a
+// change reserved for super admins.
+var ErrSuperAdminRequired = errors.New("change requires super admin")
 
 // Outcomes of a change that the super admin audit trail records.
 const (
