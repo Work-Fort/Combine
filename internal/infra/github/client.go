@@ -1,8 +1,9 @@
-// Package github is a small read-only client for GitHub's REST API. It is
+// Package github is a small client for GitHub's REST API. It is
 // pinned to one host, uses conditional requests and respects rate limits.
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +64,9 @@ type Config struct {
 	BaseURL string
 	// Transport makes the connections; nil means http.DefaultTransport.
 	Transport http.RoundTripper
+	// DownloadTransport makes the connections of downloads from other
+	// hosts, such as job logs; nil means Transport.
+	DownloadTransport http.RoundTripper
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -71,6 +76,11 @@ type Client struct {
 	base string
 	http *http.Client
 	now  func() time.Time
+
+	// noFollow is http without following redirects; download fetches
+	// redirect targets on any https host, without credentials.
+	noFollow *http.Client
+	download *http.Client
 
 	mu      sync.Mutex
 	budgets map[[sha256.Size]byte]*budget
@@ -99,10 +109,34 @@ func New(cfg Config) (*Client, error) {
 	if now == nil {
 		now = time.Now
 	}
+	download := cfg.DownloadTransport
+	if download == nil {
+		download = cfg.Transport
+	}
 
 	return &Client{
 		base: strings.TrimRight(base, "/"),
 		now:  now,
+		noFollow: &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: cfg.Transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		download: &http.Client{
+			Timeout:   5 * time.Minute,
+			Transport: download,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if req.URL.Scheme != "https" {
+					return errors.New("refusing to follow redirect off https")
+				}
+				if len(via) > maxRedirects {
+					return errors.New("too many redirects")
+				}
+				return nil
+			},
+		},
 		http: &http.Client{
 			Timeout:   30 * time.Second,
 			Transport: cfg.Transport,
@@ -140,18 +174,104 @@ type Response struct {
 
 // Get performs r and decodes a 200 body into out.
 func (c *Client) Get(ctx context.Context, r Request, out any) (*Response, error) {
+	res, _, err := c.do(ctx, c.http, http.MethodGet, r, out, http.StatusOK)
+	return res, err
+}
+
+// Post performs r as a POST without a body and decodes a successful (2xx)
+// body into out, if any.
+func (c *Client) Post(ctx context.Context, r Request, out any) (*Response, error) {
+	res, _, err := c.do(ctx, c.http, http.MethodPost, r, out, http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent)
+	return res, err
+}
+
+// Redirect performs r as a GET that GitHub answers with a redirect to a
+// download URL, e.g. of a job log, and returns that URL without following it.
+// The token is only sent to the API host.
+func (c *Client) Redirect(ctx context.Context, r Request) (string, error) {
+	_, location, err := c.do(ctx, c.noFollow, http.MethodGet, r, nil, http.StatusFound, http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusSeeOther)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(location)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", errors.New("GitHub redirected to an invalid download URL")
+	}
+	return u.String(), nil
+}
+
+// Download fetches a download URL that Redirect returned, without
+// credentials. Bodies longer than maxBytes are cut to their last maxBytes
+// bytes and truncated is true.
+func (c *Client) Download(ctx context.Context, rawURL string, maxBytes int64) (data []byte, truncated bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("create download request: %w", err)
+	}
+	req.Header.Set("User-Agent", "combine")
+	resp, err := c.download.Do(req)
+	if err != nil {
+		// The URL is signed; keep it out of errors and logs.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return nil, false, fmt.Errorf("download from GitHub: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, &StatusError{Status: resp.StatusCode, Message: "download failed"}
+	}
+	return readTail(resp.Body, maxBytes)
+}
+
+// readTail reads r to the end, keeping its last maxBytes bytes.
+func readTail(r io.Reader, maxBytes int64) ([]byte, bool, error) {
+	if maxBytes <= 0 {
+		return nil, false, errors.New("invalid download limit")
+	}
+	buf := make([]byte, 0, min(maxBytes, 1<<20))
+	chunk := make([]byte, 64<<10)
+	truncated := false
+	for {
+		n, err := r.Read(chunk)
+		if n > 0 {
+			buf = append(buf, chunk[:n]...)
+			if int64(len(buf)) > maxBytes {
+				// Shift down only once the buffer is well over the limit,
+				// so long bodies cost amortized linear time.
+				if int64(len(buf)) > 2*maxBytes {
+					buf = append(buf[:0], buf[int64(len(buf))-maxBytes:]...)
+				}
+				truncated = true
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, false, fmt.Errorf("read download: %w", err)
+		}
+	}
+	if int64(len(buf)) > maxBytes {
+		buf = buf[int64(len(buf))-maxBytes:]
+	}
+	return buf, truncated, nil
+}
+
+func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Request, out any, ok ...int) (*Response, string, error) {
 	key := sha256.Sum256([]byte(r.Token))
 	if err := c.admit(key); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	target := c.base + r.Path
 	if len(r.Query) > 0 {
 		target += "?" + r.Query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, "", fmt.Errorf("create request: %w", err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -163,34 +283,34 @@ func (c *Client) Get(ctx context.Context, r Request, out any) (*Response, error)
 		req.Header.Set("If-None-Match", r.ETag)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if resp != nil {
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("GitHub API request: %w", err)
+		return nil, "", fmt.Errorf("GitHub API request: %w", err)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read GitHub API response: %w", err)
+		return nil, "", fmt.Errorf("read GitHub API response: %w", err)
 	}
 	if len(body) > maxBodyBytes {
-		return nil, errors.New("GitHub API response too large")
+		return nil, "", errors.New("GitHub API response too large")
 	}
 
 	var apiErr struct {
 		Message string `json:"message"`
 	}
-	failed := resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotModified
+	failed := !slices.Contains(ok, resp.StatusCode) && resp.StatusCode != http.StatusNotModified
 	if failed {
 		_ = json.Unmarshal(body, &apiErr)
 	}
 	if err := c.record(key, resp, apiErr.Message); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if failed {
-		return nil, &StatusError{Status: resp.StatusCode, Message: apiErr.Message}
+		return nil, "", &StatusError{Status: resp.StatusCode, Message: apiErr.Message}
 	}
 
 	res := &Response{
@@ -202,12 +322,12 @@ func (c *Client) Get(ctx context.Context, r Request, out any) (*Response, error)
 	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		res.Date = d
 	}
-	if !res.NotModified && out != nil {
+	if !res.NotModified && out != nil && len(bytes.TrimSpace(body)) > 0 {
 		if err := json.Unmarshal(body, out); err != nil {
-			return nil, fmt.Errorf("decode GitHub API response: %w", err)
+			return nil, "", fmt.Errorf("decode GitHub API response: %w", err)
 		}
 	}
-	return res, nil
+	return res, resp.Header.Get("Location"), nil
 }
 
 // admit refuses a request while the token is paused, or when so little of its

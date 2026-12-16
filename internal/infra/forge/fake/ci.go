@@ -1,0 +1,191 @@
+package fake
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+var _ domain.ForgeCI = (*Forge)(nil)
+
+// ciState is the CI state of a repository.
+type ciState struct {
+	prs    map[int]string
+	checks map[string][]domain.ForgeCheck
+	jobs   map[int64]domain.ForgeJob
+	logs   map[int64][]byte
+	runs   map[int64]domain.ForgeRun
+	reruns []int64
+	// deny, when set, is the permission every CI call lacks.
+	deny     string
+	rerunErr error
+}
+
+func (f *Forge) ci(ctx context.Context, ref domain.ForgeRepoRef) (*ciState, error) {
+	st, err := f.enter(ctx, ref, true, "")
+	if err != nil {
+		return nil, err
+	}
+	if st.ci == nil {
+		st.ci = &ciState{
+			prs: map[int]string{}, checks: map[string][]domain.ForgeCheck{}, jobs: map[int64]domain.ForgeJob{},
+			logs: map[int64][]byte{}, runs: map[int64]domain.ForgeRun{},
+		}
+	}
+	if st.ci.deny != "" {
+		return nil, &domain.ForgePermissionError{Permission: st.ci.deny}
+	}
+	return st.ci, nil
+}
+
+// editCI changes the CI state of a repository, which must exist.
+func (f *Forge) editCI(ref domain.ForgeRepoRef, edit func(*ciState)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.repos[ref]
+	if st == nil {
+		panic("fake forge: unknown repository " + ref.String())
+	}
+	deny := ""
+	if st.ci != nil {
+		deny, st.ci.deny = st.ci.deny, ""
+	}
+	ci, _ := f.ci(context.Background(), ref)
+	ci.deny = deny
+	edit(ci)
+}
+
+// PutPullRequest sets the head commit of a pull request.
+func (f *Forge) PutPullRequest(ref domain.ForgeRepoRef, number int, sha string) {
+	f.editCI(ref, func(c *ciState) { c.prs[number] = sha })
+}
+
+// PutChecks sets the checks of a commit.
+func (f *Forge) PutChecks(ref domain.ForgeRepoRef, sha string, checks []domain.ForgeCheck) {
+	f.editCI(ref, func(c *ciState) { c.checks[sha] = clone(checks) })
+}
+
+// PutJob sets a job and its log.
+func (f *Forge) PutJob(ref domain.ForgeRepoRef, job domain.ForgeJob, log []byte) {
+	f.editCI(ref, func(c *ciState) { c.jobs[job.ID], c.logs[job.ID] = clone(job), clone(log) })
+}
+
+// PutRun sets a workflow run.
+func (f *Forge) PutRun(ref domain.ForgeRepoRef, run domain.ForgeRun) {
+	f.editCI(ref, func(c *ciState) { c.runs[run.ID] = run })
+}
+
+// DenyCI makes every CI call fail for lack of permission; "" allows them.
+func (f *Forge) DenyCI(ref domain.ForgeRepoRef, permission string) {
+	f.editCI(ref, func(c *ciState) { c.deny = permission })
+}
+
+// SetRerunError makes RerunFailedJobs fail with err; nil lets it succeed.
+func (f *Forge) SetRerunError(ref domain.ForgeRepoRef, err error) {
+	f.editCI(ref, func(c *ciState) { c.rerunErr = err })
+}
+
+// Reruns returns the runs whose failed jobs were re-run, in order.
+func (f *Forge) Reruns(ref domain.ForgeRepoRef) []int64 {
+	var out []int64
+	f.editCI(ref, func(c *ciState) { out = clone(c.reruns) })
+	return out
+}
+
+// PullRequestHead implements domain.ForgeCI.
+func (f *Forge) PullRequestHead(ctx context.Context, ref domain.ForgeRepoRef, number int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	sha, ok := c.prs[number]
+	if !ok {
+		return "", fmt.Errorf("%w: pull request #%d", domain.ErrForgeNotFound, number)
+	}
+	return sha, nil
+}
+
+// ListChecks implements domain.ForgeCI.
+func (f *Forge) ListChecks(ctx context.Context, ref domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	checks, ok := c.checks[sha]
+	if !ok {
+		return nil, fmt.Errorf("%w: commit %s", domain.ErrForgeNotFound, sha)
+	}
+	return clone(checks), nil
+}
+
+// GetJob implements domain.ForgeCI.
+func (f *Forge) GetJob(ctx context.Context, ref domain.ForgeRepoRef, jobID int64) (*domain.ForgeJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	job, ok := c.jobs[jobID]
+	if !ok {
+		return nil, fmt.Errorf("%w: job %d", domain.ErrForgeNotFound, jobID)
+	}
+	job = clone(job)
+	return &job, nil
+}
+
+// JobLog implements domain.ForgeCI.
+func (f *Forge) JobLog(ctx context.Context, ref domain.ForgeRepoRef, jobID, maxBytes int64) ([]byte, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return nil, false, err
+	}
+	log, ok := c.logs[jobID]
+	if !ok {
+		return nil, false, fmt.Errorf("%w: log of job %d", domain.ErrForgeNotFound, jobID)
+	}
+	if int64(len(log)) > maxBytes {
+		return clone(log[int64(len(log))-maxBytes:]), true, nil
+	}
+	return clone(log), false, nil
+}
+
+// GetRun implements domain.ForgeCI.
+func (f *Forge) GetRun(ctx context.Context, ref domain.ForgeRepoRef, runID int64) (*domain.ForgeRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	run, ok := c.runs[runID]
+	if !ok {
+		return nil, fmt.Errorf("%w: run %d", domain.ErrForgeNotFound, runID)
+	}
+	return &run, nil
+}
+
+// RerunFailedJobs implements domain.ForgeCI.
+func (f *Forge) RerunFailedJobs(ctx context.Context, ref domain.ForgeRepoRef, runID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if _, ok := c.runs[runID]; !ok {
+		return fmt.Errorf("%w: run %d", domain.ErrForgeNotFound, runID)
+	}
+	if c.rerunErr != nil {
+		return c.rerunErr
+	}
+	c.reruns = append(c.reruns, runID)
+	return nil
+}

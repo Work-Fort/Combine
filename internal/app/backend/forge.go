@@ -86,6 +86,9 @@ func (d *Backend) forge() (domain.Forge, error) {
 		return nil, err
 	}
 	cfg.Transport = &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
+	// Job logs come from other hosts; a transport of their own keeps the
+	// API host's connections alive.
+	cfg.DownloadTransport = &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
 	client, err := github.New(cfg)
 	if err != nil {
 		return nil, err
@@ -106,7 +109,7 @@ func (d *Backend) forge() (domain.Forge, error) {
 		if err != nil {
 			// The cause names a file path, which belongs in the log only.
 			d.logger.Debug("upstream token unavailable", "repo", repo.String(), "err", err)
-			return "", errors.New("upstream token is not readable")
+			return "", domain.ErrForgeTokenUnavailable
 		}
 		return token, nil
 	})
