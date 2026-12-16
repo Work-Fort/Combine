@@ -929,11 +929,11 @@ func (rp *repoPoll) pollReleaseRuns(ctx context.Context) error {
 			return fmt.Errorf("decode release %s: %w", it.Key, err)
 		}
 		before := *st
-		ready, err := rp.releaseRun(ctx, it.Key, st)
+		done, err := rp.releaseRun(ctx, it.Key, st)
 		if err != nil {
 			return err
 		}
-		active := !ready && rp.p.now().Sub(fromUnix(st.PublishedAt)) < releaseWindow
+		active := !done && rp.p.now().Sub(fromUnix(st.PublishedAt)) < releaseWindow
 		if !active || *st != before {
 			if err := rp.saveItem(itemRelease, it.Key, active, st); err != nil {
 				return err
@@ -944,7 +944,13 @@ func (rp *repoPoll) pollReleaseRuns(ctx context.Context) error {
 	return nil
 }
 
-func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState) (ready bool, err error) {
+// releaseRun reports the result of the release workflow's run for a release.
+// It is done once the release is ready, or at once for a release whose tag the
+// release workflow does not make (see publicTag): those only get published.
+func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState) (done bool, err error) {
+	if !rp.publicTag(st.Tag) {
+		return true, nil
+	}
 	if st.SHA == "" {
 		st.SHA, err = rp.resolveTag(ctx, st.Tag)
 		if isMissing(err) {
@@ -973,11 +979,17 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 		return false, fmt.Errorf("decode release runs: %w", err)
 	}
 
-	// The newest run that was not skipped decides.
+	// The newest run for this tag that was not skipped decides. A run for
+	// another tag on the same commit is reported by run under that tag.
 	var run *ghRun
 	for i := range runs {
 		r := &runs[i]
 		if r.HeadSHA != st.SHA || !rp.isRelease(r) || r.Conclusion == "skipped" {
+			continue
+		}
+		if tag, err := rp.tagOf(ctx, r); err != nil {
+			return false, err
+		} else if tag != st.Tag {
 			continue
 		}
 		if run == nil || r.CreatedAt.After(run.CreatedAt) || r.CreatedAt.Equal(run.CreatedAt) && r.ID > run.ID {
@@ -1044,37 +1056,68 @@ func (rp *repoPoll) resolveTag(ctx context.Context, tag string) (string, error) 
 	return "", fmt.Errorf("tag %q is nested too deeply", tag)
 }
 
-// tagOf finds the tag that a release run was building. It is empty if the run
-// failed before tagging.
+// publicTag reports whether the release workflow makes tag: it matches the
+// repo's upstream_public_tags, or there are none. Other workflows release
+// other tags from the same commits (Sharkfin's client/ts/v* next to v*).
+func (rp *repoPoll) publicTag(tag string) bool {
+	return len(rp.repo.UpstreamPublicTags) == 0 || matchesAnyGlob(rp.repo.UpstreamPublicTags, tag)
+}
+
+// tagOf finds the tag that a release run was building: the tag that started
+// the run, or else the only public tag on its commit. It is empty if the run
+// failed before tagging, or if several public tags leave it unclear. Both
+// paths that report a failed run use it, so they agree on the tag.
 func (rp *repoPoll) tagOf(ctx context.Context, r *ghRun) (string, error) {
-	if tag, ok := rp.tags[r.HeadSHA]; ok {
-		return tag, nil
+	tags, err := rp.tagsOn(ctx, r.HeadSHA)
+	if err != nil {
+		return "", err
+	}
+	if r.HeadBranch != "" && slices.Contains(tags, r.HeadBranch) {
+		return r.HeadBranch, nil
 	}
 	found := ""
+	for _, t := range tags {
+		if !rp.publicTag(t) {
+			continue
+		}
+		if found != "" {
+			return "", nil
+		}
+		found = t
+	}
+	return found, nil
+}
+
+// tagsOn lists the tags on a commit, once per poll.
+func (rp *repoPoll) tagsOn(ctx context.Context, sha string) ([]string, error) {
+	if tags, ok := rp.tags[sha]; ok {
+		return tags, nil
+	}
+	tags := []string{}
 	for page := 1; page <= 3; page++ {
-		var tags []struct {
+		var list []struct {
 			Name   string `json:"name"`
 			Commit struct {
 				SHA string `json:"sha"`
 			} `json:"commit"`
 		}
 		q := url.Values{"per_page": {strconv.Itoa(githubPerPage)}, "page": {strconv.Itoa(page)}}
-		resp, err := rp.get(ctx, rp.path+"/tags", q, "", &tags)
+		resp, err := rp.get(ctx, rp.path+"/tags", q, "", &list)
 		if err != nil {
 			if isDenied(err) {
 				break
 			}
-			return "", err
+			return nil, err
 		}
-		for _, t := range tags {
-			if t.Commit.SHA == r.HeadSHA && (found == "" || t.Name == r.HeadBranch) {
-				found = t.Name
+		for _, t := range list {
+			if t.Commit.SHA == sha && !slices.Contains(tags, t.Name) {
+				tags = append(tags, t.Name)
 			}
 		}
-		if found != "" || !resp.HasNext {
+		if !resp.HasNext {
 			break
 		}
 	}
-	rp.tags[r.HeadSHA] = found
-	return found, nil
+	rp.tags[sha] = tags
+	return tags, nil
 }

@@ -309,7 +309,7 @@ type repoPoll struct {
 	first   bool
 	st      *sourceState
 	batch   *pollBatch
-	tags    map[string]string // commit -> tag lookups of this poll
+	tags    map[string][]string // commit -> tags on it, looked up in this poll
 	// released means this poll recorded a new, non-backfill release.
 	released bool
 }
@@ -384,7 +384,7 @@ func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retent
 		p: p, repo: repo, token: token, feed: feed,
 		path: "/repos/" + owner + "/" + name,
 		full: owner + "/" + name,
-		tags: make(map[string]string),
+		tags: make(map[string][]string),
 	}
 	if h := retentionHorizon(p.now(), retentionDays); !h.IsZero() {
 		rp.horizon = h.Unix()
