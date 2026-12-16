@@ -1,0 +1,52 @@
+package fake_test
+
+import (
+	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
+	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
+)
+
+var (
+	repo    = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "app"}
+	missing = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "missing"}
+)
+
+func harness(opts ...fake.Option) forgetest.Harness {
+	newForge := func(extra ...fake.Option) func(t *testing.T) domain.Forge {
+		return func(*testing.T) domain.Forge {
+			f := fake.New(append(append([]fake.Option{}, opts...), extra...)...)
+			f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
+			return f
+		}
+	}
+	return forgetest.Harness{
+		Admin:      newForge(),
+		Restricted: newForge(fake.WithoutBypassVisibility()),
+		Repo:       repo,
+		Missing:    missing,
+	}
+}
+
+func TestConformance(t *testing.T) {
+	forgetest.Run(t, harness())
+}
+
+// A read-only fake exercises the suite's ErrUnsupported checks.
+func TestConformanceReadOnly(t *testing.T) {
+	forgetest.Run(t, harness(fake.WithCapabilities(domain.ForgeCapabilities{
+		ReadSettings: true, ReadBranchRules: true,
+		SettingFields:    domain.ForgeRepoSettingFields,
+		BranchRuleFields: domain.ForgeBranchRuleFields,
+	})))
+}
+
+// A forge that cannot express linear history refuses rules that set it.
+func TestConformanceMissingField(t *testing.T) {
+	forgetest.Run(t, harness(fake.WithCapabilities(domain.ForgeCapabilities{
+		ReadSettings: true, WriteSettings: true, ReadBranchRules: true, WriteBranchRules: true,
+		SettingFields:    domain.ForgeRepoSettingFields,
+		BranchRuleFields: domain.ForgeBranchRuleFields[:6],
+	})))
+}

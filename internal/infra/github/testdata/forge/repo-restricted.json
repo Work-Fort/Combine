@@ -1,0 +1,14 @@
+{
+  "id": 1296269,
+  "name": "app",
+  "full_name": "acme/app",
+  "private": false,
+  "owner": {"login": "acme", "id": 1, "type": "Organization"},
+  "html_url": "https://github.com/acme/app",
+  "description": "Fixture repository",
+  "homepage": "https://example.com",
+  "default_branch": "main",
+  "topics": ["forge", "combine"],
+  "visibility": "public",
+  "permissions": {"admin": false, "maintain": false, "push": false, "triage": false, "pull": true}
+}

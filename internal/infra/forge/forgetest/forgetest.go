@@ -1,0 +1,216 @@
+// Package forgetest is the conformance suite of domain.Forge adapters. Every
+// adapter arranges the state of Fixture on a repository and passes Run.
+package forgetest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+// Harness gives the suite forges whose repository Repo holds the fixture.
+type Harness struct {
+	// Admin returns a forge whose token sees everything about Repo. Each
+	// call returns a forge in the fixture state.
+	Admin func(t *testing.T) domain.Forge
+	// Restricted returns a forge whose token sees Repo but not who may
+	// bypass its branch rules. Nil skips those tests.
+	Restricted func(t *testing.T) domain.Forge
+	// Repo holds the fixture; Missing does not exist.
+	Repo, Missing domain.ForgeRepoRef
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// FixtureSettings are the repository settings every harness arranges.
+func FixtureSettings() domain.ForgeRepoSettings {
+	return domain.ForgeRepoSettings{
+		DefaultBranch:       ptr("main"),
+		Description:         ptr("Fixture repository"),
+		Homepage:            ptr("https://example.com"),
+		Topics:              ptr([]string{"combine", "forge"}),
+		MergeMethods:        ptr([]domain.MergeMethod{domain.MergeMethodMerge, domain.MergeMethodRebase}),
+		DeleteBranchOnMerge: ptr(true),
+	}
+}
+
+// FixtureRules are the branch rules every harness arranges, sorted by name.
+func FixtureRules() []domain.ForgeBranchRule {
+	return []domain.ForgeBranchRule{
+		{
+			Name:                 "protect-trunk",
+			Targets:              []string{domain.ForgeTargetDefaultBranch},
+			RequirePullRequest:   ptr(true),
+			RequiredApprovals:    ptr(1),
+			RequiredStatusChecks: ptr([]string{"ci/test"}),
+			BlockForcePush:       ptr(true),
+			BlockDeletion:        ptr(true),
+			LinearHistory:        ptr(true),
+			BypassActors:         ptr([]domain.ForgeBypassActor{{Type: domain.ForgeActorApp, ID: "12345", Mode: domain.ForgeBypassModeAlways}}),
+		},
+		{
+			Name:                 "releases",
+			Targets:              []string{"!release/old", "release/*"},
+			RequirePullRequest:   ptr(false),
+			RequiredApprovals:    ptr(0),
+			RequiredStatusChecks: ptr([]string{}),
+			BlockForcePush:       ptr(true),
+			BlockDeletion:        ptr(true),
+			LinearHistory:        ptr(false),
+			BypassActors:         ptr([]domain.ForgeBypassActor{}),
+		},
+	}
+}
+
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func knownFields(t *testing.T, kind string, got, all []string) {
+	t.Helper()
+	for _, f := range got {
+		if !slices.Contains(all, f) {
+			t.Errorf("%s field %q is not part of the forge model", kind, f)
+		}
+	}
+}
+
+// Run runs the conformance suite.
+func Run(t *testing.T, h Harness) {
+	t.Run("Kind", func(t *testing.T) {
+		if h.Admin(t).Kind() == "" {
+			t.Error("Kind() is empty")
+		}
+	})
+
+	t.Run("Capabilities", func(t *testing.T) {
+		c := h.Admin(t).Capabilities()
+		if !c.ReadSettings || !c.ReadBranchRules {
+			t.Fatalf("capabilities = %+v: every adapter must read settings and branch rules", c)
+		}
+		knownFields(t, "setting", c.SettingFields, domain.ForgeRepoSettingFields)
+		knownFields(t, "branch rule", c.BranchRuleFields, domain.ForgeBranchRuleFields)
+	})
+
+	t.Run("RepoSettings", func(t *testing.T) {
+		got, err := h.Admin(t).GetRepoSettings(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		domain.NormalizeForgeSettings(got)
+		if want := FixtureSettings(); !reflect.DeepEqual(*got, want) {
+			t.Errorf("settings =\n%s\nwant\n%s", asJSON(t, got), asJSON(t, want))
+		}
+	})
+
+	t.Run("BranchRules", func(t *testing.T) {
+		got, err := h.Admin(t).ListBranchRules(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := FixtureRules(); !reflect.DeepEqual(got, want) {
+			t.Errorf("rules =\n%s\nwant\n%s", asJSON(t, got), asJSON(t, want))
+		}
+	})
+
+	t.Run("RestrictedBypassUnknown", func(t *testing.T) {
+		if h.Restricted == nil {
+			t.Skip("harness has no restricted token")
+		}
+		got, err := h.Restricted(t).ListBranchRules(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := FixtureRules()
+		for i := range want {
+			want[i].BypassActors = nil
+			want[i].Unknown = []string{domain.ForgeRuleBypassActors}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("rules seen without admin rights =\n%s\nwant bypass actors unknown, not empty:\n%s", asJSON(t, got), asJSON(t, want))
+		}
+	})
+
+	t.Run("MissingRepo", func(t *testing.T) {
+		f := h.Admin(t)
+		if _, err := f.GetRepoSettings(t.Context(), h.Missing); !errors.Is(err, domain.ErrForgeRepoNotFound) {
+			t.Errorf("GetRepoSettings of a missing repo = %v, want ErrForgeRepoNotFound", err)
+		}
+		if _, err := f.ListBranchRules(t.Context(), h.Missing); !errors.Is(err, domain.ErrForgeRepoNotFound) {
+			t.Errorf("ListBranchRules of a missing repo = %v, want ErrForgeRepoNotFound", err)
+		}
+	})
+
+	t.Run("CanceledContext", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := h.Admin(t).GetRepoSettings(ctx, h.Repo); err == nil {
+			t.Error("GetRepoSettings with a canceled context succeeded")
+		}
+	})
+
+	t.Run("ApplySettings", func(t *testing.T) {
+		f := h.Admin(t)
+		change := domain.ForgeRepoSettings{Description: ptr("Changed by the conformance suite")}
+		err := f.ApplySettings(t.Context(), h.Repo, change)
+		if !f.Capabilities().WriteSettings {
+			if !errors.Is(err, domain.ErrUnsupported) {
+				t.Fatalf("ApplySettings without the capability = %v, want ErrUnsupported", err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.GetRepoSettings(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := FixtureSettings()
+		want.Description = change.Description
+		domain.NormalizeForgeSettings(got)
+		if !reflect.DeepEqual(*got, want) {
+			t.Errorf("settings after apply =\n%s\nwant\n%s", asJSON(t, got), asJSON(t, want))
+		}
+	})
+
+	t.Run("ApplyBranchRules", func(t *testing.T) {
+		f := h.Admin(t)
+		want := FixtureRules()[:1]
+		want[0].RequiredApprovals = ptr(2)
+		err := f.ApplyBranchRules(t.Context(), h.Repo, want)
+		caps := f.Capabilities()
+		if !caps.WriteBranchRules {
+			if !errors.Is(err, domain.ErrUnsupported) {
+				t.Fatalf("ApplyBranchRules without the capability = %v, want ErrUnsupported", err)
+			}
+			return
+		}
+		if !slices.Equal(caps.BranchRuleFields, domain.ForgeBranchRuleFields) {
+			if !errors.Is(err, domain.ErrUnsupported) {
+				t.Fatalf("ApplyBranchRules with fields the forge cannot express = %v, want ErrUnsupported", err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.ListBranchRules(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("rules after apply =\n%s\nwant\n%s", asJSON(t, got), asJSON(t, want))
+		}
+	})
+}
