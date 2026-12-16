@@ -30,6 +30,7 @@ func getJSON(t *testing.T, c *harness.APIClient, path string, out any) {
 // A super admin outranks policy:admin holders and the policy itself, on every
 // transport, but only when signed in as a person.
 func TestSuperAdmin(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
 		"COMBINE_BOOTSTRAP_SUPER_ADMIN=uuid-kazw",
 		"COMBINE_BOOTSTRAP_ADMINS=infra",
@@ -163,6 +164,7 @@ func TestSuperAdmin(t *testing.T) {
 }
 
 func TestLastSuperAdminAndOfflineImport(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "permissions.hujson")
 	const before = `{"groups":{"super_admin":["uuid-kazw"]},"combine":[{"repo":"*","principals":["kazw","infra"],"capabilities":["policy:admin"]}]}`
 	if err := os.WriteFile(file, []byte(before), 0o600); err != nil {
@@ -186,7 +188,7 @@ func TestLastSuperAdminAndOfflineImport(t *testing.T) {
 	// super admins either.
 	offline := func(doc string) (string, error) {
 		cmd := exec.Command(combineBin, "admin", "policy", "import", "-")
-		cmd.Env = append(scrubbedEnviron(), "COMBINE_DATA_PATH="+d.DataDir)
+		cmd.Env = append(scrubbedEnviron(), d.DataEnv()...)
 		cmd.Stdin = strings.NewReader(doc)
 		out, err := cmd.CombinedOutput()
 		return string(out), err

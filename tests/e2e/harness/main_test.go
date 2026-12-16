@@ -9,6 +9,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	ShortenRaceExit()
+
 	projectRoot, err := filepath.Abs("../../..")
 	if err != nil {
 		panic("abs: " + err.Error())

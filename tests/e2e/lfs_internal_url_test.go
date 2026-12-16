@@ -59,6 +59,7 @@ func expectLFSLinks(t *testing.T, base, host, repo, authorization, want string) 
 // A worker pushes and clones LFS files through an internal URL that differs from
 // the public one.
 func TestLFSInternalURL(t *testing.T) {
+	t.Parallel()
 	idp, stopIdP, sign := harness.StartJWKSStub()
 	defer stopIdP()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
@@ -134,6 +135,7 @@ func TestLFSInternalURL(t *testing.T) {
 
 // Tokens issued over SSH name the public URL as issuer, and work at any address.
 func TestLFSTokenAtInternalURL(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	d.APIClient(t, "testuser").CreateRepo(t, "app", false)
 	direct, internal := "http://"+d.HTTPAddr, "http://combine:23232"
@@ -160,6 +162,7 @@ func TestLFSTokenAtInternalURL(t *testing.T) {
 }
 
 func TestInvalidInternalURLRefusesToStart(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"combine:23232", "ftp://combine", "http://", "http://u:p@combine", "http://combine?a=b", "http://combine#a"} {
 		dir := t.TempDir()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

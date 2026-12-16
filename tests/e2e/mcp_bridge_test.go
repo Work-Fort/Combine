@@ -146,6 +146,7 @@ func (b *mcpBridge) callTool(t *testing.T, name string, args map[string]any) str
 	return strings.TrimSpace(toolResult.Content[0].Text)
 }
 
+// It changes the environment, so it can't run in parallel with other tests.
 func TestMCPBridge(t *testing.T) {
 	// Defence in depth on top of TestMain: never let a host's mTLS/client
 	// settings redirect the bridge away from the harness daemon.

@@ -60,6 +60,7 @@ var devKeyRule = map[string]any{"repo": "*", "principals": []string{"dev"}, "cap
 // The pre-receive hook must follow database policy changes with no policy file
 // and no daemon restart.
 func TestPolicyBootstrapAndLivePreReceive(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{"COMBINE_BOOTSTRAP_ADMINS=kazw"})
 	admin, dev := d.APIClient(t, "kazw"), d.APIClient(t, "dev")
 
@@ -94,6 +95,7 @@ func TestPolicyBootstrapAndLivePreReceive(t *testing.T) {
 // The same operations must give the same decisions from the policy file and
 // from its database import, across REST, Git HTTP, Git SSH and pre-receive.
 func TestPolicyFileImportParity(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "permissions.hujson")
 	doc := `{
 		// shared with sibling services

@@ -42,6 +42,7 @@ func writeLocalSeed(t *testing.T, issuer, jwksURL string, change func(map[string
 
 // A first start from a seed, then life without the seed file.
 func TestLocalMode(t *testing.T) {
+	t.Parallel()
 	idp, stopIdP, sign := harness.StartJWKSStub()
 	defer stopIdP()
 	seedFile := writeLocalSeed(t, "http://"+idp, "http://"+idp+"/jwks", nil)
@@ -214,6 +215,7 @@ func TestLocalMode(t *testing.T) {
 }
 
 func TestLocalModeRefusesToStart(t *testing.T) {
+	t.Parallel()
 	good := writeLocalSeed(t, "http://127.0.0.1:1", "http://127.0.0.1:1/jwks", nil)
 	badRole := writeLocalSeed(t, "http://127.0.0.1:1", "http://127.0.0.1:1/jwks", func(d map[string]any) {
 		d["identities"].([]any)[0].(map[string]any)["role"] = "super_admin"
@@ -236,6 +238,7 @@ func TestLocalModeRefusesToStart(t *testing.T) {
 		{"key URL without issuer", "--oidc-jwks-url requires --oidc-issuer", []string{"--oidc-jwks-url", "http://127.0.0.1:1/jwks"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()

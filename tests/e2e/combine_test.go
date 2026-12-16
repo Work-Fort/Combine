@@ -61,6 +61,7 @@ func TestMain(m *testing.M) {
 	for _, name := range leakedClientEnv {
 		_ = os.Unsetenv(name)
 	}
+	harness.ShortenRaceExit()
 
 	projectRoot, err := filepath.Abs("../..")
 	if err != nil {
@@ -94,6 +95,7 @@ func sshPort(addr string) string {
 }
 
 func TestHealth(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 
 	// Check /v1/health returns 200 with {"status":"healthy"}
@@ -153,6 +155,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestSSHPush(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -174,6 +177,7 @@ func TestSSHPush(t *testing.T) {
 }
 
 func TestSSHClone(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -204,6 +208,7 @@ func TestSSHClone(t *testing.T) {
 }
 
 func TestSSHPushUpdate(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -239,6 +244,7 @@ func TestSSHPushUpdate(t *testing.T) {
 }
 
 func TestHTTPClone(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -268,6 +274,7 @@ func TestHTTPClone(t *testing.T) {
 }
 
 func TestHTTPCloneNonExistent(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 
 	cloneDir := filepath.Join(t.TempDir(), "clone")
@@ -276,6 +283,7 @@ func TestHTTPCloneNonExistent(t *testing.T) {
 }
 
 func TestSSHCloneNonExistent(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 
 	cloneDir := filepath.Join(t.TempDir(), "clone")
@@ -285,6 +293,7 @@ func TestSSHCloneNonExistent(t *testing.T) {
 }
 
 func TestSSHPushUnauthorized(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 
 	// Generate a second key that is NOT an admin key
@@ -303,6 +312,7 @@ func TestSSHPushUnauthorized(t *testing.T) {
 }
 
 func TestLFSPushPull(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -389,6 +399,7 @@ func TestLFSPushPull(t *testing.T) {
 // --- REST API Tests ---
 
 func TestRESTCreateRepo(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -406,6 +417,7 @@ func TestRESTCreateRepo(t *testing.T) {
 }
 
 func TestRESTListRepos(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -419,6 +431,7 @@ func TestRESTListRepos(t *testing.T) {
 }
 
 func TestRESTUpdateRepo(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 
@@ -439,6 +452,7 @@ func TestRESTUpdateRepo(t *testing.T) {
 }
 
 func TestRESTDeleteRepo(t *testing.T) {
+	t.Parallel()
 	// NOTE: DeleteRepository currently panics when called via REST API because
 	// it reads User (not Identity) from context for webhook creation.
 	// This test verifies the API endpoint is reachable and returns a response.
@@ -459,6 +473,7 @@ func TestRESTDeleteRepo(t *testing.T) {
 }
 
 func TestRESTSSHKeys(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "keyuser")
 
@@ -502,6 +517,7 @@ func TestRESTSSHKeys(t *testing.T) {
 // --- Issue Tracker Tests ---
 
 func TestIssueCreate(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "issue-test", false)
@@ -516,6 +532,7 @@ func TestIssueCreate(t *testing.T) {
 }
 
 func TestIssuePerRepoNumbering(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "repo-a", false)
@@ -537,6 +554,7 @@ func TestIssuePerRepoNumbering(t *testing.T) {
 }
 
 func TestIssueListFilter(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "filter-test", false)
@@ -565,6 +583,7 @@ func TestIssueListFilter(t *testing.T) {
 }
 
 func TestIssueComments(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "comment-test", false)
@@ -582,6 +601,7 @@ func TestIssueComments(t *testing.T) {
 }
 
 func TestIssueStatusTransitions(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "status-test", false)
@@ -617,6 +637,7 @@ func TestIssueStatusTransitions(t *testing.T) {
 // --- Pull Request Tests ---
 
 func TestPullRequestCreate(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "pr-test", false)
@@ -660,6 +681,7 @@ func TestPullRequestCreate(t *testing.T) {
 }
 
 func TestSharedNumberSequence(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "seq-test", false)
@@ -696,6 +718,7 @@ func TestSharedNumberSequence(t *testing.T) {
 }
 
 func TestPullRequestDiffAndFiles(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "diff-test", false)
@@ -733,6 +756,7 @@ func TestPullRequestDiffAndFiles(t *testing.T) {
 }
 
 func TestPullRequestMerge(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "merge-test", false)
@@ -768,6 +792,7 @@ func TestPullRequestMerge(t *testing.T) {
 }
 
 func TestPullRequestSquashMerge(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "squash-test", false)
@@ -828,6 +853,7 @@ func TestPullRequestSquashMerge(t *testing.T) {
 }
 
 func TestPullRequestRebaseMerge(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "rebase-test", false)
@@ -891,6 +917,7 @@ func TestPullRequestRebaseMerge(t *testing.T) {
 }
 
 func TestPullRequestReview(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "review-test", false)
@@ -927,6 +954,7 @@ func TestPullRequestReview(t *testing.T) {
 }
 
 func TestPullRequestCloseReopen(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "close-test", false)
@@ -970,6 +998,7 @@ func TestPullRequestCloseReopen(t *testing.T) {
 }
 
 func TestPullRequestAutoCloseIssue(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "autoclose-test", false)
@@ -1001,6 +1030,7 @@ func TestPullRequestAutoCloseIssue(t *testing.T) {
 }
 
 func TestWebhookCRUD(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "webhook-test", false)
@@ -1059,6 +1089,7 @@ func TestWebhookCRUD(t *testing.T) {
 }
 
 func TestWebhookInvalidEvent(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 	client := d.APIClient(t, "testuser")
 	client.CreateRepo(t, "webhook-invalid", false)

@@ -13,6 +13,7 @@ import (
 // People sign in with the tokens that Pocket ID v2 issues. Their usernames must
 // not reach anyone else's rights over any transport.
 func TestUsernamesOfOthers(t *testing.T) {
+	t.Parallel()
 	const (
 		boss = "5a0c1f0e-6b1d-4a6e-9f39-000000000001"
 		kaz  = "5a0c1f0e-6b1d-4a6e-9f39-000000000002"

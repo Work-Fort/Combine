@@ -16,6 +16,7 @@ import (
 // What Flow does for each local worker: create a key for a new agent, let it
 // work through a wildcard rule on every transport, and revoke the key.
 func TestLocalWorkerKeys(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{"COMBINE_BOOTSTRAP_ADMINS=root", "COMBINE_DEBUG=true"})
 	root := d.APIClient(t, "root")
 	root.CreateRepo(t, "app", false)
@@ -126,7 +127,7 @@ func TestLocalWorkerKeys(t *testing.T) {
 	// The offline commands apply the same rules.
 	cli := func(args ...string) (string, error) {
 		cmd := exec.Command(combineBin, args...)
-		cmd.Env = append(scrubbedEnviron(), "COMBINE_DATA_PATH="+d.DataDir, "COMBINE_BOOTSTRAP_ADMINS=root")
+		cmd.Env = append(append(scrubbedEnviron(), d.DataEnv()...), "COMBINE_BOOTSTRAP_ADMINS=root")
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}

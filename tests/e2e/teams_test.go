@@ -29,6 +29,7 @@ type teamStatus struct {
 
 // Team grants follow Hive on every transport, with no daemon restart.
 func TestTeamGrants(t *testing.T) {
+	t.Parallel()
 	ca := harness.NewCA(t)
 	hive := harness.StartFakeHive(t, ca)
 	hive.Break("not ready")
@@ -43,7 +44,7 @@ func TestTeamGrants(t *testing.T) {
 	})
 	cli := func(args ...string) (string, error) {
 		cmd := exec.Command(combineBin, args...)
-		cmd.Env = append(scrubbedEnviron(), "COMBINE_DATA_PATH="+d.DataDir, "COMBINE_HIVE_URL="+hive.URL)
+		cmd.Env = append(append(scrubbedEnviron(), d.DataEnv()...), "COMBINE_HIVE_URL="+hive.URL)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -257,6 +258,7 @@ func TestTeamGrants(t *testing.T) {
 
 // Without a Hive URL the feature is off.
 func TestTeamsWithoutHive(t *testing.T) {
+	t.Parallel()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{"COMBINE_BOOTSTRAP_ADMINS=root"})
 	root := d.APIClient(t, "root")
 	var st teamStatus
