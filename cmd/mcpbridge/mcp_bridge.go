@@ -40,6 +40,7 @@ func runBridge(cfg apiclient.Config) error {
 
 	registerRepoTools(s, client)
 	registerForgeTools(s, client)
+	registerCITools(s, client)
 	registerIssueTools(s, client)
 	registerPullRequestTools(s, client)
 	registerWebhookTools(s, client)

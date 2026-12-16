@@ -34,6 +34,20 @@ func newPolicyAPIOn(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, l
 // directories it fills in.
 func newPolicyAPIWith(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) func(user, method, path, body string) (int, string) {
 	t.Helper()
+	router := newPolicyRouter(t, st, bootstrap, beCfg, logger)
+	return func(user, method, path, body string) (int, string) {
+		req := httptest.NewRequestWithContext(context.Background(), method, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+user)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+}
+
+// newPolicyRouter returns the API router of newPolicyAPIWith, for tests that
+// need to set headers or read response headers.
+func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) http.Handler {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.DataPath = t.TempDir()
 
@@ -56,15 +70,7 @@ func newPolicyAPIWith(t *testing.T, st domain.Store, bootstrap policy.Bootstrap,
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)
 	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, bootstrap))
-	router := NewRouter(ctx, ha)
-
-	return func(user, method, path, body string) (int, string) {
-		req := httptest.NewRequestWithContext(context.Background(), method, "/api/v1"+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+user)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		return w.Code, w.Body.String()
-	}
+	return NewRouter(ctx, ha)
 }
 
 const apiPolicyDoc = `{
