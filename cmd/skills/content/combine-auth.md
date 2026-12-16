@@ -42,7 +42,7 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 
 - The seed's issuer, key URL and audience are saved in the database, but are not part of `combine settings`. The `--oidc-*` flags win over them. They only count with `--local-mode`.
 - `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*` and `agent-key:manage`.
-- Services with the role `admin`, such as Flow, get `agent-key:manage` only.
+- Services with the role `admin`, such as Flow, get `agent-key:manage`, `repo:read`, `pr:read`, `pr:write`, `issue:read` and `issue:write`, so they cannot push or merge. Servers seeded by an older version, which gave only `agent-key:manage`, keep their saved policy and key scopes.
 - `<principal_prefix>*`, such as `local-worker-*`, gets `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read` and `issue:write`.
 - `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused.
 

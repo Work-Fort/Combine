@@ -90,7 +90,7 @@ func TestLocalMode(t *testing.T) {
 		t.Error("the person is not a super admin")
 	}
 	expect(200, "person", person, "GET", "/policy", nil)
-	person.CreateRepo(t, "app", false)
+	person.CreateRepo(t, "app", true)
 	resp := person.DoRequest(t, "POST", "/api/v1/user/tokens", map[string]any{"name": "laptop"})
 	var token struct {
 		Token string `json:"token"`
@@ -110,12 +110,20 @@ func TestLocalMode(t *testing.T) {
 	stranger := harness.NewAPIClient(d.HTTPAddr, sign("uuid-other", "other", "Other", "user"))
 	expect(403, "stranger", stranger, "GET", "/repos/app", nil)
 
-	// Flow manages workers' keys and nothing else.
+	// Flow manages workers' keys, pull requests and issues, and reads
+	// repositories, but cannot write to them.
 	flow := harness.NewAPIClient(d.HTTPAddr, seededFlowKey)
 	expect(403, "flow", flow, "GET", "/policy", nil)
 	expect(403, "flow", flow, "PUT", "/policy", map[string]any{})
 	expect(403, "flow", flow, "POST", "/policy/rules", map[string]any{"repo": "*", "principals": []string{"flow"}, "capabilities": []string{"*"}})
-	expect(403, "flow", flow, "GET", "/repos/app", nil)
+	expect(200, "flow", flow, "GET", "/repos/app", nil)
+	var repos []struct{ Name string }
+	getJSON(t, flow, "/api/v1/repos", &repos)
+	if len(repos) != 1 || repos[0].Name != "app" {
+		t.Errorf("flow lists repositories %v, want app", repos)
+	}
+	expect(403, "flow", flow, "POST", "/repos", map[string]any{"name": "flow-repo"})
+	expect(403, "flow", flow, "PATCH", "/repos/app", map[string]any{"private": false})
 	resp = flow.DoRequest(t, "POST", "/api/v1/api-keys", map[string]any{
 		"name": "wi-1", "principal": "local-worker-wi-1",
 		"scopes": []string{"repo:read", "repo:write", "pr:read", "pr:write", "issue:read", "issue:write"},
@@ -144,8 +152,34 @@ func TestLocalMode(t *testing.T) {
 	if !push(token.Token, "main") {
 		t.Error("the person's key cannot push")
 	}
+	lsRemote := func(key string) bool {
+		t.Helper()
+		return tryGit(t, dir, nil, "-c", "http.extraHeader=Authorization: Bearer "+key,
+			"ls-remote", "--exit-code", fmt.Sprintf("http://%s/app.git", d.HTTPAddr), "refs/heads/feat/wi-1")
+	}
+	if !lsRemote(seededFlowKey) {
+		t.Error("flow cannot see the worker's branch")
+	}
+	if lsRemote("cbk_unknown") {
+		t.Error("an unknown key sees the worker's branch")
+	}
 	if push(seededFlowKey, "feat/flow") {
 		t.Error("flow pushed")
+	}
+	pr := flow.CreatePullRequest(t, "app", "Title", "", "feat/wi-1", "main")
+	prPath := fmt.Sprintf("/repos/app/pulls/%v", pr["number"])
+	expect(200, "flow", flow, "PATCH", prPath, map[string]any{"title": "New title"})
+	var updated struct{ Title, Status string }
+	getJSON(t, flow, "/api/v1"+prPath, &updated)
+	if updated.Title != "New title" {
+		t.Errorf("pull request title = %q", updated.Title)
+	}
+	expect(403, "flow", flow, "POST", prPath+"/merge", map[string]any{"merge_method": "merge"})
+	issuePath := fmt.Sprintf("/repos/app/issues/%v", person.CreateIssue(t, "app", "Bug", "")["number"])
+	expect(200, "flow", flow, "PATCH", issuePath, map[string]any{"status": "closed"})
+	getJSON(t, flow, "/api/v1"+issuePath, &updated)
+	if updated.Status != "closed" {
+		t.Errorf("issue status = %q", updated.Status)
 	}
 	expect(204, "flow", flow, "DELETE", "/api-keys/"+worker.ID, nil)
 	if push(worker.Key, "feat/wi-1-again") {

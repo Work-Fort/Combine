@@ -26,6 +26,10 @@ var errInitialized = errors.New("already initialized")
 // worker_scopes. Flow requests the same scopes for workers' keys.
 var workerCapabilities = []string{"repo:read", "repo:write", "pr:read", "pr:write", "issue:read", "issue:write"}
 
+// adminCapabilities is for services such as Flow, which creates workers' keys,
+// checks their branches, and manages pull requests and linked issues.
+var adminCapabilities = []string{policy.CapAgentKeyManage, "repo:read", "pr:read", "pr:write", "issue:read", "issue:write"}
+
 // personCapabilities returns every capability that is not global.
 func personCapabilities() []string {
 	var out []string
@@ -143,7 +147,7 @@ func upsertIdentity(ctx context.Context, tx domain.Store, id, username, displayN
 // capabilitiesOf maps the role of a seeded identity.
 func capabilitiesOf(role string) []string {
 	if role == roleAdmin {
-		return []string{policy.CapAgentKeyManage}
+		return adminCapabilities
 	}
 	return workerCapabilities
 }
