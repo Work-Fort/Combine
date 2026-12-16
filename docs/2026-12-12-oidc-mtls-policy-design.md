@@ -50,7 +50,7 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
       ],
     }
     ```
-  - Capabilities: `repo:read`, `repo:write`, `repo:admin`, `pr:read`, `pr:write`, `pr:merge`, `issue:read`, `issue:write`, `webhook:admin`, `key:manage`, and `"*"`.
+  - Capabilities: `repo:read`, `repo:write`, `repo:admin`, `pr:read`, `pr:write`, `pr:merge`, `issue:read`, `issue:write`, `webhook:admin`, `key:manage`, `repo:forge_admin` (admin-only by default: `"*"` grants it only in rules for every repository and branch; see `2026-12-16-forge-port-design.md`), and `"*"`.
   - Optional `branches` glob slice constrains write/merge refs (`refs/heads/<branch>`); omitted or empty matches all branches.
   - Default deny when `--policy-file` is set; enforced across REST `/api/v1/*`, Git HTTP, Git SSH, and MCP bridge.
   - Hot-reloaded via `fsnotify` on the parent directory (handling atomic renames with SHA-256 `lastHash` deduplication) and `SIGHUP`.

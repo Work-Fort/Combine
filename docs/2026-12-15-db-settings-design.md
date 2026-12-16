@@ -15,6 +15,8 @@
 | `upstream_events_retention_days` | `30` | 0 (forever) to 36500 |
 | `hive_sync_interval` | `30s` | `5s` to `15m` |
 | `hive_team_stale_after` | `24h0m0s` | `1h` to `168h` |
+| `forge_drift_schedule` | `@every 1h` | schedule |
+| `forge_publish_identity` | empty | comma-separated `[owner=]type:id` (see `2026-12-16-forge-port-design.md`) |
 
 A schedule is a five-field cron expression, a descriptor such as `@daily`, `@every <duration>` of at least one minute, or `disabled` (`off` is accepted too). A `CRON_TZ=<zone> ` prefix is allowed. Schedules that can never run, such as 31 February, are rejected.
 
