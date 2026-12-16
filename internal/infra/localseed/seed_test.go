@@ -140,7 +140,8 @@ func TestApply(t *testing.T) {
 				t.Errorf("identity %s = %+v, %v", want.ID, got, err)
 			}
 		}
-		for plaintext, want := range map[string][]string{flowKey: {policy.CapAgentKeyManage}, workerKey: workerCapabilities} {
+		flowCapabilities := []string{"agent-key:manage", "repo:read", "pr:read", "pr:write", "issue:read", "issue:write"}
+		for plaintext, want := range map[string][]string{flowKey: flowCapabilities, workerKey: workerCapabilities} {
 			key, _, err := st.GetAPIKeyByHash(ctx, auth.HashAPIKey(plaintext))
 			if err != nil || !slices.Equal(key.Scopes, want) || key.Principal != (domain.Principal{}) || key.KeyPrefix != "cbk_" || key.ExpiresAt != nil {
 				t.Errorf("key = %+v, %v, want scopes %v", key, err, want)
@@ -165,7 +166,7 @@ func TestApply(t *testing.T) {
 			"person's key":     {person, func(c string) bool { return !policy.IsGlobalCapability(c) }},
 			"renamed person":   {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, func(c string) bool { return !policy.IsGlobalCapability(c) }},
 			"same username":    {policy.Caller{Subject: "other", Username: "localuser", Human: true}, func(string) bool { return false }},
-			"flow":             {policy.Caller{Subject: "flow", Username: "flow"}, func(c string) bool { return c == policy.CapAgentKeyManage }},
+			"flow":             {policy.Caller{Subject: "flow", Username: "flow"}, func(c string) bool { return slices.Contains(flowCapabilities, c) }},
 			"worker":           {policy.Caller{Subject: "local-worker-wi-1", Username: "local-worker-wi-1"}, func(c string) bool { return slices.Contains(workerCapabilities, c) }},
 			"seeded worker":    {policy.Caller{Subject: "helper", Username: "helper"}, func(c string) bool { return slices.Contains(workerCapabilities, c) }},
 			"stranger":         {policy.Caller{Subject: "x", Username: "x", Human: true}, func(string) bool { return false }},

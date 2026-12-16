@@ -106,7 +106,7 @@ The seed creates:
 | Who | May do |
 |---|---|
 | The person | Super admin when signed in through OIDC. Their SSH and `cbk_` keys get every repository capability, but none over the policy or agents' keys |
-| Services with the role `admin` (Flow) | Only `agent-key:manage`: create, list and revoke agents' keys |
+| Services with the role `admin` (Flow) | Create, list and revoke agents' keys (`agent-key:manage`), read repositories, and read and write pull requests and issues, but not push or merge. Servers seeded by an older version keep their saved policy and key scopes |
 | Agents named `<principal_prefix>*` | Read and write repositories, pull requests and issues |
 
 ## Runtime settings
