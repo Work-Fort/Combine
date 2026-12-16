@@ -14,6 +14,7 @@ import (
 )
 
 func TestReposForgeCLI(t *testing.T) {
+	t.Setenv("COMBINE_TOKEN", "cbk_testtoken")
 	var put map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
