@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -789,6 +790,156 @@ func TestUpstreamEvents_Releases(t *testing.T) {
 		// The workflow can fail before it creates a release or even a tag.
 		e.step(func() { e.g.run(5, "Release", "master", "sha-4", "completed", "failure") },
 			"workflow_run.started", "workflow_run.completed=failure", "release.failed ")
+	})
+}
+
+// publicTags sets the repo's upstream_public_tags.
+func (e *pollEnv) publicTags(patterns ...string) {
+	e.t.Helper()
+	r := e.repo()
+	r.UpstreamPublicTags = patterns
+	if err := e.be.store.UpdateRepo(e.t.Context(), r); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// activeReleases lists the tags of the releases still polled for their run.
+func (e *pollEnv) activeReleases() []string {
+	e.t.Helper()
+	items, err := e.be.store.ListActiveUpstreamItems(e.t.Context(), e.repo().ID, itemRelease)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var tags []string
+	for _, it := range items {
+		var st releaseState
+		if err := json.Unmarshal([]byte(it.Data), &st); err != nil {
+			e.t.Fatal(err)
+		}
+		tags = append(tags, st.Tag)
+	}
+	slices.Sort(tags)
+	return tags
+}
+
+func TestPublicTagPatternSkipsClientTags(t *testing.T) {
+	rp := &repoPoll{repo: &domain.Repo{UpstreamPublicTags: []string{"v*"}}}
+	for tag, want := range map[string]bool{"v0.19.0": true, "client/ts/v0.19.0": false} {
+		if got := rp.publicTag(tag); got != want {
+			t.Errorf("publicTag(%q) = %v, want %v", tag, got, want)
+		}
+	}
+	rp.repo.UpstreamPublicTags = nil
+	if !rp.publicTag("client/ts/v0.19.0") {
+		t.Error("without patterns every tag is public")
+	}
+}
+
+// Sharkfin's Release run failed before tagging, on a commit that another
+// workflow had released as client/ts/v0.19.0.
+func TestUpstreamEvents_ReleaseFailedBeforeTaggingBesideOtherTag(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.publicTags("v*")
+		e.step(nil)
+		e.step(func() {
+			e.g.tags["client/ts/v0.19.0"] = "c565dfd"
+			e.g.run(1, "Client", "master", "c565dfd", "completed", "success")
+			e.g.run(2, "Release", "master", "c565dfd", "completed", "failure")
+			e.g.release(100, "client/ts/v0.19.0", 0)
+		}, "workflow_run.started", "workflow_run.completed=success", "workflow_run.started", "workflow_run.completed=failure",
+			"release.failed ", "release.published client/ts/v0.19.0")
+		if got := e.activeReleases(); len(got) != 0 {
+			t.Errorf("active releases = %v", got)
+		}
+		e.step(nil, "ci.completed=failure")
+
+		// A later successful Release run on that commit is not its release.
+		e.step(func() { e.g.run(3, "Release", "master", "c565dfd", "completed", "success") },
+			"workflow_run.started", "workflow_run.completed=success")
+	})
+}
+
+// Two workflows release from one commit: Release makes v1.0.0, Client makes
+// client/ts/v1.0.0. Each order of run and release reports one failure under
+// v1.0.0 and one ready, and nothing for the client release.
+func TestUpstreamEvents_TwoReleaseWorkflowsOnOneCommit(t *testing.T) {
+	t.Run("run first", func(t *testing.T) {
+		eachStore(t, func(t *testing.T, st domain.Store) {
+			e := newPollEnv(t, st)
+			e.publicTags("v*")
+			e.step(nil)
+			var run obj
+			ev := e.step(func() {
+				e.g.tags["v1.0.0"], e.g.tags["client/ts/v1.0.0"] = "sha-1", "sha-1"
+				run = e.g.run(1, "Release", "master", "sha-1", "completed", "failure")
+			}, "workflow_run.started", "workflow_run.completed=failure", "release.failed v1.0.0")
+			if failed := ev[2]; failed.Tag != "v1.0.0" || failed.RunID != 1 {
+				t.Errorf("failed = %+v", failed)
+			}
+			e.step(func() {
+				e.g.release(100, "client/ts/v1.0.0", 0)
+				e.g.release(101, "v1.0.0", 0)
+			}, "ci.completed=failure", "release.published v1.0.0", "release.published client/ts/v1.0.0")
+			if got := e.activeReleases(); !slices.Equal(got, []string{"v1.0.0"}) {
+				t.Errorf("active releases = %v", got)
+			}
+			e.step(func() {
+				run["run_attempt"], run["conclusion"], run["run_started_at"], run["updated_at"] = 2, "success", e.g.ts(0), e.g.ts(0)
+			}, "workflow_run.started", "workflow_run.completed=success", "release.ready v1.0.0")
+		})
+	})
+	t.Run("release first", func(t *testing.T) {
+		eachStore(t, func(t *testing.T, st domain.Store) {
+			e := newPollEnv(t, st)
+			e.publicTags("v*")
+			e.step(nil)
+			var run obj
+			e.step(func() {
+				e.g.tags["v1.0.0"], e.g.tags["client/ts/v1.0.0"] = "sha-1", "sha-1"
+				e.g.release(100, "client/ts/v1.0.0", 0)
+				e.g.release(101, "v1.0.0", 0)
+				run = e.g.run(1, "Release", "master", "sha-1", "in_progress", "")
+			}, "workflow_run.started", "release.published v1.0.0", "release.published client/ts/v1.0.0")
+			e.step(func() { run["status"], run["conclusion"], run["updated_at"] = "completed", "failure", e.g.ts(0) },
+				"workflow_run.completed=failure", "release.failed v1.0.0")
+			e.step(nil, "ci.completed=failure")
+			e.step(func() {
+				run["run_attempt"], run["conclusion"], run["run_started_at"], run["updated_at"] = 2, "success", e.g.ts(0), e.g.ts(0)
+			}, "workflow_run.started", "workflow_run.completed=success", "release.ready v1.0.0")
+			if got := e.activeReleases(); len(got) != 0 {
+				t.Errorf("active releases = %v", got)
+			}
+		})
+	})
+}
+
+// A run started by a tag is reported under that tag, even with other public
+// tags on its commit; a run from a branch there names no tag.
+func TestUpstreamEvents_TagTriggeredReleaseRun(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.publicTags("v*")
+		e.step(nil)
+		e.step(func() {
+			e.g.tags["v1.0.0"], e.g.tags["v1.0.1"] = "sha-1", "sha-1"
+			e.g.run(1, "Release", "v1.0.1", "sha-1", "completed", "failure")
+			e.g.run(2, "Release", "master", "sha-1", "completed", "failure")
+		}, "workflow_run.started", "workflow_run.completed=failure", "release.failed v1.0.1",
+			"workflow_run.started", "workflow_run.completed=failure", "release.failed ")
+	})
+}
+
+// Without upstream_public_tags every tag is the release workflow's, as before.
+func TestUpstreamEvents_ReleaseWithoutTagPatterns(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.step(nil)
+		e.step(func() {
+			e.g.tags["client/ts/v0.19.0"] = "sha-1"
+			e.g.run(1, "Release", "master", "sha-1", "completed", "success")
+			e.g.release(100, "client/ts/v0.19.0", 0)
+		}, "workflow_run.started", "workflow_run.completed=success", "release.published client/ts/v0.19.0", "release.ready client/ts/v0.19.0")
 	})
 }
 
