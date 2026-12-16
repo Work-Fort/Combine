@@ -114,6 +114,8 @@ func Execute() {
 		log.Warn("couldn't set automaxprocs", "error", err)
 	}
 
+	RefuseUnknownSubcommands(rootCmd)
+
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
