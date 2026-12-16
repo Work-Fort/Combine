@@ -240,9 +240,10 @@ func TestCheckDelegated(t *testing.T) {
 	}
 }
 
-// Holders of agent-key:manage are as protected as those of policy:admin.
+// Holders of agent-key:manage and repo:forge_admin are as protected as those
+// of policy:admin.
 func TestCheckDelegated_AgentKeyManage(t *testing.T) {
-	for _, capability := range []string{policy.CapPolicyAdmin, policy.CapAgentKeyManage} {
+	for _, capability := range []string{policy.CapPolicyAdmin, policy.CapAgentKeyManage, policy.CapRepoForgeAdmin} {
 		old := mustParse(t, `{"groups": {"minters": ["flow"], "other": []}, "combine": [
 			{"repo": "*", "principals": ["ops"], "capabilities": ["policy:onboard"]},
 			{"repo": "*", "principals": ["group:minters", "team:core"], "capabilities": ["`+capability+`"]}]}`).

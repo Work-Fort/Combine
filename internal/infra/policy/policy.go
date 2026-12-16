@@ -18,19 +18,20 @@ import (
 
 // KnownCapabilities lists all valid capability strings (excluding "*").
 var KnownCapabilities = map[string]struct{}{
-	"repo:read":      {},
-	"repo:write":     {},
-	"repo:admin":     {},
-	"pr:read":        {},
-	"pr:write":       {},
-	"pr:merge":       {},
-	"issue:read":     {},
-	"issue:write":    {},
-	"webhook:admin":  {},
-	"key:manage":     {},
-	CapPolicyRead:    {},
-	CapPolicyOnboard: {},
-	CapPolicyAdmin:   {},
+	"repo:read":       {},
+	"repo:write":      {},
+	"repo:admin":      {},
+	CapRepoForgeAdmin: {},
+	"pr:read":         {},
+	"pr:write":        {},
+	"pr:merge":        {},
+	"issue:read":      {},
+	"issue:write":     {},
+	"webhook:admin":   {},
+	"key:manage":      {},
+	CapPolicyRead:     {},
+	CapPolicyOnboard:  {},
+	CapPolicyAdmin:    {},
 
 	CapAgentKeyManage: {},
 }
@@ -47,6 +48,12 @@ const (
 
 	policyCapPrefix = "policy:"
 )
+
+// CapRepoForgeAdmin manages a repository's desired settings on its upstream
+// forge (GitHub). It is admin-only by default: a "*" capability grants it only
+// in a rule for every repository and branch, so per-repository grants, such as
+// those of Leads, must name it.
+const CapRepoForgeAdmin = "repo:forge_admin"
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.
@@ -302,7 +309,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 		if !matchBranch(rule, branch) {
 			continue
 		}
-		if !matchCapability(rule.Capabilities, capability) {
+		if !ruleGrants(rule, capability) {
 			continue
 		}
 		if p.matchesPrincipal(rule.Principals, c, groupSet) {
@@ -376,6 +383,15 @@ func matchBranch(rule *Rule, branch string) bool {
 		}
 	}
 	return false
+}
+
+// ruleGrants reports whether rule names capability. "*" stands for
+// repo:forge_admin only in rules for every repository and branch.
+func ruleGrants(rule *Rule, capability string) bool {
+	if capability == CapRepoForgeAdmin && (rule.Repo != "*" || len(rule.Branches) > 0) {
+		return slices.Contains(rule.Capabilities, capability)
+	}
+	return matchCapability(rule.Capabilities, capability)
 }
 
 func matchCapability(caps []string, want string) bool {

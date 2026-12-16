@@ -155,6 +155,22 @@ func TestApply(t *testing.T) {
 		if err != nil || snap.Source != policy.SourceDatabase || snap.Revision != 1 {
 			t.Fatalf("policy = %+v, %v", snap, err)
 		}
+		// The admin group starts empty; its members manage forge settings.
+		if members, ok := snap.Policy.Groups["admin"]; !ok || len(members) != 0 {
+			t.Errorf("admin group = %v, %t", members, ok)
+		}
+		withAdmin := snap.Policy.Clone()
+		withAdmin.Groups["admin"] = []string{"infra"}
+		if data, err := withAdmin.Canonical(); err != nil {
+			t.Fatal(err)
+		} else if withAdmin, err = policy.Parse(data); err != nil {
+			t.Fatal(err)
+		}
+		infra := policy.Caller{Subject: "infra", Username: "infra"}
+		if !withAdmin.Allows(infra, policy.CapRepoForgeAdmin, "app", "") || withAdmin.Allows(infra, "repo:write", "app", "") {
+			t.Error("an admin should hold repo:forge_admin, and only that, on every repository")
+		}
+
 		person := policy.Caller{Subject: "6f1c-uuid", Username: "localuser"}
 		signedIn := person
 		signedIn.Human = true

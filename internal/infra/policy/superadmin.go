@@ -22,7 +22,7 @@ const SuperAdminGroup = "super_admin"
 var (
 	// ErrSuperAdminRequired is returned when anyone but a super admin attempts
 	// a change reserved for super admins.
-	ErrSuperAdminRequired = errors.New("change requires super admin")
+	ErrSuperAdminRequired = domain.ErrSuperAdminRequired
 	// ErrInvalidSuperAdmins is returned when a change would leave the super
 	// admin group in a state nobody may save.
 	ErrInvalidSuperAdmins = errors.New("invalid super admins")

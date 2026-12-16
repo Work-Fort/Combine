@@ -26,6 +26,10 @@ var errInitialized = errors.New("already initialized")
 // worker_scopes. Flow requests the same scopes for workers' keys.
 var workerCapabilities = []string{"repo:read", "repo:write", "pr:read", "pr:write", "issue:read", "issue:write"}
 
+// adminGroup is the protected policy group of administrators, such as
+// Infrastructure. It starts empty.
+const adminGroup = "admin"
+
 // adminCapabilities is for services such as Flow, which creates workers' keys,
 // checks their branches, and manages pull requests and linked issues.
 var adminCapabilities = []string{policy.CapAgentKeyManage, "repo:read", "pr:read", "pr:write", "issue:read", "issue:write"}
@@ -157,11 +161,13 @@ func (s *seed) policy() (*policy.Policy, error) {
 		return policy.Rule{Repo: "*", Principals: principals, Capabilities: capabilities}
 	}
 	doc := &policy.Policy{
-		Groups: map[string][]string{policy.SuperAdminGroup: {s.Human.Sub}},
+		Groups: map[string][]string{policy.SuperAdminGroup: {s.Human.Sub}, adminGroup: {}},
 		Combine: []policy.Rule{
 			// Super admin rights need an OIDC sign-in. This covers the
 			// person's SSH and API keys.
 			rule(personCapabilities(), s.Human.Sub),
+			// Admins manage the forge settings of every repository.
+			rule([]string{policy.CapRepoForgeAdmin}, "group:"+adminGroup),
 			rule(workerCapabilities, s.WorkerPolicy.PrincipalPrefix+"*"),
 		},
 	}

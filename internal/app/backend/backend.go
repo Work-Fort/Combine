@@ -41,6 +41,8 @@ type BackendConfig struct {
 	ServiceURLs []string
 	// UpstreamGitHubAPIURL overrides https://api.github.com, e.g. in tests.
 	UpstreamGitHubAPIURL string
+	// Forge replaces the GitHub forge adapter, e.g. with a fake in tests.
+	Forge domain.Forge
 }
 
 // Backend is the Combine backend that handles users, repositories, and
@@ -54,6 +56,8 @@ type Backend struct {
 	network   *network.Service
 	syncMu    sync.Mutex
 	repoLocks map[string]*sync.Mutex
+
+	forgeState forgeState
 }
 
 // New returns a new Combine backend.

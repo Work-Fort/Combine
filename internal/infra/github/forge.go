@@ -1,0 +1,367 @@
+package github
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+// ForgeKind is the kind the GitHub adapter reports.
+const ForgeKind = "github"
+
+const (
+	forgePerPage   = 100
+	forgeMaxPages  = 10
+	etagCacheLimit = 2048
+)
+
+// TokenSource returns the token for a repository's owner. An empty token
+// makes anonymous requests.
+type TokenSource func(ctx context.Context, repo domain.ForgeRepoRef) (string, error)
+
+// Forge is the GitHub adapter of domain.Forge. Phase 1 only reads: repository
+// settings from GET /repos/{owner}/{repo} and branch rules from rulesets.
+type Forge struct {
+	client *Client
+	tokens TokenSource
+
+	mu    sync.Mutex
+	etags map[string]cachedBody
+}
+
+type cachedBody struct {
+	etag string
+	body json.RawMessage
+}
+
+var _ domain.Forge = (*Forge)(nil)
+
+// NewForge returns a GitHub forge adapter using client and tokens.
+func NewForge(client *Client, tokens TokenSource) *Forge {
+	return &Forge{client: client, tokens: tokens, etags: make(map[string]cachedBody)}
+}
+
+// Kind implements domain.Forge.
+func (f *Forge) Kind() string { return ForgeKind }
+
+// Capabilities implements domain.Forge.
+func (f *Forge) Capabilities() domain.ForgeCapabilities {
+	return domain.ForgeCapabilities{
+		ReadSettings:     true,
+		ReadBranchRules:  true,
+		SettingFields:    slices.Clone(domain.ForgeRepoSettingFields),
+		BranchRuleFields: slices.Clone(domain.ForgeBranchRuleFields),
+	}
+}
+
+// ApplySettings is not supported before Phase 2.
+func (f *Forge) ApplySettings(context.Context, domain.ForgeRepoRef, domain.ForgeRepoSettings) error {
+	return domain.Unsupported(ForgeKind, "writing repository settings (Phase 2)")
+}
+
+// ApplyBranchRules is not supported before Phase 2.
+func (f *Forge) ApplyBranchRules(context.Context, domain.ForgeRepoRef, []domain.ForgeBranchRule) error {
+	return domain.Unsupported(ForgeKind, "writing branch rules (Phase 2)")
+}
+
+// get fetches path conditionally, reusing the cached body on 304.
+func (f *Forge) get(ctx context.Context, repo domain.ForgeRepoRef, path string, query url.Values, out any) (*Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	token := ""
+	if f.tokens != nil {
+		var err error
+		if token, err = f.tokens(ctx, repo); err != nil {
+			return nil, err
+		}
+	}
+	tokenSum := sha256.Sum256([]byte(token))
+	key := string(tokenSum[:]) + path + "?" + query.Encode()
+
+	f.mu.Lock()
+	cached, ok := f.etags[key]
+	f.mu.Unlock()
+	req := Request{Path: path, Query: query, Token: token}
+	if ok {
+		req.ETag = cached.etag
+	}
+
+	var raw json.RawMessage
+	resp, err := f.client.Get(ctx, req, &raw)
+	if err != nil {
+		return nil, forgeError(err)
+	}
+	if resp.NotModified {
+		if !ok {
+			return nil, errors.New("GitHub answered 304 to an unconditional request")
+		}
+		raw = cached.body
+	} else if resp.ETag != "" {
+		f.mu.Lock()
+		if len(f.etags) >= etagCacheLimit {
+			clear(f.etags)
+		}
+		f.etags[key] = cachedBody{etag: resp.ETag, body: raw}
+		f.mu.Unlock()
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return nil, fmt.Errorf("decode GitHub API response: %w", err)
+	}
+	return resp, nil
+}
+
+// forgeError maps GitHub statuses to the forge port's errors.
+func forgeError(err error) error {
+	var status *StatusError
+	if errors.As(err, &status) {
+		switch status.Status {
+		case http.StatusNotFound:
+			return fmt.Errorf("%w: %w", domain.ErrForgeRepoNotFound, err)
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return fmt.Errorf("%w: %w", domain.ErrForgeAccessDenied, err)
+		}
+	}
+	return err
+}
+
+func repoPath(repo domain.ForgeRepoRef) string {
+	return "/repos/" + url.PathEscape(repo.Owner) + "/" + url.PathEscape(repo.Name)
+}
+
+type ghRepo struct {
+	DefaultBranch       string    `json:"default_branch"`
+	Description         *string   `json:"description"`
+	Homepage            *string   `json:"homepage"`
+	Topics              *[]string `json:"topics"`
+	AllowMergeCommit    *bool     `json:"allow_merge_commit"`
+	AllowSquashMerge    *bool     `json:"allow_squash_merge"`
+	AllowRebaseMerge    *bool     `json:"allow_rebase_merge"`
+	DeleteBranchOnMerge *bool     `json:"delete_branch_on_merge"`
+}
+
+// GetRepoSettings implements domain.Forge. GitHub only shows the merge
+// settings to tokens that may administer the repository; without them those
+// fields are unknown.
+func (f *Forge) GetRepoSettings(ctx context.Context, repo domain.ForgeRepoRef) (*domain.ForgeRepoSettings, error) {
+	var r ghRepo
+	if _, err := f.get(ctx, repo, repoPath(repo), nil, &r); err != nil {
+		return nil, err
+	}
+	s := &domain.ForgeRepoSettings{
+		Description: ptr(deref(r.Description)),
+		Homepage:    ptr(deref(r.Homepage)),
+	}
+	if r.DefaultBranch != "" {
+		s.DefaultBranch = ptr(r.DefaultBranch)
+	} else {
+		s.Unknown = append(s.Unknown, domain.ForgeFieldDefaultBranch)
+	}
+	if r.Topics != nil {
+		s.Topics = ptr(slices.Clone(*r.Topics))
+	} else {
+		s.Unknown = append(s.Unknown, domain.ForgeFieldTopics)
+	}
+	if r.AllowMergeCommit != nil && r.AllowSquashMerge != nil && r.AllowRebaseMerge != nil {
+		methods := []domain.MergeMethod{}
+		for m, on := range map[domain.MergeMethod]bool{
+			domain.MergeMethodMerge: *r.AllowMergeCommit, domain.MergeMethodSquash: *r.AllowSquashMerge, domain.MergeMethodRebase: *r.AllowRebaseMerge,
+		} {
+			if on {
+				methods = append(methods, m)
+			}
+		}
+		s.MergeMethods = &methods
+	} else {
+		s.Unknown = append(s.Unknown, domain.ForgeFieldMergeMethods)
+	}
+	if r.DeleteBranchOnMerge != nil {
+		s.DeleteBranchOnMerge = ptr(*r.DeleteBranchOnMerge)
+	} else {
+		s.Unknown = append(s.Unknown, domain.ForgeFieldDeleteBranchOnMerge)
+	}
+	domain.NormalizeForgeSettings(s)
+	return s, nil
+}
+
+type ghRulesetSummary struct {
+	ID          int64  `json:"id"`
+	Target      string `json:"target"`
+	Enforcement string `json:"enforcement"`
+}
+
+type ghRuleset struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Target       string `json:"target"`
+	Enforcement  string `json:"enforcement"`
+	BypassActors *[]struct {
+		ActorID    *int64 `json:"actor_id"`
+		ActorType  string `json:"actor_type"`
+		BypassMode string `json:"bypass_mode"`
+	} `json:"bypass_actors"`
+	Conditions struct {
+		RefName struct {
+			Include []string `json:"include"`
+			Exclude []string `json:"exclude"`
+		} `json:"ref_name"`
+	} `json:"conditions"`
+	Rules []struct {
+		Type       string          `json:"type"`
+		Parameters json.RawMessage `json:"parameters"`
+	} `json:"rules"`
+}
+
+// ListBranchRules implements domain.Forge. It maps the active branch rulesets
+// that apply to the repository, including those of its organization. GitHub
+// only shows bypass actors to tokens that may administer the rulesets; without
+// them, they are unknown.
+func (f *Forge) ListBranchRules(ctx context.Context, repo domain.ForgeRepoRef) ([]domain.ForgeBranchRule, error) {
+	var ids []int64
+	for page := 1; ; page++ {
+		if page > forgeMaxPages {
+			return nil, fmt.Errorf("repository %s has more than %d rulesets", repo, forgePerPage*forgeMaxPages)
+		}
+		var list []ghRulesetSummary
+		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}, "includes_parents": {"true"}}
+		resp, err := f.get(ctx, repo, repoPath(repo)+"/rulesets", q, &list)
+		if err != nil {
+			return nil, err
+		}
+		for _, rs := range list {
+			if (rs.Target == "" || rs.Target == "branch") && rs.Enforcement == "active" {
+				ids = append(ids, rs.ID)
+			}
+		}
+		if !resp.HasNext {
+			break
+		}
+	}
+
+	rules := []domain.ForgeBranchRule{}
+	for _, id := range ids {
+		var rs ghRuleset
+		if _, err := f.get(ctx, repo, repoPath(repo)+"/rulesets/"+strconv.FormatInt(id, 10), nil, &rs); err != nil {
+			return nil, err
+		}
+		rule, err := mapRuleset(&rs)
+		if err != nil {
+			return nil, fmt.Errorf("ruleset %d: %w", id, err)
+		}
+		rules = append(rules, rule)
+	}
+	domain.NormalizeForgeRules(rules)
+	return rules, nil
+}
+
+var actorTypes = map[string]string{
+	"Integration":       domain.ForgeActorApp,
+	"User":              domain.ForgeActorUser,
+	"Team":              domain.ForgeActorTeam,
+	"RepositoryRole":    domain.ForgeActorRole,
+	"OrganizationAdmin": domain.ForgeActorOrgAdmin,
+	"DeployKey":         domain.ForgeActorDeployKey,
+}
+
+func mapRuleset(rs *ghRuleset) (domain.ForgeBranchRule, error) {
+	r := domain.ForgeBranchRule{
+		Name:                 rs.Name,
+		Targets:              []string{},
+		RequirePullRequest:   ptr(false),
+		RequiredApprovals:    ptr(0),
+		RequiredStatusChecks: ptr([]string{}),
+		BlockForcePush:       ptr(false),
+		BlockDeletion:        ptr(false),
+		LinearHistory:        ptr(false),
+	}
+	for _, inc := range rs.Conditions.RefName.Include {
+		r.Targets = append(r.Targets, strings.TrimPrefix(inc, "refs/heads/"))
+	}
+	for _, exc := range rs.Conditions.RefName.Exclude {
+		r.Targets = append(r.Targets, "!"+strings.TrimPrefix(exc, "refs/heads/"))
+	}
+
+	if rs.BypassActors == nil {
+		r.Unknown = append(r.Unknown, domain.ForgeRuleBypassActors)
+	} else {
+		actors := []domain.ForgeBypassActor{}
+		for _, a := range *rs.BypassActors {
+			typ, ok := actorTypes[a.ActorType]
+			if !ok {
+				typ = "github:" + a.ActorType
+			}
+			id := ""
+			if a.ActorID != nil && typ != domain.ForgeActorOrgAdmin {
+				id = strconv.FormatInt(*a.ActorID, 10)
+			}
+			actors = append(actors, domain.ForgeBypassActor{Type: typ, ID: id, Mode: a.BypassMode})
+		}
+		r.BypassActors = &actors
+	}
+
+	for _, rule := range rs.Rules {
+		switch rule.Type {
+		case "pull_request":
+			var p struct {
+				RequiredApprovingReviewCount int `json:"required_approving_review_count"`
+			}
+			if err := decodeParams(rule.Parameters, &p); err != nil {
+				return r, err
+			}
+			r.RequirePullRequest, r.RequiredApprovals = ptr(true), ptr(p.RequiredApprovingReviewCount)
+		case "required_status_checks":
+			var p struct {
+				RequiredStatusChecks []struct {
+					Context string `json:"context"`
+				} `json:"required_status_checks"`
+			}
+			if err := decodeParams(rule.Parameters, &p); err != nil {
+				return r, err
+			}
+			checks := []string{}
+			for _, c := range p.RequiredStatusChecks {
+				checks = append(checks, c.Context)
+			}
+			r.RequiredStatusChecks = &checks
+		case "non_fast_forward":
+			r.BlockForcePush = ptr(true)
+		case "deletion":
+			r.BlockDeletion = ptr(true)
+		case "required_linear_history":
+			r.LinearHistory = ptr(true)
+		default:
+			r.Unmodeled = append(r.Unmodeled, ForgeKind+":"+rule.Type)
+		}
+	}
+	return r, nil
+}
+
+func decodeParams(raw json.RawMessage, out any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode rule parameters: %w", err)
+	}
+	return nil
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}

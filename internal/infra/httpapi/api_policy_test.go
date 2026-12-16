@@ -38,8 +38,14 @@ func newPolicyAPIWith(t *testing.T, st domain.Store, bootstrap policy.Bootstrap,
 	cfg.DataPath = t.TempDir()
 
 	users := map[string]auth.Identity{}
-	for _, u := range []string{"root", "kazw", "ops", "bot"} {
+	for _, u := range []string{"root", "kazw", "ops", "bot", "adm", "boss"} {
 		users[u] = auth.Identity{Subject: "sub-" + u, Username: u, Name: u, AuthMethod: "oidc"}
+	}
+	// People signed in as themselves.
+	for _, u := range []string{"adm", "boss"} {
+		id := users[u]
+		id.Type = domain.IdentityTypeUser
+		users[u] = id
 	}
 	users["scoped"] = auth.Identity{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
