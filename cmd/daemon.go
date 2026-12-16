@@ -61,6 +61,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("hive-cert", "", "Client certificate PEM path for Hive")
 	cmd.Flags().String("hive-key", "", "Client private key PEM path for Hive")
 	cmd.Flags().String("hive-ca-cert", "", "Optional CA PEM bundle path for verifying Hive")
+	cmd.Flags().StringSlice("http-internal-urls", nil, "Further base URLs at which clients reach this server, such as http://combine:23232. Git LFS requests sent to one get links to it instead of the public URL")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
 	cmd.Flags().String("allow-keyless", "", "Accept Git over HTTP without credentials and SSH without a key (true or false). Without it the database value applies, or else true")
 	cmd.Flags().String("anon-access", "", "Access without an account to public and not yet existing repositories while no policy is active (no-access, read-only, read-write or admin-access). Without it the database value applies, or else read-only")

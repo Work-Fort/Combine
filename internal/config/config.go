@@ -107,6 +107,7 @@ func InitViper() {
 	viper.SetDefault("http.enabled", true)
 	viper.SetDefault("http.listen_addr", ":23232")
 	viper.SetDefault("http.public_url", "http://localhost:23232")
+	viper.SetDefault("http.internal_urls", []string{})
 	viper.SetDefault("http.tls_key_path", "")
 	viper.SetDefault("http.tls_cert_path", "")
 
@@ -359,6 +360,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"hive-cert":                "hive.cert",
 		"hive-key":                 "hive.key",
 		"hive-ca-cert":             "hive.ca_cert",
+		"http-internal-urls":       "http.internal_urls",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
 		"local-mode":               "local_mode",
@@ -436,7 +438,9 @@ type HTTPConfig struct {
 	TLSKeyPath  string
 	TLSCertPath string
 	PublicURL   string
-	CORS        CORSConfig
+	// InternalURLs are further base URLs at which clients reach the server.
+	InternalURLs []string
+	CORS         CORSConfig
 }
 
 // StatsConfig is the configuration for the stats server.
@@ -654,6 +658,11 @@ func FromViper() (*Config, error) {
 
 	httpPublicURL := strings.TrimSuffix(viper.GetString("http.public_url"), "/")
 	sshPublicURL := strings.TrimSuffix(viper.GetString("ssh.public_url"), "/")
+	httpInternalURLs, err := parseInternalURLs(viper.GetStringSlice("http.internal_urls"))
+	if err != nil {
+		_, name := settingSource("http.internal_urls")
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
 
 	corsOrigins := viper.GetStringSlice("http.cors.allowed_origins")
 	corsOrigins = append([]string{httpPublicURL}, corsOrigins...)
@@ -833,11 +842,12 @@ func FromViper() (*Config, error) {
 			IdleTimeout:   viper.GetInt("ssh.idle_timeout"),
 		},
 		HTTP: HTTPConfig{
-			Enabled:     viper.GetBool("http.enabled"),
-			ListenAddr:  viper.GetString("http.listen_addr"),
-			TLSKeyPath:  tlsKeyPath,
-			TLSCertPath: tlsCertPath,
-			PublicURL:   httpPublicURL,
+			Enabled:      viper.GetBool("http.enabled"),
+			ListenAddr:   viper.GetString("http.listen_addr"),
+			TLSKeyPath:   tlsKeyPath,
+			TLSCertPath:  tlsCertPath,
+			PublicURL:    httpPublicURL,
+			InternalURLs: httpInternalURLs,
 			CORS: CORSConfig{
 				AllowedHeaders: viper.GetStringSlice("http.cors.allowed_headers"),
 				AllowedOrigins: corsOrigins,
@@ -1033,6 +1043,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_HTTP_TLS_KEY_PATH=%s", c.HTTP.TLSKeyPath),
 		fmt.Sprintf("COMBINE_HTTP_TLS_CERT_PATH=%s", c.HTTP.TLSCertPath),
 		fmt.Sprintf("COMBINE_HTTP_PUBLIC_URL=%s", c.HTTP.PublicURL),
+		fmt.Sprintf("COMBINE_HTTP_INTERNAL_URLS=%s", strings.Join(c.HTTP.InternalURLs, ",")),
 		fmt.Sprintf("COMBINE_HTTP_CORS_ALLOWED_HEADERS=%s", strings.Join(c.HTTP.CORS.AllowedHeaders, ",")),
 		fmt.Sprintf("COMBINE_HTTP_CORS_ALLOWED_ORIGINS=%s", strings.Join(c.HTTP.CORS.AllowedOrigins, ",")),
 		fmt.Sprintf("COMBINE_HTTP_CORS_ALLOWED_METHODS=%s", strings.Join(c.HTTP.CORS.AllowedMethods, ",")),

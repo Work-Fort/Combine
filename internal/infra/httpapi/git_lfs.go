@@ -83,7 +83,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 	repoID := strconv.FormatInt(repo.ID, 10)
 	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
 
-	baseHref := fmt.Sprintf("%s/%s/info/lfs/objects/basic", cfg.HTTP.PublicURL, name+".git")
+	baseHref := fmt.Sprintf("%s/%s/info/lfs/objects/basic", cfg.HTTP.BaseURL(r.Host), name+".git")
 
 	var batchResponse lfs.BatchResponse
 	batchResponse.Transfer = lfs.TransferBasic

@@ -27,6 +27,8 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_NAME` | Server name | `Combine` |
 | `COMBINE_SSH_LISTEN_ADDR` | SSH listen address | `:23231` |
 | `COMBINE_HTTP_LISTEN_ADDR` | HTTP listen address | `:23232` |
+| `COMBINE_HTTP_PUBLIC_URL` | Base URL in links that Combine hands out | `http://localhost:23232` |
+| `COMBINE_HTTP_INTERNAL_URLS` | Further base URLs at which clients reach Combine, comma-separated (see [Local WorkFort mode](#local-workfort-mode)) | |
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
 | `COMBINE_ALLOW_KEYLESS` | Accept Git over HTTP without credentials and SSH without a key (`true` or `false`) | database value, or `true` |
@@ -108,6 +110,25 @@ The seed creates:
 | The person | Super admin when signed in through OIDC. Their SSH and `cbk_` keys get every repository capability, but none over the policy or agents' keys |
 | Services with the role `admin` (Flow) | Only `agent-key:manage`: create, list and revoke agents' keys |
 | Agents named `<principal_prefix>*` | Read and write repositories, pull requests and issues |
+
+### Git LFS from containers
+
+Git LFS clients transfer files through links that Combine builds from
+`COMBINE_HTTP_PUBLIC_URL`. On a single host that is often a `127.0.0.1` address,
+which agents in containers cannot reach. List the address they use:
+
+```bash
+COMBINE_HTTP_PUBLIC_URL=http://127.0.0.1:23232 \
+  combine daemon --local-mode --http-internal-urls http://combine:23232
+```
+
+An LFS request whose `Host` header has the host and port of a listed URL gets
+links to that URL. All others get links to the public URL. Separate several URLs
+with commas, or set `COMBINE_HTTP_INTERNAL_URLS`. Each must be `http` or `https`
+without user info, query or fragment, or the daemon does not start.
+
+Only LFS over HTTP uses this setting. Webhooks, `go get` and LFS for SSH remotes
+keep the public URL.
 
 ## Runtime settings
 
