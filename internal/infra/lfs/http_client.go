@@ -21,12 +21,12 @@ type httpClient struct {
 var _ Client = (*httpClient)(nil)
 
 // newHTTPClient returns a new Git LFS client.
-func newHTTPClient(endpoint Endpoint) *httpClient {
+func newHTTPClient(endpoint Endpoint, hc *http.Client) *httpClient {
 	return &httpClient{
-		client:   http.DefaultClient,
+		client:   hc,
 		endpoint: endpoint,
 		transfers: map[string]TransferAdapter{
-			TransferBasic: &BasicTransferAdapter{http.DefaultClient},
+			TransferBasic: &BasicTransferAdapter{hc},
 		},
 	}
 }

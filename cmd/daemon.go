@@ -77,7 +77,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("upstream-token-file", "", "Server-held upstream Git token file(s), re-read per sync/publish: PATH for a default token and/or comma-separated OWNER=PATH entries for per-owner/org tokens (e.g. Work-Fort=/run/secrets/gh-work-fort,KazW=/run/secrets/gh-kazw)")
 	cmd.Flags().StringSlice("upstream-allowed-hosts", []string{"github.com"}, "Allowlisted upstream hostnames permitted for sync and credential injection")
 	cmd.Flags().Bool("upstream-allow-private", false, "Allow loopback, link-local, RFC1918, and CGNAT upstream URLs")
-	cmd.Flags().String("upstream-ca-cert", "", "Optional CA PEM bundle for HTTPS upstream verification")
+	cmd.Flags().String("upstream-ca-cert", "", "Optional CA PEM bundle to trust for HTTPS upstreams, in addition to the system's certificates")
 }
 
 // NewDaemonCmd creates the daemon command.
@@ -178,6 +178,8 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
+		LocalMode:            cfg.LocalMode,
+		ServiceURLs:          cfg.ServiceURLs(),
 		UpstreamGitHubAPIURL: cfg.Upstream.GitHubAPIURL,
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))

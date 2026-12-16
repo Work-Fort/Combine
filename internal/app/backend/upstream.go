@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
+	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
@@ -208,7 +209,8 @@ func validateAllowlists(branches, tags []string) error {
 
 // ValidateUpstreamURL parses rawURL, enforces scheme (https or ssh/git@), pins host
 // to allowedHosts, and rejects loopback/link-local/RFC1918/ULA/CGNAT IPs unless allowPrivate is true.
-func ValidateUpstreamURL(ctx context.Context, rawURL string, allowedHosts []string, allowPrivate bool) (host, scheme string, err error) {
+// If proxied, the host need not resolve here, since the proxy looks it up.
+func ValidateUpstreamURL(ctx context.Context, rawURL string, allowedHosts []string, allowPrivate, proxied bool) (host, scheme string, err error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return "", "", fmt.Errorf("%w: upstream_url is required", ErrUpstreamValidation)
@@ -253,7 +255,7 @@ func ValidateUpstreamURL(ctx context.Context, rawURL string, allowedHosts []stri
 	}
 
 	if !allowPrivate {
-		if err := checkPublicHost(ctx, host); err != nil {
+		if err := checkPublicHost(ctx, host, proxied); err != nil {
 			return "", "", err
 		}
 	}
@@ -270,7 +272,9 @@ func hostInList(host string, allowed []string) bool {
 	return false
 }
 
-func checkPublicHost(ctx context.Context, host string) error {
+// checkPublicHost refuses hosts that are or resolve to a private address. If
+// proxied, it accepts hosts that do not resolve.
+func checkPublicHost(ctx context.Context, host string, proxied bool) error {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if isBlockedIP(addr) {
 			return fmt.Errorf("%w: upstream IP %s is blocked (private/loopback/link-local/CGNAT)", ErrUpstreamValidation, addr)
@@ -284,6 +288,9 @@ func checkPublicHost(ctx context.Context, host string) error {
 	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	if proxied && (err != nil || len(addrs) == 0) {
+		return ctx.Err()
+	}
 	if err != nil {
 		return fmt.Errorf("%w: resolve upstream host %q: %w", ErrUpstreamValidation, host, err)
 	}
@@ -364,7 +371,27 @@ func (d *Backend) readUpstreamToken(rawURL string) (string, error) {
 	return strings.TrimSpace(os.Getenv("COMBINE_UPSTREAM_TOKEN")), nil
 }
 
-func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL, host, scheme string) ([]string, error) {
+// upstreamConn is how one operation reaches its upstream. It keeps the network
+// settings from when the operation started.
+type upstreamConn struct {
+	net          *network.Snapshot
+	host, scheme string
+}
+
+// connectUpstream reads the network settings and checks rawURL.
+func (d *Backend) connectUpstream(ctx context.Context, rawURL string) (*upstreamConn, error) {
+	net, err := d.network.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	host, scheme, err := ValidateUpstreamURL(ctx, rawURL, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(rawURL))
+	if err != nil {
+		return nil, err
+	}
+	return &upstreamConn{net: net, host: host, scheme: scheme}, nil
+}
+
+func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL string, conn *upstreamConn) ([]string, error) {
 	env := make([]string, 0, len(baseEnv)+8)
 	for _, kv := range baseEnv {
 		if strings.HasPrefix(kv, "GIT_CONFIG_") {
@@ -377,7 +404,7 @@ func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL, host, scheme string) 
 		"GIT_TERMINAL_PROMPT=0",
 	)
 
-	if scheme == "ssh" {
+	if conn.scheme == "ssh" {
 		env = append(env, fmt.Sprintf(`GIT_SSH_COMMAND=ssh -o UserKnownHostsFile="%s" -o StrictHostKeyChecking=no -i "%s"`,
 			d.cfg.SSHKnownHostsPath,
 			d.cfg.SSHClientKeyPath,
@@ -385,18 +412,19 @@ func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL, host, scheme string) 
 		return env, nil
 	}
 
-	if d.cfg.UpstreamCACert != "" {
-		env = append(env, "GIT_SSL_CAINFO="+d.cfg.UpstreamCACert)
+	env, err := conn.net.GitEnv(env, rawURL)
+	if err != nil {
+		return nil, err
 	}
 
-	if scheme == "https" && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(host, d.cfg.UpstreamAllowedHosts)) {
+	if conn.scheme == "https" && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(conn.host, d.cfg.UpstreamAllowedHosts)) {
 		tok, err := d.readUpstreamToken(rawURL)
 		if err != nil {
 			return nil, err
 		}
 		if tok != "" {
 			encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
-			httpHost := upstreamHTTPHost(rawURL, host)
+			httpHost := upstreamHTTPHost(rawURL, conn.host)
 			env = append(env,
 				"GIT_CONFIG_COUNT=1",
 				fmt.Sprintf("GIT_CONFIG_KEY_0=http.https://%s/.extraHeader", httpHost),
@@ -444,7 +472,7 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		return nil, nil, fmt.Errorf("%w: %w", ErrUpstreamValidation, err)
 	}
 
-	host, scheme, err := ValidateUpstreamURL(ctx, req.UpstreamURL, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate)
+	conn, err := d.connectUpstream(ctx, req.UpstreamURL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -459,7 +487,7 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 
 	publicBranches := normalizeStringSlice(req.PublicBranches)
 	if len(publicBranches) == 0 {
-		detected := d.detectUpstreamDefaultBranch(ctx, req.UpstreamURL, host, scheme)
+		detected := d.detectUpstreamDefaultBranch(ctx, req.UpstreamURL, conn)
 		if detected == "" {
 			detected = "main"
 		}
@@ -533,7 +561,7 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		UpstreamReleaseWorkflow: releaseWorkflow,
 	}
 
-	syncRes, syncErr := d.syncRepoLocked(ctx, r, repoRec, SyncOptions{}, host, scheme)
+	syncRes, syncErr := d.syncRepoLocked(ctx, r, repoRec, SyncOptions{}, conn)
 	now := time.Now().UTC()
 	repoRec.UpstreamLastSyncAt = &now
 	if syncErr != nil {
@@ -587,7 +615,7 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 	if req.UpstreamURL != nil {
 		trimmed := strings.TrimSpace(*req.UpstreamURL)
 		if trimmed != "" {
-			if _, _, err := ValidateUpstreamURL(ctx, trimmed, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate); err != nil {
+			if _, err := d.connectUpstream(ctx, trimmed); err != nil {
 				return nil, err
 			}
 		}
@@ -676,7 +704,7 @@ func (d *Backend) SyncUpstream(ctx context.Context, name string, opts SyncOption
 	if err := validateAllowlists(repo.UpstreamPublicBranches, repo.UpstreamPublicTags); err != nil {
 		return nil, err
 	}
-	host, scheme, err := ValidateUpstreamURL(ctx, repo.UpstreamURL, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate)
+	conn, err := d.connectUpstream(ctx, repo.UpstreamURL)
 	if err != nil {
 		return nil, err
 	}
@@ -687,7 +715,7 @@ func (d *Backend) SyncUpstream(ctx context.Context, name string, opts SyncOption
 	}
 
 	start := time.Now()
-	res, syncErr := d.syncRepoLocked(ctx, r, repo, opts, host, scheme)
+	res, syncErr := d.syncRepoLocked(ctx, r, repo, opts, conn)
 	upstreamSyncDurationSeconds.Observe(time.Since(start).Seconds())
 
 	if !opts.DryRun {
@@ -714,13 +742,13 @@ func (d *Backend) SyncUpstream(ctx context.Context, name string, opts SyncOption
 	return res, nil
 }
 
-func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *domain.Repo, opts SyncOptions, host, scheme string) (*SyncResult, error) {
-	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, host, scheme)
+func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *domain.Repo, opts SyncOptions, conn *upstreamConn) (*SyncResult, error) {
+	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, conn)
 	if err != nil {
 		return nil, err
 	}
 
-	upstreamHeads, upstreamTags, err := lsRemoteHeadsAndTags(ctx, r.Path, repo.UpstreamURL, env)
+	upstreamHeads, upstreamTags, err := lsRemoteHeadsAndTags(ctx, r.Path, repo.UpstreamURL, env, conn.net)
 	if err != nil {
 		return nil, err
 	}
@@ -749,7 +777,7 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 		cmd.Dir = r.Path
 		cmd.Env = env
 		if out, fetchErr := cmd.CombinedOutput(); fetchErr != nil {
-			return res, fmt.Errorf("git fetch upstream: %w: %s", fetchErr, strings.TrimSpace(string(out)))
+			return res, fmt.Errorf("git fetch upstream: %w: %s", fetchErr, conn.net.Redact(strings.TrimSpace(string(out))))
 		}
 	}
 
@@ -867,7 +895,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, fmt.Errorf("%w: repository %q has no upstream_url configured", ErrUpstreamValidation, name)
 	}
-	host, scheme, err := ValidateUpstreamURL(ctx, repo.UpstreamURL, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate)
+	conn, err := d.connectUpstream(ctx, repo.UpstreamURL)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, err
@@ -921,14 +949,14 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		return res, nil
 	}
 
-	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, host, scheme)
+	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, conn)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, err
 	}
 
 	if lease != "" {
-		upstreamDefault, current, err := lsRemoteHeadAndBranch(ctx, r.Path, repo.UpstreamURL, target, env)
+		upstreamDefault, current, err := lsRemoteHeadAndBranch(ctx, r.Path, repo.UpstreamURL, target, env, conn.net)
 		if err != nil {
 			upstreamPublishTotal.WithLabelValues("error").Inc()
 			return nil, err
@@ -974,7 +1002,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 	cmd.Env = env
 	if out, pushErr := cmd.CombinedOutput(); pushErr != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
-		outStr := strings.TrimSpace(string(out))
+		outStr := conn.net.Redact(strings.TrimSpace(string(out)))
 		lower := strings.ToLower(outStr)
 		if strings.Contains(lower, "non-fast-forward") || strings.Contains(lower, "rejected") {
 			finishAudit(domain.ForcePublishRejected)
@@ -1046,7 +1074,7 @@ func (d *Backend) auditForcePublish(ctx context.Context, res *PublishResult, old
 
 // lsRemoteHeadAndBranch returns the upstream's default branch and the commit
 // branch is at. Either is empty if the upstream does not advertise it.
-func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env []string) (defaultBranch, oid string, err error) {
+func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env []string, net *network.Snapshot) (defaultBranch, oid string, err error) {
 	ref := "refs/heads/" + branch
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--symref", rawURL, "HEAD", ref)
 	cmd.Dir = dir
@@ -1055,7 +1083,7 @@ func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env 
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", "", fmt.Errorf("git ls-remote upstream: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", "", fmt.Errorf("git ls-remote upstream: %w: %s", err, net.Redact(strings.TrimSpace(stderr.String())))
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		value, name, ok := strings.Cut(line, "\t")
@@ -1074,8 +1102,8 @@ func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env 
 	return defaultBranch, oid, nil
 }
 
-func (d *Backend) detectUpstreamDefaultBranch(ctx context.Context, rawURL, host, scheme string) string {
-	env, err := d.upstreamGitEnv(os.Environ(), rawURL, host, scheme)
+func (d *Backend) detectUpstreamDefaultBranch(ctx context.Context, rawURL string, conn *upstreamConn) string {
+	env, err := d.upstreamGitEnv(os.Environ(), rawURL, conn)
 	if err != nil {
 		return ""
 	}
@@ -1100,13 +1128,13 @@ func (d *Backend) detectUpstreamDefaultBranch(ctx context.Context, rawURL, host,
 	return ""
 }
 
-func lsRemoteHeadsAndTags(ctx context.Context, dir, rawURL string, env []string) (heads, tags map[string]string, err error) {
+func lsRemoteHeadsAndTags(ctx context.Context, dir, rawURL string, env []string, net *network.Snapshot) (heads, tags map[string]string, err error) {
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", "--tags", rawURL)
 	cmd.Dir = dir
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, nil, fmt.Errorf("git ls-remote upstream: %w: %s", err, strings.TrimSpace(string(out)))
+		return nil, nil, fmt.Errorf("git ls-remote upstream: %w: %s", err, net.Redact(strings.TrimSpace(string(out))))
 	}
 	heads = make(map[string]string)
 	tags = make(map[string]string)

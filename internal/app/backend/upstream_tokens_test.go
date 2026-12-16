@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/app/network"
 )
 
 func authHeaderToken(t *testing.T, env []string) string {
@@ -21,6 +23,8 @@ func authHeaderToken(t *testing.T, env []string) string {
 	}
 	return ""
 }
+
+var githubConn = &upstreamConn{net: &network.Snapshot{}, host: "github.com", scheme: "https"}
 
 func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 	t.Setenv("COMBINE_UPSTREAM_TOKEN", "")
@@ -58,7 +62,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 		{"https://github.com/someone-else/repo.git", "tok-default"},
 	}
 	for _, tc := range cases {
-		env, err := d.upstreamGitEnv(nil, tc.url, "github.com", "https")
+		env, err := d.upstreamGitEnv(nil, tc.url, githubConn)
 		if err != nil {
 			t.Fatalf("%s: upstreamGitEnv: %v", tc.url, err)
 		}
@@ -69,7 +73,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 
 	// Rotation: the owner file is re-read on every call.
 	write("kazw", "tok-kazw-rotated")
-	env, err := d.upstreamGitEnv(nil, "https://github.com/KazW/dotfiles", "github.com", "https")
+	env, err := d.upstreamGitEnv(nil, "https://github.com/KazW/dotfiles", githubConn)
 	if err != nil {
 		t.Fatalf("upstreamGitEnv after rotation: %v", err)
 	}
@@ -82,7 +86,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 	if err := os.Remove(voidable); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.upstreamGitEnv(nil, "https://github.com/VoidableUI/voidable.git", "github.com", "https"); err == nil {
+	if _, err := d.upstreamGitEnv(nil, "https://github.com/VoidableUI/voidable.git", githubConn); err == nil {
 		t.Fatal("expected error for missing owner token file")
 	}
 }
@@ -97,7 +101,7 @@ func TestUpstreamGitEnv_OrgTokensWithoutDefault(t *testing.T) {
 		UpstreamOrgTokens:    map[string]string{"work-fort": p},
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
-	env, err := d.upstreamGitEnv(nil, "https://github.com/other/repo", "github.com", "https")
+	env, err := d.upstreamGitEnv(nil, "https://github.com/other/repo", githubConn)
 	if err != nil {
 		t.Fatalf("upstreamGitEnv: %v", err)
 	}

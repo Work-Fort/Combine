@@ -130,6 +130,45 @@ without user info, query or fragment, or the daemon does not start.
 Only LFS over HTTP uses this setting. Webhooks, `go get` and LFS for SSH remotes
 keep the public URL.
 
+### Proxy and certificates for GitHub
+
+In local mode, a `policy:admin` holder can set the proxy and extra certificates
+for connections to upstreams while the server runs:
+
+```bash
+curl -sS -X PUT "$COMBINE_URL/api/v1/network" -H @admin-auth-header -H 'Content-Type: application/json' --data @network.json
+```
+
+```json
+{
+  "http_proxy": "http://user:password@proxy.example:3128",
+  "https_proxy": "http://user:password@proxy.example:3128",
+  "no_proxy": "corp.example,10.0.0.0/8",
+  "ca_bundle": "-----BEGIN CERTIFICATE-----\n..."
+}
+```
+
+- `PUT` replaces everything: an empty or missing field clears it. `https_proxy` is
+  the one GitHub connections use, since they are HTTPS.
+- `GET` returns the same fields without the user name and password in proxy URLs.
+  `http_proxy_has_credentials` and `https_proxy_has_credentials` say whether there
+  are any. **Sending a `GET` result back with `PUT` therefore drops the password.**
+- Once saved, even with empty fields, the settings replace the container's proxy
+  variables (`HTTPS_PROXY` and so on) for upstreams. Until then those apply.
+- They are used for Git import, sync and publish, pull mirrors over HTTPS, and
+  polling GitHub for events, from the next operation on. Running Git operations
+  finish with the old ones. SSH upstreams, webhooks and connections to other
+  WorkFort services don't use them.
+- `localhost`, `127.0.0.1`, `::1`, `host.docker.internal`, `host.containers.internal`
+  and the hosts of Combine's own service URLs, including `COMBINE_HTTP_INTERNAL_URLS`,
+  never go through the proxy.
+- `ca_bundle` adds to the system's certificates and `--upstream-ca-cert`. Checks
+  cannot be turned off.
+- The database holds the proxy password in plain text, so protect it and its
+  backups. Combine records who changed the settings and when, but never the values.
+
+Without `--local-mode` the API answers `404` and saved settings are ignored.
+
 ## Runtime settings
 
 Job schedules, maintenance workers, the default Git ref format and other

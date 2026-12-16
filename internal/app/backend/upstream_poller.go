@@ -2,15 +2,12 @@ package backend
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -61,6 +58,7 @@ type UpstreamPoller struct {
 	be     *Backend
 	store  domain.Store
 	client *github.Client
+	apiURL string
 	logger *log.Logger
 	now    func() time.Time
 	// jitter returns a number in [0, 1).
@@ -78,25 +76,10 @@ func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
 	if err := d.checkGitHubAPIHost(cfg.BaseURL); err != nil {
 		return nil, err
 	}
-	if !d.cfg.UpstreamAllowPrivate {
-		cfg.AllowAddr = func(a netip.Addr) bool { return !isBlockedIP(a) }
-	}
-	if d.cfg.UpstreamCACert != "" {
-		pem, err := os.ReadFile(d.cfg.UpstreamCACert)
-		if err != nil {
-			return nil, fmt.Errorf("read upstream CA cert: %w", err)
-		}
-		pool, err := x509.SystemCertPool()
-		if err != nil {
-			pool = x509.NewCertPool()
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("upstream CA cert %s holds no certificates", d.cfg.UpstreamCACert)
-		}
-		cfg.RootCAs = pool
-	}
+	cfg.Transport = &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
 	p := &UpstreamPoller{
 		be:     d,
+		apiURL: cfg.BaseURL,
 		store:  d.store,
 		logger: d.logger.WithPrefix("upstream-events"),
 		now:    time.Now,
@@ -362,7 +345,14 @@ func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retent
 
 	// Canonical form, so ssh URLs find their owner's token too.
 	canonical := "https://" + githubHost + "/" + owner + "/" + name
-	_, _, setupErr := ValidateUpstreamURL(ctx, canonical, p.be.cfg.UpstreamAllowedHosts, p.be.cfg.UpstreamAllowPrivate)
+	net, setupErr := p.be.network.Snapshot(ctx)
+	if setupErr != nil {
+		// The cause may name a file path, which belongs in the log only.
+		p.logger.Error("network settings unavailable", "repo", repo.Name, "err", setupErr)
+		setupErr = errors.New("network settings are not readable")
+	} else {
+		_, _, setupErr = ValidateUpstreamURL(ctx, canonical, p.be.cfg.UpstreamAllowedHosts, p.be.cfg.UpstreamAllowPrivate, net.Proxied(p.apiURL))
+	}
 	var token string
 	if setupErr == nil {
 		if token, err = p.be.readUpstreamToken(canonical); err != nil {

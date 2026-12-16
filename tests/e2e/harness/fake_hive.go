@@ -47,17 +47,35 @@ func NewCA(t *testing.T) *CA {
 // Issue writes a certificate for name, valid for 127.0.0.1.
 func (ca *CA) Issue(t *testing.T, name string) (certFile, keyFile string) {
 	t.Helper()
+	return ca.issue(t, &x509.Certificate{
+		Subject:     pkix.Name{CommonName: name},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+	})
+}
+
+// IssueServer writes a server certificate for host, a name or IP address.
+func (ca *CA) IssueServer(t *testing.T, host string) (certFile, keyFile string) {
+	t.Helper()
+	tmpl := &x509.Certificate{Subject: pkix.Name{CommonName: host}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	if ip := net.ParseIP(host); ip != nil {
+		tmpl.IPAddresses = []net.IP{ip}
+	} else {
+		tmpl.DNSNames = []string{host}
+	}
+	return ca.issue(t, tmpl)
+}
+
+// issue writes a certificate made from tmpl, in files named after its subject.
+func (ca *CA) issue(t *testing.T, tmpl *x509.Certificate) (certFile, keyFile string) {
+	t.Helper()
 	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ca.write(t, name, &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: name},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		KeyUsage:    x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
-	}, ca.cert)
+	tmpl.SerialNumber, tmpl.KeyUsage = serial, x509.KeyUsageDigitalSignature
+	tmpl.NotBefore, tmpl.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour)
+	return ca.write(t, tmpl.Subject.CommonName, tmpl, ca.cert)
 }
 
 // write signs tmpl with the CA, or with itself when parent is nil.
