@@ -192,6 +192,7 @@ type Store interface {
 	CollabStore
 	SettingStore
 	SettingChangeStore
+	NetworkSettingsStore
 	LFSStore
 	WebhookStore
 	IdentityStore

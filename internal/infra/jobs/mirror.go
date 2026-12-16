@@ -2,17 +2,13 @@ package jobs
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
 	"runtime"
-	"strings"
 
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
@@ -54,24 +50,13 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 
 				name := repo.Name
 				wq.Add(name, func() {
-					cmds := []string{
-						"fetch --prune",         // fetch prune before updating remote
-						"remote update --prune", // update remote and prune remote refs
+					net, err := b.Network().Snapshot(ctx)
+					if err != nil {
+						logger.Error("error reading network settings", "repo", name, "err", err)
+						return
 					}
-
-					for _, c := range cmds {
-						args := strings.Split(c, " ")
-						cmd := git.NewCommand(args...).WithContext(ctx)
-						cmd.AddEnvs(
-							fmt.Sprintf(`GIT_SSH_COMMAND=ssh -o UserKnownHostsFile="%s" -o StrictHostKeyChecking=no -i "%s"`,
-								filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-								cfg.SSH.ClientKeyPath,
-							),
-						)
-
-						if _, err := cmd.RunInDir(r.Path); err != nil {
-							logger.Error("error running git remote update", "repo", name, "err", err)
-						}
+					if err := b.UpdateMirror(ctx, net, r); err != nil {
+						logger.Error("error running git remote update", "repo", name, "err", err)
 					}
 
 					if cfg.LFS.Enabled {
@@ -92,7 +77,13 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 							return
 						}
 
-						client := lfs.NewClient(ep)
+						httpClient, err := net.HTTPClient()
+						if err != nil {
+							logger.Error("error creating LFS client", "repo", name, "err", err)
+							return
+						}
+						defer httpClient.CloseIdleConnections()
+						client := lfs.NewClient(ep, httpClient)
 						if client == nil {
 							logger.Errorf("failed to create lfs client: unsupported endpoint %s", lfsEndpoint)
 							return

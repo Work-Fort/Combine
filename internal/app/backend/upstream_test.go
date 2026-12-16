@@ -65,18 +65,18 @@ func TestValidateUpstreamURL_SSRFAndHostPin(t *testing.T) {
 
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := ValidateUpstreamURL(ctx, tc.url, tc.allowedHosts, tc.allowPrivate); !errors.Is(err, ErrUpstreamValidation) {
+			if _, _, err := ValidateUpstreamURL(ctx, tc.url, tc.allowedHosts, tc.allowPrivate, false); !errors.Is(err, ErrUpstreamValidation) {
 				t.Fatalf("expected ErrUpstreamValidation for %s (%s), got %v", tc.name, tc.url, err)
 			}
 		})
 	}
 
 	// Explicit allowPrivate=true permits pinned loopback test server; SSH SCP-style host pinning works cleanly.
-	host, scheme, err := ValidateUpstreamURL(ctx, "https://127.0.0.1:8443/org/repo.git", []string{"127.0.0.1"}, true)
+	host, scheme, err := ValidateUpstreamURL(ctx, "https://127.0.0.1:8443/org/repo.git", []string{"127.0.0.1"}, true, false)
 	if err != nil || host != "127.0.0.1" || scheme != "https" {
 		t.Fatalf("expected pinned loopback with allowPrivate=true, got host=%q scheme=%q err=%v", host, scheme, err)
 	}
-	host, scheme, err = ValidateUpstreamURL(ctx, "git@github.com:org/repo.git", []string{"github.com"}, true)
+	host, scheme, err = ValidateUpstreamURL(ctx, "git@github.com:org/repo.git", []string{"github.com"}, true, false)
 	if err != nil || host != "github.com" || scheme != "ssh" {
 		t.Fatalf("expected SCP SSH github.com, got host=%q scheme=%q err=%v", host, scheme, err)
 	}

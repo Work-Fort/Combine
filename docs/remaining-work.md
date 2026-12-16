@@ -24,6 +24,7 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 - **Database settings:** Job schedules, maintenance workers, the default ref format and the event and Hive sync tuning change at runtime through `/api/v1/settings`, `combine settings` and MCP, audited in `014_setting_changes.sql`. The matching flags are deprecated. See `docs/2026-12-15-db-settings-design.md`.
 - **Anonymous and keyless access:** `--anon-access` and `--allow-keyless` set access without an account at startup. They win over the old rows in the `settings` table, which apply only where no startup value is given.
 - **OIDC usernames (`wi_37d38e7a`):** Super admins are matched by OIDC subject only. A person's username cannot match another identity's ID or name, or a wildcard, on any transport. Pocket ID's ID tokens count as a person's sign-in.
+- **Network settings (`wi_b53f2ca7`):** In local mode, `/api/v1/network` sets the proxy and extra certificates for upstream connections at runtime (`015_network_settings.sql`). The event poller now follows the container's proxy variables, and `--upstream-ca-cert` adds to the system's certificates for git too.
 
 ## Remaining
 

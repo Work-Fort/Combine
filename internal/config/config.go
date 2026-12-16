@@ -310,6 +310,13 @@ func parseLocalMode() (bool, error) {
 	return v.Value, nil
 }
 
+// ServiceURLs returns the configured URLs of Combine itself and of the services
+// it uses. Upstreams are not among them.
+func (c *Config) ServiceURLs() []string {
+	urls := []string{c.HTTP.PublicURL, c.SSH.PublicURL, c.OIDC.Issuer, c.OIDC.JWKSURL, c.Hive.URL}
+	return append(urls, c.HTTP.InternalURLs...)
+}
+
 // CheckLocalMode refuses options that contradict each other.
 func (c *Config) CheckLocalMode() error {
 	if !c.LocalMode {

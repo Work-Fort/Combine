@@ -27,6 +27,13 @@ func newPolicyAPI(t *testing.T, bootstrap []string) func(user, method, path, bod
 // the user.
 func newPolicyAPIOn(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, logger *log.Logger) func(user, method, path, body string) (int, string) {
 	t.Helper()
+	return newPolicyAPIWith(t, st, bootstrap, backend.BackendConfig{}, logger)
+}
+
+// newPolicyAPIWith is newPolicyAPIOn with a backend configuration, whose
+// directories it fills in.
+func newPolicyAPIWith(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) func(user, method, path, body string) (int, string) {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.DataPath = t.TempDir()
 
@@ -38,7 +45,8 @@ func newPolicyAPIOn(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, l
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
 	ctx := config.WithContext(context.Background(), cfg)
-	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{RepoDir: t.TempDir(), DataDir: cfg.DataPath}, logger))
+	beCfg.RepoDir, beCfg.DataDir = t.TempDir(), cfg.DataPath
+	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)
 	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, bootstrap))

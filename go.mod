@@ -37,6 +37,7 @@ require (
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	go.uber.org/automaxprocs v1.6.0
 	golang.org/x/crypto v0.48.0
+	golang.org/x/net v0.50.0
 	golang.org/x/sync v0.19.0
 	modernc.org/sqlite v1.46.1
 )

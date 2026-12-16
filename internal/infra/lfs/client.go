@@ -3,6 +3,7 @@ package lfs
 import (
 	"context"
 	"io"
+	"net/http"
 )
 
 // DownloadCallback gets called for every requested LFS object to process its content
@@ -17,10 +18,10 @@ type Client interface {
 	Upload(ctx context.Context, objects []Pointer, callback UploadCallback) error
 }
 
-// NewClient returns a new Git LFS client.
-func NewClient(e Endpoint) Client {
+// NewClient returns a new Git LFS client that sends its requests with hc.
+func NewClient(e Endpoint, hc *http.Client) Client {
 	if e.Scheme == "http" || e.Scheme == "https" {
-		return newHTTPClient(e)
+		return newHTTPClient(e, hc)
 	}
 	// TODO: support ssh client
 	return nil

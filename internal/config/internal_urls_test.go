@@ -101,3 +101,17 @@ func TestBaseURL(t *testing.T) {
 		t.Errorf("without internal URLs: %q", got)
 	}
 }
+
+// Hosts of service URLs never go through the upstream proxy.
+func TestServiceURLsIncludeInternalURLs(t *testing.T) {
+	cfg, err := loadInternalURLs(t, "http://combine:23232,https://combine.example/git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.ServiceURLs()
+	for _, want := range []string{cfg.HTTP.PublicURL, "http://combine:23232", "https://combine.example/git"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("ServiceURLs() = %q, without %q", got, want)
+		}
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -106,23 +105,11 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 	d.manager.Add(tid, func(ctx context.Context) (err error) {
 		ctx = domain.WithIdentityContext(ctx, identity)
 
-		copts := git.CloneOptions{
-			Bare:   true,
-			Mirror: opts.Mirror,
-			Quiet:  true,
-			CommandOptions: git.CommandOptions{
-				Timeout: -1,
-				Context: ctx,
-				Envs: []string{
-					fmt.Sprintf(`GIT_SSH_COMMAND=ssh -o UserKnownHostsFile="%s" -o StrictHostKeyChecking=no -i "%s"`,
-						d.cfg.SSHKnownHostsPath,
-						d.cfg.SSHClientKeyPath,
-					),
-				},
-			},
+		net, err := d.network.Snapshot(ctx)
+		if err != nil {
+			return err
 		}
-
-		if err := git.Clone(remote, rp, copts); err != nil {
+		if err := d.cloneRemote(ctx, net, remote, rp, opts.Mirror); err != nil {
 			d.logger.Error("failed to clone repository", "err", err, "mirror", opts.Mirror, "remote", remote, "path", rp)
 			// Cleanup the mess!
 			if rerr := os.RemoveAll(rp); rerr != nil {
@@ -183,7 +170,12 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			return err
 		}
 
-		client := lfs.NewClient(ep)
+		httpClient, err := net.HTTPClient()
+		if err != nil {
+			return err
+		}
+		defer httpClient.CloseIdleConnections()
+		client := lfs.NewClient(ep, httpClient)
 		if client == nil {
 			d.logger.Warn("failed to create lfs client: unsupported endpoint", "endpoint", endpoint)
 			return nil

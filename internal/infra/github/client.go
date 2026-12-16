@@ -5,20 +5,15 @@ package github
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -65,10 +60,8 @@ func (e *RateLimitError) Error() string {
 type Config struct {
 	// BaseURL is the API root. Only https is accepted.
 	BaseURL string
-	// RootCAs overrides the system roots when set.
-	RootCAs *x509.CertPool
-	// AllowAddr vets every address before it is dialed; nil allows all.
-	AllowAddr func(netip.Addr) bool
+	// Transport makes the connections; nil means http.DefaultTransport.
+	Transport http.RoundTripper
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -107,34 +100,12 @@ func New(cfg Config) (*Client, error) {
 		now = time.Now
 	}
 
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	if cfg.AllowAddr != nil {
-		// Checked on the resolved address, so DNS rebinding cannot bypass it.
-		dialer.Control = func(_, address string, _ syscall.RawConn) error {
-			ap, err := netip.ParseAddrPort(address)
-			if err != nil {
-				return fmt.Errorf("parse dial address: %w", err)
-			}
-			if !cfg.AllowAddr(ap.Addr()) {
-				return fmt.Errorf("blocked connection to address %s", ap.Addr())
-			}
-			return nil
-		}
-	}
 	return &Client{
 		base: strings.TrimRight(base, "/"),
 		now:  now,
 		http: &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				DialContext:           dialer.DialContext,
-				TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: cfg.RootCAs},
-				ForceAttemptHTTP2:     true,
-				MaxIdleConnsPerHost:   4,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ResponseHeaderTimeout: 20 * time.Second,
-			},
+			Timeout:   30 * time.Second,
+			Transport: cfg.Transport,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 					return ErrCrossHostRedirect

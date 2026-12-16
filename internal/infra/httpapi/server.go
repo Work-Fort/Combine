@@ -32,6 +32,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 		// is greedy and will swallow /repos/{repo}/issues paths otherwise.
 		RegisterPolicyRoutes(api)
 		RegisterSettingRoutes(api)
+		RegisterNetworkRoutes(api)
 		RegisterUserRoutes(api)
 		RegisterIssueRoutes(api)
 		RegisterPullRequestRoutes(api)

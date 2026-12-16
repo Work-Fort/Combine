@@ -46,6 +46,23 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 - `<principal_prefix>*`, such as `local-worker-*`, gets `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read` and `issue:write`.
 - `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused.
 
+### Proxy and Certificates for Upstreams
+
+`GET` and `PUT /api/v1/network` manage how Combine reaches GitHub. They need `policy:admin`, since whoever sets the proxy and certificates can intercept the upstream token, and answer `404` without `--local-mode`. There is no CLI command or MCP tool.
+
+| Field | Meaning |
+|---|---|
+| `http_proxy`, `https_proxy` | `http://` or `https://` URL with a host, optionally `user:password@` (percent-encoded) and a port. No path, query or fragment. At most 2 KiB |
+| `no_proxy` | Hosts, domains (with their subdomains), IP addresses and CIDR ranges to reach directly, separated by commas. At most 16 KiB |
+| `ca_bundle` | PEM certificates to trust in addition to the system's and `--upstream-ca-cert`. At most 1 MiB |
+| `http_proxy_has_credentials`, `https_proxy_has_credentials` | Only in responses; ignored in requests |
+
+- `PUT` replaces everything, and an empty or missing field clears it. Responses never have the proxy's user name and password, so sending a `GET` result back drops them: always include them in a `PUT`.
+- Invalid values get `400` and change nothing. The error does not repeat the value.
+- Once saved, even empty, the settings replace the container's proxy variables for upstreams. Before that, the variables apply.
+- The next Git import, sync, publish or mirror pull and the next request of the event poller use a change. Nothing needs a restart, and running Git operations finish with the old settings.
+- With a proxy, the upstream's name need not resolve on the server. If it resolves to a private address, it is still refused. Direct connections, including to `no_proxy` hosts, get the full check.
+
 ## Authorization Policy
 
 Combine enforces default-deny rules from `"groups"` and `"combine"` across REST, Git HTTP, Git SSH, `pre-receive`, and `cbk_` scope narrowing. The policy is stored in the database as numbered revisions and changes take effect without a restart.

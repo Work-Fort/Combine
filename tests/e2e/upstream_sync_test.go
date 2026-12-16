@@ -35,20 +35,16 @@ func runGitE2E(t *testing.T, dir string, extraEnv []string, args ...string) (str
 	return strings.TrimSpace(string(out)), err
 }
 
-func startE2EUpstreamServer(t *testing.T, bareRepo, wantAuth string) (repoURL, caFile string, getSeenAuth func() []string) {
-	t.Helper()
-	var mu sync.Mutex
-	var auths []string
-
+// gitUpstreamHandler serves bareRepo over smart HTTP as /upstream.git. It reports
+// the Authorization header of each request to seenAuth.
+func gitUpstreamHandler(bareRepo, wantAuth string, seenAuth func(string)) http.HandlerFunc {
 	pkt := func(s string) []byte {
 		return []byte(fmt.Sprintf("%04x%s", len(s)+4, s))
 	}
 
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		gotAuth := r.Header.Get("Authorization")
-		mu.Lock()
-		auths = append(auths, gotAuth)
-		mu.Unlock()
+		seenAuth(gotAuth)
 		if wantAuth != "" && gotAuth != wantAuth {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -92,6 +88,18 @@ func startE2EUpstreamServer(t *testing.T, bareRepo, wantAuth string) (repoURL, c
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
+	}
+}
+
+func startE2EUpstreamServer(t *testing.T, bareRepo, wantAuth string) (repoURL, caFile string, getSeenAuth func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var auths []string
+
+	srv := httptest.NewTLSServer(gitUpstreamHandler(bareRepo, wantAuth, func(auth string) {
+		mu.Lock()
+		defer mu.Unlock()
+		auths = append(auths, auth)
 	}))
 	t.Cleanup(srv.Close)
 

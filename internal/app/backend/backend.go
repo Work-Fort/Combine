@@ -7,6 +7,7 @@ import (
 	"charm.land/log/v2"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/task"
@@ -33,6 +34,11 @@ type BackendConfig struct {
 	UpstreamAllowedHosts []string
 	UpstreamAllowPrivate bool
 	UpstreamCACert       string
+	// LocalMode allows the network settings in the database.
+	LocalMode bool
+	// ServiceURLs are Combine's own and those of the services it uses, which
+	// the network settings never send through a proxy.
+	ServiceURLs []string
 	// UpstreamGitHubAPIURL overrides https://api.github.com, e.g. in tests.
 	UpstreamGitHubAPIURL string
 }
@@ -45,6 +51,7 @@ type Backend struct {
 	logger    *log.Logger
 	cache     *cache
 	manager   *task.Manager
+	network   *network.Service
 	syncMu    sync.Mutex
 	repoLocks map[string]*sync.Mutex
 }
@@ -65,10 +72,16 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 		cfg.UpstreamAllowedHosts = []string{"github.com"}
 	}
 	b := &Backend{
-		store:     store,
-		cfg:       cfg,
-		logger:    logger,
-		manager:   task.NewManager(ctx),
+		store:   store,
+		cfg:     cfg,
+		logger:  logger,
+		manager: task.NewManager(ctx),
+		network: network.New(store, network.Config{
+			Managed:     cfg.LocalMode,
+			CACertFile:  cfg.UpstreamCACert,
+			DataDir:     cfg.DataDir,
+			ServiceURLs: cfg.ServiceURLs,
+		}, logger),
 		repoLocks: make(map[string]*sync.Mutex),
 	}
 
@@ -87,6 +100,11 @@ func (d *Backend) Store() domain.Store {
 // Settings returns the settings that can change at runtime.
 func (d *Backend) Settings() *settings.Service {
 	return d.cfg.Settings
+}
+
+// Network returns the settings for connections to upstreams.
+func (d *Backend) Network() *network.Service {
+	return d.network
 }
 
 // gitRefFormat returns the ref storage for a new repository.
