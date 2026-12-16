@@ -36,7 +36,7 @@ All behavior is configurable via generic CLI flags, `COMBINE_*` environment vari
     - `receive.autogc=false`, `gc.auto=0`, `maintenance.auto=false` (never stall pushes on auto-GC)
     - `core.commitGraph=true`, `fetch.writeCommitGraph=false`
     - `core.multiPackIndex=true`
-    - `pack.useBitmaps=true`, `pack.useBitmapBoundaryTraversal=true`, `pack.allowPackReuse=multi`
+    - `pack.useBitmaps=true`, `pack.useBitmapBoundaryTraversal=true`, `pack.allowPackReuse=false` (in git 2.47.3 `multi` can crash `pack-objects` or send a broken pack on full clones; maintenance changes a stored `multi` to `false`)
     - `uploadpack.allowFilter=true`, `uploadpack.allowAnySHA1InWant=true`, `receive.advertisePushOptions=true`
   - Persisted via `git config --local` (never rewriting raw `config` via `go-git`'s encoder so `[extensions] refstorage = reftable` stays intact) on repository initialization, import, and `admin migrate-refs`: the above keys plus `repack.writeBitmaps=true`, `pack.writeBitmapHashCache=true`, and `pack.writeBitmapLookupTable=true`.
 

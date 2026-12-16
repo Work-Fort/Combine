@@ -128,7 +128,7 @@ func TestMigrateRefs_And_ThroughputConfig(t *testing.T) {
 	for _, want := range []string{
 		"refstorage = reftable",
 		"autogc = false",
-		"allowpackreuse = multi",
+		"allowpackreuse = false",
 		"multiPackIndex = true",
 		"commitGraph = true",
 	} {

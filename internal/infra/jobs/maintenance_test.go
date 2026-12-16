@@ -1,11 +1,14 @@
 package jobs
 
 import (
+	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/log/v2"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
+	gitutil "github.com/Work-Fort/Combine/internal/infra/gitutil"
 )
 
 func runGitMaintenanceTestCmd(t *testing.T, dir string, args ...string) {
@@ -77,6 +81,117 @@ func TestRunRepoMaintenance_EmptyAndPopulated(t *testing.T) {
 	bitmaps, err := filepath.Glob(filepath.Join(popBare, "objects", "pack", "*.bitmap"))
 	if err != nil || len(bitmaps) == 0 {
 		t.Fatalf("expected MIDX bitmap file in objects/pack (err=%v, len=%d)", err, len(bitmaps))
+	}
+}
+
+// TestFullCloneAfterMaintenance clones a repository with several packs, a
+// multi-pack index and a bitmap. With pack.allowPackReuse=multi, git 2.47.3 (the
+// version in the image) sends a broken pack for this layout. Git 2.56.1 does not,
+// so there this test passes with any setting; TestServeGitConfigArgs checks the
+// setting itself on every version.
+func TestFullCloneAfterMaintenance(t *testing.T) {
+	root := t.TempDir()
+	bare := filepath.Join(root, "repo.git")
+	work := filepath.Join(root, "work")
+	if _, err := gitpkg.InitWithRefFormat(t.Context(), bare, true, gitpkg.RefFormatReftable); err != nil {
+		t.Fatalf("init bare repo: %v", err)
+	}
+	runGitMaintenanceTestCmd(t, root, "init", "-b", "main", work)
+
+	// Each push adds enough objects to be kept as a pack and edits older files.
+	// Those edits arrive as deltas against objects in earlier packs, so git adds
+	// the base objects to the new pack and the packs overlap. Dates and pack
+	// times are fixed so that every run gets the same objects and pack layout.
+	rng := rand.New(rand.NewSource(2)) //nolint:gosec
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	seen := map[string]bool{}
+	var files []string
+	for round := range 5 {
+		for i := range 120 {
+			name := filepath.Join(work, fmt.Sprintf("d%d-r%d-%d", rng.Intn(6), round, i))
+			var content strings.Builder
+			for line := range 40 {
+				fmt.Fprintf(&content, "%d %d %d %d\n", round, i, line, rng.Int63())
+			}
+			if err := os.WriteFile(name, []byte(content.String()), 0o644); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
+			files = append(files, name)
+		}
+		for _, i := range rng.Perm(len(files))[:40] {
+			content, err := os.ReadFile(files[i])
+			if err != nil {
+				t.Fatalf("read %s: %v", files[i], err)
+			}
+			if err := os.WriteFile(files[i], fmt.Appendf(content, "edit %d\n", round), 0o644); err != nil {
+				t.Fatalf("edit %s: %v", files[i], err)
+			}
+		}
+		when := start.Add(time.Duration(round) * time.Minute)
+		t.Setenv("GIT_AUTHOR_DATE", when.Format(time.RFC3339))
+		t.Setenv("GIT_COMMITTER_DATE", when.Format(time.RFC3339))
+		runGitMaintenanceTestCmd(t, work, "add", ".")
+		runGitMaintenanceTestCmd(t, work, "commit", "-q", "-m", fmt.Sprintf("round %d", round))
+		runGitMaintenanceTestCmd(t, work, "-c", "pack.threads=1", "push", "-q", bare, "main")
+
+		packs, err := filepath.Glob(filepath.Join(bare, "objects", "pack", "*.pack"))
+		if err != nil {
+			t.Fatalf("glob packs: %v", err)
+		}
+		for _, pack := range packs {
+			if !seen[pack] {
+				seen[pack] = true
+				if err := os.Chtimes(pack, when, when); err != nil {
+					t.Fatalf("set pack time: %v", err)
+				}
+			}
+		}
+		if err := RunRepoMaintenance(t.Context(), bare); err != nil {
+			t.Fatalf("RunRepoMaintenance: %v", err)
+		}
+	}
+
+	packs, _ := filepath.Glob(filepath.Join(bare, "objects", "pack", "*.pack"))
+	bitmaps, _ := filepath.Glob(filepath.Join(bare, "objects", "pack", "multi-pack-index-*.bitmap"))
+	if len(packs) < 2 || len(bitmaps) == 0 {
+		t.Fatalf("expected several packs and a multi-pack bitmap, got %d packs and %d bitmaps", len(packs), len(bitmaps))
+	}
+
+	// Repositories from earlier versions have "multi" stored; serving overrides it.
+	if err := gitpkg.SetLocalConfig(t.Context(), bare, "pack.allowPackReuse", "multi"); err != nil {
+		t.Fatalf("store multi: %v", err)
+	}
+	clone := func(dst, uploadPack string) error {
+		cmd := exec.CommandContext(t.Context(), "git", "clone", "-q", "--bare", "--no-local", "--upload-pack", uploadPack, bare, dst)
+		cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("clone: %w: %s", err, out)
+		}
+		return nil
+	}
+	// Not an assertion: a fixed git is welcome to pass.
+	t.Logf("clone with the stored multi setting: %v", clone(filepath.Join(root, "multi.git"), "git upload-pack"))
+
+	dst := filepath.Join(root, "clone.git")
+	if err := clone(dst, "git "+strings.Join(gitutil.ServeGitConfigArgs(), " ")+" upload-pack"); err != nil {
+		t.Fatal(err)
+	}
+	runGitMaintenanceTestCmd(t, dst, "fsck", "--full")
+
+	// Maintenance corrects the stored value, and keeps any other choice.
+	for stored, want := range map[string]string{"multi": "false", "single": "single"} {
+		if err := gitpkg.SetLocalConfig(t.Context(), bare, "pack.allowPackReuse", stored); err != nil {
+			t.Fatalf("store %s: %v", stored, err)
+		}
+		if err := RunRepoMaintenance(t.Context(), bare); err != nil {
+			t.Fatalf("RunRepoMaintenance: %v", err)
+		}
+		cmd := exec.CommandContext(t.Context(), "git", "config", "--local", "--get", "pack.allowPackReuse")
+		cmd.Dir = bare
+		out, err := cmd.Output()
+		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+			t.Errorf("stored %s: got %q after maintenance (err=%v), want %q", stored, got, err, want)
+		}
 	}
 }
 

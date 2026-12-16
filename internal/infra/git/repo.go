@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -147,7 +148,7 @@ var throughputLocalConfig = [][2]string{
 	{"core.multiPackIndex", "true"},
 	{"pack.useBitmaps", "true"},
 	{"pack.useBitmapBoundaryTraversal", "true"},
-	{"pack.allowPackReuse", "multi"},
+	{"pack.allowPackReuse", "false"},
 	{"repack.writeBitmaps", "true"},
 	{"pack.writeBitmapHashCache", "true"},
 	{"pack.writeBitmapLookupTable", "true"},
@@ -162,6 +163,28 @@ func ApplyThroughputConfig(ctx context.Context, repoPath string) error {
 		}
 	}
 	return nil
+}
+
+// DisableMultiPackReuse corrects repositories configured by earlier versions,
+// which stored pack.allowPackReuse=multi. Git commands that run without the
+// serving flags, such as pushes to an upstream, read the stored value. Any other
+// value is left alone.
+func DisableMultiPackReuse(ctx context.Context, repoPath string) error {
+	cmd := exec.CommandContext(ctx, "git", "config", "--local", "--get", "pack.allowPackReuse")
+	cmd.Dir = repoPath
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return nil // not set
+		}
+		return fmt.Errorf("git config --get pack.allowPackReuse: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(string(out)), "multi") {
+		return nil
+	}
+	return SetLocalConfig(ctx, repoPath, "pack.allowPackReuse", "false")
 }
 
 // SetLocalConfig sets a single local Git configuration key in repoPath.
