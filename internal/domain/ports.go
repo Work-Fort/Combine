@@ -162,7 +162,8 @@ type UpstreamEventStore interface {
 	ListActiveUpstreamItems(ctx context.Context, repoID int64, kind string) ([]*UpstreamItem, error)
 	// CommitUpstreamPoll atomically stores events, items and poll state, and
 	// advances c.Feed.Version. Events whose ID is already in the feed are
-	// skipped. It returns ErrUpstreamFeedChanged if c.Feed is out of date.
+	// skipped. The Seq of each event is set to its number in the feed, or to 0
+	// if it was skipped. It returns ErrUpstreamFeedChanged if c.Feed is out of date.
 	CommitUpstreamPoll(ctx context.Context, c *UpstreamPollCommit) error
 	// ListUpstreamEvents returns a consistent page of events after a sequence number.
 	ListUpstreamEvents(ctx context.Context, repoID, after int64, limit int) (*UpstreamEventPage, error)

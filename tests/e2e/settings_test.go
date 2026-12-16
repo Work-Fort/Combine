@@ -50,6 +50,10 @@ func TestSettings(t *testing.T) {
 	if s := get("git_maintenance_workers"); s.Value != "2" || s.Source != "default" {
 		t.Errorf("default = %+v", s)
 	}
+	// Repositories whose sync mode is auto are synced on a schedule by default.
+	if s := get("upstream_sync_schedule"); s.Value != "@every 10m" || s.Source != "default" {
+		t.Errorf("upstream sync default = %+v", s)
+	}
 	refFormat := func(repo string) string {
 		t.Helper()
 		root.CreateRepo(t, repo, false)

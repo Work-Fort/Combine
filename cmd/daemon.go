@@ -73,7 +73,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
-	cmd.Flags().String("upstream-sync-schedule", "disabled", "Deprecated: use `combine settings set upstream_sync_schedule`. Cron schedule for background selective upstream inbound sync (set to disabled to skip)")
+	cmd.Flags().String("upstream-sync-schedule", "@every 10m", "Deprecated: use `combine settings set upstream_sync_schedule`. Cron schedule for background inbound sync of repositories whose sync mode is auto (set to disabled to skip)")
 	cmd.Flags().String("upstream-token-file", "", "Server-held upstream Git token file(s), re-read per sync/publish: PATH for a default token and/or comma-separated OWNER=PATH entries for per-owner/org tokens (e.g. Work-Fort=/run/secrets/gh-work-fort,KazW=/run/secrets/gh-kazw)")
 	cmd.Flags().StringSlice("upstream-allowed-hosts", []string{"github.com"}, "Allowlisted upstream hostnames permitted for sync and credential injection")
 	cmd.Flags().Bool("upstream-allow-private", false, "Allow loopback, link-local, RFC1918, and CGNAT upstream URLs")

@@ -22,7 +22,7 @@ func TestStaticSettings(t *testing.T) {
 		flags.String("git-ref-format", "reftable", "")
 		flags.String("git-maintenance-schedule", "@every 1h", "")
 		flags.Int("git-maintenance-workers", 2, "")
-		flags.String("upstream-sync-schedule", "disabled", "")
+		flags.String("upstream-sync-schedule", "@every 10m", "")
 		if err := flags.Parse(args); err != nil {
 			t.Fatal(err)
 		}

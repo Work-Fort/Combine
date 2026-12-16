@@ -37,7 +37,7 @@ type Definition struct {
 var definitions = []Definition{
 	{domain.SettingGitMaintenanceSchedule, "Cron schedule of the background git maintenance, or disabled", "@every 1h", parseSchedule},
 	{domain.SettingGitMaintenanceWorkers, fmt.Sprintf("Repositories maintained at once (1 to %d), from the next run", MaxMaintenanceWorkers), "2", intParser(1, MaxMaintenanceWorkers)},
-	{domain.SettingUpstreamSyncSchedule, "Cron schedule of the upstream sync of auto-tracked repositories, or disabled", scheduleDisabled, parseSchedule},
+	{domain.SettingUpstreamSyncSchedule, "Cron schedule of the upstream sync of repositories whose sync mode is auto, or disabled", "@every 10m", parseSchedule},
 	{domain.SettingMirrorPullSchedule, "Cron schedule for updating pull mirrors, or disabled", "@every 10m", parseSchedule},
 	{domain.SettingGitRefFormat, "Ref storage of new and imported repositories (reftable or files)", git.RefFormatReftable, parseRefFormat},
 	{

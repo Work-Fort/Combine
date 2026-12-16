@@ -36,6 +36,7 @@ combine repos create org/repo --description "Service repository" --private
 combine repos import org/repo --upstream https://github.com/org/repo.git --public-branch main --public-tag "v*"
 combine repos upstream org/repo --json
 combine repos upstream org/repo --upstream-events --release-workflow Release
+combine repos upstream org/repo --sync-mode auto   # the server syncs it after new releases and every 10m
 combine repos events org/repo --after 42 --limit 100 --json
 combine repos sync org/repo --dry-run
 combine repos publish org/repo feat/my-change --as feat/my-change

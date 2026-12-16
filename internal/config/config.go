@@ -141,7 +141,7 @@ func InitViper() {
 	viper.SetDefault("jobs.mirror_pull", "@every 10m")
 	viper.SetDefault("jobs.maintenance", "@every 1h")
 	viper.SetDefault("jobs.maintenance_workers", 2)
-	viper.SetDefault("jobs.upstream_sync", "disabled")
+	viper.SetDefault("jobs.upstream_sync", "@every 10m")
 
 	// Git
 	viper.SetDefault("git.ref_format", gitpkg.RefFormatReftable)
@@ -973,7 +973,7 @@ func DefaultConfig() *Config {
 			MirrorPull:         "@every 10m",
 			Maintenance:        "@every 1h",
 			MaintenanceWorkers: 2,
-			UpstreamSync:       "disabled",
+			UpstreamSync:       "@every 10m",
 		},
 		Upstream: UpstreamConfig{
 			AllowedHosts: []string{"github.com"},
