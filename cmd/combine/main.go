@@ -44,6 +44,7 @@ func init() {
 		cli.NewWhoamiCmd(),
 		cli.NewSettingsCmd(),
 		cli.NewReposCmd(),
+		cli.NewCICmd(),
 		cli.NewIssuesCmd(),
 		cli.NewPRsCmd(),
 		cli.NewReviewsCmd(),

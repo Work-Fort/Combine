@@ -128,6 +128,11 @@ func RepoPath(repo string) string {
 
 // Do executes an HTTP request and returns raw response bytes and status code.
 func (c *Client) Do(ctx context.Context, method, reqPath string, body any) ([]byte, int, error) {
+	return c.DoWithHeaders(ctx, method, reqPath, body, nil)
+}
+
+// DoWithHeaders is Do with extra request headers, e.g. Accept.
+func (c *Client) DoWithHeaders(ctx context.Context, method, reqPath string, body any, headers http.Header) ([]byte, int, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -146,6 +151,9 @@ func (c *Client) Do(ctx context.Context, method, reqPath string, body any) ([]by
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 
 	resp, err := c.httpClient.Do(req)

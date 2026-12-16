@@ -1,0 +1,147 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"charm.land/log/v2"
+	"github.com/gorilla/mux"
+
+	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/github"
+)
+
+// registerForgeCIRoutes registers the CI routes of a repository's upstream
+// forge. They must come before the catch-all /repos/{repo} routes.
+func registerForgeCIRoutes(r *mux.Router) {
+	r.HandleFunc("/repos/{repo:.+}/ci/checks", handleForgeCIChecks).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/ci/jobs/{job_id:[0-9]+}/log", handleForgeCIJobLog).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/ci/runs/{run_id:[0-9]+}/rerun-failed", handleForgeCIRerun).Methods("POST")
+}
+
+// writeForgeCIError maps CI errors to statuses. Missing token permissions
+// are 424 Failed Dependency and name the permission; a repository without a
+// GitHub upstream is 400.
+func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
+	var limited *github.RateLimitError
+	var rerunLimit *backend.ForgeRerunLimitError
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, domain.ErrRepoNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, backend.ErrUpstreamValidation), errors.Is(err, backend.ErrInvalidCIRequest):
+		status = http.StatusBadRequest
+	case errors.As(err, &rerunLimit):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "reruns": rerunLimit.Count, "max_reruns": rerunLimit.Max})
+		return
+	case errors.Is(err, domain.ErrForgeCIRunInProgress):
+		status = http.StatusConflict
+	case errors.Is(err, domain.ErrForgeAccessDenied), errors.Is(err, domain.ErrForgeTokenUnavailable):
+		status = http.StatusFailedDependency
+	case errors.Is(err, domain.ErrForgeNotFound), errors.Is(err, domain.ErrForgeRepoNotFound):
+		status = http.StatusNotFound
+	case errors.As(err, &limited):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrUnsupported):
+		status = http.StatusNotImplemented
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		status = http.StatusGatewayTimeout
+	default:
+		log.FromContext(r.Context()).Error("forge CI request failed", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "forge CI request failed"})
+		return
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func handleForgeCIChecks(w http.ResponseWriter, r *http.Request) {
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:read", name, "") {
+		return
+	}
+	q := r.URL.Query()
+	pr := 0
+	if raw := q.Get("pr"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pr must be a positive pull request number"})
+			return
+		}
+		pr = n
+	}
+	res, err := backend.FromContext(r.Context()).ForgeChecks(r.Context(), name, q.Get("sha"), pr)
+	if err != nil {
+		writeForgeCIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func handleForgeCIJobLog(w http.ResponseWriter, r *http.Request) {
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:read", name, "") {
+		return
+	}
+	jobID, err := strconv.ParseInt(mux.Vars(r)["job_id"], 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid job id"})
+		return
+	}
+	full := false
+	if raw := r.URL.Query().Get("full"); raw != "" {
+		if full, err = strconv.ParseBool(raw); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "full must be true or false"})
+			return
+		}
+	}
+	res, err := backend.FromContext(r.Context()).ForgeJobLog(r.Context(), name, jobID, full)
+	if err != nil {
+		writeForgeCIError(w, r, err)
+		return
+	}
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	body := res.Log
+	if res.Truncated {
+		w.Header().Set("X-Combine-Log-Truncated", "true")
+		if full {
+			body = "[log truncated by Combine: showing its last 5 MiB]\n" + body
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
+}
+
+func handleForgeCIRerun(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:write", name, "") {
+		return
+	}
+	runID, err := strconv.ParseInt(mux.Vars(r)["run_id"], 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid run id"})
+		return
+	}
+	var req backend.ForgeRerunRequest
+	if id, ok := auth.IdentityFromContext(ctx); ok {
+		req.ActorID, req.ActorName = id.Subject, id.CanonicalName()
+	} else if id := domain.IdentityFromContext(ctx); id != nil {
+		req.ActorID, req.ActorName = id.ID, id.Username
+	}
+	res, err := backend.FromContext(ctx).RerunForgeFailedJobs(ctx, name, runID, req)
+	if err != nil {
+		writeForgeCIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
+}

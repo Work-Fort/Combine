@@ -1,0 +1,339 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+var _ domain.ForgeCI = (*Forge)(nil)
+
+// Token permissions the CI endpoints need, named as in GitHub's fine-grained
+// token settings.
+const (
+	permPullRequestsRead = "pull_requests:read"
+	permChecksRead       = "checks:read"
+	permActionsRead      = "actions:read"
+	permActionsWrite     = "actions:write"
+)
+
+// actionsJobURL matches the html_url of a GitHub Actions check run.
+var actionsJobURL = regexp.MustCompile(`/actions/runs/(\d+)/jobs?/(\d+)`)
+
+// ciError maps GitHub statuses of CI requests to the forge port's errors.
+// what names the object for not-found errors.
+func ciError(err error, permission, what string) error {
+	var status *StatusError
+	if !errors.As(err, &status) {
+		return err
+	}
+	switch status.Status {
+	case http.StatusNotFound, http.StatusUnprocessableEntity:
+		// GitHub also answers 404 when the token may not see the object.
+		return fmt.Errorf("%w: %s (if it exists, the upstream token may lack %s)", domain.ErrForgeNotFound, what, permission)
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%w: GitHub rejected the upstream token", domain.ErrForgeAccessDenied)
+	case http.StatusForbidden:
+		return &domain.ForgePermissionError{Permission: permission, Message: status.Message}
+	}
+	return err
+}
+
+func (f *Forge) token(ctx context.Context, repo domain.ForgeRepoRef) (string, error) {
+	if f.tokens == nil {
+		return "", nil
+	}
+	return f.tokens(ctx, repo)
+}
+
+func timePtr(t *time.Time) *time.Time {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+// PullRequestHead implements domain.ForgeCI.
+func (f *Forge) PullRequestHead(ctx context.Context, repo domain.ForgeRepoRef, number int) (string, error) {
+	var pr struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	if _, err := f.get(ctx, repo, repoPath(repo)+"/pulls/"+strconv.Itoa(number), nil, &pr); err != nil {
+		return "", ciError(err, permPullRequestsRead, fmt.Sprintf("pull request #%d of %s", number, repo))
+	}
+	if pr.Head.SHA == "" {
+		return "", fmt.Errorf("GitHub reported no head commit for pull request #%d", number)
+	}
+	return pr.Head.SHA, nil
+}
+
+type ghCheckRun struct {
+	ID          int64      `json:"id"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	Conclusion  *string    `json:"conclusion"`
+	HTMLURL     string     `json:"html_url"`
+	DetailsURL  string     `json:"details_url"`
+	StartedAt   *time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	App         *struct {
+		Slug string `json:"slug"`
+	} `json:"app"`
+}
+
+// ListChecks implements domain.ForgeCI with the commit's check runs (the
+// latest attempt of each). For GitHub Actions, a check run's ID is its job's
+// ID and its URL names the workflow run. Tokens that may not read checks fall
+// back to the Actions jobs of the commit.
+func (f *Forge) ListChecks(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+	var checks []domain.ForgeCheck
+	for page := 1; ; page++ {
+		if page > forgeMaxPages {
+			return nil, fmt.Errorf("commit %s has more than %d checks", sha, forgePerPage*forgeMaxPages)
+		}
+		var list struct {
+			CheckRuns []ghCheckRun `json:"check_runs"`
+		}
+		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}, "filter": {"latest"}}
+		resp, err := f.get(ctx, repo, repoPath(repo)+"/commits/"+url.PathEscape(sha)+"/check-runs", q, &list)
+		if err != nil {
+			err = ciError(err, permChecksRead, fmt.Sprintf("commit %s of %s", sha, repo))
+			var perm *domain.ForgePermissionError
+			if errors.As(err, &perm) {
+				return f.listActionsChecks(ctx, repo, sha)
+			}
+			return nil, err
+		}
+		for _, cr := range list.CheckRuns {
+			c := domain.ForgeCheck{
+				Name:        cr.Name,
+				Status:      cr.Status,
+				CheckID:     cr.ID,
+				HTMLURL:     cr.HTMLURL,
+				StartedAt:   timePtr(cr.StartedAt),
+				CompletedAt: timePtr(cr.CompletedAt),
+			}
+			if cr.Conclusion != nil {
+				c.Conclusion = *cr.Conclusion
+			}
+			if cr.App != nil {
+				c.App = cr.App.Slug
+			}
+			for _, u := range []string{cr.HTMLURL, cr.DetailsURL} {
+				if m := actionsJobURL.FindStringSubmatch(u); m != nil {
+					c.RunID, _ = strconv.ParseInt(m[1], 10, 64)
+					c.JobID, _ = strconv.ParseInt(m[2], 10, 64)
+					break
+				}
+			}
+			if c.JobID == 0 && c.App == "github-actions" {
+				c.JobID = cr.ID
+			}
+			checks = append(checks, withState(c))
+		}
+		if !resp.HasNext {
+			break
+		}
+	}
+	sortChecks(checks)
+	return checks, nil
+}
+
+func withState(c domain.ForgeCheck) domain.ForgeCheck {
+	c.State = domain.ForgeCheckPending
+	if c.Status == "completed" {
+		c.State = c.Conclusion
+	}
+	return c
+}
+
+func sortChecks(checks []domain.ForgeCheck) {
+	slices.SortStableFunc(checks, func(a, b domain.ForgeCheck) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return int(a.CheckID - b.CheckID)
+	})
+}
+
+type ghRun struct {
+	ID         int64   `json:"id"`
+	Name       string  `json:"name"`
+	HeadSHA    string  `json:"head_sha"`
+	Status     string  `json:"status"`
+	Conclusion *string `json:"conclusion"`
+	RunAttempt int     `json:"run_attempt"`
+	HTMLURL    string  `json:"html_url"`
+}
+
+func (r ghRun) domain() *domain.ForgeRun {
+	out := &domain.ForgeRun{ID: r.ID, Name: r.Name, HeadSHA: r.HeadSHA, Status: r.Status, Attempt: r.RunAttempt, HTMLURL: r.HTMLURL}
+	if r.Conclusion != nil {
+		out.Conclusion = *r.Conclusion
+	}
+	return out
+}
+
+type ghStep struct {
+	Number      int        `json:"number"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	Conclusion  *string    `json:"conclusion"`
+	StartedAt   *time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+}
+
+type ghJob struct {
+	ID          int64      `json:"id"`
+	RunID       int64      `json:"run_id"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	Conclusion  *string    `json:"conclusion"`
+	HeadSHA     string     `json:"head_sha"`
+	HTMLURL     string     `json:"html_url"`
+	StartedAt   *time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	Steps       []ghStep   `json:"steps"`
+}
+
+func (j ghJob) domain() *domain.ForgeJob {
+	out := &domain.ForgeJob{
+		ID: j.ID, RunID: j.RunID, Name: j.Name, Status: j.Status, HeadSHA: j.HeadSHA, HTMLURL: j.HTMLURL,
+		StartedAt: timePtr(j.StartedAt), CompletedAt: timePtr(j.CompletedAt), Steps: []domain.ForgeJobStep{},
+	}
+	if j.Conclusion != nil {
+		out.Conclusion = *j.Conclusion
+	}
+	for _, s := range j.Steps {
+		step := domain.ForgeJobStep{Number: s.Number, Name: s.Name, Status: s.Status, StartedAt: timePtr(s.StartedAt), CompletedAt: timePtr(s.CompletedAt)}
+		if s.Conclusion != nil {
+			step.Conclusion = *s.Conclusion
+		}
+		out.Steps = append(out.Steps, step)
+	}
+	return out
+}
+
+// listActionsChecks lists the latest Actions jobs of a commit's workflow runs.
+func (f *Forge) listActionsChecks(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+	what := fmt.Sprintf("workflow runs of commit %s of %s", sha, repo)
+	var runs []ghRun
+	for page := 1; ; page++ {
+		if page > forgeMaxPages {
+			return nil, fmt.Errorf("commit %s has more than %d workflow runs", sha, forgePerPage*forgeMaxPages)
+		}
+		var list struct {
+			WorkflowRuns []ghRun `json:"workflow_runs"`
+		}
+		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}, "head_sha": {sha}}
+		resp, err := f.get(ctx, repo, repoPath(repo)+"/actions/runs", q, &list)
+		if err != nil {
+			return nil, ciError(err, permChecksRead+" or "+permActionsRead, what)
+		}
+		runs = append(runs, list.WorkflowRuns...)
+		if !resp.HasNext {
+			break
+		}
+	}
+	var checks []domain.ForgeCheck
+	for _, run := range runs {
+		for page := 1; ; page++ {
+			if page > forgeMaxPages {
+				return nil, fmt.Errorf("workflow run %d has more than %d jobs", run.ID, forgePerPage*forgeMaxPages)
+			}
+			var list struct {
+				Jobs []ghJob `json:"jobs"`
+			}
+			q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}, "filter": {"latest"}}
+			resp, err := f.get(ctx, repo, repoPath(repo)+"/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/jobs", q, &list)
+			if err != nil {
+				return nil, ciError(err, permActionsRead, fmt.Sprintf("jobs of workflow run %d of %s", run.ID, repo))
+			}
+			for _, j := range list.Jobs {
+				c := domain.ForgeCheck{
+					Name: j.Name, Status: j.Status, CheckID: j.ID, RunID: j.RunID, JobID: j.ID, HTMLURL: j.HTMLURL,
+					App: "github-actions", StartedAt: timePtr(j.StartedAt), CompletedAt: timePtr(j.CompletedAt),
+				}
+				if j.Conclusion != nil {
+					c.Conclusion = *j.Conclusion
+				}
+				checks = append(checks, withState(c))
+			}
+			if !resp.HasNext {
+				break
+			}
+		}
+	}
+	sortChecks(checks)
+	return checks, nil
+}
+
+// GetJob implements domain.ForgeCI.
+func (f *Forge) GetJob(ctx context.Context, repo domain.ForgeRepoRef, jobID int64) (*domain.ForgeJob, error) {
+	var j ghJob
+	if _, err := f.get(ctx, repo, repoPath(repo)+"/actions/jobs/"+strconv.FormatInt(jobID, 10), nil, &j); err != nil {
+		return nil, ciError(err, permActionsRead, fmt.Sprintf("job %d of %s", jobID, repo))
+	}
+	return j.domain(), nil
+}
+
+// JobLog implements domain.ForgeCI. GitHub redirects to a short-lived
+// download URL on another host, which is fetched without the token.
+func (f *Forge) JobLog(ctx context.Context, repo domain.ForgeRepoRef, jobID, maxBytes int64) ([]byte, bool, error) {
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return nil, false, err
+	}
+	what := fmt.Sprintf("log of job %d of %s", jobID, repo)
+	location, err := f.client.Redirect(ctx, Request{Path: repoPath(repo) + "/actions/jobs/" + strconv.FormatInt(jobID, 10) + "/logs", Token: token})
+	if err != nil {
+		return nil, false, ciError(err, permActionsRead, what)
+	}
+	data, truncated, err := f.client.Download(ctx, location, maxBytes)
+	if err != nil {
+		var status *StatusError
+		if errors.As(err, &status) && (status.Status == http.StatusNotFound || status.Status == http.StatusGone) {
+			return nil, false, fmt.Errorf("%w: %s (it may have expired)", domain.ErrForgeNotFound, what)
+		}
+		return nil, false, err
+	}
+	return data, truncated, nil
+}
+
+// GetRun implements domain.ForgeCI.
+func (f *Forge) GetRun(ctx context.Context, repo domain.ForgeRepoRef, runID int64) (*domain.ForgeRun, error) {
+	var r ghRun
+	if _, err := f.get(ctx, repo, repoPath(repo)+"/actions/runs/"+strconv.FormatInt(runID, 10), nil, &r); err != nil {
+		return nil, ciError(err, permActionsRead, fmt.Sprintf("workflow run %d of %s", runID, repo))
+	}
+	return r.domain(), nil
+}
+
+// RerunFailedJobs implements domain.ForgeCI.
+func (f *Forge) RerunFailedJobs(ctx context.Context, repo domain.ForgeRepoRef, runID int64) error {
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return err
+	}
+	path := repoPath(repo) + "/actions/runs/" + strconv.FormatInt(runID, 10) + "/rerun-failed-jobs"
+	if _, err := f.client.Post(ctx, Request{Path: path, Token: token}, nil); err != nil {
+		var status *StatusError
+		if errors.As(err, &status) && status.Status == http.StatusForbidden && strings.Contains(strings.ToLower(status.Message), "already running") {
+			return fmt.Errorf("%w: %s", domain.ErrForgeCIRunInProgress, status.Message)
+		}
+		return ciError(err, permActionsWrite, fmt.Sprintf("workflow run %d of %s", runID, repo))
+	}
+	return nil
+}
