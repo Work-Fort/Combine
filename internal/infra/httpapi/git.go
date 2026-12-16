@@ -452,7 +452,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 	cmd.Stdout = &flushResponseWriter{w}
 
 	if err := service.Handler(ctx, cmd); err != nil {
-		logger.Errorf("failed to handle service: %v", err)
+		logger.Error("failed to handle git service", "service", service, "err", err, "repo", repoName)
 		return
 	}
 
@@ -538,6 +538,7 @@ func getInfoRefs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := service.Handler(ctx, cmd); err != nil {
+			log.FromContext(ctx).Error("failed to advertise git refs", "service", service, "err", err, "repo", repoName)
 			renderNotFound(w, r)
 			return
 		}

@@ -75,7 +75,10 @@ func ServeGitConfigArgs() []string {
 		"-c", "core.multiPackIndex=true",
 		"-c", "pack.useBitmaps=true",
 		"-c", "pack.useBitmapBoundaryTraversal=true",
-		"-c", "pack.allowPackReuse=multi",
+		// Never "multi": in git 2.47.3, multi-pack reuse can crash pack-objects or send a
+		// broken pack on a full clone. This also overrides repositories that
+		// still have "multi" in their local config.
+		"-c", "pack.allowPackReuse=false",
 		// Disable LFS filters on the server
 		"-c", "filter.lfs.required=",
 		"-c", "filter.lfs.smudge=",
@@ -125,11 +128,16 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 		}
 	}
 
+	// Always read stderr, so that a failure can be reported with git's message
+	// even when the transport has nowhere to send it (HTTP).
+	stderr, err = cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	var errTail tailBuffer
+	errOut := io.Writer(&errTail)
 	if scmd.Stderr != nil {
-		stderr, err = cmd.StderrPipe()
-		if err != nil {
-			return err
-		}
+		errOut = io.MultiWriter(&errTail, scmd.Stderr)
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -163,15 +171,13 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 	}
 
 	// stderr
-	if scmd.Stderr != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, erro := io.Copy(scmd.Stderr, stderr); err != nil {
-				log.Errorf("gitServiceHandler: failed to copy stderr: %v", erro)
-			}
-		}()
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if _, err := io.Copy(errOut, stderr); err != nil {
+			log.Errorf("gitServiceHandler: failed to copy stderr: %v", err)
+		}
+	}()
 
 	// Ensure all the output is written before waiting for the command to
 	// finish.
@@ -182,15 +188,36 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 	if err != nil && errors.Is(err, os.ErrNotExist) {
 		return ErrInvalidRepo
 	} else if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
-			return fmt.Errorf("%s: %s", exitErr, exitErr.Stderr)
+		if msg := errTail.String(); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
 		}
 
 		return err
 	}
 
 	return nil
+}
+
+// maxErrTail is how much of git's stderr is kept for error messages.
+const maxErrTail = 4096
+
+// tailBuffer is a writer that keeps the last maxErrTail bytes written to it.
+type tailBuffer struct {
+	buf []byte
+}
+
+// Write implements io.Writer.
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if extra := len(t.buf) - maxErrTail; extra > 0 {
+		t.buf = append(t.buf[:0], t.buf[extra:]...)
+	}
+	return len(p), nil
+}
+
+// String returns the kept output without surrounding whitespace.
+func (t *tailBuffer) String() string {
+	return strings.TrimSpace(string(t.buf))
 }
 
 // ServiceCommand is used to run a git service command.

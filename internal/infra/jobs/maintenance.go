@@ -16,6 +16,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
@@ -123,10 +124,15 @@ func (m *gitMaintenance) Func(ctx context.Context) func() {
 }
 
 // RunRepoMaintenance performs non-blocking incremental Git housekeeping on a bare
-// repository: commit-graph chains, loose-objects, ref compaction (including
-// reftables), geometric incremental-repack, and multi-pack-index + reachability
-// bitmaps whenever packfiles and refs exist.
+// repository: correction of stored pack reuse config, commit-graph chains,
+// loose-objects, ref compaction (including reftables), geometric
+// incremental-repack, and multi-pack-index + reachability bitmaps whenever
+// packfiles and refs exist.
 func RunRepoMaintenance(ctx context.Context, repoPath string) error {
+	if err := git.DisableMultiPackReuse(ctx, repoPath); err != nil {
+		return err
+	}
+
 	// Skip --task=incremental-repack when no packfiles exist yet, since Git's
 	// multi-pack-index inside incremental-repack errors on empty pack dirs.
 	maintCmd := exec.CommandContext(ctx, "git",
