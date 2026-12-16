@@ -29,6 +29,7 @@ func TestSchedulesFollowSettings(t *testing.T) {
 	svc := settings.New(st, map[string]domain.StaticSetting{
 		domain.SettingGitMaintenanceSchedule: {Value: "@every 2h", Source: domain.SettingFromFlag},
 		domain.SettingMirrorPullSchedule:     {Value: "not a schedule", Source: domain.SettingFromEnvironment},
+		domain.SettingForgeDriftSchedule:     {Value: "disabled", Source: domain.SettingFromFlag},
 	}, logger)
 	dir := t.TempDir()
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{RepoDir: filepath.Join(dir, "repos"), DataDir: dir, Settings: svc}, logger))

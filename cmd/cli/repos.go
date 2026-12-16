@@ -47,6 +47,7 @@ func NewReposCmd() *cobra.Command {
 		newReposSyncCmd(opts),
 		newReposPublishCmd(opts),
 		newReposEventsCmd(opts),
+		newReposForgeCmd(opts),
 	)
 	return reposCmd
 }

@@ -3,6 +3,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,11 @@ var definitions = []Definition{
 	{domain.SettingUpstreamSyncSchedule, "Cron schedule of the upstream sync of auto-tracked repositories, or disabled", scheduleDisabled, parseSchedule},
 	{domain.SettingMirrorPullSchedule, "Cron schedule for updating pull mirrors, or disabled", "@every 10m", parseSchedule},
 	{domain.SettingGitRefFormat, "Ref storage of new and imported repositories (reftable or files)", git.RefFormatReftable, parseRefFormat},
+	{domain.SettingForgeDriftSchedule, "Cron schedule of the report of forge settings drift, or disabled", "@every 1h", parseSchedule},
+	{
+		domain.SettingForgePublishIdentity, "Forge actors Combine publishes as, for the branch rule lockout guard: comma-separated [owner=]type:id (e.g. app:123456)", "",
+		parsePublishIdentity,
+	},
 	{
 		domain.SettingUpstreamEventsPollInterval, "How often to poll each GitHub upstream for events (0 disables, minimum 10s)", domain.DefaultUpstreamEventsPollInterval.String(),
 		durationParser(domain.ValidateUpstreamEventsPollInterval),
@@ -109,6 +115,25 @@ func parseSchedule(spec string) (string, error) {
 		return "", errors.New("schedule never runs")
 	}
 	return spec, nil
+}
+
+func parsePublishIdentity(v string) (string, error) {
+	ids, err := domain.ParseForgePublishIdentities(v)
+	if err != nil {
+		return "", err
+	}
+	var parts []string
+	for owner, actors := range ids {
+		for _, a := range actors {
+			entry := a.Type + ":" + a.ID
+			if owner != "" {
+				entry = owner + "=" + entry
+			}
+			parts = append(parts, entry)
+		}
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, ","), nil
 }
 
 func parseRefFormat(v string) (string, error) {

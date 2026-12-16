@@ -18,6 +18,10 @@ const (
 	SettingUpstreamSyncSchedule   = "upstream_sync_schedule"
 	SettingMirrorPullSchedule     = "mirror_pull_schedule"
 	SettingGitRefFormat           = "git_ref_format"
+	SettingForgeDriftSchedule     = "forge_drift_schedule"
+	// SettingForgePublishIdentity names the forge actors Combine publishes
+	// as: comma-separated [owner=]type:id entries, e.g. app:123456.
+	SettingForgePublishIdentity = "forge_publish_identity"
 )
 
 // SettingSource says where the value of a setting comes from.
