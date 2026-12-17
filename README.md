@@ -222,17 +222,34 @@ guarantees.
 
 ## Development
 
-Combine uses [mise](https://mise.jdx.dev/) to manage the Go and
-golangci-lint toolchain. With mise installed:
+Combine uses [mise](https://mise.jdx.dev/) to manage the Go, golangci-lint,
+Node and pnpm toolchain. With mise installed:
 
 ```bash
 mise install              # install pinned toolchain
 mise run lint             # gofmt + go vet + golangci-lint
 mise run test             # unit tests with -race and coverage
-mise run build:dev        # build ./build/combine
+mise run build:dev        # build the web UI and ./build/combine (-tags ui)
 mise run e2e              # run e2e tests against SQLite (test binary built internally)
-mise run ci               # lint + test + e2e (full default-backend run)
+mise run ci               # lint + Go and web unit tests + e2e (full default-backend run)
 ```
+
+### Web UI
+
+The web UI in `web/` is a SolidJS 2 module-federation remote that Scope
+mounts at `/combine`; Combine serves it unauthenticated at `/ui/*` and
+reports it on `GET /ui/health` (see `docs/2026-12-17-web-ui.md`).
+
+```bash
+mise run dev:web          # Vite dev server; proxies /api to COMBINE_URL
+mise run test:web         # type-check + Vitest unit tests
+mise run build:web        # build web/dist (embedded by go build -tags ui)
+mise run e2e:web          # Playwright E2E against a mocked API (needs a browser:
+                          #   cd web && pnpm exec playwright install chromium)
+```
+
+A plain `go build` (no `ui` tag) builds a headless server: `/ui/health`
+answers `503` with `status: "unavailable"`.
 
 ### E2E against Postgres
 

@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test, type Page } from '@playwright/test';
+import { createState, installMockAPI } from './mock-api';
+
+const PR = '/combine/repos/combine/pulls/7';
+const HEALTH = 'internal/infra/httpapi/health.go';
+
+async function open(page: Page, path: string, state = createState()) {
+  await installMockAPI(page, state);
+  await page.goto(path);
+  return state;
+}
+
+const diffFor = (page: Page, path: string) => page.locator(`void-diff[data-path="${path}"]`);
+
+test('home lists repositories and cross-repo pull requests', async ({ page }) => {
+  await open(page, '/combine');
+  await expect(page.getByRole('heading', { level: 1, name: 'Repositories' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'org/tools' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /#7 feat\(ui\)/ })).toBeVisible();
+
+  await page.getByRole('searchbox', { name: 'Filter repositories' }).fill('doc');
+  await expect(page.getByRole('link', { name: 'documentation', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'org/tools', exact: true })).toHaveCount(0);
+
+  await page.locator('void-segmented-control-item', { hasText: 'Merged' }).click();
+  await expect(page).toHaveURL(/status=merged/);
+  await expect(page.getByRole('link', { name: /#3 chore: bump golangci-lint/ })).toBeVisible();
+});
+
+test('multi-segment repository names route to the overview', async ({ page }) => {
+  await open(page, '/combine');
+  await page.getByRole('link', { name: 'org/tools' }).click();
+  await expect(page).toHaveURL(/\/combine\/repos\/org\/tools$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'org/tools' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Repositories' })).toBeVisible();
+});
+
+test('repo overview shows PRs, upstream PRs, refs, commits and compares refs', async ({ page }) => {
+  await open(page, '/combine/repos/combine');
+  await expect(page.getByRole('heading', { level: 1, name: 'combine' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /#42 fix\(httpapi\)/ })).toBeVisible();
+  await expect(page.getByText('feat/combine-ui').first()).toBeVisible();
+  await expect(page.locator('void-row', { hasText: 'v0.21.0' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'feat(ui): scaffold the SolidJS 2 MFE' })).toBeVisible();
+
+  await page.getByLabel('Head', { exact: true }).selectOption('feat/combine-ui');
+  await page.locator('void-button', { hasText: 'Compare' }).click();
+  await expect(page).toHaveURL(/\/combine\/repos\/combine\/compare\?head=feat%2Fcombine-ui$/);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('master ... feat/combine-ui');
+});
+
+test('PR files: layout toggle, tree selection, viewed progress', async ({ page }) => {
+  await open(page, `${PR}?tab=files`);
+  const health = diffFor(page, HEALTH);
+  await expect(health).toHaveAttribute('layout', 'unified');
+  await expect(health.locator('void-diff-line[kind="add"][new="13"]')).toContainText('uiName');
+  await expect(health.locator('void-diff-line[kind="del"][old="11"] del')).toHaveText("Combine's headless");
+  await expect(health.locator('.tok-keyword', { hasText: 'func' }).first()).toBeVisible();
+
+  await page.locator('void-segmented-control-item', { hasText: 'Split' }).click();
+  await expect(page).toHaveURL(/view=split/);
+  await expect(health).toHaveAttribute('layout', 'split');
+  await expect(health.locator('void-diff-row void-diff-cell[side="right"][line="13"]')).toContainText('uiName');
+
+  await page.locator('void-tree-item[value="web/src/lib/routes.ts"] > void-tree-item-label').click();
+  await expect(page).toHaveURL(/file=web%2Fsrc%2Flib%2Froutes\.ts/);
+  await expect(diffFor(page, 'web/src/lib/routes.ts')).toBeInViewport();
+
+  await expect(page.getByText('0 / 6 viewed')).toBeVisible();
+  await health.locator('void-diff-actions void-checkbox').click();
+  await expect(page.getByText('1 / 6 viewed')).toBeVisible();
+  await expect(health).not.toHaveAttribute('open', '');
+  await page.reload();
+  await expect(page.getByText('1 / 6 viewed')).toBeVisible();
+});
+
+test('PR files: hunk expansion and truncated full load', async ({ page }) => {
+  await open(page, `${PR}?tab=files&view=unified`);
+  const health = diffFor(page, HEALTH);
+  await expect(health.locator('void-diff-hunk')).toHaveCount(2);
+  await expect(health.locator('void-diff-line[new="1"]')).toHaveCount(0);
+
+  await health.getByRole('button', { name: 'Show 9 lines above' }).click();
+  await expect(health.locator('void-diff-line[new="1"]')).toContainText('package web');
+
+  await health.getByRole('button', { name: 'Show 11 hidden lines' }).click();
+  await expect(health.locator('void-diff-hunk')).toHaveCount(1);
+  await expect(health.locator('void-diff-line[new="25"][old="23"]')).toContainText('status = "unhealthy"');
+
+  await health.getByRole('button', { name: 'Show lines below' }).click();
+  await expect(health.locator('void-diff-line[new="40"]')).toBeAttached();
+
+  const gen = diffFor(page, 'internal/domain/zz_generated.go');
+  await expect(gen.locator('void-diff-empty')).toContainText('too large');
+  await gen.locator('void-button', { hasText: 'Load full diff' }).click();
+  await expect(gen.locator('void-diff-line[kind="add"]')).toContainText('AddedModifiedRenamed');
+
+  await expect(diffFor(page, 'web/public/combine-logo.png').locator('void-diff-empty')).toContainText('Binary file');
+  await expect(diffFor(page, 'internal/app/backend/forge_ci.go').locator('void-diff-empty')).toContainText('renamed without changes');
+  await expect(page.getByText('Showing 6 of 7 changed files')).toBeVisible();
+});
+
+test('PR review: existing threads, draft inline comments and submit', async ({ page }) => {
+  const state = await open(page, `${PR}?tab=files&view=unified`);
+  const health = diffFor(page, HEALTH);
+  await expect(health.locator('void-diff-thread[data-side="right"][data-line="13"]')).toContainText(
+    'Keep the name aligned with the manifest route.',
+  );
+
+  // Comment on line 17 (new side): a press in the line's gutter fires void-diff-comment.
+  await health.locator('void-diff-line[new="17"]').click({ position: { x: 4, y: 4 } });
+  const composer = health.locator('void-diff-thread[data-line="17"] void-textarea textarea');
+  await composer.fill('Close the const block on its own line.');
+  await health.locator('void-button', { hasText: 'Add review comment' }).click();
+  await expect(health.locator('void-diff-thread[data-line="17"]')).toContainText('Pending');
+
+  // Edit the draft, then add one on a removed line (left side).
+  await health.locator('void-diff-thread[data-line="17"] void-button', { hasText: 'Edit' }).click();
+  await health.locator('void-diff-thread[data-line="17"] void-textarea textarea').fill('Closing paren: fine as is.');
+  await health.locator('void-button', { hasText: 'Update comment' }).click();
+  // Keyboard: the focused line takes Enter.
+  await health.locator('void-diff-line[kind="del"][old="14"]').click({ position: { x: 4, y: 4 } });
+  await health.locator('void-diff-thread[data-side="left"][data-line="14"] void-button', { hasText: 'Cancel' }).click();
+  await health.locator('void-diff-line[kind="del"][old="14"]').focus();
+  await page.keyboard.press('Enter');
+  await health.locator('void-diff-thread[data-side="left"][data-line="14"] void-textarea textarea').fill('Dropping the 267 status is right.');
+  await health.locator('void-button', { hasText: 'Add review comment' }).click();
+
+  await expect(page.locator('.cmb-review-bar')).toContainText('2 comments');
+  await page.getByLabel('Review verdict').selectOption('approved');
+  await page.locator('.cmb-review-bar void-textarea textarea').fill('LGTM');
+  await page.locator('.cmb-review-bar void-button', { hasText: 'Submit review' }).click();
+  await expect(page.locator('.cmb-review-bar')).toContainText('Review submitted.');
+
+  expect(state.submitted).toEqual([
+    {
+      state: 'approved',
+      body: 'LGTM',
+      comments: [
+        { path: HEALTH, side: 'right', line: 17, body: 'Closing paren: fine as is.' },
+        { path: HEALTH, side: 'left', line: 14, body: 'Dropping the 267 status is right.' },
+      ],
+    },
+  ]);
+  // Submitted comments come back as threads; drafts are cleared.
+  await expect(health.locator('void-diff-thread[data-side="left"][data-line="14"]')).toContainText('combine-dev');
+  await expect(health.locator('.cmb-draft')).toHaveCount(0);
+});
+
+test('PR overview links inline comments to the files tab anchor', async ({ page }) => {
+  await open(page, PR);
+  await expect(page.getByText('Nice start. One naming nit inline.')).toBeVisible();
+  await page.getByRole('link', { name: /health\.go:13/ }).click();
+  await expect(page).toHaveURL(/tab=files&file=internal%2Finfra%2Fhttpapi%2Fhealth\.go&side=right&line=13/);
+  await expect(diffFor(page, HEALTH).locator('void-diff-line.cmb-anchor[new="13"]')).toBeVisible();
+});
+
+test('PR merge flow and commits tab', async ({ page }) => {
+  const state = await open(page, PR);
+  await page.locator('void-tabs-trigger', { hasText: 'Commits' }).click();
+  await expect(page).toHaveURL(/tab=commits/);
+  await page.getByRole('link', { name: 'feat(ui): scaffold the SolidJS 2 MFE' }).click();
+  await expect(page).toHaveURL(/\/combine\/repos\/combine\/commits\/9988776655/);
+  await page.goBack();
+
+  await page.getByLabel('Merge method').selectOption('squash');
+  await page.locator('void-button', { hasText: 'Merge pull request' }).click();
+  await page.locator('void-button', { hasText: 'Confirm squash' }).click();
+  await expect(page.locator('.cmb-pr-header void-badge', { hasText: 'merged' })).toBeVisible();
+  expect(state.merged).toEqual([{ merge_method: 'squash' }]);
+  await expect(page.locator('void-button', { hasText: 'Merge pull request' })).toHaveCount(0);
+});
+
+test('PR checks: failure log and re-run', async ({ page }) => {
+  const state = await open(page, `${PR}?tab=checks`);
+  await expect(page.getByText('1 failed')).toBeVisible();
+  await page.locator('void-button', { hasText: 'View failure log' }).click();
+  await expect(page.locator('.cmb-log')).toContainText('--- FAIL: TestHealth');
+  await page.locator('void-button', { hasText: 'Re-run failed jobs' }).click();
+  await expect(page.getByText('Re-run requested (1 of 3).')).toBeVisible();
+  expect(state.reruns).toBe(1);
+});
+
+test('compare: no merge base, two-dot toggle and ref switcher', async ({ page }) => {
+  await open(page, '/combine/repos/combine/compare?head=orphan');
+  await expect(page.getByText('No common history')).toBeVisible();
+  await page.locator('void-button', { hasText: 'Compare two-dot' }).click();
+  await expect(page).toHaveURL(/mode=two_dot/);
+  await expect(page.getByText('2 commits ahead')).toBeVisible();
+  await page.getByLabel('Head', { exact: true }).selectOption('feat/combine-ui');
+  await expect(page).toHaveURL(/head=feat%2Fcombine-ui/);
+  await expect(diffFor(page, HEALTH)).toBeVisible();
+});
+
+test('upstream PR: forge link, non-commentable diff, review and merge', async ({ page }) => {
+  await open(page, '/combine/repos/combine/upstream/pulls/42');
+  const link = page.getByRole('link', { name: /View on forge/ });
+  await expect(link).toHaveAttribute('href', 'https://github.com/Work-Fort/Combine/pull/42');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener');
+
+  const submit = page.locator('void-button', { hasText: 'Submit review' });
+  await expect(submit).toHaveAttribute('disabled', '');
+  await page.getByRole('textbox', { name: 'Upstream review body' }).fill('Thanks!');
+  await submit.click();
+  await expect(page.getByText('Review submitted upstream.')).toBeVisible();
+
+  await page.locator('void-tabs-trigger', { hasText: 'Files changed' }).click();
+  await expect(diffFor(page, HEALTH)).not.toHaveAttribute('commentable', '');
+
+  await page.locator('void-button', { hasText: 'Merge upstream' }).click();
+  await page.locator('void-button', { hasText: 'Confirm merge' }).click();
+  await expect(page.getByText('Pull Request successfully merged')).toBeVisible();
+});
+
+test('commit view shows metadata, parents and diff', async ({ page }) => {
+  await open(page, '/combine/repos/combine/commits/a1b2c3d');
+  await expect(page.getByRole('heading', { level: 1, name: 'feat(ui): diff workspace with void-diff and void-tree' })).toBeVisible();
+  await expect(page.getByText('Adds the splitter layout.')).toBeVisible();
+  await expect(page.getByText('dev@example.invalid')).toBeVisible();
+  await expect(diffFor(page, HEALTH)).toBeVisible();
+  await page.locator('dd a', { hasText: '9988776' }).click();
+  await expect(page).toHaveURL(/commits\/9988776655/);
+});
+
+test('deep links and the disconnected banner', async ({ page }) => {
+  await open(page, '/combine?connected=false');
+  await expect(page.locator('void-banner[color="warning"]')).toContainText('unreachable');
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('workfort:deep-link', { detail: { serviceRoute: '/combine', path: '/combine/repos/org/tools' } })),
+  );
+  await expect(page.getByRole('heading', { level: 1, name: 'org/tools' })).toBeVisible();
+  await open(page, '/combine/repos/missing');
+  await expect(page.locator('void-alert-title', { hasText: 'Not found' })).toBeVisible();
+});

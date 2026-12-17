@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Run end-to-end tests (backend selected by COMBINE_DB_* env vars)"
+#MISE description="Run end-to-end tests (backend selected by COMBINE_DB_* env vars) against a binary with the embedded web UI"
+#MISE depends=["build:web"]
 #MISE dir="tests/e2e"
 set -euo pipefail
 

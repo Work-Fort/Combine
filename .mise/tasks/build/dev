@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Build combine (dev, dynamic)"
-#MISE sources=["**/*.go", "**/*.sql", "go.mod", "go.sum"]
+#MISE description="Build combine with the embedded web UI (dev, dynamic)"
+#MISE depends=["build:web"]
+#MISE sources=["**/*.go", "**/*.sql", "go.mod", "go.sum", "web/dist/**"]
 #MISE outputs=["build/combine"]
 set -euo pipefail
 
@@ -11,6 +12,6 @@ VERSION="${VERSION:-dev-$GIT_SHORT_SHA}"
 
 mkdir -p "$BUILD_DIR"
 
-go build -ldflags "-X github.com/Work-Fort/Combine/cmd.Version=$VERSION" \
+go build -tags ui -ldflags "-X github.com/Work-Fort/Combine/cmd.Version=$VERSION" \
   -o "$BUILD_DIR/$BINARY_NAME" ./cmd/combine
 echo "Built $BUILD_DIR/$BINARY_NAME"

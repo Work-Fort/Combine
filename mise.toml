@@ -1,3 +1,34 @@
 [tools]
 go = "1.26.0"
 "aqua:golangci/golangci-lint" = "2.11.4"
+node = "22"
+pnpm = "12"
+
+[tasks."web:install"]
+description = "Install the web UI dependencies (web/)"
+dir = "web"
+run = "pnpm install --frozen-lockfile"
+
+[tasks."build:web"]
+description = "Build the web UI (Vite → web/dist, embedded with -tags ui)"
+depends = ["web:install"]
+dir = "web"
+run = "pnpm build"
+
+[tasks."test:web"]
+description = "Type-check and unit-test the web UI"
+depends = ["web:install"]
+dir = "web"
+run = ["pnpm typecheck", "pnpm test"]
+
+[tasks."e2e:web"]
+description = "Playwright E2E tests of the web UI against a mocked API (needs a Playwright browser)"
+depends = ["web:install"]
+dir = "web"
+run = "pnpm exec playwright test"
+
+[tasks."dev:web"]
+description = "Run the web UI dev server (proxies /api to COMBINE_URL)"
+depends = ["web:install"]
+dir = "web"
+run = "pnpm dev"
