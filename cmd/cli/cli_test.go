@@ -66,6 +66,8 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 			_, _ = w.Write([]byte(`{"repo":"org/app","branches":[{"ref":"refs/heads/main","action":"unchanged"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/upstream/publish":
 			_, _ = w.Write([]byte(`{"repo":"org/app","branch":"feat/x","upstream_branch":"pr/x","commit":"abc123","upstream_url":"https://github.com/org/app.git","dry_run":false,"pushed":true}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/upstream/unpublish":
+			_, _ = w.Write([]byte(`{"repo":"org/app","upstream_branch":"pr/x","commit":"abc123","upstream_url":"https://github.com/org/app.git","dry_run":false,"deleted":true}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/org/app/issues":
 			_, _ = w.Write([]byte(`[{"number":3,"title":"Bug","status":"open","author":{"username":"alice"},"labels":["p1"]}]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/app/issues":
@@ -201,6 +203,15 @@ func TestReposAndIssuesAndPRsAndReviewsCLI(t *testing.T) {
 		if v, ok := calls[len(calls)-1].Body["force_with_lease"]; !ok || v != lease {
 			t.Fatalf("force_with_lease = %v (sent: %t), want %q", v, ok, lease)
 		}
+	}
+	if _, err := runCLICmd(t, NewReposCmd(), "", "unpublish", "org/app", "pr/x"); err == nil || !strings.Contains(err.Error(), "--expected-sha") {
+		t.Fatalf("repos unpublish without --expected-sha: err=%v, want it required", err)
+	}
+	if out, err := runCLICmd(t, NewReposCmd(), "", "unpublish", "org/app", "pr/x", "--expected-sha="+sha); err != nil || !strings.Contains(out, "deleted pr/x at abc123") {
+		t.Fatalf("repos unpublish: out=%q err=%v", out, err)
+	}
+	if b := calls[len(calls)-1].Body; b["upstream_branch"] != "pr/x" || b["expected_sha"] != sha || b["dry_run"] != false {
+		t.Fatalf("repos unpublish body = %v", b)
 	}
 	if _, err := runCLICmd(t, NewReposCmd(), "", "import", "org/app", "--upstream", "https://github.com/org/app.git", "--allow-trunk-force-push"); err != nil || calls[len(calls)-1].Body["allow_trunk_force_push"] != true {
 		t.Fatalf("repos import --allow-trunk-force-push: body=%v err=%v", calls[len(calls)-1].Body, err)

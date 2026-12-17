@@ -46,6 +46,7 @@ func NewReposCmd() *cobra.Command {
 		newReposUpstreamCmd(opts),
 		newReposSyncCmd(opts),
 		newReposPublishCmd(opts),
+		newReposUnpublishCmd(opts),
 		newReposEventsCmd(opts),
 		newReposForgeCmd(opts),
 	)
@@ -532,6 +533,66 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 	pubCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and resolve without pushing to upstream")
 	pubCmd.Flags().StringVar(&lease, "force-with-lease", "", "Publish a rewritten branch, only if the upstream branch is still at this full commit `SHA`")
 	return pubCmd
+}
+
+type unpublishBranchResultItem struct {
+	Repo           string `json:"repo"`
+	UpstreamBranch string `json:"upstream_branch"`
+	UpstreamURL    string `json:"upstream_url"`
+	Commit         string `json:"commit"`
+	DryRun         bool   `json:"dry_run"`
+	Deleted        bool   `json:"deleted"`
+	AlreadyGone    bool   `json:"already_gone"`
+}
+
+func newReposUnpublishCmd(opts *cliOptions) *cobra.Command {
+	var expected string
+	var dryRun bool
+
+	cmd := &cobra.Command{
+		Use:   "unpublish <repo> <upstream-branch> --expected-sha=<sha>",
+		Short: "Delete one published feature branch on upstream GitHub (the branch in Combine is kept)",
+		Long: "Delete one published feature branch on upstream GitHub, only if it is still at the expected commit.\n" +
+			"GitHub closes an open pull request whose head branch is deleted. The branch in Combine is not changed.\n" +
+			"The default branch, upstream_public_branches, main, master and tags are always refused.",
+		Args: cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			if !c.Flags().Changed("expected-sha") {
+				return fmt.Errorf("--expected-sha is required: the full commit SHA the upstream branch is expected to be at")
+			}
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{
+				"upstream_branch": args[1],
+				"expected_sha":    expected,
+				"dry_run":         dryRun,
+			}
+			var res unpublishBranchResultItem
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/upstream/unpublish", payload, &res)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			out := c.OutOrStdout()
+			switch {
+			case res.AlreadyGone:
+				_, err = fmt.Fprintf(out, "already gone: upstream has no branch %s (%s); nothing changed\n", res.UpstreamBranch, res.UpstreamURL)
+			case res.DryRun:
+				_, err = fmt.Fprintf(out, "dry-run: would delete %s at %s (%s)\n", res.UpstreamBranch, res.Commit, res.UpstreamURL)
+			default:
+				_, err = fmt.Fprintf(out, "deleted %s at %s (%s)\nrestore with: combine repos publish %s <branch> --as %s (from a Combine branch at %s)\n",
+					res.UpstreamBranch, res.Commit, res.UpstreamURL, args[0], res.UpstreamBranch, res.Commit)
+			}
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&expected, "expected-sha", "", "Delete only if the upstream branch is still at this full commit `SHA` (required)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Check the branch and SHA without deleting anything")
+	return cmd
 }
 
 func bindEventFlags(c *cobra.Command, events *bool, releaseWorkflow *string) {

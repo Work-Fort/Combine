@@ -378,4 +378,45 @@ func TestSelectiveUpstreamSyncAndPublish(t *testing.T) {
 	if out, err := runGitE2E(t, localWork, nil, "tag", "-l", "v0.2.0"); err != nil || out != "v0.2.0" {
 		t.Fatalf("expected synced tag v0.2.0 in Combine, got %q (err=%v)", out, err)
 	}
+
+	// 7. Unpublish the merged feature branch on the upstream; Combine keeps it.
+	unpublish := "/api/v1/repos/sync-repo/upstream/unpublish"
+	for _, tc := range []struct {
+		req  map[string]any
+		want int
+	}{
+		{map[string]any{"upstream_branch": "feat/pr-ready"}, http.StatusBadRequest},
+		{map[string]any{"upstream_branch": "feat/pr-ready", "expected_sha": newSHA[:12]}, http.StatusBadRequest},
+		{map[string]any{"upstream_branch": "feat/pr-ready", "expected_sha": oldSHA}, http.StatusConflict},
+		{map[string]any{"upstream_branch": "main", "expected_sha": newSHA}, http.StatusForbidden},
+		{map[string]any{"upstream_branch": "refs/tags/v0.2.0", "expected_sha": newSHA}, http.StatusBadRequest},
+		{map[string]any{"upstream_branch": "feat/pr-ready", "expected_sha": newSHA, "dry_run": true}, http.StatusOK},
+	} {
+		if code, body = doCombineAPI(t, d, tok, http.MethodPost, unpublish, tc.req); code != tc.want {
+			t.Fatalf("unpublish %v = %d, want %d: %s", tc.req, code, tc.want, body)
+		}
+	}
+	if got, _ := runGitE2E(t, upstreamBare, nil, "rev-parse", "refs/heads/feat/pr-ready"); strings.TrimSpace(got) != newSHA {
+		t.Fatalf("upstream feat/pr-ready after refused and dry-run unpublishes = %q, want %s", got, newSHA)
+	}
+
+	var unpub struct {
+		Commit      string `json:"commit"`
+		Deleted     bool   `json:"deleted"`
+		AlreadyGone bool   `json:"already_gone"`
+	}
+	code, body = doCombineAPI(t, d, tok, http.MethodPost, unpublish, map[string]any{"upstream_branch": "feat/pr-ready", "expected_sha": newSHA})
+	if err := json.Unmarshal(body, &unpub); code != http.StatusOK || err != nil || !unpub.Deleted || unpub.Commit != newSHA {
+		t.Fatalf("unpublish = %d %s (err=%v)", code, body, err)
+	}
+	if upRefs, _ = runGitE2E(t, upstreamBare, nil, "for-each-ref", "--format=%(refname)", "refs/heads"); strings.Contains(upRefs, "feat/pr-ready") {
+		t.Fatalf("feat/pr-ready still on upstream:\n%s", upRefs)
+	}
+	if out, err := runGitE2E(t, localWork, nil, "ls-remote", "origin", "refs/heads/feat/pr-ready"); err != nil || !strings.HasPrefix(out, newSHA) {
+		t.Fatalf("Combine feat/pr-ready after unpublish = %q (err=%v), want %s", out, err, newSHA)
+	}
+	code, body = doCombineAPI(t, d, tok, http.MethodPost, unpublish, map[string]any{"upstream_branch": "feat/pr-ready", "expected_sha": newSHA})
+	if err := json.Unmarshal(body, &unpub); code != http.StatusOK || err != nil || !unpub.AlreadyGone || unpub.Deleted {
+		t.Fatalf("second unpublish = %d %s (err=%v), want already gone", code, body, err)
+	}
 }
