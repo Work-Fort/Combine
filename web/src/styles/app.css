@@ -1,0 +1,377 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Combine UI layout. Colours come only from @voidable/theme tokens. */
+
+.cmb-shell {
+  padding: var(--void-space-4, 1rem);
+  display: flex;
+  flex-direction: column;
+  gap: var(--void-gap-group, 1rem);
+  min-inline-size: 0;
+}
+
+.cmb-muted {
+  color: var(--void-color-text-muted);
+}
+
+.cmb-small {
+  font-size: 0.875em;
+}
+
+.cmb-pad {
+  padding: var(--void-space-3, 0.75rem);
+}
+
+.cmb-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-wrap {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.cmb-add,
+.cmb-ok {
+  color: var(--void-color-success);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmb-del,
+.cmb-bad {
+  color: var(--void-color-error);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmb-sha {
+  font-family: var(--void-font-mono);
+  font-size: 0.85em;
+  color: var(--void-color-text-secondary);
+}
+
+.cmb-loading {
+  display: grid;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--void-gap-section, 1.5rem) var(--void-gap-group, 1rem);
+  align-items: start;
+}
+
+.cmb-prose,
+.cmb-comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmb-pre,
+.cmb-commit-body {
+  font-family: var(--void-font-mono);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: var(--void-space-3, 0.75rem);
+  background: var(--void-color-bg-secondary);
+  border: 1px solid var(--void-color-border);
+  border-radius: var(--void-radius-md);
+}
+
+.cmb-log-body {
+  max-block-size: 28rem;
+  overflow: auto;
+  white-space: pre;
+}
+
+.cmb-compare-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--void-space-3, 0.75rem);
+}
+
+/* PR header & review */
+.cmb-pr-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-merge {
+  flex-wrap: wrap;
+}
+
+.cmb-merge void-select {
+  min-inline-size: 13rem;
+}
+
+.cmb-review-actions void-select {
+  min-inline-size: 10rem;
+}
+
+.cmb-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--void-gap-group, 1rem);
+}
+
+.cmb-review-comments {
+  list-style: none;
+  margin: var(--void-space-2, 0.5rem) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-review-comments li {
+  padding-inline-start: var(--void-space-3, 0.75rem);
+  border-inline-start: 2px solid var(--void-color-border-strong);
+}
+
+.cmb-review-bar {
+  position: sticky;
+  inset-block-end: var(--void-space-2, 0.5rem);
+  z-index: 3;
+}
+
+.cmb-review-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--void-space-3, 0.75rem);
+}
+
+.cmb-review-row > void-textarea {
+  flex: 1 1 20rem;
+}
+
+.cmb-review-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+/* Diff workspace */
+.cmb-diffview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--void-space-3, 0.75rem);
+  min-inline-size: 0;
+}
+
+.cmb-diff-toolbar {
+  flex-wrap: wrap;
+}
+
+.cmb-diff-splitter {
+  block-size: max(30rem, calc(100vh - 14rem));
+  border: 1px solid var(--void-color-border);
+  border-radius: var(--void-radius-md);
+}
+
+.cmb-pane {
+  overflow: auto;
+  min-inline-size: 0;
+}
+
+.cmb-tree-pane {
+  background: var(--void-color-bg-secondary);
+}
+
+.cmb-tree-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: grid;
+  gap: var(--void-space-2, 0.5rem);
+  padding: var(--void-space-2, 0.5rem);
+  background: var(--void-color-bg-secondary);
+  border-block-end: 1px solid var(--void-color-border);
+}
+
+.cmb-viewed-progress {
+  display: grid;
+  gap: var(--void-space-1, 0.25rem);
+  font-size: 0.8125em;
+  color: var(--void-color-text-muted);
+}
+
+.cmb-tree-pane void-tree {
+  padding: var(--void-space-1, 0.25rem);
+}
+
+.cmb-status {
+  display: inline-block;
+  min-inline-size: 1.1em;
+  font-family: var(--void-font-mono);
+  font-weight: 600;
+  text-align: center;
+}
+
+.cmb-status-added {
+  color: var(--void-color-success);
+}
+
+.cmb-status-modified {
+  color: var(--void-color-warning);
+}
+
+.cmb-status-deleted {
+  color: var(--void-color-error);
+}
+
+.cmb-status-renamed {
+  color: var(--void-color-info);
+}
+
+void-tree-item.cmb-viewed > void-tree-item-label {
+  color: var(--void-color-text-muted);
+}
+
+.cmb-viewed-mark {
+  color: var(--void-color-success);
+}
+
+void-tree-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--void-space-1, 0.25rem);
+  font-size: 0.8125em;
+}
+
+.cmb-files-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--void-space-3, 0.75rem);
+  padding: var(--void-space-2, 0.5rem);
+}
+
+.cmb-files-pane > void-diff {
+  flex: none;
+}
+
+void-diff-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+void-diff-expand {
+  display: flex;
+  justify-content: center;
+  gap: var(--void-space-3, 0.75rem);
+}
+
+void-diff-expand button {
+  font: inherit;
+  font-size: 0.8125em;
+  color: var(--void-color-text-secondary);
+  background: none;
+  border: 0;
+  padding: var(--void-space-1, 0.25rem) var(--void-space-2, 0.5rem);
+  border-radius: var(--void-radius-sm);
+  cursor: pointer;
+}
+
+void-diff-expand button:hover {
+  color: var(--void-color-text);
+  background: var(--void-color-bg-hover);
+}
+
+void-diff-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--void-space-3, 0.75rem);
+}
+
+.cmb-anchor,
+.cmb-anchor > void-diff-cell {
+  outline: 2px solid var(--void-color-highlight);
+  outline-offset: -2px;
+}
+
+.cmb-file-error {
+  margin: var(--void-space-2, 0.5rem);
+}
+
+/* Inline review threads */
+.cmb-thread {
+  display: grid;
+  gap: var(--void-space-2, 0.5rem);
+  padding: var(--void-space-2, 0.5rem) var(--void-space-3, 0.75rem);
+  font-family: var(--void-font-sans);
+  white-space: normal;
+}
+
+.cmb-comment {
+  display: grid;
+  gap: var(--void-space-1, 0.25rem);
+  padding: var(--void-space-2, 0.5rem) var(--void-space-3, 0.75rem);
+  background: var(--void-color-surface);
+  border: 1px solid var(--void-color-border);
+  border-radius: var(--void-radius-md);
+}
+
+.cmb-comment header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--void-space-2, 0.5rem);
+  font-size: 0.875em;
+}
+
+.cmb-draft {
+  border-style: dashed;
+  border-color: var(--void-color-caution);
+}
+
+.cmb-composer {
+  display: grid;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+/* Syntax highlighting (only --void-color-syntax-* tokens). */
+.tok-keyword {
+  color: var(--void-color-syntax-keyword);
+}
+
+.tok-string {
+  color: var(--void-color-syntax-string);
+}
+
+.tok-comment {
+  color: var(--void-color-syntax-comment);
+  font-style: italic;
+}
+
+.tok-number {
+  color: var(--void-color-syntax-number);
+}
+
+.tok-function {
+  color: var(--void-color-syntax-function);
+}
+
+.tok-type {
+  color: var(--void-color-syntax-type);
+}
+
+.tok-operator {
+  color: var(--void-color-syntax-operator);
+}
+
+.tok-punctuation {
+  color: var(--void-color-syntax-punctuation);
+}
+
+.cmb-checks,
+.cmb-log {
+  display: grid;
+  gap: var(--void-space-3, 0.75rem);
+}

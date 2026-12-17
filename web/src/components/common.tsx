@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { APIError } from '../client';
+import { relativeTime } from '../lib/format';
+import { useNav, type Query } from '../lib/nav';
+import type { Route } from '../lib/routes';
+import type { PullStatus } from '../types';
+
+/** An in-app link: a real href (new tab works), pushState on plain clicks. */
+export function Link(props: { to: Route; query?: Query; class?: string; children: JSX.Element; 'aria-label'?: string }) {
+  const nav = useNav();
+  return (
+    <a
+      href={nav.href(props.to, props.query)}
+      class={props.class}
+      aria-label={props['aria-label']}
+      onClick={(e: MouseEvent) => {
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        nav.go(props.to, props.query);
+      }}
+    >
+      {props.children}
+    </a>
+  );
+}
+
+/** Human-readable title and description for an API error. */
+export function describeError(err: unknown): { title: string; detail: string } {
+  if (err instanceof APIError) {
+    switch (err.status) {
+      case 0:
+        return { title: 'Combine is unreachable', detail: err.message };
+      case 401:
+        return { title: 'Sign in required', detail: 'Your session has expired or you are not signed in.' };
+      case 403:
+        return { title: 'Permission denied', detail: "You don't have access to this. Ask a Combine admin for access." };
+      case 404:
+        return { title: 'Not found', detail: err.message || 'It may have been deleted or renamed.' };
+      case 422:
+        return { title: 'Cannot be shown', detail: err.message };
+      default:
+        return { title: `Request failed (${err.status})`, detail: err.message };
+    }
+  }
+  return { title: 'Something went wrong', detail: err instanceof Error ? err.message : String(err) };
+}
+
+export function ErrorState(props: { error: unknown; onRetry?: () => void }) {
+  const d = () => describeError(props.error);
+  return (
+    <void-alert color={props.error instanceof APIError && props.error.status === 403 ? 'warning' : 'error'} role="alert">
+      <void-alert-title>{d().title}</void-alert-title>
+      <void-alert-description>{d().detail}</void-alert-description>
+      <Show when={props.onRetry}>
+        <void-alert-actions>
+          <void-button size="sm" onClick={() => props.onRetry?.()}>
+            Retry
+          </void-button>
+        </void-alert-actions>
+      </Show>
+    </void-alert>
+  );
+}
+
+export function EmptyState(props: { title: string; children?: JSX.Element }) {
+  return (
+    <void-empty bordered size="sm">
+      <h3>{props.title}</h3>
+      <Show when={props.children}>
+        <p>{props.children}</p>
+      </Show>
+    </void-empty>
+  );
+}
+
+export function LoadingRows(props: { rows?: number }) {
+  return (
+    <div class="cmb-loading" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: props.rows ?? 3 }).map(() => (
+        <void-skeleton />
+      ))}
+    </div>
+  );
+}
+
+const STATUS_COLOR: Record<string, 'success' | 'info' | 'error' | 'default'> = {
+  open: 'success',
+  merged: 'info',
+  closed: 'error',
+};
+
+export function PullStatusBadge(props: { status: PullStatus | string; draft?: boolean }) {
+  return (
+    <void-badge color={props.draft ? 'default' : (STATUS_COLOR[props.status] ?? 'default')} variant="outline">
+      {props.draft ? 'draft' : props.status}
+    </void-badge>
+  );
+}
+
+export function Time(props: { iso?: string | null }) {
+  return (
+    <Show when={props.iso}>
+      <time datetime={props.iso!} title={props.iso!}>
+        {relativeTime(props.iso)}
+      </time>
+    </Show>
+  );
+}
+
+export function Sha(props: { sha?: string | null; label?: string }) {
+  return (
+    <Show when={props.sha}>
+      <code class="cmb-sha" title={props.sha!}>
+        {props.label ? `${props.label} ` : ''}
+        {props.sha!.slice(0, 7)}
+      </code>
+    </Show>
+  );
+}
+
+export function Breadcrumbs(props: { repo?: string; current?: string }) {
+  return (
+    <void-breadcrumbs>
+      <void-breadcrumbs-list>
+        <void-breadcrumbs-item>
+          <Link to={{ kind: 'home' }}>Combine</Link>
+        </void-breadcrumbs-item>
+        <Show when={props.repo}>
+          <void-breadcrumbs-item aria-current={props.current ? undefined : 'page'}>
+            <Show when={props.current} fallback={props.repo}>
+              <Link to={{ kind: 'repo', repo: props.repo! }}>{props.repo}</Link>
+            </Show>
+          </void-breadcrumbs-item>
+        </Show>
+        <Show when={props.current}>
+          <void-breadcrumbs-item aria-current="page">{props.current}</void-breadcrumbs-item>
+        </Show>
+      </void-breadcrumbs-list>
+    </void-breadcrumbs>
+  );
+}
+
+/** Copies text to the clipboard; resolves false when the browser refuses. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

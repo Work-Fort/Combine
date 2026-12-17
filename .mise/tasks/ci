@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-#MISE description="Run all CI checks (lint + unit tests + e2e against default backend)"
-#MISE depends=["lint", "test", "e2e"]
+#MISE description="Run all CI checks (lint + Go and web unit tests + e2e against default backend)"
+#MISE depends=["lint", "test", "test:web", "e2e"]
 set -euo pipefail

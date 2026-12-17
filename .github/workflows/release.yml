@@ -45,7 +45,7 @@ jobs:
           default_bump: false
           release_branches: ^master$
           tag_prefix: v
-          path_filter: cmd,internal,go.mod,go.sum,Dockerfile
+          path_filter: cmd,internal,web,go.mod,go.sum,Dockerfile
 
       - name: Check if new tag was created
         id: check_tag
@@ -73,6 +73,9 @@ jobs:
           go-version: '1.26'
 
       - uses: jdx/mise-action@v3
+
+      - name: Build web UI
+        run: mise run build:web
 
       - name: Build release binaries
         env:
@@ -128,7 +131,7 @@ jobs:
           GIT_DATE: ${{ steps.git.outputs.date }}
         run: |
           VERSION=$(echo "$TAG" | sed 's/^v//')
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags ui -trimpath \
             -ldflags "-s -w \
               -X github.com/Work-Fort/Combine/cmd.Version=${VERSION} \
               -X github.com/Work-Fort/Combine/cmd.CommitSHA=${GIT_SHA} \

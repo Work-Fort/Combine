@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: Apache-2.0
+// A stateful in-memory Combine API for Playwright (page.route). It serves the
+// same JSON shapes as internal/infra/httpapi.
+import type { Page, Route } from '@playwright/test';
+import type { DiffFile, DiffHunk, DiffLine, Review, StructuredDiff } from '../src/types';
+
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const BASE = '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567';
+const MB = '9988776655443322110000aabbccddeeff001122';
+
+/** The new side of internal/infra/httpapi/health.go (served by /blobs/lines). */
+export const HEALTH_GO: string[] = [
+  'package web',
+  '',
+  'import (',
+  '\t"crypto/sha256"',
+  '\t"encoding/hex"',
+  '\t"io/fs"',
+  '\t"net/http"',
+  '\t"strings"',
+  ')',
+  '',
+  '// uiManifest is the service discovery manifest returned by GET /ui/health.',
+  'const (',
+  '\tuiName    = "combine"',
+  '\tuiLabel   = "Combine"',
+  '\tuiRoute   = "/combine"',
+  '\tuiDisplay = "menu"',
+  ')',
+  '',
+  'func handleHealth(w http.ResponseWriter, r *http.Request) {',
+  '\tstore := domain.StoreFromContext(r.Context())',
+  '\tstatus := "healthy"',
+  '\tcode := http.StatusOK',
+  '',
+  '\tif store == nil || store.Ping(r.Context()) != nil {',
+  '\t\tstatus = "unhealthy"',
+  '\t\tcode = http.StatusServiceUnavailable',
+  '\t}',
+  '',
+  '\twriteJSON(w, code, map[string]string{"status": status})',
+  '}',
+  '',
+  '/* registerUIRoutes mounts GET /ui/health and the static UI at /ui/*.',
+  '   Without remoteEntry.js the health check answers 503. */',
+  'func registerUIRoutes(router *mux.Router, fsys fs.FS, ver string) {',
+  '\thasRemoteEntry := uiFileExists(fsys, "remoteEntry.js")',
+  '\tver = strings.TrimSpace(ver)',
+  '\tif ver == "" {',
+  '\t\tver = "dev"',
+  '\t}',
+  '\tstatus, code := "unavailable", http.StatusServiceUnavailable',
+  '\tif hasRemoteEntry {',
+  '\t\tstatus, code = "ok", http.StatusOK',
+  '\t}',
+  '\t_ = status',
+  '\t_ = code',
+  '}',
+  '',
+  'func computeUIHash(fsys fs.FS) string {',
+  '\th := sha256.New()',
+  '\t_ = fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {',
+  '\t\tif err != nil || d.IsDir() {',
+  '\t\t\treturn nil',
+  '\t\t}',
+  '\t\treturn nil',
+  '\t})',
+  '\treturn hex.EncodeToString(h.Sum(nil))[:16]',
+  '}',
+  '',
+  'func uiFileExists(fsys fs.FS, name string) bool {',
+  '\tf, err := fsys.Open(name)',
+  '\tif err != nil {',
+  '\t\treturn false',
+  '\t}',
+  '\t_ = f.Close()',
+  '\treturn true',
+  '}',
+];
+
+type Op = ['c' | 'a', number] | ['d', string];
+
+function hunk(head: string[], oldStart: number, newStart: number, ops: Op[], fn = ''): DiffHunk {
+  let o = oldStart;
+  let n = newStart;
+  const lines: DiffLine[] = ops.map((op) => {
+    if (op[0] === 'd') return { type: 'del', old_line: o++, content: op[1] };
+    if (op[0] === 'a') return { type: 'add', new_line: n++, content: head[op[1] - 1] };
+    return { type: 'context', old_line: o++, new_line: n++, content: head[op[1] - 1] };
+  });
+  const oldLines = lines.filter((l) => l.type !== 'add').length;
+  const newLines = lines.filter((l) => l.type !== 'del').length;
+  return {
+    header: `@@ -${oldStart},${oldLines} +${newStart},${newLines} @@${fn ? ` ${fn}` : ''}`,
+    old_start: oldStart,
+    old_lines: oldLines,
+    new_start: newStart,
+    new_lines: newLines,
+    lines,
+  };
+}
+
+const ROUTES_TS = [
+  "// SPDX-License-Identifier: Apache-2.0",
+  "export type Route = { kind: 'home' } | { kind: 'repo'; repo: string };",
+  '',
+  '/** Parses a Combine path. */',
+  'export function parse(path: string): Route | null {',
+  "  if (!path.startsWith('/combine')) return null;",
+  "  const rest = path.slice('/combine/repos/'.length);",
+  "  return rest ? { kind: 'repo', repo: decodeURIComponent(rest) } : { kind: 'home' };",
+  '}',
+  '',
+  'export const MAX_SEGMENTS = 16;',
+];
+
+export function prDiff(): StructuredDiff {
+  const health: DiffFile = {
+    path: 'internal/infra/httpapi/health.go',
+    status: 'modified',
+    is_binary: false,
+    is_truncated: false,
+    additions: 8,
+    deletions: 4,
+    old_sha: BASE,
+    new_sha: HEAD,
+    hunks: [
+      hunk(
+        HEALTH_GO,
+        10,
+        10,
+        [
+          ['c', 10],
+          ['d', '// uiManifest is Combine\'s headless service manifest.'],
+          ['a', 11],
+          ['c', 12],
+          ['d', '\tuiName    = "combine-headless"'],
+          ['d', '\tuiStatus  = 267'],
+          ['a', 13],
+          ['a', 14],
+          ['a', 15],
+          ['a', 16],
+          ['c', 17],
+          ['c', 18],
+          ['c', 19],
+        ],
+        'package web',
+      ),
+      hunk(
+        HEALTH_GO,
+        29,
+        31,
+        [
+          ['c', 31],
+          ['a', 32],
+          ['a', 33],
+          ['c', 34],
+          ['c', 35],
+          ['d', '\tver = ver'],
+          ['a', 36],
+          ['c', 37],
+          ['c', 38],
+          ['c', 39],
+        ],
+        'func handleHealth(w http.ResponseWriter, r *http.Request) {',
+      ),
+    ],
+  };
+  const routes: DiffFile = {
+    path: 'web/src/lib/routes.ts',
+    status: 'added',
+    is_binary: false,
+    is_truncated: false,
+    additions: ROUTES_TS.length,
+    deletions: 0,
+    hunks: [
+      {
+        header: `@@ -0,0 +1,${ROUTES_TS.length} @@`,
+        old_start: 0,
+        old_lines: 0,
+        new_start: 1,
+        new_lines: ROUTES_TS.length,
+        lines: ROUTES_TS.map((content, i) => ({ type: 'add' as const, new_line: i + 1, content })),
+      },
+    ],
+  };
+  const deleted: DiffFile = {
+    path: 'docs/headless-ui.md',
+    status: 'deleted',
+    is_binary: false,
+    is_truncated: false,
+    additions: 0,
+    deletions: 3,
+    hunks: [
+      {
+        header: '@@ -1,3 +0,0 @@',
+        old_start: 1,
+        old_lines: 3,
+        new_start: 0,
+        new_lines: 0,
+        lines: [
+          { type: 'del', old_line: 1, content: '# Headless UI' },
+          { type: 'del', old_line: 2, content: '' },
+          { type: 'del', old_line: 3, content: 'Combine answers 267 on /ui/health.' },
+        ],
+      },
+    ],
+  };
+  const renamed: DiffFile = {
+    path: 'internal/app/backend/forge_ci.go',
+    old_path: 'internal/app/forge_ci.go',
+    status: 'renamed',
+    is_binary: false,
+    is_truncated: false,
+    additions: 0,
+    deletions: 0,
+    hunks: [],
+  };
+  const binary: DiffFile = {
+    path: 'web/public/combine-logo.png',
+    status: 'added',
+    is_binary: true,
+    is_truncated: false,
+    additions: 0,
+    deletions: 0,
+  };
+  const truncated: DiffFile = {
+    path: 'internal/domain/zz_generated.go',
+    status: 'modified',
+    is_binary: false,
+    is_truncated: true,
+    additions: 4200,
+    deletions: 3900,
+  };
+  return {
+    base_sha: BASE,
+    head_sha: HEAD,
+    merge_base_sha: MB,
+    truncated: true,
+    total_files: 7,
+    files: [health, routes, deleted, renamed, binary, truncated],
+  };
+}
+
+export function fullGenerated(): StructuredDiff {
+  return {
+    base_sha: BASE,
+    head_sha: HEAD,
+    truncated: false,
+    total_files: 1,
+    files: [
+      {
+        path: 'internal/domain/zz_generated.go',
+        status: 'modified',
+        is_binary: false,
+        is_truncated: false,
+        additions: 1,
+        deletions: 1,
+        hunks: [
+          {
+            header: '@@ -1,3 +1,3 @@',
+            old_start: 1,
+            old_lines: 3,
+            new_start: 1,
+            new_lines: 3,
+            lines: [
+              { type: 'context', old_line: 1, new_line: 1, content: '// Code generated by stringer. DO NOT EDIT.' },
+              { type: 'del', old_line: 2, content: 'const _Kind_name = "AddedModified"' },
+              { type: 'add', new_line: 2, content: 'const _Kind_name = "AddedModifiedRenamed"' },
+              { type: 'context', old_line: 3, new_line: 3, content: '' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const now = Date.parse('2026-12-17T20:00:00Z');
+const ago = (h: number) => new Date(now - h * 3600_000).toISOString();
+
+export function createState() {
+  const repos = [
+    {
+      name: 'combine',
+      description: 'Git hosting and forge integration for WorkFort',
+      project_name: 'workfort',
+      private: false,
+      mirror: false,
+      hidden: false,
+      upstream_url: 'https://github.com/Work-Fort/Combine.git',
+      upstream_sync_mode: 'auto',
+      upstream_last_sync_at: ago(0.2),
+      upstream_last_sync_status: 'ok',
+      upstream_events: true,
+      allow_squash_merge: true,
+      allow_merge_commit: true,
+      allow_rebase_merge: false,
+      created_at: ago(2000),
+      updated_at: ago(1),
+      default_branch: 'master',
+    },
+    {
+      name: 'org/tools',
+      description: 'Shared developer tooling',
+      project_name: 'org',
+      private: true,
+      mirror: false,
+      hidden: false,
+      upstream_events: false,
+      allow_squash_merge: true,
+      allow_merge_commit: true,
+      allow_rebase_merge: true,
+      created_at: ago(900),
+      updated_at: ago(30),
+      default_branch: 'main',
+    },
+    {
+      name: 'documentation',
+      description: '',
+      project_name: '',
+      private: false,
+      mirror: false,
+      hidden: false,
+      upstream_url: 'git@github.com:Work-Fort/Documentation.git',
+      upstream_last_sync_status: 'error',
+      upstream_last_sync_error: 'authentication failed',
+      upstream_events: false,
+      allow_squash_merge: true,
+      allow_merge_commit: true,
+      allow_rebase_merge: true,
+      created_at: ago(500),
+      updated_at: ago(200),
+      default_branch: 'main',
+    },
+  ];
+  const pr = {
+    number: 7,
+    title: 'feat(ui): Combine web UI with diff and review workspace',
+    body: 'Adds the SolidJS 2 MFE under web/.\n\n- structured diffs with word-level changes\n- inline review threads\n- CI checks tab',
+    source_branch: 'feat/combine-ui',
+    target_branch: 'master',
+    status: 'open',
+    mergeable: true,
+    author: { id: 'u1', username: 'combine-dev' },
+    created_at: ago(5),
+    updated_at: ago(0.5),
+    base_sha: BASE,
+    head_sha: HEAD,
+    merge_base_sha: MB,
+  } as Record<string, unknown>;
+  const reviews: Review[] = [
+    {
+      id: 1,
+      author: { id: 'u2', username: 'combine-lead' },
+      state: 'changes_requested',
+      body: 'Nice start. One naming nit inline.',
+      comments: [
+        { id: 11, path: 'internal/infra/httpapi/health.go', line: 13, side: 'right', body: 'Keep the name aligned with the manifest route.', created_at: ago(2) },
+      ],
+      created_at: ago(2),
+    },
+  ];
+  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0 };
+}
+
+export type MockState = ReturnType<typeof createState>;
+
+const commits = [
+  { sha: HEAD, short_sha: HEAD.slice(0, 7), message: 'feat(ui): diff workspace with void-diff and void-tree\n\nAdds the splitter layout.', author: 'combine-dev', author_email: 'dev@example.invalid', date: ago(1), parents: [MB] },
+  { sha: MB, short_sha: MB.slice(0, 7), message: 'feat(ui): scaffold the SolidJS 2 MFE', author: 'combine-dev', author_email: 'dev@example.invalid', date: ago(4), parents: [BASE] },
+];
+
+function json(route: Route, body: unknown, status = 200) {
+  return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+/** Installs the mock API on a page. Returns the mutable state. */
+export async function installMockAPI(page: Page, state: MockState = createState()): Promise<MockState> {
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const p = decodeURIComponent(url.pathname.replace(/^.*\/api\/v1/, ''));
+    const q = url.searchParams;
+    const method = req.method();
+    const body = req.postDataJSON?.() as Record<string, unknown> | undefined;
+    let m: RegExpMatchArray | null;
+
+    if (p === '/repos') return json(route, state.repos);
+    if (p === '/pulls') {
+      const status = q.get('status') ?? 'open';
+      const all: Record<string, unknown>[] = [
+        { ...state.pr, repo: 'combine' },
+        { ...state.pr, repo: 'org/tools', number: 3, title: 'chore: bump golangci-lint', status: 'merged', source_branch: 'chore/lint', target_branch: 'main', updated_at: ago(30) },
+      ];
+      return json(route, all.filter((x) => status === 'all' || x.status === status));
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)\/diff$/))) {
+      if (q.get('path') === 'internal/domain/zz_generated.go' && q.get('full') === 'true') return json(route, fullGenerated());
+      return json(route, prDiff());
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)\/commits$/))) return json(route, commits);
+    if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)\/reviews$/))) {
+      if (method === 'POST') {
+        state.submitted.push(body);
+        const r: Review = {
+          id: state.reviews.length + 1,
+          author: { id: 'u1', username: 'combine-dev' },
+          state: (body?.state as Review['state']) ?? 'commented',
+          body: (body?.body as string) ?? '',
+          comments: ((body?.comments as { path: string; line: number; side: 'left' | 'right'; body: string }[]) ?? []).map((c, i) => ({ ...c, id: 100 + i, created_at: ago(0) })),
+          created_at: ago(0),
+        };
+        state.reviews.push(r);
+        return json(route, r, 201);
+      }
+      return json(route, state.reviews);
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)\/merge$/))) {
+      state.merged.push(body);
+      Object.assign(state.pr, { status: 'merged', merged_at: ago(0), merged_by: { id: 'u1', username: 'combine-dev' }, merge_method: body?.merge_method });
+      return json(route, state.pr);
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)$/))) {
+      if (Number(m[2]) !== 7) return json(route, { error: 'pull request not found' }, 404);
+      if (method === 'PATCH') Object.assign(state.pr, { status: body?.status });
+      return json(route, state.pr);
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/pulls$/))) return json(route, state.pr.status === 'open' ? [state.pr] : []);
+    if ((m = p.match(/^\/repos\/(.+)\/branches$/))) {
+      return json(route, [
+        { name: 'master', sha: BASE, is_default: true },
+        { name: 'feat/combine-ui', sha: HEAD, is_default: false },
+        { name: 'orphan', sha: MB, is_default: false },
+      ]);
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/tags$/))) return json(route, [{ name: 'v0.21.0', sha: BASE }, { name: 'v0.20.0', sha: MB }]);
+    if ((m = p.match(/^\/repos\/(.+)\/commits\/([^/]+)$/))) {
+      const c = commits.find((x) => x.sha.startsWith(m![2])) ?? commits[0];
+      return json(route, { commit: c, diff: { ...prDiff(), truncated: false, total_files: 2, files: prDiff().files.slice(0, 2) } });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/commits$/))) return json(route, { ref: 'master', page: 1, limit: 30, has_more: false, commits });
+    if ((m = p.match(/^\/repos\/(.+)\/compare$/))) {
+      if (q.get('head') === 'orphan' && q.get('mode') !== 'two_dot') return json(route, { error: 'no_merge_base' }, 422);
+      return json(route, {
+        base_ref: q.get('base') || 'master',
+        head_ref: q.get('head'),
+        mode: q.get('mode') ?? 'three_dot',
+        base_sha: BASE,
+        head_sha: HEAD,
+        merge_base_sha: MB,
+        total_commits: commits.length,
+        commits,
+        diff: { ...prDiff(), truncated: false, total_files: 3, files: prDiff().files.slice(0, 3) },
+      });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/blobs\/lines$/))) {
+      const start = Number(q.get('start'));
+      const end = Math.min(Number(q.get('end')), HEALTH_GO.length);
+      const lines = [];
+      for (let i = start; i <= end; i++) lines.push({ line: i, content: HEALTH_GO[i - 1] });
+      return json(route, { ref: q.get('ref'), resolved_sha: HEAD, path: q.get('path'), total_lines: HEALTH_GO.length, is_binary: false, eof: end >= HEALTH_GO.length, lines });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)\/diff$/))) {
+      return json(route, { ...prDiff(), truncated: false, total_files: 2, files: prDiff().files.slice(0, 2) });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)\/(review|merge|close)$/))) {
+      if (m[3] === 'merge') return json(route, { sha: HEAD, merged: true, message: 'Pull Request successfully merged' });
+      if (m[3] === 'close') return json(route, { ...upstreamPR(), state: 'closed' });
+      return json(route, { id: 5, state: body?.event, body: body?.body });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)$/))) return json(route, upstreamPR());
+    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs$/))) {
+      return json(route, { repo: m[1], upstream: 'Work-Fort/Combine', state: 'open', pull_requests: [upstreamPR()] });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/ci\/checks$/))) {
+      if (m[1] !== 'combine') return json(route, { error: 'repository has no upstream' }, 400);
+      return json(route, {
+        repo: 'combine',
+        upstream: 'Work-Fort/Combine',
+        sha: q.get('sha'),
+        summary: { total: 3, passed: 2, failed: 1, pending: 0, other: 0 },
+        checks: [
+          { name: 'ci', state: 'success', status: 'completed', conclusion: 'success', check_id: 1, run_id: 555, job_id: 98, app: 'github-actions', completed_at: ago(0.4) },
+          { name: 'e2e-postgres', state: 'failure', status: 'completed', conclusion: 'failure', check_id: 2, run_id: 555, job_id: 99, app: 'github-actions', completed_at: ago(0.3) },
+          { name: 'container-smoke', state: 'success', status: 'completed', conclusion: 'success', check_id: 3, run_id: 556, job_id: 100, app: 'github-actions', completed_at: ago(0.3) },
+        ],
+      });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/ci\/jobs\/(\d+)\/log$/))) {
+      return json(route, {
+        repo: 'combine',
+        job: { id: Number(m[2]), run_id: 555, name: 'e2e-postgres', status: 'completed', conclusion: 'failure' },
+        steps: [],
+        full: q.get('full') === 'true',
+        log: '=== RUN   TestHealth\n    combine_test.go:127: GET /ui/health: status 267, want 503\n--- FAIL: TestHealth (0.41s)\nFAIL',
+        excerpt: ['--- FAIL: TestHealth (0.41s)', '    combine_test.go:127: GET /ui/health: status 267, want 503'],
+        truncated: false,
+      });
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/ci\/runs\/(\d+)\/rerun-failed$/))) {
+      state.reruns++;
+      return json(route, { repo: 'combine', run_id: Number(m[2]), head_sha: HEAD, reruns: state.reruns, max_reruns: 3 }, 202);
+    }
+    if ((m = p.match(/^\/repos\/(.+)$/))) {
+      const r = state.repos.find((x) => x.name === m![1]);
+      return r ? json(route, r) : json(route, { error: 'repository not found' }, 404);
+    }
+    return json(route, { error: `no mock for ${method} ${p}` }, 404);
+  });
+  return state;
+}
+
+function upstreamPR() {
+  return {
+    number: 42,
+    title: 'fix(httpapi): serve /ui/health with ui_hash',
+    body: 'Upstream contribution from a fork.',
+    state: 'open',
+    merged: false,
+    draft: false,
+    author: 'octo-contrib',
+    author_association: 'CONTRIBUTOR',
+    source_branch: 'fix/ui-hash',
+    target_branch: 'master',
+    head_sha: HEAD,
+    base_sha: BASE,
+    url: 'https://github.com/Work-Fort/Combine/pull/42',
+    head_repo: 'octo-contrib/Combine',
+    mergeable: true,
+    created_at: ago(20),
+    updated_at: ago(3),
+  };
+}

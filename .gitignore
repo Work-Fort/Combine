@@ -13,3 +13,9 @@ soft_serve_ed25519*
 .harness-bin-*
 build/
 /combine
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+web/test-results/
+web/playwright-report/
+web/screenshots/

@@ -29,12 +29,38 @@ jobs:
           fi
           bash .mise/tasks/check/breaking "$range"
 
+  web:
+    name: Web UI (typecheck, unit tests, build, Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v3
+      - run: mise run test:web
+      - run: mise run build:web
+      - name: Verify the module-federation remote entry
+        run: test -s web/dist/remoteEntry.js
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+      - run: mise run e2e:web
+        env:
+          CI: 'true'
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: web/test-results
+          retention-days: 7
+
   ci:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: jdx/mise-action@v3
       - run: sudo apt-get update && sudo apt-get install -y git-lfs
+      # mise run ci type-checks, unit-tests and builds the web UI (test:web,
+      # build:web) before the Go e2e suite, which embeds it with -tags ui.
       - run: mise run ci
 
   e2e-postgres:

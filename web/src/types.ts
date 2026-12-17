@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+// Response shapes of the Combine REST API (internal/infra/httpapi).
+
+export interface Repo {
+  name: string;
+  description: string;
+  project_name: string;
+  private: boolean;
+  mirror: boolean;
+  hidden: boolean;
+  upstream_url?: string;
+  upstream_sync_mode?: string;
+  upstream_last_sync_at?: string;
+  upstream_last_sync_status?: string;
+  upstream_last_sync_error?: string;
+  allow_squash_merge: boolean;
+  allow_merge_commit: boolean;
+  allow_rebase_merge: boolean;
+  created_at: string;
+  updated_at: string;
+  default_branch?: string;
+}
+
+export interface IdentityRef {
+  id: string;
+  username: string;
+}
+
+export type PullStatus = 'open' | 'closed' | 'merged';
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  body: string;
+  source_branch: string;
+  target_branch: string;
+  status: PullStatus;
+  merge_method?: string;
+  mergeable?: boolean;
+  author: IdentityRef;
+  merged_by?: IdentityRef;
+  created_at: string;
+  updated_at: string;
+  merged_at?: string;
+  closed_at?: string;
+  base_sha?: string;
+  head_sha?: string;
+  merge_base_sha?: string;
+}
+
+export interface RepoPullRequest extends PullRequest {
+  repo: string;
+}
+
+export interface Commit {
+  sha: string;
+  short_sha?: string;
+  message: string;
+  author: string;
+  author_email?: string;
+  date: string;
+  parents?: string[];
+}
+
+export interface Branch {
+  name: string;
+  sha: string;
+  is_default: boolean;
+}
+
+export interface Tag {
+  name: string;
+  sha: string;
+}
+
+export interface CommitList {
+  ref: string;
+  page: number;
+  limit: number;
+  has_more: boolean;
+  commits: Commit[];
+}
+
+export type LineType = 'context' | 'add' | 'del';
+
+export interface DiffLine {
+  type: LineType;
+  old_line?: number;
+  new_line?: number;
+  content: string;
+}
+
+export interface DiffHunk {
+  header: string;
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  lines: DiffLine[];
+}
+
+export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
+
+export interface DiffFile {
+  path: string;
+  old_path?: string;
+  status: FileStatus;
+  is_binary: boolean;
+  is_truncated: boolean;
+  additions: number;
+  deletions: number;
+  old_sha?: string;
+  new_sha?: string;
+  hunks?: DiffHunk[] | null;
+}
+
+export interface StructuredDiff {
+  base_sha?: string;
+  head_sha?: string;
+  merge_base_sha?: string;
+  truncated: boolean;
+  total_files: number;
+  files: DiffFile[];
+}
+
+export interface CommitDetail {
+  commit: Commit;
+  diff: StructuredDiff;
+}
+
+export interface Compare {
+  base_ref: string;
+  head_ref: string;
+  mode: 'three_dot' | 'two_dot';
+  base_sha: string;
+  head_sha: string;
+  merge_base_sha?: string;
+  total_commits: number;
+  commits: Commit[];
+  diff: StructuredDiff;
+}
+
+export interface BlobLines {
+  ref: string;
+  resolved_sha: string;
+  path: string;
+  total_lines: number;
+  is_binary: boolean;
+  eof: boolean;
+  lines: { line: number; content: string; truncated?: boolean }[];
+}
+
+export type ReviewState = 'approved' | 'changes_requested' | 'commented';
+export type Side = 'left' | 'right';
+
+export interface ReviewComment {
+  id: number;
+  path: string;
+  line: number;
+  side: Side;
+  body: string;
+  created_at: string;
+}
+
+export interface Review {
+  id: number;
+  author: IdentityRef;
+  state: ReviewState;
+  body: string;
+  comments: ReviewComment[] | null;
+  created_at: string;
+}
+
+export interface ForgePR {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  merged: boolean;
+  draft: boolean;
+  author: string;
+  source_branch: string;
+  target_branch: string;
+  head_sha: string;
+  base_sha: string;
+  merge_sha?: string;
+  url: string;
+  head_repo?: string;
+  mergeable?: boolean;
+  mergeable_state?: string;
+  created_at?: string;
+  updated_at?: string;
+  merged_at?: string;
+}
+
+export interface ForgePRList {
+  repo: string;
+  upstream: string;
+  state: string;
+  pull_requests: ForgePR[];
+}
+
+export interface ForgeCheck {
+  name: string;
+  state: string;
+  status: string;
+  conclusion?: string;
+  check_id: number;
+  run_id?: number;
+  job_id?: number;
+  html_url?: string;
+  app?: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface ForgeChecks {
+  repo: string;
+  upstream: string;
+  sha: string;
+  summary: { total: number; passed: number; failed: number; pending: number; other: number };
+  checks: ForgeCheck[];
+}
+
+export interface ForgeJobLog {
+  repo: string;
+  job: { id: number; run_id: number; name: string; status: string; conclusion?: string; html_url?: string };
+  steps: { number: number; name: string; status: string; conclusion?: string }[];
+  full: boolean;
+  log: string;
+  excerpt: string[] | null;
+  truncated: boolean;
+}
