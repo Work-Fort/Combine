@@ -329,6 +329,17 @@ func (p *Policy) WithBootstrap(b Bootstrap) *Policy {
 	return &cp
 }
 
+// WithoutBootstrapAdmins returns a copy of p in which only rules and super
+// admins grant capabilities: the deprecated bootstrap admins count for nothing.
+func (p *Policy) WithoutBootstrapAdmins() *Policy {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.bootstrap.Admins = nil
+	return &cp
+}
+
 // IsBootstrap reports whether c is a bootstrap admin.
 func (p *Policy) IsBootstrap(c Caller) bool {
 	if p == nil {

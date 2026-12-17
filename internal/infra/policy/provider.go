@@ -104,6 +104,8 @@ type Provider struct {
 	mu      sync.Mutex
 	cached  Snapshot
 	checked time.Time
+	// cachedFile is the fallback file policy cached was built from.
+	cachedFile *Policy
 
 	teams        *Teams
 	teamsChecked time.Time
@@ -141,20 +143,27 @@ func (p *Provider) currentTeams(ctx context.Context) *Teams {
 }
 
 func (p *Provider) policySnapshot(ctx context.Context) Snapshot {
-	if p.cached.Source == SourceDatabase {
-		if time.Since(p.checked) < revisionCheckInterval {
-			return p.cached
+	// Whatever the source, a database read is due at most once per interval,
+	// and then only the revision number unless it has changed.
+	if !p.checked.IsZero() {
+		fresh := time.Since(p.checked) < revisionCheckInterval
+		if !fresh {
+			latest, err := p.store.GetLatestPolicyRevisionNumber(ctx)
+			if fresh = err == nil && latest == p.cached.Revision; fresh {
+				p.checked = time.Now()
+			}
 		}
-		latest, err := p.store.GetLatestPolicyRevisionNumber(ctx)
-		if err == nil && latest == p.cached.Revision {
-			p.checked = time.Now()
+		if fresh {
+			p.followFile()
 			return p.cached
 		}
 	}
 
 	var file func() (*Policy, error)
+	var current *Policy
 	if p.file != nil {
-		file = func() (*Policy, error) { return p.file.Current(), nil }
+		current = p.file.Current()
+		file = func() (*Policy, error) { return current, nil }
 	}
 	snap, err := resolvePolicy(ctx, p.store, file, p.bootstrap)
 	if err != nil {
@@ -164,8 +173,19 @@ func (p *Provider) policySnapshot(ctx context.Context) Snapshot {
 		}
 		return Snapshot{Source: SourceDatabase, Policy: (&Policy{}).WithBootstrap(p.bootstrap)}
 	}
-	p.cached, p.checked = snap, time.Now()
+	p.cached, p.cachedFile, p.checked = snap, current, time.Now()
 	return snap
+}
+
+// followFile picks up a fallback file the reloader swapped in since the
+// snapshot was cached; that needs no database read.
+func (p *Provider) followFile() {
+	if p.cached.Source != SourceFile {
+		return
+	}
+	if current := p.file.Current(); current != p.cachedFile {
+		p.cached.Policy, p.cachedFile = current.WithBootstrap(p.bootstrap), current
+	}
 }
 
 // Invalidate forces the next Snapshot to re-read the database.

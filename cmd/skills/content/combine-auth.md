@@ -91,7 +91,7 @@ Only people qualify. The caller must be signed in through OIDC with a token issu
 - `combine policy audit` lists super admin changes and refused policy changes.
 - `combine whoami` (`GET /api/v1/user`) shows whether you are a super admin with the credential you are using.
 
-`--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, list the OIDC subjects of the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, confirm with `combine whoami` and `combine policy check-live`, then drop the old setting.
+`--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, list the OIDC subjects of the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, then, as a `policy:admin` holder, run `combine policy check-live` for each bootstrap admin and capability they use. `allowed` still counts the old setting, so look at `allowed_by_rules`: it must be `true` before you drop the old setting.
 
 ## Usernames
 
@@ -191,7 +191,7 @@ combine policy check-live --username new-agent --capability repo:write --repo wo
 combine policy check-live --username alice --human --capability policy:admin
 ```
 
-`check-live` gives the answer that a real request would get, using the stored identities: `--human` asks about an OIDC sign-in, `--kind agent` about a client certificate, and neither about the caller's keys. If the sign-in would be refused because of the username, the answer is no and `note` says why.
+`check-live` gives the answer that a real request would get, using the stored identities: `--human` asks about an OIDC sign-in, `--kind agent` about a client certificate, and neither about the caller's keys. If the sign-in would be refused because of the username, the answer is no and `note` says why. Only `policy:admin` holders see the `--bootstrap-admin` principals: for them the answer also has `bootstrap_admin` and `allowed_by_rules` (the answer without `--bootstrap-admin`), and `note` says when only `--bootstrap-admin` allows the request. For everyone else, `allowed` leaves `--bootstrap-admin` out.
 
 On the server host, `combine admin policy import <file>` writes the database directly, for first-time setup or recovery.
 
