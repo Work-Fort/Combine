@@ -137,6 +137,7 @@ func RegisterRepoRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/sync", handleSyncRepoUpstream).Methods("POST")
 	registerForgeRoutes(r)
 	registerForgeCIRoutes(r)
+	registerForgePRRoutes(r)
 	r.HandleFunc("/repos/{repo:.+}", handleGetRepo).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}", handleUpdateRepo).Methods("PATCH")
 	r.HandleFunc("/repos/{repo:.+}", handleDeleteRepo).Methods("DELETE")

@@ -45,6 +45,7 @@ func init() {
 		cli.NewSettingsCmd(),
 		cli.NewReposCmd(),
 		cli.NewCICmd(),
+		cli.NewUpstreamCmd(),
 		cli.NewIssuesCmd(),
 		cli.NewPRsCmd(),
 		cli.NewReviewsCmd(),
