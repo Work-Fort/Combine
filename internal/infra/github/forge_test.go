@@ -61,6 +61,27 @@ func (g *fakeGitHub) serve(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
 			return
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/orgs/acme/repos" {
+			var req struct {
+				Name    string `json:"name"`
+				Private bool   `json:"private"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if req.Name == "app" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"message":"Repository creation failed.","errors":[{"resource":"Repository","code":"custom","field":"name","message":"name already exists on this account"}]}`))
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": req.Name, "owner": map[string]string{"login": "acme"}, "private": req.Private,
+				"clone_url": "https://github.com/acme/" + req.Name + ".git", "html_url": "https://github.com/acme/" + req.Name,
+			})
+			return
+		}
 		var body []byte
 		switch r.URL.Path {
 		case "/repos/acme/app":
@@ -142,6 +163,7 @@ func TestForgeConformance(t *testing.T) {
 		Restricted: func(t *testing.T) domain.Forge { return g.forge(t, restrictedToken) },
 		Repo:       appRef,
 		Missing:    missingRef,
+		Creatable:  domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "new"},
 	})
 }
 

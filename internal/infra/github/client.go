@@ -154,12 +154,14 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// Request is a GET request. Path must already be escaped.
+// Request is a request to the API. Path must already be escaped.
 type Request struct {
 	Path  string
 	Query url.Values
 	Token string
 	ETag  string
+	// Body, if not nil, is sent as JSON.
+	Body any
 }
 
 // Response carries the metadata of a successful or 304 response.
@@ -178,7 +180,7 @@ func (c *Client) Get(ctx context.Context, r Request, out any) (*Response, error)
 	return res, err
 }
 
-// Post performs r as a POST without a body and decodes a successful (2xx)
+// Post performs r as a POST, with r.Body as JSON if set, and decodes a successful (2xx)
 // body into out, if any.
 func (c *Client) Post(ctx context.Context, r Request, out any) (*Response, error) {
 	res, _, err := c.do(ctx, c.http, http.MethodPost, r, out, http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent)
@@ -269,9 +271,20 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Reque
 	if len(r.Query) > 0 {
 		target += "?" + r.Query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
+	var reqBody io.Reader
+	if r.Body != nil {
+		data, err := json.Marshal(r.Body)
+		if err != nil {
+			return nil, "", fmt.Errorf("encode request body: %w", err)
+		}
+		reqBody = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reqBody)
 	if err != nil {
 		return nil, "", fmt.Errorf("create request: %w", err)
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -299,18 +312,16 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Reque
 		return nil, "", errors.New("GitHub API response too large")
 	}
 
-	var apiErr struct {
-		Message string `json:"message"`
-	}
+	message := ""
 	failed := !slices.Contains(ok, resp.StatusCode) && resp.StatusCode != http.StatusNotModified
 	if failed {
-		_ = json.Unmarshal(body, &apiErr)
+		message = errorMessage(body)
 	}
-	if err := c.record(key, resp, apiErr.Message); err != nil {
+	if err := c.record(key, resp, message); err != nil {
 		return nil, "", err
 	}
 	if failed {
-		return nil, "", &StatusError{Status: resp.StatusCode, Message: apiErr.Message}
+		return nil, "", &StatusError{Status: resp.StatusCode, Message: message}
 	}
 
 	res := &Response{
@@ -328,6 +339,36 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Reque
 		}
 	}
 	return res, resp.Header.Get("Location"), nil
+}
+
+// errorMessage returns GitHub's error message, followed by the messages of
+// its validation errors (422), which say e.g. "name already exists on this
+// account".
+func errorMessage(body []byte) string {
+	var apiErr struct {
+		Message string `json:"message"`
+		Errors  []struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+			Field   string `json:"field"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(body, &apiErr) != nil {
+		return ""
+	}
+	parts := []string{}
+	if apiErr.Message != "" {
+		parts = append(parts, apiErr.Message)
+	}
+	for _, e := range apiErr.Errors {
+		switch {
+		case e.Message != "":
+			parts = append(parts, e.Message)
+		case e.Code != "" && e.Field != "":
+			parts = append(parts, e.Field+" "+e.Code)
+		}
+	}
+	return strings.Join(parts, ": ")
 }
 
 // admit refuses a request while the token is paused, or when so little of its

@@ -23,6 +23,9 @@ type Harness struct {
 	Restricted func(t *testing.T) domain.Forge
 	// Repo holds the fixture; Missing does not exist.
 	Repo, Missing domain.ForgeRepoRef
+	// Creatable does not exist yet and may be created. Zero skips the
+	// creation test of forges that can create repositories.
+	Creatable domain.ForgeRepoRef
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -211,6 +214,29 @@ func Run(t *testing.T, h Harness) {
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("rules after apply =\n%s\nwant\n%s", asJSON(t, got), asJSON(t, want))
+		}
+	})
+
+	t.Run("CreateRepo", func(t *testing.T) {
+		f := h.Admin(t)
+		if !f.Capabilities().CreateRepo {
+			if _, err := f.CreateRepo(t.Context(), domain.ForgeCreateRepoRequest{Ref: h.Missing}); !errors.Is(err, domain.ErrUnsupported) {
+				t.Fatalf("CreateRepo without the capability = %v, want ErrUnsupported", err)
+			}
+			return
+		}
+		if _, err := f.CreateRepo(t.Context(), domain.ForgeCreateRepoRequest{Ref: h.Repo}); !errors.Is(err, domain.ErrForgeRepoExists) {
+			t.Errorf("CreateRepo of an existing repo = %v, want ErrForgeRepoExists", err)
+		}
+		if h.Creatable == (domain.ForgeRepoRef{}) {
+			return
+		}
+		created, err := f.CreateRepo(t.Context(), domain.ForgeCreateRepoRequest{Ref: h.Creatable, Description: "Created by the conformance suite", Private: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created.Ref != h.Creatable || !created.Private || created.CloneURL == "" {
+			t.Errorf("created = %+v", created)
 		}
 	})
 }

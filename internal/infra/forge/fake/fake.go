@@ -22,6 +22,9 @@ type Forge struct {
 	// hideBypass makes the forge behave like a token without admin rights.
 	hideBypass bool
 	calls      int
+	// createErr, when set, is returned by CreateRepo.
+	createErr error
+	created   []domain.ForgeCreateRepoRequest
 }
 
 type repoState struct {
@@ -44,11 +47,16 @@ func WithoutBypassVisibility() Option {
 	return func(f *Forge) { f.hideBypass = true }
 }
 
+// WithCreateError makes CreateRepo fail with err.
+func WithCreateError(err error) Option {
+	return func(f *Forge) { f.createErr = err }
+}
+
 // New returns an empty forge supporting every operation and field.
 func New(opts ...Option) *Forge {
 	f := &Forge{
 		caps: domain.ForgeCapabilities{
-			ReadSettings: true, WriteSettings: true, ReadBranchRules: true, WriteBranchRules: true,
+			ReadSettings: true, WriteSettings: true, ReadBranchRules: true, WriteBranchRules: true, CreateRepo: true,
 			SettingFields:    slices.Clone(domain.ForgeRepoSettingFields),
 			BranchRuleFields: slices.Clone(domain.ForgeBranchRuleFields),
 		},
@@ -65,6 +73,13 @@ func (f *Forge) Put(ref domain.ForgeRepoRef, settings domain.ForgeRepoSettings, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.repos[ref] = &repoState{settings: clone(settings), rules: clone(rules)}
+}
+
+// Created returns the requests of the repositories CreateRepo created.
+func (f *Forge) Created() []domain.ForgeCreateRepoRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.created)
 }
 
 // Calls returns how many port methods were called.
@@ -191,6 +206,31 @@ func (f *Forge) ApplyBranchRules(ctx context.Context, ref domain.ForgeRepoRef, r
 	}
 	st.rules = clone(rules)
 	return nil
+}
+
+// CreateRepo implements domain.Forge. The new repository is empty, with only
+// its description set.
+func (f *Forge) CreateRepo(ctx context.Context, req domain.ForgeCreateRepoRequest) (*domain.ForgeCreatedRepo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !f.caps.CreateRepo {
+		return nil, domain.Unsupported(Kind, "creating repositories")
+	}
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	if _, ok := f.repos[req.Ref]; ok {
+		return nil, domain.ErrForgeRepoExists
+	}
+	desc := req.Description
+	f.repos[req.Ref] = &repoState{settings: domain.ForgeRepoSettings{Description: &desc}}
+	f.created = append(f.created, req)
+	base := "https://" + req.Ref.Host + "/" + req.Ref.Owner + "/" + req.Ref.Name
+	return &domain.ForgeCreatedRepo{Ref: req.Ref, CloneURL: base + ".git", HTMLURL: base, Private: req.Private}, nil
 }
 
 func or[T any](a, b *T) *T {

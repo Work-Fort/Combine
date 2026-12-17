@@ -8,12 +8,14 @@ import (
 	"strconv"
 	"time"
 
+	"charm.land/log/v2"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -21,6 +23,39 @@ type createRepoRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Private     bool   `json:"private,omitempty"`
+	ProjectName string `json:"project_name,omitempty"`
+
+	// Upstream (OWNER/REPO) creates the repository on GitHub too and
+	// tracks it; the fields below configure the tracking and need it.
+	Upstream            string   `json:"upstream,omitempty"`
+	PublicBranches      []string `json:"public_branches,omitempty"`
+	PublicTags          []string `json:"public_tags,omitempty"`
+	SyncMode            string   `json:"sync_mode,omitempty"`
+	AllowTrunkPush      bool     `json:"allow_trunk_push,omitempty"`
+	AllowTrunkForcePush bool     `json:"allow_trunk_force_push,omitempty"`
+	UpstreamEvents      bool     `json:"upstream_events,omitempty"`
+	ReleaseWorkflow     string   `json:"release_workflow,omitempty"`
+}
+
+// upstreamOnlyField names a set field that needs upstream, if any.
+func (req *createRepoRequest) upstreamOnlyField() string {
+	switch {
+	case len(req.PublicBranches) > 0:
+		return "public_branches"
+	case len(req.PublicTags) > 0:
+		return "public_tags"
+	case req.SyncMode != "":
+		return "sync_mode"
+	case req.AllowTrunkPush:
+		return "allow_trunk_push"
+	case req.AllowTrunkForcePush:
+		return "allow_trunk_force_push"
+	case req.UpstreamEvents:
+		return "upstream_events"
+	case req.ReleaseWorkflow != "":
+		return "release_workflow"
+	}
+	return ""
 }
 
 type updateRepoRequest struct {
@@ -140,13 +175,24 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
 		return
 	}
+	if req.Upstream == "" {
+		if field := req.upstreamOnlyField(); field != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": field + " needs upstream"})
+			return
+		}
+	}
 	if !checkPolicy(w, r, "repo:admin", req.Name, "") {
+		return
+	}
+	if req.Upstream != "" {
+		createUpstreamRepo(w, r, be, &req)
 		return
 	}
 
 	opts := domain.RepoOptions{
 		Description: req.Description,
 		Private:     req.Private,
+		ProjectName: req.ProjectName,
 	}
 
 	repo, err := be.CreateRepository(ctx, req.Name, nil, opts)
@@ -156,6 +202,57 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, repoToResponse(repo))
+}
+
+// createUpstreamRepo creates the repository on GitHub and a Combine
+// repository tracking it. Creating forge repositories needs repo:forge_admin.
+func createUpstreamRepo(w http.ResponseWriter, r *http.Request, be *backend.Backend, req *createRepoRequest) {
+	ctx := r.Context()
+	if !authorizeForgeAdmin(ctx, req.Name) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: creating an upstream repository needs " + policy.CapRepoForgeAdmin})
+		return
+	}
+	repo, syncRes, err := be.CreateUpstreamRepository(ctx, req.Name, domain.IdentityFromContext(ctx), backend.CreateUpstreamRepoRequest{
+		Name:                req.Name,
+		Upstream:            req.Upstream,
+		Description:         req.Description,
+		ProjectName:         req.ProjectName,
+		Private:             req.Private,
+		PublicBranches:      req.PublicBranches,
+		PublicTags:          req.PublicTags,
+		SyncMode:            req.SyncMode,
+		AllowTrunkPush:      req.AllowTrunkPush,
+		AllowTrunkForcePush: req.AllowTrunkForcePush,
+		UpstreamEvents:      req.UpstreamEvents,
+		ReleaseWorkflow:     req.ReleaseWorkflow,
+	})
+	if err != nil {
+		writeCreateUpstreamError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"repo": repoToResponse(repo),
+		"sync": syncRes,
+	})
+}
+
+func writeCreateUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
+	var limited *github.RateLimitError
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, domain.ErrForgeRepoExists), errors.Is(err, domain.ErrRepoExist):
+		status = http.StatusConflict
+	case errors.Is(err, backend.ErrUpstreamValidation):
+		status = http.StatusBadRequest
+	case errors.As(err, &limited):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrForgeAccessDenied), errors.Is(err, domain.ErrForgeTokenUnavailable),
+		errors.Is(err, domain.ErrForgeRepoNotFound), errors.Is(err, domain.ErrUnsupported):
+		status = http.StatusBadGateway
+	default:
+		log.FromContext(r.Context()).Error("create upstream repository failed", "err", err)
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 
 func handleGetRepo(w http.ResponseWriter, r *http.Request) {

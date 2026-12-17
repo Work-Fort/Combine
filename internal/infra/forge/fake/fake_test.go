@@ -11,6 +11,7 @@ import (
 var (
 	repo    = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "app"}
 	missing = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "missing"}
+	newRepo = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "new"}
 )
 
 func harness(opts ...fake.Option) forgetest.Harness {
@@ -26,6 +27,7 @@ func harness(opts ...fake.Option) forgetest.Harness {
 		Restricted: newForge(fake.WithoutBypassVisibility()),
 		Repo:       repo,
 		Missing:    missing,
+		Creatable:  newRepo,
 	}
 }
 
