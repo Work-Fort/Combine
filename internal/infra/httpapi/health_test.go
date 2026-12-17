@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
+
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -93,37 +95,55 @@ func TestHandleUIHealth_HeadlessManifest(t *testing.T) {
 		t.Errorf("Content-Type = %q, want %q", ct, "application/json")
 	}
 
-	raw := rec.Body.String()
-	if !strings.Contains(raw, `"ws_paths":[]`) {
-		t.Errorf("raw body %q missing empty \"ws_paths\":[]", raw)
+	// Exact snake_case field names, no lowerCamelCase keys.
+	var keys map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
+		t.Fatalf("unmarshal raw body: %v", err)
 	}
-	if strings.Contains(raw, `"notification_path"`) {
-		t.Errorf("raw body %q should omit \"notification_path\"", raw)
+	want := map[string]string{
+		"name":    "combine",
+		"label":   "Combine",
+		"route":   "/combine",
+		"display": "menu",
+	}
+	for k, v := range want {
+		if got, ok := keys[k]; !ok || got != v {
+			t.Errorf("key %q = %v (present %v), want %q", k, got, ok, v)
+		}
+	}
+	for _, k := range []string{"setupMode", "adminOnly", "wsPaths", "notificationPath", "notification_path"} {
+		if _, ok := keys[k]; ok {
+			t.Errorf("raw body %s must not contain key %q", rec.Body.String(), k)
+		}
 	}
 
-	var manifest HealthManifest
-	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
-		t.Fatalf("unmarshal manifest: %v", err)
+	// Round-trip through the shared Proto contract.
+	var manifest commonv1.ServiceManifest
+	if err := wire.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("wire.Unmarshal manifest: %v", err)
 	}
-	if manifest.Name != "combine" {
-		t.Errorf("Name = %q, want %q", manifest.Name, "combine")
+	if manifest.GetName() != "combine" {
+		t.Errorf("Name = %q, want %q", manifest.GetName(), "combine")
 	}
-	if manifest.Label != "Combine" {
-		t.Errorf("Label = %q, want %q", manifest.Label, "Combine")
+	if manifest.GetLabel() != "Combine" {
+		t.Errorf("Label = %q, want %q", manifest.GetLabel(), "Combine")
 	}
-	if manifest.Route != "/combine" {
-		t.Errorf("Route = %q, want %q", manifest.Route, "/combine")
+	if manifest.GetRoute() != "/combine" {
+		t.Errorf("Route = %q, want %q", manifest.GetRoute(), "/combine")
 	}
-	if manifest.Display != "menu" {
-		t.Errorf("Display = %q, want %q", manifest.Display, "menu")
+	if manifest.GetDisplay() != "menu" {
+		t.Errorf("Display = %q, want %q", manifest.GetDisplay(), "menu")
 	}
-	if manifest.SetupMode {
+	if manifest.GetSetupMode() {
 		t.Error("SetupMode = true, want false")
 	}
-	if manifest.AdminOnly {
+	if manifest.GetAdminOnly() {
 		t.Error("AdminOnly = true, want false")
 	}
-	if len(manifest.WSPaths) != 0 {
-		t.Errorf("len(WSPaths) = %d, want 0", len(manifest.WSPaths))
+	if len(manifest.GetWsPaths()) != 0 {
+		t.Errorf("len(WsPaths) = %d, want 0", len(manifest.GetWsPaths()))
+	}
+	if manifest.NotificationPath != nil {
+		t.Errorf("NotificationPath = %q, want unset", manifest.GetNotificationPath())
 	}
 }

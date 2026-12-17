@@ -142,15 +142,16 @@ func TestHealth(t *testing.T) {
 	if uiResp["display"] != "menu" {
 		t.Errorf("GET /ui/health: display = %v, want %q", uiResp["display"], "menu")
 	}
-	if uiResp["setup_mode"] != false {
-		t.Errorf("GET /ui/health: setup_mode = %v, want false", uiResp["setup_mode"])
-	}
-	if uiResp["admin_only"] != false {
-		t.Errorf("GET /ui/health: admin_only = %v, want false", uiResp["admin_only"])
-	}
-	wsPaths, ok := uiResp["ws_paths"].([]any)
-	if !ok || len(wsPaths) != 0 {
-		t.Errorf("GET /ui/health: ws_paths = %#v, want empty array", uiResp["ws_paths"])
+	// The manifest is workfort.common.v1.ServiceManifest encoded as
+	// snake_case ProtoJSON, which omits proto3 default / unset fields and
+	// never emits lowerCamelCase keys.
+	for _, key := range []string{
+		"setup_mode", "admin_only", "ws_paths", "notification_path",
+		"setupMode", "adminOnly", "wsPaths", "notificationPath",
+	} {
+		if v, present := uiResp[key]; present {
+			t.Errorf("GET /ui/health: unexpected key %q = %#v (proto3 default must be omitted)", key, v)
+		}
 	}
 }
 
