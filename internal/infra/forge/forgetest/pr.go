@@ -56,8 +56,59 @@ func FixturePRs(repo domain.ForgeRepoRef) []domain.ForgePR {
 	}
 }
 
+// FixturePRFiles are the files of PROpen every pull request harness
+// arranges: a modification, a rename without changes, a binary file and a
+// deletion.
+func FixturePRFiles() []domain.ForgePRFile {
+	return []domain.ForgePRFile{
+		{
+			Path: "main.go", Status: domain.DiffStatusModified, Additions: 2, Deletions: 1, SHA: PRHeadSHA,
+			Patch: "@@ -1,3 +1,4 @@ package main\n line1\n-old\n+new\n+added\n line3",
+		},
+		{Path: "docs/new.md", OldPath: "docs/old.md", Status: domain.DiffStatusRenamed, SHA: PRBaseSHA},
+		{Path: "logo.png", Status: domain.DiffStatusModified, SHA: PROtherHeadSHA},
+		{Path: "gone.txt", Status: domain.DiffStatusDeleted, Deletions: 1, Patch: "@@ -1 +0,0 @@\n-bye\n\\ No newline at end of file"},
+	}
+}
+
+// CheckPRDiff checks a whole-diff of FixturePRFiles.
+func CheckPRDiff(t *testing.T, d *domain.StructuredDiff) {
+	t.Helper()
+	if d.Truncated || d.TotalFiles != 4 || len(d.Files) != 4 {
+		t.Fatalf("diff = %s", asJSON(t, d))
+	}
+	mod := d.Files[0]
+	if mod.Path != "main.go" || mod.Status != domain.DiffStatusModified || mod.Additions != 2 || mod.Deletions != 1 ||
+		mod.IsBinary || mod.IsTruncated || len(mod.Hunks) != 1 {
+		t.Fatalf("main.go = %s", asJSON(t, mod))
+	}
+	h := mod.Hunks[0]
+	want := []domain.DiffLine{
+		{Type: domain.DiffLineContext, OldLine: 1, NewLine: 1, Content: "line1"},
+		{Type: domain.DiffLineDel, OldLine: 2, Content: "old"},
+		{Type: domain.DiffLineAdd, NewLine: 2, Content: "new"},
+		{Type: domain.DiffLineAdd, NewLine: 3, Content: "added"},
+		{Type: domain.DiffLineContext, OldLine: 3, NewLine: 4, Content: "line3"},
+	}
+	if h.Header != "@@ -1,3 +1,4 @@ package main" || h.OldStart != 1 || h.OldLines != 3 || h.NewStart != 1 || h.NewLines != 4 ||
+		!slices.Equal(h.Lines, want) {
+		t.Errorf("main.go hunk = %s", asJSON(t, h))
+	}
+	if r := d.Files[1]; r.Path != "docs/new.md" || r.OldPath != "docs/old.md" || r.Status != domain.DiffStatusRenamed || len(r.Hunks) != 0 {
+		t.Errorf("rename = %s", asJSON(t, r))
+	}
+	if b := d.Files[2]; b.Path != "logo.png" || !b.IsBinary || len(b.Hunks) != 0 {
+		t.Errorf("binary = %s", asJSON(t, b))
+	}
+	del := d.Files[3]
+	if del.Path != "gone.txt" || del.Status != domain.DiffStatusDeleted || del.Deletions != 1 || len(del.Hunks) != 1 ||
+		!slices.Equal(del.Hunks[0].Lines, []domain.DiffLine{{Type: domain.DiffLineDel, OldLine: 1, Content: "bye"}}) {
+		t.Errorf("deletion = %s", asJSON(t, del))
+	}
+}
+
 // PRHarness gives the pull request suite forges whose repository Repo holds
-// FixturePRs.
+// FixturePRs, PROpen with FixturePRFiles.
 type PRHarness struct {
 	// New returns a forge in the fixture state.
 	New func(t *testing.T) domain.ForgePRs
@@ -115,6 +166,34 @@ func RunPRs(t *testing.T, h PRHarness) {
 			if got := numbers(state); !slices.Equal(got, want) {
 				t.Errorf("list %q = %v, want %v", state, got, want)
 			}
+		}
+	})
+
+	t.Run("Diff", func(t *testing.T) {
+		f := h.New(t)
+		d, err := f.GetPullRequestDiff(t.Context(), h.Repo, PROpen, domain.DefaultDiffLimits(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		CheckPRDiff(t, d)
+		one, err := f.GetPullRequestDiff(t.Context(), h.Repo, PROpen, domain.FullFileDiffLimits("docs/old.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if one.TotalFiles != 1 || len(one.Files) != 1 || one.Files[0].Path != "docs/new.md" {
+			t.Errorf("diff of docs/old.md = %s", asJSON(t, one))
+		}
+		capped := domain.DefaultDiffLimits("")
+		capped.MaxFileLines = 2
+		d, err = f.GetPullRequestDiff(t.Context(), h.Repo, PROpen, capped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.Truncated || !d.Files[0].IsTruncated || len(d.Files[0].Hunks) != 0 || d.Files[0].Additions != 2 || d.Files[3].IsTruncated {
+			t.Errorf("capped diff = %s", asJSON(t, d))
+		}
+		if _, err := f.GetPullRequestDiff(t.Context(), h.Repo, 999, domain.DefaultDiffLimits("")); !errors.Is(err, domain.ErrForgeNotFound) {
+			t.Errorf("diff of unknown PR = %v, want ErrForgeNotFound", err)
 		}
 	})
 

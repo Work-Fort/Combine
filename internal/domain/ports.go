@@ -125,6 +125,9 @@ type PullRequestStore interface {
 	GetPullRequestByNumber(ctx context.Context, repoID, number int64) (*PullRequest, error)
 	ListPullRequests(ctx context.Context, repoID int64, opts PullRequestListOptions) ([]*PullRequest, error)
 	UpdatePullRequest(ctx context.Context, pr *PullRequest) error
+	// ListAllPullRequests lists pull requests of several repositories,
+	// most recently updated first.
+	ListAllPullRequests(ctx context.Context, opts AllPullRequestsOptions) ([]*PullRequest, error)
 }
 
 // ReviewStore is the port for pull request review persistence.

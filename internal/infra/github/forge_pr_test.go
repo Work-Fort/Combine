@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 )
 
 const (
@@ -48,6 +49,40 @@ func ghPRJSON(number int, state string, merged, draft bool, head, headRepo strin
 		"user":{"login":"dependabot[bot]"},
 		"head":{"ref":"dependabot/go/x","sha":%q,"repo":%s},"base":{"ref":"main","sha":"aaaa","repo":{"full_name":"acme/app"}}}`,
 		number, state, merged, draft, number, mergeSHA, mergedAt, head, repo)
+}
+
+// prFilesPage serves forgetest.FixturePRFiles as GitHub does, two files a
+// page.
+func prFilesPage(t *testing.T, page string) string {
+	t.Helper()
+	status := map[string]string{
+		domain.DiffStatusAdded: "added", domain.DiffStatusDeleted: "removed",
+		domain.DiffStatusModified: "modified", domain.DiffStatusRenamed: "renamed",
+	}
+	var out []map[string]any
+	for _, f := range forgetest.FixturePRFiles() {
+		e := map[string]any{
+			"sha": f.SHA, "filename": f.Path, "status": status[f.Status], "additions": f.Additions,
+			"deletions": f.Deletions, "changes": f.Additions + f.Deletions,
+		}
+		if f.Patch != "" {
+			e["patch"] = f.Patch
+		}
+		if f.OldPath != "" {
+			e["previous_filename"] = f.OldPath
+		}
+		out = append(out, e)
+	}
+	if page == "1" {
+		out = out[:2]
+	} else {
+		out = out[2:]
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func newPRFake(t *testing.T) *prFake {
@@ -88,6 +123,11 @@ func newPRFake(t *testing.T) *prFake {
 			state = "closed"
 		}
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls/7/files":
+			if r.URL.Query().Get("page") == "1" {
+				w.Header().Set("Link", fmt.Sprintf(`<%s/x?page=2>; rel="next"`, f.g.URL))
+			}
+			return write(200, prFilesPage(t, r.URL.Query().Get("page")))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls/7":
 			return write(200, ghPRJSON(7, state, f.merged, false, prHead, "acme/app"))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls":
@@ -131,6 +171,23 @@ func (f *prFake) last() (string, map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.requests[len(f.requests)-1], f.bodies[len(f.bodies)-1]
+}
+
+func TestForgePRDiff(t *testing.T) {
+	f := newPRFake(t)
+	fg := f.g.forge(t, adminToken)
+	d, err := fg.GetPullRequestDiff(t.Context(), appRef, 7, domain.DefaultDiffLimits(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgetest.CheckPRDiff(t, d)
+	one, err := fg.GetPullRequestDiff(t.Context(), appRef, 7, domain.FullFileDiffLimits("gone.txt"))
+	if err != nil || len(one.Files) != 1 || one.Files[0].Path != "gone.txt" || one.TotalFiles != 1 {
+		t.Errorf("diff of gone.txt = %+v, %v", one, err)
+	}
+	if _, err := fg.GetPullRequestDiff(t.Context(), appRef, 8, domain.DefaultDiffLimits("")); !errors.Is(err, domain.ErrForgeNotFound) {
+		t.Errorf("diff of unknown PR = %v", err)
+	}
 }
 
 func TestForgePRs(t *testing.T) {

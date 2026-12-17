@@ -328,12 +328,27 @@ type PullRequest struct {
 	UpdatedAt    time.Time
 	MergedAt     *time.Time
 	ClosedAt     *time.Time
+	// BaseSHA and HeadSHA are the target and source branch commits when the
+	// pull request was merged or closed, so its diff outlives the branches.
+	// Both are empty while it is open.
+	BaseSHA string
+	HeadSHA string
 }
 
 // PullRequestListOptions controls filtering for ListPullRequests.
 type PullRequestListOptions struct {
 	Status   *PullRequestStatus
 	AuthorID *string
+}
+
+// AllPullRequestsOptions controls ListAllPullRequests.
+type AllPullRequestsOptions struct {
+	// RepoIDs are the repositories to list; none lists nothing.
+	RepoIDs []int64
+	// Status, if set, filters by status.
+	Status *PullRequestStatus
+	Limit  int
+	Offset int
 }
 
 // ReviewState represents the state of a pull request review.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -53,6 +54,22 @@ type pullRequestResponse struct {
 	UpdatedAt    time.Time    `json:"updated_at"`
 	MergedAt     *time.Time   `json:"merged_at,omitempty"`
 	ClosedAt     *time.Time   `json:"closed_at,omitempty"`
+	// BaseSHA and HeadSHA are the commits the diff is between: the branch
+	// tips while open, those persisted on merge or close after.
+	BaseSHA      string `json:"base_sha,omitempty"`
+	HeadSHA      string `json:"head_sha,omitempty"`
+	MergeBaseSHA string `json:"merge_base_sha,omitempty"`
+}
+
+// changedFileResponse is a file of GET .../pulls/{number}/files.
+type changedFileResponse struct {
+	Filename    string `json:"filename"`
+	OldPath     string `json:"old_path,omitempty"`
+	Additions   int    `json:"additions"`
+	Deletions   int    `json:"deletions"`
+	Status      string `json:"status"`
+	IsBinary    bool   `json:"is_binary"`
+	IsTruncated bool   `json:"is_truncated"`
 }
 
 type commitResponse struct {
@@ -89,6 +106,8 @@ func prToResponse(ctx context.Context, store domain.Store, pr *domain.PullReques
 		UpdatedAt:    pr.UpdatedAt,
 		MergedAt:     pr.MergedAt,
 		ClosedAt:     pr.ClosedAt,
+		BaseSHA:      pr.BaseSHA,
+		HeadSHA:      pr.HeadSHA,
 	}
 	if pr.MergeMethod != nil {
 		mm := string(*pr.MergeMethod)
@@ -188,8 +207,13 @@ func handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := prToResponse(ctx, store, pr)
+	be := backend.FromContext(ctx)
+	if be != nil {
+		if c, err := be.ResolvePullRequestCommits(ctx, repoName, pr); err == nil {
+			resp.BaseSHA, resp.HeadSHA, resp.MergeBaseSHA = c.BaseSHA, c.HeadSHA, c.MergeBaseSHA
+		}
+	}
 	if pr.Status == domain.PullRequestStatusOpen {
-		be := backend.FromContext(ctx)
 		if be != nil {
 			mergeable, err := be.IsPullRequestMergeable(ctx, repoName, pr.SourceBranch, pr.TargetBranch)
 			if err == nil {
@@ -283,6 +307,9 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 		newStatus := domain.PullRequestStatus(*req.Status)
 		// Only allow closing via PATCH — merging is via POST /merge.
 		if newStatus == domain.PullRequestStatusClosed && pr.Status == domain.PullRequestStatusOpen {
+			if be := backend.FromContext(ctx); be != nil {
+				be.CapturePullRequestCommits(ctx, repoName, pr)
+			}
 			now := time.Now()
 			pr.ClosedAt = &now
 			pr.Status = newStatus
@@ -290,6 +317,7 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 		} else if newStatus == domain.PullRequestStatusOpen && pr.Status == domain.PullRequestStatusClosed {
 			pr.ClosedAt = nil
 			pr.Status = newStatus
+			pr.BaseSHA, pr.HeadSHA = "", ""
 		}
 		// Ignore attempts to set status to "merged" via PATCH.
 	}
@@ -383,6 +411,10 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		message = fmt.Sprintf("Merge pull request #%d from %s\n\n%s", pr.Number, pr.SourceBranch, pr.Title)
 	}
 
+	// The tips before the merge keep the diff after the branch is gone.
+	premerge := *pr
+	be.CapturePullRequestCommits(ctx, repoName, &premerge)
+
 	if _, err := be.MergePullRequest(ctx, repoName, pr.SourceBranch, pr.TargetBranch, method, message); err != nil {
 		status, msg := mergePullRequestError(err)
 		writeJSON(w, status, map[string]string{"error": msg})
@@ -394,6 +426,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 	pr.MergeMethod = &method
 	pr.MergedBy = &identity.ID
 	pr.MergedAt = &now
+	pr.BaseSHA, pr.HeadSHA = premerge.BaseSHA, premerge.HeadSHA
 	if err := store.UpdatePullRequest(ctx, pr); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update pull request"})
 		return
@@ -434,6 +467,20 @@ func handlePullRequestDiff(w http.ResponseWriter, r *http.Request) {
 	pr, err := store.GetPullRequestByNumber(ctx, repo.ID, number)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "pull request not found"})
+		return
+	}
+
+	if wantsJSONDiff(r) {
+		lim, ok := diffLimitsFromQuery(w, r)
+		if !ok {
+			return
+		}
+		sd, err := be.PullRequestStructuredDiff(ctx, repoName, pr, lim)
+		if err != nil {
+			writeGitError(w, r, err, "pull request branch")
+			return
+		}
+		writeJSON(w, http.StatusOK, sd)
 		return
 	}
 
@@ -510,13 +557,52 @@ func handlePullRequestFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	files, err := be.PullRequestFiles(ctx, repoName, pr.SourceBranch, pr.TargetBranch)
+	diff, err := be.PullRequestStructuredDiff(ctx, repoName, pr, domain.DefaultDiffLimits(""))
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list changed files"})
 		return
 	}
 
+	files := make([]changedFileResponse, 0, len(diff.Files))
+	for _, f := range diff.Files {
+		files = append(files, changedFileResponse{
+			Filename: f.Path, OldPath: f.OldPath, Additions: f.Additions, Deletions: f.Deletions,
+			Status: f.Status, IsBinary: f.IsBinary, IsTruncated: f.IsTruncated,
+		})
+	}
 	writeJSON(w, http.StatusOK, files)
+}
+
+// wantsJSONDiff reports whether a diff request asks for the structured
+// JSON diff: ?format=json, or an Accept header preferring application/json
+// to text/plain. Plain text stays the default for the CLI.
+func wantsJSONDiff(r *http.Request) bool {
+	switch r.URL.Query().Get("format") {
+	case "json":
+		return true
+	case "text", "patch":
+		return false
+	}
+	jsonQ, textQ := -1.0, -1.0
+	for _, part := range strings.Split(r.Header.Get("Accept"), ",") {
+		fields := strings.Split(part, ";")
+		media := strings.ToLower(strings.TrimSpace(fields[0]))
+		q := 1.0
+		for _, p := range fields[1:] {
+			if k, v, ok := strings.Cut(strings.TrimSpace(p), "="); ok && strings.EqualFold(k, "q") {
+				if f, err := strconv.ParseFloat(v, 64); err == nil {
+					q = f
+				}
+			}
+		}
+		switch media {
+		case "application/json":
+			jsonQ = max(jsonQ, q)
+		case "text/plain":
+			textQ = max(textQ, q)
+		}
+	}
+	return jsonQ > 0 && jsonQ > textQ
 }
 
 func closeReferencedIssues(ctx context.Context, store domain.Store, repo *domain.Repo, text string, identity *domain.Identity) {

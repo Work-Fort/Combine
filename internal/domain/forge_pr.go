@@ -173,4 +173,56 @@ type ForgePRs interface {
 	ClosePullRequest(ctx context.Context, repo ForgeRepoRef, number int, req ForgePRCloseRequest) (*ForgePR, error)
 	// DeleteBranch deletes a branch of the repository.
 	DeleteBranch(ctx context.Context, repo ForgeRepoRef, branch string) error
+	// GetPullRequestDiff returns the changes of a pull request as a
+	// structured diff within lim, built from the forge's per-file patches.
+	// Its BaseSHA and HeadSHA are left to the caller.
+	GetPullRequestDiff(ctx context.Context, repo ForgeRepoRef, number int, lim DiffLimits) (*StructuredDiff, error)
+}
+
+// ForgePRFile is a file a pull request changes, as a forge reports it.
+type ForgePRFile struct {
+	// Path is the new path; OldPath the path before a rename or copy.
+	Path    string
+	OldPath string
+	// Status is a DiffStatus* value.
+	Status    string
+	Additions int
+	Deletions int
+	// SHA is the blob of the new file, if the forge reports it.
+	SHA string
+	// Patch holds the unified hunks; forges leave it out for binary files
+	// and for patches too large to show.
+	Patch string
+}
+
+// BuildForgePRDiff builds a structured diff from the files of a pull request.
+// truncated says the forge capped the files.
+func BuildForgePRDiff(files []ForgePRFile, truncated bool, lim DiffLimits) (*StructuredDiff, error) {
+	b := NewDiffBuilder(lim)
+	if truncated {
+		b.MarkTruncated()
+	}
+	for _, f := range files {
+		meta := DiffFile{
+			Path: f.Path, OldPath: f.OldPath, Status: f.Status,
+			Additions: f.Additions, Deletions: f.Deletions, NewSHA: f.SHA,
+		}
+		if meta.Status == DiffStatusDeleted {
+			meta.NewSHA = ""
+		}
+		if f.Patch == "" {
+			switch {
+			case f.Additions+f.Deletions > 0:
+				// The forge would not show the patch: too large.
+				meta.IsTruncated = true
+			case f.Status == DiffStatusModified:
+				// A modification without line changes is binary.
+				meta.IsBinary = true
+			}
+		}
+		if err := b.ParsePatch(meta, f.Patch); err != nil {
+			return nil, fmt.Errorf("%w: patch of %s", err, f.Path)
+		}
+	}
+	return b.Result(), nil
 }

@@ -92,6 +92,8 @@ type repoResponse struct {
 	UpdatedAt              time.Time  `json:"updated_at"`
 
 	UpstreamAllowTrunkForcePush bool `json:"upstream_allow_trunk_force_push,omitempty"`
+
+	DefaultBranch string `json:"default_branch,omitempty"`
 }
 
 func repoToResponse(r *domain.Repo) repoResponse {
@@ -135,6 +137,7 @@ func RegisterRepoRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/upstream", handleGetRepoUpstream).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream", handleUpdateRepoUpstream).Methods("PATCH")
 	r.HandleFunc("/repos/{repo:.+}/sync", handleSyncRepoUpstream).Methods("POST")
+	registerBrowseRoutes(r)
 	registerForgeRoutes(r)
 	registerForgeCIRoutes(r)
 	registerForgePRRoutes(r)
@@ -158,7 +161,9 @@ func handleListRepos(w http.ResponseWriter, r *http.Request) {
 		if !authorize(ctx, "repo:read", repo.Name, "") {
 			continue
 		}
-		resp = append(resp, repoToResponse(repo))
+		rr := repoToResponse(repo)
+		rr.DefaultBranch = repoDefaultBranch(be, repo.Name)
+		resp = append(resp, rr)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -270,7 +275,9 @@ func handleGetRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, repoToResponse(repo))
+	resp := repoToResponse(repo)
+	resp.DefaultBranch = repoDefaultBranch(be, repo.Name)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {

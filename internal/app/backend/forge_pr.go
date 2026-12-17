@@ -415,3 +415,34 @@ func (d *Backend) defaultBranch(name string) string {
 func sameSHA(a, b string) bool {
 	return a != "" && strings.EqualFold(a, b)
 }
+
+// ForgePullRequestDiff returns the structured diff of a pull request of a
+// repository's upstream. When the local repository has both its base and
+// head commits the diff is computed locally (three-dot, or direct without
+// common history); otherwise, e.g. for unsynced or fork pull requests, it
+// is built from the forge's per-file patches.
+func (d *Backend) ForgePullRequestDiff(ctx context.Context, name string, number int, lim domain.DiffLimits) (*domain.StructuredDiff, error) {
+	if err := checkPRNumber(number); err != nil {
+		return nil, err
+	}
+	repo, ref, prs, err := d.forgePRContext(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, forgeReadTimeout)
+	defer cancel()
+	pr, err := prs.GetPullRequest(ctx, ref, number)
+	if err != nil {
+		return nil, err
+	}
+	if r, err := d.OpenRepo(repo.Name); err == nil && pr.BaseSHA != "" && pr.HeadSHA != "" &&
+		r.HasCommit(ctx, pr.BaseSHA) && r.HasCommit(ctx, pr.HeadSHA) {
+		return structuredDiff(ctx, r, pr.BaseSHA, pr.HeadSHA, true, lim)
+	}
+	diff, err := prs.GetPullRequestDiff(ctx, ref, number, lim)
+	if err != nil {
+		return nil, err
+	}
+	diff.BaseSHA, diff.HeadSHA = pr.BaseSHA, pr.HeadSHA
+	return diff, nil
+}
