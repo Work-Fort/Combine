@@ -175,6 +175,11 @@ func expectedRevision(w http.ResponseWriter, r *http.Request, req *policyRequest
 // stores it as the revision following req.snap.
 func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, proposed *policy.Policy, status int) {
 	ctx := r.Context()
+	note := r.URL.Query().Get("note")
+	if err := policy.CheckNote(note); err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	data, err := proposed.Canonical()
 	if err == nil {
 		proposed, err = policy.Parse(data)
@@ -239,7 +244,7 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	var rev *domain.PolicyRevision
 	err = store.Transaction(ctx, func(tx domain.Store) error {
 		var err error
-		rev, err = policy.Save(ctx, tx, proposed, req.snap.Revision, author, r.URL.Query().Get("note"))
+		rev, err = policy.Save(ctx, tx, proposed, req.snap.Revision, author, note)
 		if err != nil || change.Empty() {
 			return err
 		}
@@ -478,11 +483,27 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 			id.Principal = domain.Principal{Kind: body.Kind, ID: id.Subject}
 		}
 		caller := policy.CallerOf(id)
-		resp["allowed"] = req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch)
+		// Only policy:admin holders learn who the bootstrap admins are;
+		// everyone else gets the answer of the rules alone.
+		byRules := req.snap.Policy.WithoutBootstrapAdmins().Allows(caller, body.Capability, body.Repo, body.Branch)
+		resp["allowed"] = byRules
 		resp["super_admin"] = req.snap.Policy.IsSuperAdmin(caller)
 		resp["teams"] = req.snap.Teams.Of(caller.Principal)
+		var notes []string
 		if id.NameTrust == auth.NameForeign {
-			resp["note"] = "the username is the ID of another identity and matches nothing"
+			notes = append(notes, "the username is the ID of another identity and matches nothing")
+		}
+		if req.holds(policy.CapPolicyAdmin) {
+			bootstrapAdmin := req.snap.Policy.IsBootstrap(caller)
+			resp["bootstrap_admin"] = bootstrapAdmin
+			resp["allowed_by_rules"] = byRules
+			if allowed := req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch); allowed && !byRules {
+				resp["allowed"] = true
+				notes = append(notes, "allowed only by --bootstrap-admin; no rule grants it")
+			}
+		}
+		if len(notes) > 0 {
+			resp["note"] = strings.Join(notes, "; ")
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)

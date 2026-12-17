@@ -111,7 +111,7 @@ func newPolicyCmd() *cobra.Command {
 			return nil
 		},
 	}
-	importCmd.Flags().StringVar(&note, "note", "", "Note recorded on the new revision")
+	importCmd.Flags().StringVar(&note, "note", "", "Note recorded on the new revision (at most 1024 bytes)")
 
 	policyCmd.AddCommand(importCmd)
 	return policyCmd

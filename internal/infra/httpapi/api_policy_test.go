@@ -163,6 +163,23 @@ func TestPolicyAPI_TwoTierBoundary(t *testing.T) {
 	if body := expect(200, "ops", "POST", "/policy/check", `{"username":"kazw","capability":"policy:admin"}`); !strings.Contains(body, `"allowed":true`) {
 		t.Errorf("check: %s", body)
 	}
+
+	// Only policy:admin holders learn about bootstrap admins.
+	asRoot := `{"username":"root","capability":"repo:write","repo":"work/app"}`
+	if body := expect(200, "ops", "POST", "/policy/check", asRoot); !strings.Contains(body, `"allowed":false`) || strings.Contains(body, "bootstrap") {
+		t.Errorf("check by policy:onboard: %s", body)
+	}
+	body := expect(200, "kazw", "POST", "/policy/check", asRoot)
+	for _, want := range []string{`"allowed":true`, `"allowed_by_rules":false`, `"bootstrap_admin":true`, "allowed only by --bootstrap-admin"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("check by policy:admin lacks %s: %s", want, body)
+		}
+	}
+
+	// Revision notes are bounded.
+	long := strings.Repeat("n", policy.MaxNoteLength+1)
+	expect(400, "kazw", "PUT", "/policy/groups/admin/members/third?note="+long, "")
+	expect(200, "kazw", "PUT", "/policy/groups/admin/members/third?note="+long[1:], "")
 }
 
 func TestPolicyAPI_LockoutAndLegacyMode(t *testing.T) {
