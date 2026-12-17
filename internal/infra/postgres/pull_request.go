@@ -9,7 +9,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-const prColumns = `id, number, repo_id, author_id, title, body, source_branch, target_branch, status, merge_method, merged_by, assignee_id, created_at, updated_at, merged_at, closed_at`
+const prColumns = `id, number, repo_id, author_id, title, body, source_branch, target_branch, status, merge_method, merged_by, assignee_id, created_at, updated_at, merged_at, closed_at, base_sha, head_sha`
 
 func scanPullRequest(row interface{ Scan(dest ...any) error }) (*domain.PullRequest, error) {
 	var pr domain.PullRequest
@@ -18,11 +18,13 @@ func scanPullRequest(row interface{ Scan(dest ...any) error }) (*domain.PullRequ
 	var assigneeID sql.NullString
 	var mergedAt sql.NullTime
 	var closedAt sql.NullTime
+	var baseSHA, headSHA sql.NullString
 	if err := row.Scan(
 		&pr.ID, &pr.Number, &pr.RepoID, &pr.AuthorID,
 		&pr.Title, &pr.Body, &pr.SourceBranch, &pr.TargetBranch,
 		&pr.Status, &mergeMethod, &mergedBy, &assigneeID,
 		&pr.CreatedAt, &pr.UpdatedAt, &mergedAt, &closedAt,
+		&baseSHA, &headSHA,
 	); err != nil {
 		return nil, err
 	}
@@ -42,6 +44,7 @@ func scanPullRequest(row interface{ Scan(dest ...any) error }) (*domain.PullRequ
 	if closedAt.Valid {
 		pr.ClosedAt = &closedAt.Time
 	}
+	pr.BaseSHA, pr.HeadSHA = baseSHA.String, headSHA.String
 	return &pr, nil
 }
 
@@ -113,10 +116,10 @@ func listPullRequests(ctx context.Context, q querier, repoID int64, opts domain.
 func updatePullRequest(ctx context.Context, q querier, pr *domain.PullRequest) error {
 	row := q.QueryRowContext(ctx,
 		`UPDATE pull_requests SET title = $1, body = $2, status = $3, merge_method = $4, merged_by = $5,
-		 assignee_id = $6, merged_at = $7, closed_at = $8, updated_at = NOW()
-		 WHERE id = $9 RETURNING updated_at`,
+		 assignee_id = $6, merged_at = $7, closed_at = $8, base_sha = $9, head_sha = $10, updated_at = NOW()
+		 WHERE id = $11 RETURNING updated_at`,
 		pr.Title, pr.Body, pr.Status, pr.MergeMethod, pr.MergedBy,
-		pr.AssigneeID, pr.MergedAt, pr.ClosedAt, pr.ID,
+		pr.AssigneeID, pr.MergedAt, pr.ClosedAt, nullString(pr.BaseSHA), nullString(pr.HeadSHA), pr.ID,
 	)
 	return row.Scan(&pr.UpdatedAt)
 }
@@ -155,4 +158,37 @@ func (ts *txStore) ListPullRequests(ctx context.Context, repoID int64, opts doma
 
 func (ts *txStore) UpdatePullRequest(ctx context.Context, pr *domain.PullRequest) error {
 	return updatePullRequest(ctx, ts.q(), pr)
+}
+
+func nullString(s string) sql.NullString {
+	return sql.NullString{String: s, Valid: s != ""}
+}
+
+func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
+	if len(opts.RepoIDs) == 0 {
+		return nil, nil
+	}
+	args := []any{opts.RepoIDs}
+	where := "repo_id = ANY($1)"
+	if opts.Status != nil {
+		args = append(args, string(*opts.Status))
+		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	args = append(args, opts.Limit, opts.Offset)
+	query := fmt.Sprintf(`SELECT `+prColumns+` FROM pull_requests WHERE `+where+
+		` ORDER BY updated_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanPullRequests(rows)
+}
+
+func (s *Store) ListAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
+	return listAllPullRequests(ctx, s.q(), opts)
+}
+
+func (ts *txStore) ListAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
+	return listAllPullRequests(ctx, ts.q(), opts)
 }

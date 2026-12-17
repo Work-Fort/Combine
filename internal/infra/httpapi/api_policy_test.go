@@ -65,7 +65,10 @@ func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, 
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
 	ctx := config.WithContext(context.Background(), cfg)
-	beCfg.RepoDir, beCfg.DataDir = t.TempDir(), cfg.DataPath
+	if beCfg.RepoDir == "" {
+		beCfg.RepoDir = t.TempDir()
+	}
+	beCfg.DataDir = cfg.DataPath
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)

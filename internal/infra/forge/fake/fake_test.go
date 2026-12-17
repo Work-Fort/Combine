@@ -61,6 +61,7 @@ func TestPRConformance(t *testing.T) {
 			for _, pr := range forgetest.FixturePRs(repo) {
 				f.PutPR(repo, pr)
 			}
+			f.PutPRFiles(repo, forgetest.PROpen, forgetest.FixturePRFiles())
 			return f
 		},
 		Repo:    repo,

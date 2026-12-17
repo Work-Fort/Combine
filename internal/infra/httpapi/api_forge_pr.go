@@ -33,6 +33,7 @@ const (
 func registerForgePRRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs", handleForgePRList).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}", handleForgePRGet).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/diff", handleForgePRDiff).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/review", handleForgePRReview).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/merge", handleForgePRMerge).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/close", handleForgePRClose).Methods("POST")
@@ -181,6 +182,23 @@ func handleForgePRGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, pr)
+}
+
+func handleForgePRDiff(w http.ResponseWriter, r *http.Request) {
+	name, number, ok := forgePRTarget(w, r)
+	if !ok {
+		return
+	}
+	lim, ok := diffLimitsFromQuery(w, r)
+	if !ok {
+		return
+	}
+	diff, err := backend.FromContext(r.Context()).ForgePullRequestDiff(r.Context(), name, number, lim)
+	if err != nil {
+		writeForgePRError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, diff)
 }
 
 func handleForgePRReview(w http.ResponseWriter, r *http.Request) {

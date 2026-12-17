@@ -22,6 +22,7 @@ type prState struct {
 	reviews  map[int][]domain.ForgePRReviewRequest
 	comments map[int][]string
 	merges   map[int][]domain.ForgePRMergeRequest
+	files    map[int][]domain.ForgePRFile
 	nextID   int64
 	// deny, when set, is the permission every pull request call lacks.
 	deny string
@@ -39,6 +40,7 @@ func (f *Forge) prState(ctx context.Context, ref domain.ForgeRepoRef) (*prState,
 		st.pr = &prState{
 			prs: map[int]*domain.ForgePR{}, branches: map[string]bool{}, reviews: map[int][]domain.ForgePRReviewRequest{},
 			comments: map[int][]string{}, merges: map[int][]domain.ForgePRMergeRequest{},
+			files: map[int][]domain.ForgePRFile{},
 		}
 	}
 	if st.pr.deny != "" {
@@ -74,6 +76,11 @@ func (f *Forge) PutPR(ref domain.ForgeRepoRef, pr domain.ForgePR) {
 			p.branches[pr.SourceBranch] = true
 		}
 	})
+}
+
+// PutPRFiles sets the changed files of a pull request.
+func (f *Forge) PutPRFiles(ref domain.ForgeRepoRef, number int, files []domain.ForgePRFile) {
+	f.editPRs(ref, func(p *prState) { p.files[number] = slices.Clone(files) })
 }
 
 // PR returns a pull request as the forge has it, or nil.
@@ -288,4 +295,18 @@ func (f *Forge) DeleteBranch(ctx context.Context, ref domain.ForgeRepoRef, branc
 	}
 	delete(p.branches, branch)
 	return nil
+}
+
+// GetPullRequestDiff implements domain.ForgePRs.
+func (f *Forge) GetPullRequestDiff(ctx context.Context, ref domain.ForgeRepoRef, number int, lim domain.DiffLimits) (*domain.StructuredDiff, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, err := f.prState(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.get(number); err != nil {
+		return nil, err
+	}
+	return domain.BuildForgePRDiff(p.files[number], false, lim)
 }

@@ -281,3 +281,83 @@ func (f *Forge) DeleteBranch(ctx context.Context, repo domain.ForgeRepoRef, bran
 	}
 	return nil
 }
+
+// prFilesMaxPages bounds the file pages of a pull request: GitHub lists at
+// most 3000 files.
+const prFilesMaxPages = 30
+
+type ghPRFile struct {
+	SHA              string `json:"sha"`
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+	Status           string `json:"status"`
+	Additions        int    `json:"additions"`
+	Deletions        int    `json:"deletions"`
+	Patch            string `json:"patch"`
+}
+
+// domain maps a GitHub file; GitHub's statuses are added, removed,
+// modified, renamed, copied, changed and unchanged.
+func (p *ghPRFile) domain() domain.ForgePRFile {
+	out := domain.ForgePRFile{
+		Path: p.Filename, Additions: p.Additions, Deletions: p.Deletions, SHA: p.SHA, Patch: p.Patch,
+		Status: domain.DiffStatusModified,
+	}
+	switch p.Status {
+	case "added":
+		out.Status = domain.DiffStatusAdded
+	case "removed":
+		out.Status = domain.DiffStatusDeleted
+	case "renamed":
+		out.Status, out.OldPath = domain.DiffStatusRenamed, p.PreviousFilename
+	case "copied":
+		out.Status, out.OldPath = domain.DiffStatusAdded, p.PreviousFilename
+	}
+	return out
+}
+
+// getUncached fetches path without the ETag cache, for large bodies such as
+// patches.
+func (f *Forge) getUncached(ctx context.Context, repo domain.ForgeRepoRef, path string, query url.Values, out any) (*Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	token := ""
+	if f.tokens != nil {
+		var err error
+		if token, err = f.tokens(ctx, repo); err != nil {
+			return nil, err
+		}
+	}
+	resp, err := f.client.Get(ctx, Request{Path: path, Query: query, Token: token}, out)
+	if err != nil {
+		return nil, forgeError(err)
+	}
+	return resp, nil
+}
+
+// GetPullRequestDiff implements domain.ForgePRs from the pull request's
+// files, whose patches GitHub leaves out for binary and very large files.
+func (f *Forge) GetPullRequestDiff(ctx context.Context, repo domain.ForgeRepoRef, number int, lim domain.DiffLimits) (*domain.StructuredDiff, error) {
+	var files []domain.ForgePRFile
+	truncated := false
+	for page := 1; ; page++ {
+		if page > prFilesMaxPages {
+			truncated = true
+			break
+		}
+		var list []ghPRFile
+		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}}
+		resp, err := f.getUncached(ctx, repo, prPath(repo, number)+"/files", q, &list)
+		if err != nil {
+			return nil, prError(err, permPullRequestsRead, prWhat(repo, number))
+		}
+		for i := range list {
+			files = append(files, list[i].domain())
+		}
+		if !resp.HasNext {
+			break
+		}
+	}
+	return domain.BuildForgePRDiff(files, truncated, lim)
+}

@@ -10,6 +10,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/storetest"
 )
 
 func mustOpen(t *testing.T) *Store {
@@ -373,4 +374,8 @@ func TestTransaction(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for rolled-back identity, got nil")
 	}
+}
+
+func TestPullRequestSHAsAndListAll(t *testing.T) {
+	storetest.PullRequests(t, mustOpen(t))
 }
