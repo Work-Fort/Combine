@@ -14,7 +14,7 @@ All settings use generic flags, `COMBINE_*` environment variables, and per-repos
    - Arbitrary working, integration, and feature branches stay 100% local inside Combine for cross-repo agent testing and local Combine PRs.
    - When `upstream_url` is set and `allow_trunk_push` is `false` (default), Combine rejects both direct agent pushes (`pre-receive`) and local PR merges (`handleMergePullRequest`) targeting allowlisted trunk branches or `HEAD`.
 3. **Explicit PR Branch Promotion (`Combine -> GitHub`):**
-   - Operators and agents explicitly promote a vetted branch via `POST /api/v1/repos/{repo}/upstream/publish` (`combine repos publish <repo> <branch> [--as <upstream-branch>]` or `publish_repo_branch` MCP tool).
+   - Operators and agents explicitly promote a vetted branch via `POST /api/v1/repos/{repo}/upstream/publish` (`combine repos publish <repo> <branch> [--as <upstream-branch>]` or `publish_repo_branch` MCP tool), and can delete a published feature branch again (see [Unpublishing a Feature Branch](#unpublishing-a-feature-branch)).
    - Pushes **only** `refs/heads/<branch>:refs/heads/<target>` using server-held credentials, fast-forward only by default; refuses targeting trunk/default branches unless `allow_trunk_push: true` **and** caller holds `repo:admin`.
    - A branch rewritten after publishing needs the opt-in `force_with_lease` (see [Force-Publish With a Lease](#force-publish-with-a-lease)).
 
@@ -73,7 +73,7 @@ Every pattern in `upstream_public_branches` and `upstream_public_tags` requires 
 ### Safe Conflict Handling
 - Inbound branch updates require `git merge-base --is-ancestor` (fast-forward only) and commit via `UpdateRefCAS`, returning `ErrUpstreamConflict` (HTTP `409 Conflict`) if local history diverged.
 - Inbound tag updates are strictly create-only (`ZeroOID`); pre-existing tags with differing OIDs return `ErrUpstreamConflict` rather than silently overwriting.
-- Upstream sync and publish serialize per repository via per-repo locks and report `combine_upstream_sync_runs_total`, `combine_upstream_sync_duration_seconds`, and `combine_upstream_publish_total`.
+- Upstream sync and publish serialize per repository via per-repo locks and report `combine_upstream_sync_runs_total`, `combine_upstream_sync_duration_seconds`, `combine_upstream_publish_total` and `combine_upstream_unpublish_total`.
 
 ### Force-Publish With a Lease
 A feature branch rewritten after it was published (for example to reword commits) cannot be fast-forwarded on GitHub, so a plain publish returns `409 Conflict`. The caller can opt in to replacing it:
@@ -85,3 +85,16 @@ A feature branch rewritten after it was published (for example to reword commits
 - `allow_trunk_force_push` (`--allow-trunk-force-push`) is a per-repository setting that only `repo:admin` can change, through the same import and upstream settings calls as `allow_trunk_push`. GitHub's own branch protection still applies.
 
 Each attempted force-push is recorded in `force_publish_audit`: actor, repository, upstream URL, source and target branch, old SHA, new SHA, start and finish times, and result. The record is written as `pending` before the push, and the push does not happen if that fails. Afterwards the result becomes `pushed`, `rejected` (upstream unchanged) or `error` (upstream state unknown); a record still `pending` means Combine stopped before it could store the outcome. Requests refused before the push are not recorded. Records have no foreign keys, so they outlive the repository, and nothing prunes them. They are read from the database; there is no API for them. The same fields are logged.
+
+### Unpublishing a Feature Branch
+When a published PR is replaced, its old branch can be deleted on the upstream without leaving Combine:
+
+- `POST /api/v1/repos/{repo}/upstream/unpublish` with `{"upstream_branch": "<branch>", "expected_sha": "<sha>", "dry_run": false}`, the `unpublish_repo_branch` MCP tool, or `combine repos unpublish <repo> <upstream-branch> --expected-sha=<sha> [--dry-run]`.
+- It deletes exactly that one branch on the upstream and never changes any branch in Combine.
+- `expected_sha` is required and must be the full commit SHA. Missing, empty, abbreviated, all-zero and non-SHA values return `400`. Combine checks the branch with `ls-remote` and then pushes `:refs/heads/<branch>` with `--force-with-lease=refs/heads/<branch>:<sha>`. If the branch has moved, either check returns `409` and the branch is left as it is.
+- Trunk is always refused with `403`, whatever the settings (`allow_trunk_push` and `allow_trunk_force_push` do not apply) and whoever the caller is. Trunk means the same as for force-publish: the default branch in Combine or on the upstream, anything matching `upstream_public_branches`, and `main` and `master`. If the upstream's default branch cannot be determined, every branch counts as trunk. Tags and other `refs/...` names return `400`. A name without `refs/` always means a branch.
+- If the upstream has no such branch, the result is `200` with `already_gone: true`, and nothing changes. `dry_run` runs every check and changes nothing.
+- It needs the same permission as publishing a feature branch: `repo:admin` or `pr:write`.
+- The result's `commit` is the deleted SHA, which the CLI prints, so the branch can be restored by publishing a Combine branch at that commit with `--as <branch>`.
+- Each deletion is recorded in `force_publish_audit`, as for force-publish: an empty source branch and new SHA, `old_sha` set to the deleted commit, and the result `deleted`, `rejected` or `error`. Refused, dry-run and already-gone requests are not recorded. The counter is `combine_upstream_unpublish_total{result}`.
+- GitHub closes an open pull request when its head branch is deleted. GitHub's documentation describes this for deletion in the web UI ("deleting the branch closes the pull requests"), and a push that deletes the branch has the same effect. GitHub can restore the head branch of a closed PR. Combine makes no pull request calls; a comment such as "Replaced by #30" is posted separately, for example by Flow.
