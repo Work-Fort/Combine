@@ -52,3 +52,18 @@ func TestConformanceMissingField(t *testing.T) {
 		BranchRuleFields: domain.ForgeBranchRuleFields[:6],
 	})))
 }
+
+func TestPRConformance(t *testing.T) {
+	forgetest.RunPRs(t, forgetest.PRHarness{
+		New: func(*testing.T) domain.ForgePRs {
+			f := fake.New()
+			f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
+			for _, pr := range forgetest.FixturePRs(repo) {
+				f.PutPR(repo, pr)
+			}
+			return f
+		},
+		Repo:    repo,
+		Missing: missing,
+	})
+}

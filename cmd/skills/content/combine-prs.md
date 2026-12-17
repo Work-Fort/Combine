@@ -28,3 +28,41 @@ description: Pull request workflow, diff/file inspection, inline reviews, and at
      ```sh
      combine prs merge org/repo 42 --method merge
      ```
+
+# Upstream (GitHub) Pull Requests
+
+Pull requests opened on a repository's GitHub upstream (Dependabot, external
+contributors) are handled through Combine, which uses the repository's upstream
+token. Reading needs `pr:read`; `review` and `close` need `pr:write`, `merge`
+needs `pr:merge`, on the pull request's target branch.
+
+1. **Inspect:**
+   ```sh
+   combine upstream prs list org/repo --state open
+   combine upstream prs get org/repo 12 --json   # note head_sha
+   combine ci checks org/repo --pr 12
+   ```
+
+2. **Review, pinned to the head you read:**
+   ```sh
+   combine upstream prs review org/repo 12 --event approve --head-sha <sha>
+   combine upstream prs review org/repo 12 --event request-changes --body "Please pin the version."
+   ```
+
+3. **Merge, pinned to the reviewed head:**
+   ```sh
+   combine upstream prs merge org/repo 12 --head-sha <full-sha> --delete-branch
+   ```
+   - `409 head_sha_mismatch` (with the actual `head_sha`): the PR moved, or was merged at another head. Re-review.
+   - `409 not_mergeable`: draft, closed, conflicts, failing checks or branch protection.
+   - `400 merge_method_not_allowed`: pick a method the repository allows (default: first of merge, squash, rebase).
+   - `424 forge_access_denied`: the upstream token lacks `pull_requests:write` (or `contents:write` to delete branches).
+   - Retrying a merge that went through returns `already_merged: true`. Auto-sync repositories sync the base branch right after (`base_synced`).
+
+4. **Close without merging:**
+   ```sh
+   combine upstream prs close org/repo 12 --comment "Superseded by #13"
+   ```
+
+Review bodies, comments and commit messages are posted verbatim. `--on-behalf-of`
+(or the `X-WorkFort-Actor` header) is recorded in Combine's audit log only.

@@ -187,6 +187,26 @@ func (c *Client) Post(ctx context.Context, r Request, out any) (*Response, error
 	return res, err
 }
 
+// Put performs r as a PUT, with r.Body as JSON if set, and decodes a
+// successful (2xx) body into out, if any.
+func (c *Client) Put(ctx context.Context, r Request, out any) (*Response, error) {
+	res, _, err := c.do(ctx, c.http, http.MethodPut, r, out, http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent)
+	return res, err
+}
+
+// Patch performs r as a PATCH, with r.Body as JSON if set, and decodes a
+// successful (2xx) body into out, if any.
+func (c *Client) Patch(ctx context.Context, r Request, out any) (*Response, error) {
+	res, _, err := c.do(ctx, c.http, http.MethodPatch, r, out, http.StatusOK, http.StatusNoContent)
+	return res, err
+}
+
+// Delete performs r as a DELETE.
+func (c *Client) Delete(ctx context.Context, r Request) (*Response, error) {
+	res, _, err := c.do(ctx, c.http, http.MethodDelete, r, nil, http.StatusOK, http.StatusNoContent)
+	return res, err
+}
+
 // Redirect performs r as a GET that GitHub answers with a redirect to a
 // download URL, e.g. of a job log, and returns that URL without following it.
 // The token is only sent to the API host.
@@ -346,12 +366,8 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Reque
 // account".
 func errorMessage(body []byte) string {
 	var apiErr struct {
-		Message string `json:"message"`
-		Errors  []struct {
-			Message string `json:"message"`
-			Code    string `json:"code"`
-			Field   string `json:"field"`
-		} `json:"errors"`
+		Message string            `json:"message"`
+		Errors  []json.RawMessage `json:"errors"`
 	}
 	if json.Unmarshal(body, &apiErr) != nil {
 		return ""
@@ -360,7 +376,23 @@ func errorMessage(body []byte) string {
 	if apiErr.Message != "" {
 		parts = append(parts, apiErr.Message)
 	}
-	for _, e := range apiErr.Errors {
+	for _, raw := range apiErr.Errors {
+		// Most endpoints give objects; some, e.g. reviews, plain strings.
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			if text != "" {
+				parts = append(parts, text)
+			}
+			continue
+		}
+		var e struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+			Field   string `json:"field"`
+		}
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
 		switch {
 		case e.Message != "":
 			parts = append(parts, e.Message)

@@ -54,6 +54,13 @@ combine ci checks org/repo --pr 12                           # CI checks of a PR
 combine ci logs org/repo --job 123456                        # failed steps' log, cut to the failures (--full: whole log; --json: with excerpt)
 combine ci rerun org/repo --run 987654                       # re-run failed jobs of a finished run, max 2 per commit (repo:write)
 
+combine upstream prs list org/repo --state open              # PRs on the GitHub upstream, e.g. Dependabot (pr:read)
+combine upstream prs get org/repo 12                         # state, branches, head_sha, mergeable (pr:read)
+combine upstream prs review org/repo 12 --event approve --head-sha <sha>        # pr:write on the target branch
+combine upstream prs review org/repo 12 --event request-changes --body "Why"   # comment/request-changes need --body
+combine upstream prs merge org/repo 12 --head-sha <full-sha> [--method rebase] [--delete-branch]  # pr:merge on the target branch
+combine upstream prs close org/repo 12 --comment "Superseded by #13"            # pr:write on the target branch
+
 combine issues list org/repo --status open
 combine issues create org/repo --title "Bug title" --body-file - < notes.md
 combine issues comment org/repo 12 --body "Investigating now."

@@ -1,0 +1,283 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+)
+
+var _ domain.ForgePRs = (*Forge)(nil)
+
+// Token permissions the pull request endpoints need.
+const (
+	permPullRequestsWrite = "pull_requests:write"
+	permContentsWrite     = "contents:write"
+)
+
+// prError maps GitHub statuses of pull request requests to the forge port's
+// errors. what names the object for not-found errors.
+func prError(err error, permission, what string) error {
+	var status *StatusError
+	if !errors.As(err, &status) {
+		return err
+	}
+	switch status.Status {
+	case http.StatusNotFound:
+		// GitHub also answers 404 when the token may not see the object.
+		return fmt.Errorf("%w: %s (if it exists, the upstream token may lack %s)", domain.ErrForgeNotFound, what, permission)
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%w: GitHub rejected the upstream token", domain.ErrForgeAccessDenied)
+	case http.StatusForbidden:
+		return &domain.ForgePermissionError{Permission: permission, Message: status.Message}
+	case http.StatusUnprocessableEntity:
+		return fmt.Errorf("%w: GitHub refused the request for %s: %s", domain.ErrInvalidForgePRRequest, what, status.Message)
+	}
+	return err
+}
+
+type ghPullRequest struct {
+	Number            int        `json:"number"`
+	Title             string     `json:"title"`
+	Body              *string    `json:"body"`
+	State             string     `json:"state"`
+	Merged            bool       `json:"merged"`
+	Draft             bool       `json:"draft"`
+	AuthorAssociation string     `json:"author_association"`
+	HTMLURL           string     `json:"html_url"`
+	MergeCommitSHA    *string    `json:"merge_commit_sha"`
+	Mergeable         *bool      `json:"mergeable"`
+	MergeableState    string     `json:"mergeable_state"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	MergedAt          *time.Time `json:"merged_at"`
+	User              *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Head ghPRRef `json:"head"`
+	Base ghPRRef `json:"base"`
+}
+
+type ghPRRef struct {
+	Ref  string `json:"ref"`
+	SHA  string `json:"sha"`
+	Repo *struct {
+		FullName string `json:"full_name"`
+	} `json:"repo"`
+}
+
+func (p *ghPullRequest) domain() *domain.ForgePR {
+	out := &domain.ForgePR{
+		Number:            p.Number,
+		Title:             p.Title,
+		Body:              deref(p.Body),
+		State:             p.State,
+		Merged:            p.Merged || p.MergedAt != nil,
+		Draft:             p.Draft,
+		AuthorAssociation: p.AuthorAssociation,
+		SourceBranch:      p.Head.Ref,
+		TargetBranch:      p.Base.Ref,
+		HeadSHA:           p.Head.SHA,
+		BaseSHA:           p.Base.SHA,
+		URL:               p.HTMLURL,
+		Mergeable:         p.Mergeable,
+		MergeableState:    p.MergeableState,
+		CreatedAt:         p.CreatedAt.UTC(),
+		UpdatedAt:         p.UpdatedAt.UTC(),
+		MergedAt:          timePtr(p.MergedAt),
+	}
+	if p.User != nil {
+		out.Author = p.User.Login
+	}
+	if p.Head.Repo != nil {
+		out.HeadRepo = p.Head.Repo.FullName
+	}
+	// For open pull requests merge_commit_sha is GitHub's test merge.
+	if out.Merged {
+		out.MergeSHA = deref(p.MergeCommitSHA)
+	}
+	return out
+}
+
+func prPath(repo domain.ForgeRepoRef, number int) string {
+	return repoPath(repo) + "/pulls/" + strconv.Itoa(number)
+}
+
+func prWhat(repo domain.ForgeRepoRef, number int) string {
+	return fmt.Sprintf("pull request #%d of %s", number, repo)
+}
+
+// GetPullRequest implements domain.ForgePRs.
+func (f *Forge) GetPullRequest(ctx context.Context, repo domain.ForgeRepoRef, number int) (*domain.ForgePR, error) {
+	var pr ghPullRequest
+	if _, err := f.get(ctx, repo, prPath(repo, number), nil, &pr); err != nil {
+		return nil, prError(err, permPullRequestsRead, prWhat(repo, number))
+	}
+	return pr.domain(), nil
+}
+
+// ListPullRequests implements domain.ForgePRs.
+func (f *Forge) ListPullRequests(ctx context.Context, repo domain.ForgeRepoRef, opts domain.ForgePRListOptions) ([]domain.ForgePR, error) {
+	state := opts.State
+	if state == "" {
+		state = domain.ForgePRStateOpen
+	}
+	prs := []domain.ForgePR{}
+	for page := 1; ; page++ {
+		if page > forgeMaxPages {
+			return nil, fmt.Errorf("repository %s has more than %d %s pull requests", repo, forgePerPage*forgeMaxPages, state)
+		}
+		var list []ghPullRequest
+		q := url.Values{"state": {state}, "per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}}
+		resp, err := f.get(ctx, repo, repoPath(repo)+"/pulls", q, &list)
+		if err != nil {
+			return nil, prError(err, permPullRequestsRead, "pull requests of "+repo.String())
+		}
+		for i := range list {
+			prs = append(prs, *list[i].domain())
+		}
+		if !resp.HasNext {
+			break
+		}
+	}
+	return prs, nil
+}
+
+// ReviewPullRequest implements domain.ForgePRs.
+func (f *Forge) ReviewPullRequest(ctx context.Context, repo domain.ForgeRepoRef, number int, req domain.ForgePRReviewRequest) (*domain.ForgePRReviewResult, error) {
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"event": req.Event}
+	if req.Body != "" {
+		body["body"] = req.Body
+	}
+	if req.HeadSHA != "" {
+		body["commit_id"] = req.HeadSHA
+	}
+	var review struct {
+		ID          int64      `json:"id"`
+		State       string     `json:"state"`
+		Body        *string    `json:"body"`
+		CommitID    string     `json:"commit_id"`
+		SubmittedAt *time.Time `json:"submitted_at"`
+		HTMLURL     string     `json:"html_url"`
+	}
+	if _, err := f.client.Post(ctx, Request{Path: prPath(repo, number) + "/reviews", Token: token, Body: body}, &review); err != nil {
+		return nil, prError(err, permPullRequestsWrite, prWhat(repo, number))
+	}
+	out := &domain.ForgePRReviewResult{ID: review.ID, State: review.State, Body: deref(review.Body), HeadSHA: review.CommitID, URL: review.HTMLURL}
+	if review.SubmittedAt != nil {
+		out.SubmittedAt = review.SubmittedAt.UTC()
+	}
+	return out, nil
+}
+
+// MergePullRequest implements domain.ForgePRs. GitHub answers 405 when it
+// will not merge and 409 when the head moved; either may also mean a
+// concurrent merge, so the pull request is read again to tell.
+func (f *Forge) MergePullRequest(ctx context.Context, repo domain.ForgeRepoRef, number int, req domain.ForgePRMergeRequest) (*domain.ForgePRMergeResult, error) {
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"sha": req.HeadSHA}
+	if req.MergeMethod != "" {
+		body["merge_method"] = string(req.MergeMethod)
+	}
+	if req.CommitTitle != "" {
+		body["commit_title"] = req.CommitTitle
+	}
+	if req.CommitMessage != "" {
+		body["commit_message"] = req.CommitMessage
+	}
+	var res struct {
+		SHA     string `json:"sha"`
+		Merged  bool   `json:"merged"`
+		Message string `json:"message"`
+	}
+	_, err = f.client.Put(ctx, Request{Path: prPath(repo, number) + "/merge", Token: token, Body: body}, &res)
+	if err == nil {
+		return &domain.ForgePRMergeResult{SHA: res.SHA, Merged: res.Merged, Message: res.Message}, nil
+	}
+	var status *StatusError
+	if !errors.As(err, &status) {
+		return nil, err
+	}
+	switch status.Status {
+	case http.StatusMethodNotAllowed, http.StatusConflict, http.StatusUnprocessableEntity:
+	default:
+		return nil, prError(err, permPullRequestsWrite, prWhat(repo, number))
+	}
+	msg := strings.ToLower(status.Message)
+	headMoved := status.Status == http.StatusConflict && (strings.Contains(msg, "head branch was modified") || strings.Contains(msg, "sha"))
+	pr, gerr := f.GetPullRequest(ctx, repo, number)
+	switch {
+	case gerr == nil && pr.Merged:
+		return nil, &domain.ForgePRAlreadyMergedError{MergeSHA: pr.MergeSHA}
+	case gerr == nil && pr.HeadSHA != req.HeadSHA:
+		return nil, &domain.ForgePRHeadMismatchError{Expected: req.HeadSHA, Actual: pr.HeadSHA}
+	case headMoved:
+		actual := ""
+		if gerr == nil {
+			actual = pr.HeadSHA
+		}
+		return nil, &domain.ForgePRHeadMismatchError{Expected: req.HeadSHA, Actual: actual}
+	case strings.Contains(msg, "not allowed on this repository"):
+		return nil, fmt.Errorf("%w: %s", domain.ErrForgePRMergeMethodNotAllowed, status.Message)
+	}
+	return nil, fmt.Errorf("%w: %s", domain.ErrForgePRNotMergeable, status.Message)
+}
+
+// ClosePullRequest implements domain.ForgePRs. The comment, if any, is
+// posted first, so a closed pull request explains why.
+func (f *Forge) ClosePullRequest(ctx context.Context, repo domain.ForgeRepoRef, number int, req domain.ForgePRCloseRequest) (*domain.ForgePR, error) {
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	what := prWhat(repo, number)
+	if req.Comment != "" {
+		path := repoPath(repo) + "/issues/" + strconv.Itoa(number) + "/comments"
+		if _, err := f.client.Post(ctx, Request{Path: path, Token: token, Body: map[string]string{"body": req.Comment}}, nil); err != nil {
+			return nil, prError(err, permPullRequestsWrite, what)
+		}
+	}
+	var pr ghPullRequest
+	if _, err := f.client.Patch(ctx, Request{Path: prPath(repo, number), Token: token, Body: map[string]string{"state": "closed"}}, &pr); err != nil {
+		return nil, prError(err, permPullRequestsWrite, what)
+	}
+	return pr.domain(), nil
+}
+
+// DeleteBranch implements domain.ForgePRs.
+func (f *Forge) DeleteBranch(ctx context.Context, repo domain.ForgeRepoRef, branch string) error {
+	if branch == "" {
+		return fmt.Errorf("%w: empty branch name", domain.ErrInvalidForgePRRequest)
+	}
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return err
+	}
+	segments := strings.Split(branch, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	what := fmt.Sprintf("branch %s of %s", branch, repo)
+	if _, err := f.client.Delete(ctx, Request{Path: repoPath(repo) + "/git/refs/heads/" + strings.Join(segments, "/"), Token: token}); err != nil {
+		var status *StatusError
+		// GitHub answers 422 "Reference does not exist" for deleted branches.
+		if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(status.Message), "does not exist") {
+			return fmt.Errorf("%w: %s", domain.ErrForgeNotFound, what)
+		}
+		return prError(err, permContentsWrite, what)
+	}
+	return nil
+}
