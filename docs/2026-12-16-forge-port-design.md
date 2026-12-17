@@ -24,8 +24,11 @@ type Forge interface {
     ListBranchRules(ctx, ForgeRepoRef) ([]ForgeBranchRule, error)
     ApplySettings(ctx, ForgeRepoRef, ForgeRepoSettings) error       // Phase 2
     ApplyBranchRules(ctx, ForgeRepoRef, []ForgeBranchRule) error    // Phase 2
+    CreateRepo(ctx, ForgeCreateRepoRequest) (*ForgeCreatedRepo, error)
 }
 ```
+
+`CreateRepo` creates an empty repository (`create_repo` capability); it returns `ErrForgeRepoExists` when the name is taken. The GitHub adapter calls `POST /orgs/{owner}/repos`. There is deliberately no method to delete a repository. It backs `combine repos create --upstream`, described in the upstream sync design.
 
 `ForgeRepoRef` is host, owner and name. The adapter resolves the token for a reference itself; the GitHub adapter uses Combine's existing per-owner upstream tokens (`--upstream-token-file owner=path,...`), re-read on every request.
 
