@@ -19,6 +19,11 @@ import (
 
 var combineBin string
 
+// uiEmbedded reports whether the binary under test embeds the web UI: it is
+// built with -tags ui when web/dist/remoteEntry.js exists (CI builds the UI
+// before the Go e2e suite).
+var uiEmbedded bool
+
 // leakedClientEnv lists Combine client env vars that a host (for example an
 // agent VM configured for mTLS against a live daemon) may export. E2E tests
 // must only talk to the daemons they start, so these are scrubbed up front.
@@ -75,7 +80,13 @@ func TestMain(m *testing.M) {
 
 	combineBin = filepath.Join(tmpDir, "combine")
 
-	cmd := exec.Command("go", "build", "-race", "-o", combineBin, "./cmd/combine/")
+	args := []string{"build", "-race"}
+	if _, err := os.Stat(filepath.Join(projectRoot, "web", "dist", "remoteEntry.js")); err == nil {
+		uiEmbedded = true
+		args = append(args, "-tags", "ui")
+	}
+	args = append(args, "-o", combineBin, "./cmd/combine/")
+	cmd := exec.Command("go", args...)
 	cmd.Dir = projectRoot
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -116,32 +127,53 @@ func TestHealth(t *testing.T) {
 		t.Errorf("GET /v1/health: status = %q, want %q", healthResp["status"], "healthy")
 	}
 
-	// Check /ui/health returns 267 with the headless Pylon service manifest
+	// Check /ui/health returns the service manifest: 200 with ui_hash when
+	// the UI is embedded, 503 "unavailable" without ui_hash otherwise.
 	resp, err = http.Get(fmt.Sprintf("http://%s/ui/health", d.HTTPAddr))
 	if err != nil {
 		t.Fatalf("GET /ui/health: %v", err)
 	}
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 267 {
-		t.Errorf("GET /ui/health: status %d, want 267", resp.StatusCode)
+	wantCode, wantStatus := http.StatusServiceUnavailable, "unavailable"
+	if uiEmbedded {
+		wantCode, wantStatus = http.StatusOK, "ok"
+	}
+	if resp.StatusCode != wantCode {
+		t.Errorf("GET /ui/health: status %d, want %d", resp.StatusCode, wantCode)
 	}
 	var uiResp map[string]any
 	if err := json.Unmarshal(body, &uiResp); err != nil {
 		t.Fatalf("unmarshal /ui/health response: %v", err)
 	}
-	if uiResp["name"] != "combine" {
-		t.Errorf("GET /ui/health: name = %v, want %q", uiResp["name"], "combine")
+	for key, want := range map[string]string{
+		"name": "combine", "label": "Combine", "route": "/combine", "display": "menu", "status": wantStatus,
+	} {
+		if uiResp[key] != want {
+			t.Errorf("GET /ui/health: %s = %v, want %q", key, uiResp[key], want)
+		}
 	}
-	if uiResp["label"] != "Combine" {
-		t.Errorf("GET /ui/health: label = %v, want %q", uiResp["label"], "Combine")
+	hash, hasHash := uiResp["ui_hash"].(string)
+	if uiEmbedded && len(hash) != 16 {
+		t.Errorf("GET /ui/health: ui_hash = %q, want 16 hex characters", hash)
 	}
-	if uiResp["route"] != "/combine" {
-		t.Errorf("GET /ui/health: route = %v, want %q", uiResp["route"], "/combine")
+	if !uiEmbedded && hasHash {
+		t.Errorf("GET /ui/health: ui_hash = %q, want omitted without an embedded UI", hash)
 	}
-	if uiResp["display"] != "menu" {
-		t.Errorf("GET /ui/health: display = %v, want %q", uiResp["display"], "menu")
+
+	resp, err = http.Get(fmt.Sprintf("http://%s/ui/remoteEntry.js", d.HTTPAddr))
+	if err != nil {
+		t.Fatalf("GET /ui/remoteEntry.js: %v", err)
 	}
+	resp.Body.Close()
+	wantEntry := http.StatusNotFound
+	if uiEmbedded {
+		wantEntry = http.StatusOK
+	}
+	if resp.StatusCode != wantEntry {
+		t.Errorf("GET /ui/remoteEntry.js: status %d, want %d", resp.StatusCode, wantEntry)
+	}
+
 	// The manifest is workfort.common.v1.ServiceManifest encoded as
 	// snake_case ProtoJSON, which omits proto3 default / unset fields and
 	// never emits lowerCamelCase keys.

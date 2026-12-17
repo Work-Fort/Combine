@@ -22,7 +22,9 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 
 	// Health routes (no auth required)
 	router.HandleFunc("/v1/health", handleHealth).Methods("GET")
-	router.HandleFunc("/ui/health", handleUIHealth).Methods("GET")
+	// Web UI (no auth required): /ui/health and the embedded MFE at /ui/*,
+	// registered before GitController whose /{repo:.*} routes are greedy.
+	registerUIRoutes(router, embeddedUI(), uiVersion())
 
 	// REST API routes (auth required)
 	if httpAuth != nil {
