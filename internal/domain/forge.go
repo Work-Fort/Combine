@@ -34,6 +34,10 @@ var (
 	// ErrForgeDesiredConflict is returned when a desired-settings revision
 	// number is already taken.
 	ErrForgeDesiredConflict = errors.New("forge desired settings revision conflict")
+
+	// ErrForgeRepoExists is returned when creating a repository whose name
+	// the forge already holds.
+	ErrForgeRepoExists = errors.New("forge repository already exists")
 )
 
 // UnsupportedError names the feature a forge does not support. It matches
@@ -200,6 +204,8 @@ type ForgeCapabilities struct {
 	WriteSettings    bool `json:"write_settings"`
 	ReadBranchRules  bool `json:"read_branch_rules"`
 	WriteBranchRules bool `json:"write_branch_rules"`
+	// CreateRepo says the forge can create repositories.
+	CreateRepo bool `json:"create_repo"`
 	// SettingFields and BranchRuleFields are the fields the forge can
 	// express. Others are unsupported.
 	SettingFields    []string `json:"setting_fields"`
@@ -221,6 +227,28 @@ type Forge interface {
 	ApplySettings(ctx context.Context, repo ForgeRepoRef, s ForgeRepoSettings) error
 	// ApplyBranchRules makes rules the complete set of branch rules.
 	ApplyBranchRules(ctx context.Context, repo ForgeRepoRef, rules []ForgeBranchRule) error
+	// CreateRepo creates a repository. It returns ErrForgeRepoExists when
+	// the name is taken. There is deliberately no way to delete one.
+	CreateRepo(ctx context.Context, req ForgeCreateRepoRequest) (*ForgeCreatedRepo, error)
+}
+
+// ForgeCreateRepoRequest describes a repository to create on a forge.
+type ForgeCreateRepoRequest struct {
+	Ref         ForgeRepoRef `json:"ref"`
+	Description string       `json:"description,omitempty"`
+	Private     bool         `json:"private"`
+	// AutoInit creates an initial commit. Combine leaves it off so that
+	// the first branch it publishes becomes the default branch.
+	AutoInit bool `json:"auto_init"`
+}
+
+// ForgeCreatedRepo is a repository a forge has just created.
+type ForgeCreatedRepo struct {
+	Ref           ForgeRepoRef `json:"ref"`
+	CloneURL      string       `json:"clone_url"`
+	HTMLURL       string       `json:"html_url"`
+	DefaultBranch string       `json:"default_branch,omitempty"`
+	Private       bool         `json:"private"`
 }
 
 // ForgeState is what a forge says about a repository right now.

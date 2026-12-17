@@ -59,6 +59,7 @@ func (f *Forge) Capabilities() domain.ForgeCapabilities {
 	return domain.ForgeCapabilities{
 		ReadSettings:     true,
 		ReadBranchRules:  true,
+		CreateRepo:       true,
 		SettingFields:    slices.Clone(domain.ForgeRepoSettingFields),
 		BranchRuleFields: slices.Clone(domain.ForgeBranchRuleFields),
 	}
@@ -72,6 +73,77 @@ func (f *Forge) ApplySettings(context.Context, domain.ForgeRepoRef, domain.Forge
 // ApplyBranchRules is not supported before Phase 2.
 func (f *Forge) ApplyBranchRules(context.Context, domain.ForgeRepoRef, []domain.ForgeBranchRule) error {
 	return domain.Unsupported(ForgeKind, "writing branch rules (Phase 2)")
+}
+
+// permAdministrationWrite is the token permission creating an organization
+// repository needs.
+const permAdministrationWrite = "administration:write"
+
+type ghCreatedRepo struct {
+	Name  string `json:"name"`
+	Owner struct {
+		Login string `json:"login"`
+	} `json:"owner"`
+	CloneURL      string `json:"clone_url"`
+	HTMLURL       string `json:"html_url"`
+	DefaultBranch string `json:"default_branch"`
+	Private       bool   `json:"private"`
+}
+
+// CreateRepo implements domain.Forge. It creates an organization repository
+// with POST /orgs/{owner}/repos, using the owner's token.
+func (f *Forge) CreateRepo(ctx context.Context, req domain.ForgeCreateRepoRequest) (*domain.ForgeCreatedRepo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	token, err := f.token(ctx, req.Ref)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{
+		"name":        req.Ref.Name,
+		"description": req.Description,
+		"private":     req.Private,
+		"auto_init":   req.AutoInit,
+	}
+	var created ghCreatedRepo
+	path := "/orgs/" + url.PathEscape(req.Ref.Owner) + "/repos"
+	if _, err := f.client.Post(ctx, Request{Path: path, Token: token, Body: body}, &created); err != nil {
+		return nil, createRepoError(err, req.Ref)
+	}
+	out := &domain.ForgeCreatedRepo{
+		Ref:           req.Ref,
+		CloneURL:      created.CloneURL,
+		HTMLURL:       created.HTMLURL,
+		DefaultBranch: created.DefaultBranch,
+		Private:       created.Private,
+	}
+	if created.Owner.Login != "" && created.Name != "" {
+		out.Ref = domain.ForgeRepoRef{Host: req.Ref.Host, Owner: created.Owner.Login, Name: created.Name}
+	}
+	return out, nil
+}
+
+// createRepoError maps GitHub statuses of a repository creation to the forge
+// port's errors.
+func createRepoError(err error, ref domain.ForgeRepoRef) error {
+	var status *StatusError
+	if !errors.As(err, &status) {
+		return err
+	}
+	switch status.Status {
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s: %w", domain.ErrForgeRepoExists, ref, err)
+	case http.StatusUnprocessableEntity:
+		if strings.Contains(strings.ToLower(status.Message), "already exists") {
+			return fmt.Errorf("%w: %s: %w", domain.ErrForgeRepoExists, ref, err)
+		}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return &domain.ForgePermissionError{Permission: permAdministrationWrite, Message: status.Message}
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: organization %s (if it exists, the upstream token may not see it): %w", domain.ErrForgeRepoNotFound, ref.Owner, err)
+	}
+	return err
 }
 
 // get fetches path conditionally, reusing the cached body on 304.
