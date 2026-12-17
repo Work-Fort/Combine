@@ -21,7 +21,7 @@ func (f *forceFixture) unpublish(branch, expected string, dryRun bool) (*Unpubli
 
 func (f *forceFixture) wantUpstreamGone(branch string) {
 	f.t.Helper()
-	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd := exec.CommandContext(f.t.Context(), "git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	cmd.Dir = f.upstream
 	if out, err := cmd.Output(); err == nil {
 		f.t.Errorf("upstream %s still exists at %s", branch, strings.TrimSpace(string(out)))
@@ -194,4 +194,3 @@ func TestUnpublish_RefusedWithoutAudit(t *testing.T) {
 	}
 	f.wantUpstream("feat", f.old)
 }
-
