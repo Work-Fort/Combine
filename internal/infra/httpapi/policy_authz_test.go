@@ -193,6 +193,18 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 		t.Fatalf("scoped read key PATCH /repos status = %d, want 403", rec.Code)
 	}
 
+	// Unpublishing an upstream branch needs repo:admin or pr:write, like publishing.
+	unpublish := map[string]any{"upstream_branch": "feat/x", "expected_sha": "0123456789abcdef0123456789abcdef01234567"}
+	for _, tok := range []string{"outsider-tok", "agent-tok", plain} {
+		if rec := doReq(http.MethodPost, "/api/v1/repos/workfort/combine/upstream/unpublish", tok, unpublish); rec.Code != http.StatusForbidden {
+			t.Fatalf("unpublish as %s status = %d, want 403 (body=%s)", tok, rec.Code, rec.Body.String())
+		}
+	}
+	// Permitted: it gets as far as the repository having no upstream.
+	if rec := doReq(http.MethodPost, "/api/v1/repos/workfort/combine/upstream/unpublish", "alice-tok", unpublish); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unpublish as alice status = %d, want 400 for no upstream (body=%s)", rec.Code, rec.Body.String())
+	}
+
 	// 6. Hot-reload via atomic rename grants outsider repo:read on private/* without restarting router.
 	updatedPolicy := `{
 		"groups": {"admin": ["alice"]},
