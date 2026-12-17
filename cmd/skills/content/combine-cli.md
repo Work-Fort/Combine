@@ -33,6 +33,7 @@ Every resource command also accepts `--server-url`, `--credentials-file`, `--tok
 combine repos list --json
 combine repos get org/repo
 combine repos create org/repo --description "Service repository" --private
+combine repos create org/repo --upstream Org/repo --private --public-branch master --public-tag "v*"  # also create it on GitHub, empty, and track it (repo:admin + repo:forge_admin)
 combine repos import org/repo --upstream https://github.com/org/repo.git --public-branch main --public-tag "v*"
 combine repos upstream org/repo --json
 combine repos upstream org/repo --upstream-events --release-workflow Release

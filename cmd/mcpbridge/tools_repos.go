@@ -34,11 +34,19 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 
 	s.AddTool(
 		mcp.NewTool("create_repo",
-			mcp.WithDescription("Create a new repository"),
+			mcp.WithDescription("Create a new repository. With upstream (OWNER/REPO), also create that repository on GitHub, empty, and track it as import_repo would; this needs repo:forge_admin besides repo:admin, and private applies to both. If it already exists on GitHub, use import_repo."),
 			mcp.WithString("name", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithString("description", mcp.Description("Repository description")),
 			mcp.WithBoolean("private", mcp.Description("Whether the repository is private")),
 			mcp.WithString("project_name", mcp.Description("Project name")),
+			mcp.WithString("upstream", mcp.Description("GitHub repository to create and track, as OWNER/REPO (not a URL)")),
+			mcp.WithArray("public_branches", mcp.Description("Allowlisted public branch patterns (default main; needs upstream)"), mcp.WithStringItems()),
+			mcp.WithArray("public_tags", mcp.Description("Allowlisted public tag patterns, e.g. v* (needs upstream)"), mcp.WithStringItems()),
+			mcp.WithString("sync_mode", mcp.Description("Inbound sync mode: off, manual (default) or auto (needs upstream)")),
+			mcp.WithBoolean("allow_trunk_push", mcp.Description("Allow pushing/merging directly to local trunk branch (needs upstream)")),
+			mcp.WithBoolean("allow_trunk_force_push", mcp.Description("Let repo admins force-publish trunk with a lease; also needs allow_trunk_push")),
+			mcp.WithBoolean("upstream_events", mcp.Description("Poll the GitHub upstream for events (needs upstream)")),
+			mcp.WithString("release_workflow", mcp.Description("GitHub Actions workflow that builds releases (default Release; needs upstream)")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			name, err := request.RequireString("name")
@@ -46,16 +54,17 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			payload := map[string]any{"name": name}
-			if v := request.GetString("description", ""); v != "" {
-				payload["description"] = v
-			}
-			if args := request.GetArguments(); args != nil {
-				if v, ok := args["private"]; ok {
-					payload["private"] = v
+			for _, k := range []string{"description", "project_name", "upstream", "sync_mode", "release_workflow"} {
+				if v := request.GetString(k, ""); v != "" {
+					payload[k] = v
 				}
 			}
-			if v := request.GetString("project_name", ""); v != "" {
-				payload["project_name"] = v
+			if args := request.GetArguments(); args != nil {
+				for _, k := range []string{"private", "public_branches", "public_tags", "allow_trunk_push", "allow_trunk_force_push", "upstream_events"} {
+					if v, ok := args[k]; ok {
+						payload[k] = v
+					}
+				}
 			}
 			body, status, err := client.do(ctx, "POST", "/api/v1/repos", payload)
 			if err != nil {

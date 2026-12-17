@@ -108,14 +108,42 @@ func newReposGetCmd(opts *cliOptions) *cobra.Command {
 }
 
 func newReposCreateCmd(opts *cliOptions) *cobra.Command {
-	var desc string
-	var private bool
+	var (
+		desc           string
+		private        bool
+		upstream       string
+		projectName    string
+		syncMode       string
+		allowTrunkPush bool
+		trunkForcePush bool
+		publicBranches []string
+		publicTags     []string
+		events         bool
+		releaseFlow    string
+	)
+	// Flags that configure upstream tracking and so need --upstream.
+	upstreamOnly := []string{"public-branch", "public-tag", "sync-mode", "allow-trunk-push", "allow-trunk-force-push", "upstream-events", "release-workflow"}
 
 	createCmd := &cobra.Command{
 		Use:   "create <name>",
-		Short: "Create a new repository",
-		Args:  cobra.ExactArgs(1),
+		Short: "Create a new repository, optionally also on GitHub (--upstream)",
+		Long: `Create a new repository.
+
+With --upstream OWNER/REPO, the repository is also created on GitHub, empty,
+and the new Combine repository tracks it, as if imported with
+` + "`combine repos import`" + `. --private applies to both. This needs the
+repo:forge_admin capability besides repo:admin. The first branch you publish
+becomes GitHub's default branch. If OWNER/REPO already exists on GitHub,
+import it instead.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
+			if upstream == "" {
+				for _, f := range upstreamOnly {
+					if c.Flags().Changed(f) {
+						return fmt.Errorf("--%s needs --upstream", f)
+					}
+				}
+			}
 			client, err := opts.client()
 			if err != nil {
 				return err
@@ -129,20 +157,67 @@ func newReposCreateCmd(opts *cliOptions) *cobra.Command {
 			if c.Flags().Changed("private") {
 				payload["private"] = private
 			}
-			var item repoItem
-			raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos", payload, &item)
+			if projectName != "" {
+				payload["project_name"] = projectName
+			}
+			if upstream == "" {
+				var item repoItem
+				raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos", payload, &item)
+				if err != nil {
+					return err
+				}
+				if opts.jsonOut {
+					return writeJSONBytes(c.OutOrStdout(), raw)
+				}
+				_, err = fmt.Fprintf(c.OutOrStdout(), "created %s (private=%t)\n", item.Name, item.Private)
+				return err
+			}
+
+			payload["upstream"] = upstream
+			if c.Flags().Changed("allow-trunk-push") {
+				payload["allow_trunk_push"] = allowTrunkPush
+			}
+			if c.Flags().Changed("allow-trunk-force-push") {
+				payload["allow_trunk_force_push"] = trunkForcePush
+			}
+			if len(publicBranches) > 0 {
+				payload["public_branches"] = publicBranches
+			}
+			if len(publicTags) > 0 {
+				payload["public_tags"] = publicTags
+			}
+			if syncMode != "" {
+				payload["sync_mode"] = syncMode
+			}
+			addEventFlags(c, payload, events, releaseFlow)
+
+			var resp struct {
+				Repo repoItem               `json:"repo"`
+				Sync upstreamSyncResultItem `json:"sync"`
+			}
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos", payload, &resp)
 			if err != nil {
 				return err
 			}
 			if opts.jsonOut {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "created %s (private=%t)\n", item.Name, item.Private)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "created %s (private=%t) tracking new GitHub repository %s (%s)\n",
+				resp.Repo.Name, resp.Repo.Private, upstream, resp.Sync.UpstreamURL)
 			return err
 		},
 	}
 	createCmd.Flags().StringVar(&desc, "description", "", "Repository description")
-	createCmd.Flags().BoolVar(&private, "private", false, "Make repository private")
+	createCmd.Flags().BoolVar(&private, "private", false, "Make repository private (on GitHub too with --upstream)")
+	createCmd.Flags().StringVar(&upstream, "upstream", "", "Also create this GitHub repository, as OWNER/REPO, and track it")
+	createCmd.Flags().StringVar(&projectName, "project-name", "", "Project display name")
+	createCmd.Flags().StringVar(&projectName, "project", "", "Alias of --project-name")
+	createCmd.Flags().StringSliceVar(&publicBranches, "public-branch", nil, "Allowlisted public branch pattern (repeatable, default main; needs --upstream)")
+	createCmd.Flags().StringSliceVar(&publicTags, "public-tag", nil, "Allowlisted public tag pattern (repeatable, e.g. v*; needs --upstream)")
+	createCmd.Flags().StringVar(&syncMode, "sync-mode", "", "The "+syncModeHelp+" (default manual; needs --upstream)")
+	createCmd.Flags().BoolVar(&allowTrunkPush, "allow-trunk-push", false, "Allow pushing/merging directly to local trunk branch (needs --upstream)")
+	createCmd.Flags().BoolVar(&trunkForcePush, "allow-trunk-force-push", false, "Let repo admins force-publish trunk with a lease (also needs --allow-trunk-push)")
+	bindEventFlags(createCmd, &events, &releaseFlow)
 	return createCmd
 }
 
