@@ -1067,10 +1067,15 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 
 // validateLease requires a full, non-zero commit SHA of oidLen hex digits.
 func validateLease(lease string, oidLen int) error {
-	if len(lease) != oidLen || strings.Trim(lease, "0123456789abcdef") != "" || strings.Trim(lease, "0") == "" {
+	if !isFullSHA(lease, oidLen) {
 		return fmt.Errorf("%w: force_with_lease must be the full %d-digit lowercase commit SHA expected on the upstream branch, got %q", ErrUpstreamValidation, oidLen, lease)
 	}
 	return nil
+}
+
+// isFullSHA reports whether sha is a non-zero commit SHA of oidLen lowercase hex digits.
+func isFullSHA(sha string, oidLen int) bool {
+	return len(sha) == oidLen && strings.Trim(sha, "0123456789abcdef") == "" && strings.Trim(sha, "0") != ""
 }
 
 // checkTrunkForcePublish refuses to force-publish the trunk branch target
@@ -1096,22 +1101,29 @@ func (d *Backend) auditForcePublish(ctx context.Context, res *PublishResult, old
 		Result:         domain.ForcePublishPending,
 		StartedAt:      time.Now(),
 	}
+	return d.startForceAudit(ctx, rec, caller, "force-publish")
+}
+
+// startForceAudit durably records a forced change to an upstream branch
+// (action names it, e.g. "force-publish") that is about to start, and logs it.
+// The returned function records its outcome.
+func (d *Backend) startForceAudit(ctx context.Context, rec *domain.ForcePublish, caller *domain.Identity, action string) (func(result string), error) {
 	if caller != nil {
 		rec.ActorID, rec.ActorName = caller.ID, caller.Username
 	}
 	if err := d.store.CreateForcePublish(ctx, rec); err != nil {
-		return nil, fmt.Errorf("force-publish refused, cannot write audit record: %w", err)
+		return nil, fmt.Errorf("%s refused, cannot write audit record: %w", action, err)
 	}
 	logger := d.logger.With("audit_id", rec.ID, "actor", rec.ActorName, "actor_id", rec.ActorID, "repo", rec.Repo,
 		"branch", rec.Branch, "upstream_branch", rec.UpstreamBranch, "old_sha", rec.OldSHA, "new_sha", rec.NewSHA)
 
 	return func(result string) {
-		logger.Info("force-publish to upstream", "result", result)
+		logger.Info(action+" to upstream", "result", result)
 		// The caller may have disconnected during the push.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if err := d.store.FinishForcePublish(ctx, rec.ID, result, time.Now()); err != nil {
-			logger.Error("failed to record force-publish outcome", "result", result, "err", err)
+			logger.Error("failed to record "+action+" outcome", "result", result, "err", err)
 		}
 	}, nil
 }

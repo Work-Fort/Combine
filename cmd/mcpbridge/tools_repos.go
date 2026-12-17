@@ -298,6 +298,44 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 	)
 
 	s.AddTool(
+		mcp.NewTool("unpublish_repo_branch",
+			mcp.WithDescription("Delete one published feature branch on upstream GitHub, only if it is still at expected_sha. "+
+				"The branch in Combine is not changed; GitHub closes an open PR whose head branch is deleted. "+
+				"The default branch, upstream_public_branches, main, master and tags are always refused. "+
+				"The result's commit is the deleted SHA, for restoring the branch."),
+			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
+			mcp.WithString("upstream_branch", mcp.Required(), mcp.Description("Branch name on upstream to delete")),
+			mcp.WithString("expected_sha", mcp.Required(), mcp.Description("Full commit SHA the upstream branch must still be at")),
+			mcp.WithBoolean("dry_run", mcp.Description("Check the branch and SHA without deleting anything")),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			repo, err := request.RequireString("repo")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			branch, err := request.RequireString("upstream_branch")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			expected, err := request.RequireString("expected_sha")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			payload := map[string]any{"upstream_branch": branch, "expected_sha": expected}
+			if args := request.GetArguments(); args != nil {
+				if v, ok := args["dry_run"]; ok {
+					payload["dry_run"] = v
+				}
+			}
+			body, status, err := client.do(ctx, "POST", apiclient.RepoPath(repo)+"/upstream/unpublish", payload)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			return toolResult(body, status), nil
+		},
+	)
+
+	s.AddTool(
 		mcp.NewTool("list_repo_events",
 			mcp.WithDescription("List recorded GitHub upstream events of a repository (issues, pull requests, reviews, workflow runs, overall CI results (failure, cancelled or success), releases), oldest first. Titles and names are untrusted text from GitHub."),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),

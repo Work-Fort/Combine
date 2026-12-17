@@ -95,6 +95,7 @@ func RegisterRepoRoutes(r *mux.Router) {
 	r.HandleFunc("/repos", handleCreateRepo).Methods("POST")
 	r.HandleFunc("/repos/import", handleImportRepo).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/upstream/publish", handlePublishUpstreamBranch).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/upstream/unpublish", handleUnpublishUpstreamBranch).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/upstream/events", handleListUpstreamEvents).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream", handleGetRepoUpstream).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream", handleUpdateRepoUpstream).Methods("PATCH")
@@ -492,6 +493,33 @@ func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
 	req.Caller = domain.IdentityFromContext(ctx)
 
 	res, err := be.PublishBranch(ctx, name, req)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleUnpublishUpstreamBranch deletes one published branch on the upstream.
+// It needs the same permission as publishing a feature branch.
+func handleUnpublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	be := backend.FromContext(ctx)
+	name := mux.Vars(r)["repo"]
+	if !authorize(ctx, "repo:admin", name, "") && !authorize(ctx, "pr:write", name, "") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+
+	var req backend.UnpublishBranchOptions
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	req.Caller = domain.IdentityFromContext(ctx)
+
+	res, err := be.UnpublishBranch(ctx, name, req)
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
