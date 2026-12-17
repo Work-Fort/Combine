@@ -520,10 +520,35 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		return nil, nil, domain.ErrRepoExist
 	}
 
-	var identityID *string
+	repoRec := &domain.Repo{
+		Name:                   name,
+		ProjectName:            req.ProjectName,
+		Description:            req.Description,
+		Private:                req.Private,
+		Hidden:                 req.Hidden,
+		UpstreamURL:            strings.TrimSpace(req.UpstreamURL),
+		UpstreamPublicBranches: publicBranches,
+		UpstreamPublicTags:     publicTags,
+		UpstreamSyncMode:       syncMode,
+		UpstreamAllowTrunkPush: req.AllowTrunkPush,
+
+		UpstreamAllowTrunkForcePush: req.AllowTrunkForcePush,
+
+		UpstreamEvents:          req.UpstreamEvents,
+		UpstreamReleaseWorkflow: releaseWorkflow,
+	}
+	return d.initTrackedRepo(ctx, repoRec, identity, conn, "")
+}
+
+// initTrackedRepo initializes the bare repository of repoRec, runs its first
+// inbound sync and stores it. When the sync finds no branch, HEAD is pointed
+// at emptyHead if it is set. On error nothing is left on disk.
+func (d *Backend) initTrackedRepo(ctx context.Context, repoRec *domain.Repo, identity *domain.Identity, conn *upstreamConn, emptyHead string) (*domain.Repo, *SyncResult, error) {
+	name := repoRec.Name
+	rp := d.repoPath(name)
 	if identity != nil {
 		id := identity.ID
-		identityID = &id
+		repoRec.IdentityID = &id
 	}
 
 	refFormat, err := d.gitRefFormat(ctx)
@@ -542,30 +567,11 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		}
 	}()
 
-	if err := os.WriteFile(filepath.Join(rp, "description"), []byte(req.Description), fs.ModePerm); err != nil {
+	if err := os.WriteFile(filepath.Join(rp, "description"), []byte(repoRec.Description), fs.ModePerm); err != nil {
 		return nil, nil, fmt.Errorf("write description: %w", err)
 	}
 	if err := hooks.GenerateHooksWithPaths(ctx, d.cfg.DataDir, name); err != nil {
 		return nil, nil, fmt.Errorf("generate hooks: %w", err)
-	}
-
-	repoRec := &domain.Repo{
-		Name:                   name,
-		ProjectName:            req.ProjectName,
-		Description:            req.Description,
-		Private:                req.Private,
-		Hidden:                 req.Hidden,
-		IdentityID:             identityID,
-		UpstreamURL:            strings.TrimSpace(req.UpstreamURL),
-		UpstreamPublicBranches: publicBranches,
-		UpstreamPublicTags:     publicTags,
-		UpstreamSyncMode:       syncMode,
-		UpstreamAllowTrunkPush: req.AllowTrunkPush,
-
-		UpstreamAllowTrunkForcePush: req.AllowTrunkForcePush,
-
-		UpstreamEvents:          req.UpstreamEvents,
-		UpstreamReleaseWorkflow: releaseWorkflow,
 	}
 
 	syncRes, syncErr := d.syncRepoLocked(ctx, r, repoRec, SyncOptions{}, conn)
@@ -579,7 +585,11 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 	repoRec.UpstreamLastSyncStatus = "ok"
 	repoRec.UpstreamLastSyncError = ""
 
-	if headBranch := pickImportedHeadBranch(syncRes.Branches); headBranch != "" {
+	headBranch := pickImportedHeadBranch(syncRes.Branches)
+	if headBranch == "" {
+		headBranch = emptyHead
+	}
+	if headBranch != "" {
 		if _, symErr := r.SymbolicRef("HEAD", "refs/heads/"+headBranch); symErr != nil {
 			d.logger.Warn("failed to set imported HEAD", "repo", name, "branch", headBranch, "err", symErr)
 		}

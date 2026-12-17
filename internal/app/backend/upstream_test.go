@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -120,7 +121,7 @@ func startTLSGitUpstream(t *testing.T, bareRepo string, expectedAuthHeader func(
 		}
 
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/upstream.git/info/refs":
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/upstream.git/info/refs"):
 			svc := r.URL.Query().Get("service")
 			if svc != "git-upload-pack" && svc != "git-receive-pack" {
 				w.WriteHeader(http.StatusBadRequest)
@@ -140,8 +141,8 @@ func startTLSGitUpstream(t *testing.T, bareRepo string, expectedAuthHeader func(
 			body.Write(out)
 			_, _ = w.Write(body.Bytes())
 
-		case r.Method == http.MethodPost && (r.URL.Path == "/upstream.git/git-upload-pack" || r.URL.Path == "/upstream.git/git-receive-pack"):
-			svc := strings.TrimPrefix(r.URL.Path, "/upstream.git/")
+		case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/upstream.git/git-upload-pack") || strings.HasSuffix(r.URL.Path, "/upstream.git/git-receive-pack")):
+			svc := path.Base(r.URL.Path)
 			cmd := exec.CommandContext(r.Context(), "git", strings.TrimPrefix(svc, "git-"), "--stateless-rpc", bareRepo)
 			cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 			cmd.Stdin = r.Body

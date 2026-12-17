@@ -58,6 +58,10 @@ type Backend struct {
 	repoLocks map[string]*sync.Mutex
 
 	forgeState forgeState
+
+	// githubWebURL replaces https://github.com in the clone URLs of
+	// repositories created on GitHub, in tests.
+	githubWebURL string
 }
 
 // New returns a new Combine backend.
