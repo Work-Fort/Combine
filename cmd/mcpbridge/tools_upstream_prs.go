@@ -96,7 +96,9 @@ func registerUpstreamPRTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithDescription("Merge a pull request on a repository's upstream forge (GitHub) if its head is still head_sha "+
 				"(409 head_sha_mismatch otherwise). Retrying a merge that went through returns already_merged=true. "+
 				"merge_method defaults to the repository's first allowed of merge, squash, rebase. delete_branch deletes the source branch "+
-				"unless it is in a fork or a base branch (failures only set branch_delete_warning). Repositories in auto sync mode sync their "+
+				"unless it is in a fork or a base branch (failures only set branch_delete_warning), and its local copy if still at the merged head "+
+				"(local_branch_deleted). Open local pull requests of the same branches whose source branch is at the merged head are marked merged "+
+				"(local_pull_requests_merged). Repositories in auto sync mode sync their "+
 				"base branch right after (base_synced). Needs pr:merge on the target branch."),
 			repoArg, numberArg,
 			mcp.WithString("head_sha", mcp.Required(), mcp.Description("Full SHA of the reviewed head commit")),

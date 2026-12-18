@@ -11,6 +11,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/task"
+	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // BackendConfig holds the configuration for the backend.
@@ -62,6 +63,10 @@ type Backend struct {
 	// githubWebURL replaces https://github.com in the clone URLs of
 	// repositories created on GitHub, in tests.
 	githubWebURL string
+
+	// sendEvent delivers webhook events; nil means webhook.SendEvent. Tests
+	// replace it to observe events.
+	sendEvent func(ctx context.Context, payload webhook.EventPayload) error
 }
 
 // New returns a new Combine backend.

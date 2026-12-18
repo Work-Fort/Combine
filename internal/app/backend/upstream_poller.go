@@ -312,6 +312,9 @@ type repoPoll struct {
 	tags    map[string][]string // commit -> tags on it, looked up in this poll
 	// released means this poll recorded a new, non-backfill release.
 	released bool
+	// merged are the upstream pull requests this poll saw being merged,
+	// outside the backfill.
+	merged []UpstreamMergedPR
 }
 
 type pollSource struct {
@@ -333,10 +336,20 @@ var pollSources = []pollSource{
 // recorded in its poll status and do not stop the others, except rate limits,
 // which are returned. It also returns the token used.
 //
+// Local pull requests of upstream pull requests the poll saw being merged are
+// marked merged when their source branch is still at the merged head.
+//
 // If the poll recorded a new release and the repository's sync mode is auto,
 // the repository is synced from its upstream right after the poll.
 func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (string, error) {
 	rp, token, err := p.pollRepo(ctx, repo, retentionDays)
+	// Before any sync, so local pull requests keep the base branch as it was
+	// before the merge.
+	if rp != nil && ctx.Err() == nil {
+		for _, m := range rp.merged {
+			p.be.ReconcileMergedPullRequestsByUpstreamPR(ctx, repo, m, nil)
+		}
+	}
 	if rp != nil && rp.released && repo.UpstreamSyncMode == domain.UpstreamSyncAuto && ctx.Err() == nil {
 		p.sync(ctx, repo.Name)
 	}

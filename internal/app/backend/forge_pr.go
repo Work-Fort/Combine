@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/log/v2"
 
@@ -83,6 +84,12 @@ type ForgePRMergeOutput struct {
 	BaseSynced          bool               `json:"base_synced"`
 	BranchDeleted       bool               `json:"branch_deleted"`
 	BranchDeleteWarning string             `json:"branch_delete_warning,omitempty"`
+	// LocalPullRequestsMerged are the numbers of the local pull requests of
+	// the same branches that were marked merged with it.
+	LocalPullRequestsMerged []int64 `json:"local_pull_requests_merged,omitempty"`
+	// LocalBranchDeleted is true when delete_branch also deleted the local
+	// source branch.
+	LocalBranchDeleted bool `json:"local_branch_deleted"`
 }
 
 // forgePRs returns the pull request part of the forge adapter.
@@ -301,7 +308,7 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	logger := d.logger.With(d.prAudit("merge", repo, ref, number, actor)...).With("target_branch", pr.TargetBranch, "head_sha", in.HeadSHA)
 
 	if pr.Merged {
-		return d.alreadyMerged(ctx, fctx, prs, repo, ref, pr, in, out, logger)
+		return d.alreadyMerged(ctx, fctx, prs, repo, ref, pr, in, out, actor, logger)
 	}
 	if pr.State != domain.ForgePRStateOpen {
 		return nil, fmt.Errorf("%w: pull request #%d is %s", domain.ErrForgePRNotMergeable, number, pr.State)
@@ -337,7 +344,7 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 			logger.Warn("forge refused pull request merge", "err", err)
 			return nil, err
 		}
-		return d.alreadyMerged(ctx, fctx, prs, repo, ref, again, in, out, logger)
+		return d.alreadyMerged(ctx, fctx, prs, repo, ref, again, in, out, actor, logger)
 	}
 	if err != nil {
 		logger.Warn("forge refused pull request merge", "err", err)
@@ -348,7 +355,7 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	if out.Message == "" {
 		out.Message = "Pull request merged"
 	}
-	d.afterMerge(ctx, fctx, prs, repo, ref, pr, in, out)
+	d.afterMerge(ctx, fctx, prs, repo, ref, pr, in, out, actor)
 	logger.Info("forge pr merge", "merge_sha", out.SHA, "already_merged", false, "base_synced", out.BaseSynced, "branch_deleted", out.BranchDeleted)
 	return out, nil
 }
@@ -356,22 +363,39 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 // alreadyMerged answers a merge of a pull request that is merged already:
 // idempotently if it was merged at the pinned head, else as a mismatch, so an
 // unapproved merge at another head is never taken for a retry.
-func (d *Backend) alreadyMerged(ctx, fctx context.Context, prs domain.ForgePRs, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR, in ForgePRMergeInput, out *ForgePRMergeOutput, logger *log.Logger) (*ForgePRMergeOutput, error) {
+func (d *Backend) alreadyMerged(ctx, fctx context.Context, prs domain.ForgePRs, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR, in ForgePRMergeInput, out *ForgePRMergeOutput, actor ForgePRActor, logger *log.Logger) (*ForgePRMergeOutput, error) {
 	if !sameSHA(pr.HeadSHA, in.HeadSHA) {
 		logger.Warn("forge pr merge: merged at another head", "actual_head_sha", pr.HeadSHA, "merge_sha", pr.MergeSHA)
 		return nil, &domain.ForgePRHeadMismatchError{Expected: in.HeadSHA, Actual: pr.HeadSHA}
 	}
 	out.SHA, out.Merged, out.AlreadyMerged, out.Message = pr.MergeSHA, true, true, "Pull request already merged"
-	d.afterMerge(ctx, fctx, prs, repo, ref, pr, in, out)
+	d.afterMerge(ctx, fctx, prs, repo, ref, pr, in, out, actor)
 	logger.Info("forge pr merge", "merge_sha", out.SHA, "already_merged", true, "base_synced", out.BaseSynced, "branch_deleted", out.BranchDeleted)
 	return out, nil
 }
 
-// afterMerge deletes the source branch if asked and syncs the base branch of
-// auto-sync repositories. Failures are reported in out, not returned.
-func (d *Backend) afterMerge(ctx, fctx context.Context, prs domain.ForgePRs, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR, in ForgePRMergeInput, out *ForgePRMergeOutput) {
+// afterMerge marks the local pull request of the same branches merged,
+// deletes the source branch if asked and syncs the base branch of auto-sync
+// repositories. Failures are reported in out or logged, not returned.
+func (d *Backend) afterMerge(ctx, fctx context.Context, prs domain.ForgePRs, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR, in ForgePRMergeInput, out *ForgePRMergeOutput, actor ForgePRActor) {
+	// Before the sync, so the local pull request keeps the base branch as it
+	// was before the merge; the ancestry check of the sync then finds nothing.
+	var method *domain.MergeMethod
+	if out.MergeMethod != "" {
+		m := out.MergeMethod
+		method = &m
+	}
+	mergedAt := time.Now()
+	if pr.MergedAt != nil {
+		mergedAt = *pr.MergedAt
+	}
+	out.LocalPullRequestsMerged = d.ReconcileMergedPullRequestsByUpstreamPR(ctx, repo, UpstreamMergedPR{
+		SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadSHA: pr.HeadSHA,
+		Fork: !sameRepoPR(pr, ref), MergeMethod: method, MergedAt: mergedAt,
+	}, d.localIdentity(ctx, actor.ActorID))
 	if in.DeleteBranch {
 		out.BranchDeleted, out.BranchDeleteWarning = d.deleteMergedBranch(fctx, prs, repo, ref, pr)
+		out.LocalBranchDeleted = d.deleteMergedLocalBranch(ctx, repo, ref, pr)
 	}
 	if repo.UpstreamSyncMode == domain.UpstreamSyncAuto {
 		out.BaseSynced = d.AutoSyncUpstream(ctx, repo.Name, AutoSyncMerge)
@@ -381,6 +405,60 @@ func (d *Backend) afterMerge(ctx, fctx context.Context, prs domain.ForgePRs, rep
 	}
 }
 
+// sameRepoPR reports whether the source branch of pr lives in the upstream
+// repository itself rather than in a fork.
+func sameRepoPR(pr *domain.ForgePR, ref domain.ForgeRepoRef) bool {
+	return strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name)
+}
+
+// deleteMergedLocalBranch deletes the local copy of the source branch of a
+// merged same-repository pull request, if it is not a base branch, still is
+// at the merged head and no open local pull request comes from it. Failures
+// are logged; it reports whether the branch was deleted.
+func (d *Backend) deleteMergedLocalBranch(ctx context.Context, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR) bool {
+	src := pr.SourceBranch
+	if src == "" || !sameRepoPR(pr, ref) || src == pr.TargetBranch || pr.HeadSHA == "" {
+		return false
+	}
+	r, err := d.OpenRepo(repo.Name)
+	if err != nil {
+		d.logger.Warn("local branch not deleted: repository not found", "repo", repo.Name, "branch", src, "err", err)
+		return false
+	}
+	if src == r.DefaultBranch() {
+		return false
+	}
+	logger := d.logger.With("repo", repo.Name, "pr_number", pr.Number, "branch", src, "head_sha", pr.HeadSHA)
+	status := domain.PullRequestStatusOpen
+	open, err := d.store.ListPullRequests(ctx, repo.ID, domain.PullRequestListOptions{Status: &status})
+	if err != nil {
+		logger.Warn("local branch not deleted: listing open pull requests failed", "err", err)
+		return false
+	}
+	for _, lp := range open {
+		if lp.Status == domain.PullRequestStatusOpen && lp.SourceBranch == src {
+			logger.Info("local branch not deleted: an open pull request comes from it", "local_pr_number", lp.Number)
+			return false
+		}
+	}
+	head, err := r.ResolveCommit(ctx, "refs/heads/"+src)
+	if err != nil {
+		logger.Info("local branch not deleted: not found", "err", err)
+		return false
+	}
+	if !strings.EqualFold(head, pr.HeadSHA) {
+		logger.Info("local branch not deleted: it moved past the merged head", "local_head", head)
+		return false
+	}
+	if err := r.DeleteRefCAS(ctx, "refs/heads/"+src, head); err != nil {
+		logger.Warn("local branch not deleted", "err", err)
+		return false
+	}
+	d.cache.Delete(repo.Name)
+	logger.Info("deleted local branch of merged upstream pull request")
+	return true
+}
+
 // deleteMergedBranch deletes the source branch of a merged pull request if it
 // is a branch of the upstream repository and not a base branch.
 func (d *Backend) deleteMergedBranch(ctx context.Context, prs domain.ForgePRs, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR) (bool, string) {
@@ -388,7 +466,7 @@ func (d *Backend) deleteMergedBranch(ctx context.Context, prs domain.ForgePRs, r
 	switch {
 	case src == "":
 		return false, "branch not deleted: the pull request has no source branch"
-	case !strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name):
+	case !sameRepoPR(pr, ref):
 		return false, "branch not deleted: the source branch is in another repository (a fork)"
 	case src == pr.TargetBranch:
 		return false, "branch not deleted: the source branch is the target branch"

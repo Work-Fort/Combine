@@ -111,3 +111,44 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteRefCAS(t *testing.T) {
+	for _, rf := range []string{RefFormatReftable, RefFormatFiles} {
+		t.Run(rf, func(t *testing.T) {
+			bare := filepath.Join(t.TempDir(), "delete-"+rf+".git")
+			seedBareBranch(t, bare, rf)
+			r, err := Open(bare)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			mainHead, err := r.ShowRefVerify("refs/heads/main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			featHead, err := r.ShowRefVerify("refs/heads/feat/one")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The ref moved concurrently: nothing is deleted.
+			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", mainHead); !errors.Is(err, ErrRefConflict) {
+				t.Fatalf("stale delete = %v, want ErrRefConflict", err)
+			}
+			if got, err := r.ShowRefVerify("refs/heads/feat/one"); err != nil || got != featHead {
+				t.Fatalf("feat/one after stale delete = %s, %v", got, err)
+			}
+
+			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", featHead); err != nil {
+				t.Fatalf("DeleteRefCAS: %v", err)
+			}
+			if _, err := r.ShowRefVerify("refs/heads/feat/one"); err == nil {
+				t.Fatal("feat/one still exists")
+			}
+
+			// A missing ref is a conflict too.
+			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", featHead); !errors.Is(err, ErrRefConflict) {
+				t.Fatalf("delete of a missing ref = %v, want ErrRefConflict", err)
+			}
+		})
+	}
+}

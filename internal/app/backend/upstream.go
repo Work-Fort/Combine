@@ -883,6 +883,8 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 			return res, err
 		}
 		res.Branches = append(res.Branches, RefSyncChange{Ref: fullRef, Action: "fast_forwarded", OldOID: localOID, NewOID: remoteOID})
+		// Local pull requests whose commits landed upstream are merged now.
+		d.ReconcileMergedPullRequestsByAncestry(ctx, repo, branch, localOID, remoteOID, nil)
 	}
 
 	tagNames := sortedKeys(matchedTags)

@@ -260,14 +260,16 @@ Combine's audit log only, never on the forge.`,
 				payload["delete_branch"] = true
 			}
 			var res struct {
-				SHA                 string `json:"sha"`
-				AlreadyMerged       bool   `json:"already_merged"`
-				Upstream            string `json:"upstream"`
-				MergeMethod         string `json:"merge_method"`
-				TargetBranch        string `json:"target_branch"`
-				BaseSynced          bool   `json:"base_synced"`
-				BranchDeleted       bool   `json:"branch_deleted"`
-				BranchDeleteWarning string `json:"branch_delete_warning"`
+				SHA                 string  `json:"sha"`
+				AlreadyMerged       bool    `json:"already_merged"`
+				Upstream            string  `json:"upstream"`
+				MergeMethod         string  `json:"merge_method"`
+				TargetBranch        string  `json:"target_branch"`
+				BaseSynced          bool    `json:"base_synced"`
+				BranchDeleted       bool    `json:"branch_deleted"`
+				BranchDeleteWarning string  `json:"branch_delete_warning"`
+				LocalPRsMerged      []int64 `json:"local_pull_requests_merged"`
+				LocalBranchDeleted  bool    `json:"local_branch_deleted"`
 			}
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path+"/merge", payload, &res)
 			if err != nil {
@@ -294,6 +296,12 @@ Combine's audit log only, never on the forge.`,
 			}
 			if res.BranchDeleteWarning != "" {
 				_, _ = fmt.Fprintln(out, "warning: "+res.BranchDeleteWarning)
+			}
+			if res.LocalBranchDeleted {
+				_, _ = fmt.Fprintln(out, "deleted the local source branch")
+			}
+			for _, n := range res.LocalPRsMerged {
+				_, _ = fmt.Fprintf(out, "marked local pull request #%d merged\n", n)
 			}
 			return nil
 		},
