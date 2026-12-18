@@ -37,3 +37,10 @@ export function firstLine(msg: string | undefined | null): string {
 export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
+
+/** Notice for the changed files left out of a truncated diff. */
+export function truncatedFilesNotice(remaining: number): string {
+  return remaining === 1
+    ? 'The remaining 1 file exceeds the diff size limit and is not shown.'
+    : `The remaining ${remaining} files exceed the diff size limit and are not shown.`;
+}

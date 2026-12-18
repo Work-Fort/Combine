@@ -26,7 +26,7 @@ import {
   type TreeNode,
 } from '../lib/diff';
 import { eventValue, listen } from '../lib/events';
-import { plural } from '../lib/format';
+import { plural, truncatedFilesNotice } from '../lib/format';
 import { useNav } from '../lib/nav';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
 import { copyText, describeError, Time } from './common';
@@ -266,8 +266,8 @@ export function DiffViewer(props: DiffViewerProps) {
         <void-alert color="warning">
           <void-alert-title>Large diff</void-alert-title>
           <void-alert-description>
-            Showing {props.diff.files.length} of {props.diff.total_files} changed files. The remaining{' '}
-            {plural(props.diff.total_files - props.diff.files.length, 'file')} exceed the diff size limit and are not shown.
+            Showing {props.diff.files.length} of {props.diff.total_files} changed files.{' '}
+            {truncatedFilesNotice(props.diff.total_files - props.diff.files.length)}
           </void-alert-description>
         </void-alert>
       </Show>

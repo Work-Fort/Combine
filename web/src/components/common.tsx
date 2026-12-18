@@ -26,6 +26,9 @@ export function Link(props: { to: Route; query?: Query; class?: string; children
   );
 }
 
+/** 403 messages that carry no information beyond the status itself. */
+const GENERIC_403 = /^(forbidden|access denied|permission denied)[.!]?$/i;
+
 /** Human-readable title and description for an API error. */
 export function describeError(err: unknown): { title: string; detail: string } {
   if (err instanceof APIError) {
@@ -34,8 +37,15 @@ export function describeError(err: unknown): { title: string; detail: string } {
         return { title: 'Combine is unreachable', detail: err.message };
       case 401:
         return { title: 'Sign in required', detail: 'Your session has expired or you are not signed in.' };
-      case 403:
-        return { title: 'Permission denied', detail: "You don't have access to this. Ask a Combine admin for access." };
+      case 403: {
+        const reason = err.message.trim();
+        if (!reason || GENERIC_403.test(reason)) {
+          return { title: 'Permission denied', detail: "You don't have access to this. Ask a Combine admin for access." };
+        }
+        // Keep the server's specific reason verbatim (e.g. a username taken by
+        // another identity, or the missing permission) so it is actionable.
+        return { title: 'Permission denied', detail: `${reason}${/[.!?]$/.test(reason) ? '' : '.'} Ask a Combine admin for help.` };
+      }
       case 404:
         return { title: 'Not found', detail: err.message || 'It may have been deleted or renamed.' };
       case 422:

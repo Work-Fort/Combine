@@ -99,7 +99,7 @@ test('PR files: hunk expansion and truncated full load', async ({ page }) => {
 
   await expect(diffFor(page, 'web/public/combine-logo.png').locator('void-diff-empty')).toContainText('Binary file');
   await expect(diffFor(page, 'internal/app/backend/forge_ci.go').locator('void-diff-empty')).toContainText('renamed without changes');
-  await expect(page.getByText('Showing 6 of 7 changed files')).toBeVisible();
+  await expect(page.getByText('Showing 6 of 7 changed files. The remaining 1 file exceeds the diff size limit and is not shown.')).toBeVisible();
 });
 
 test('PR review: existing threads, draft inline comments and submit', async ({ page }) => {
@@ -213,6 +213,32 @@ test('upstream PR: forge link, non-commentable diff, review and merge', async ({
   await page.locator('void-button', { hasText: 'Merge upstream' }).click();
   await page.locator('void-button', { hasText: 'Confirm merge' }).click();
   await expect(page.getByText('Pull Request successfully merged')).toBeVisible();
+});
+
+test('upstream PR: truncated file loads in full and the banner is singular', async ({ page }) => {
+  const state = await open(page, '/combine/repos/combine/upstream/pulls/42?tab=files&view=unified');
+  await expect(page.getByText('Showing 3 of 4 changed files. The remaining 1 file exceeds the diff size limit and is not shown.')).toBeVisible();
+  const gen = diffFor(page, 'internal/domain/zz_generated.go');
+  await expect(gen.locator('void-diff-empty')).toContainText('too large');
+  await gen.locator('void-button', { hasText: 'Load full diff' }).click();
+  await expect(gen.locator('void-diff-line[kind="add"]')).toContainText('AddedModifiedRenamed');
+  await expect(gen.locator('void-diff-empty')).toHaveCount(0);
+  expect(state.fullLoads).toHaveLength(1);
+  const u = new URL(state.fullLoads[0], 'http://x');
+  expect(u.pathname).toMatch(/\/api\/v1\/repos\/combine\/upstream\/prs\/42\/diff$/);
+  expect(u.searchParams.get('path')).toBe('internal/domain/zz_generated.go');
+  expect(u.searchParams.get('full')).toBe('true');
+});
+
+test('a specific 403 reason is shown instead of the generic denial', async ({ page }) => {
+  const state = createState();
+  state.forbidClose = 'username belongs to another identity: "kazw"';
+  await open(page, '/combine/repos/combine/upstream/pulls/42', state);
+  await page.locator('void-button', { hasText: 'Close upstream' }).click();
+  await page.locator('void-button', { hasText: 'Confirm close' }).click();
+  const alert = page.locator('void-alert[color="error"]');
+  await expect(alert).toContainText('username belongs to another identity: "kazw". Ask a Combine admin for help.');
+  await expect(alert).not.toContainText("You don't have access");
 });
 
 test('commit view shows metadata, parents and diff', async ({ page }) => {

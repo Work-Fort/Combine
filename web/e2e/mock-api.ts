@@ -361,7 +361,7 @@ export function createState() {
       created_at: ago(2),
     },
   ];
-  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0 };
+  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '' };
 }
 
 export type MockState = ReturnType<typeof createState>;
@@ -462,9 +462,15 @@ export async function installMockAPI(page: Page, state: MockState = createState(
       return json(route, { ref: q.get('ref'), resolved_sha: HEAD, path: q.get('path'), total_lines: HEALTH_GO.length, is_binary: false, eof: end >= HEALTH_GO.length, lines });
     }
     if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)\/diff$/))) {
-      return json(route, { ...prDiff(), truncated: false, total_files: 2, files: prDiff().files.slice(0, 2) });
+      if (q.get('path') === 'internal/domain/zz_generated.go' && q.get('full') === 'true') {
+        state.fullLoads.push(`${url.pathname}${url.search}`);
+        return json(route, fullGenerated());
+      }
+      const files = prDiff().files;
+      return json(route, { ...prDiff(), truncated: true, total_files: 4, files: [files[0], files[1], files[5]] });
     }
     if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)\/(review|merge|close)$/))) {
+      if (m[3] === 'close' && state.forbidClose) return json(route, { error: state.forbidClose }, 403);
       if (m[3] === 'merge') return json(route, { sha: HEAD, merged: true, message: 'Pull Request successfully merged' });
       if (m[3] === 'close') return json(route, { ...upstreamPR(), state: 'closed' });
       return json(route, { id: 5, state: body?.event, body: body?.body });
