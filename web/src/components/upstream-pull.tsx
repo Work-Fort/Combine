@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, Show } from 'solid-js';
-import { api, repoPath } from '../client';
+import { api, qs, repoPath } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
 import { createResource } from '../lib/resource';
-import type { ForgePR, StructuredDiff } from '../types';
+import type { DiffFile, ForgePR, StructuredDiff } from '../types';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, Time } from './common';
 import { DiffViewer } from './diff-viewer';
@@ -16,6 +16,10 @@ export function UpstreamPull(props: { repo: string; number: number }) {
   const base = () => `/repos/${repoPath(props.repo)}/upstream/prs/${props.number}`;
   const [pr, { refetch, mutate }] = createResource(base, (b) => api.get<ForgePR>(b));
   const [diff, { refetch: refetchDiff }] = createResource(base, (b) => api.get<StructuredDiff>(`${b}/diff`));
+  const loadFull = async (path: string): Promise<DiffFile | undefined> => {
+    const d = await api.get<StructuredDiff>(`${base()}/diff${qs({ path, full: 'true' })}`);
+    return d.files.find((f) => f.path === path || f.old_path === path);
+  };
   const tab = createMemo(() => {
     const q = nav.loc().query;
     if (q.tab && (TABS as readonly string[]).includes(q.tab)) return q.tab;
@@ -94,7 +98,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
                     <ErrorState error={diff.error} onRetry={() => void refetchDiff()} />
                   </Show>
                   <Show when={diff()} fallback={<Show when={!diff.error}><LoadingRows rows={6} /></Show>}>
-                    {(d) => <DiffViewer diff={d()} repo={props.repo} headRef={d().head_sha || undefined} baseRef={d().base_sha} />}
+                    {(d) => <DiffViewer diff={d()} repo={props.repo} headRef={d().head_sha || undefined} baseRef={d().base_sha} loadFull={loadFull} />}
                   </Show>
                 </Show>
               </void-tabs-content>

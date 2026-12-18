@@ -29,6 +29,32 @@ export class APIError extends Error {
   }
 }
 
+/**
+ * Extracts the message and code of an API error body. Handles Combine's
+ * `{"error": ...}` / `{"code": ..., "error": ...}` and the
+ * `{"error": "forbidden", "message": "specific reason"}` shape, where the
+ * specific `message` wins over a bare `error` code. Plain-text bodies are
+ * returned as-is; an empty body falls back to the status text.
+ */
+export function parseErrorBody(text: string, statusText = ''): { message: string; code?: string } {
+  let message = text || statusText;
+  let code: string | undefined;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const o = parsed as { error?: unknown; message?: unknown; code?: unknown };
+      const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+      const error = str(o.error);
+      const msg = str(o.message);
+      message = msg ?? error ?? (statusText || text);
+      code = str(o.code) ?? error;
+    }
+  } catch {
+    // Plain-text error body.
+  }
+  return { message: message.trim(), code };
+}
+
 async function request<T>(method: string, path: string, body?: unknown, accept = 'application/json'): Promise<T> {
   const headers: Record<string, string> = { Accept: accept };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -45,16 +71,8 @@ async function request<T>(method: string, path: string, body?: unknown, accept =
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    let message = text || res.statusText;
-    let code: string | undefined;
-    try {
-      const parsed = JSON.parse(text) as { error?: string; message?: string; code?: string };
-      message = parsed.error ?? parsed.message ?? message;
-      code = parsed.code ?? (typeof parsed.error === 'string' ? parsed.error : undefined);
-    } catch {
-      // Plain-text error body.
-    }
-    throw new APIError(res.status, message.trim(), code);
+    const { message, code } = parseErrorBody(text, res.statusText);
+    throw new APIError(res.status, message, code);
   }
   if (res.status === 204) return undefined as T;
   if (accept !== 'application/json') return (await res.text()) as T;
