@@ -2,8 +2,11 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -18,8 +21,56 @@ var _ hooks.Hooks = (*Backend)(nil)
 // PostReceive is called by the git post-receive hook.
 //
 // It implements Hooks.
-func (d *Backend) PostReceive(_ context.Context, _, _ io.Writer, repo string, args []hooks.HookArg) {
+func (d *Backend) PostReceive(ctx context.Context, _, _ io.Writer, repo string, args []hooks.HookArg) {
 	d.logger.Debug("post-receive hook called", "repo", repo, "args", args)
+	d.reconcilePushedBranches(ctx, repo, args)
+}
+
+// reconcilePushedBranches marks open pull requests merged whose source
+// branches became reachable from a pushed branch. Branch creations and
+// deletions never merge anything.
+func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args []hooks.HookArg) {
+	var r *domain.Repo
+	var identity *domain.Identity
+	for _, arg := range args {
+		branch, ok := strings.CutPrefix(arg.RefName, "refs/heads/")
+		if !ok || branch == "" || git.IsZeroHash(arg.OldSha) || git.IsZeroHash(arg.NewSha) || arg.OldSha == arg.NewSha {
+			continue
+		}
+		if r == nil {
+			var err error
+			if r, err = d.Repository(ctx, repo); err != nil {
+				d.logger.Error("pull request reconciliation: repository not found", "repo", repo, "err", err)
+				return
+			}
+			identity, _ = d.hookIdentity(ctx)
+		}
+		d.ReconcileMergedPullRequestsByAncestry(ctx, r, branch, arg.OldSha, arg.NewSha, identity)
+	}
+}
+
+// hookIdentity returns the identity that pushed, from the environment the
+// git hooks run in.
+func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
+	if pubkey := os.Getenv("COMBINE_PUBLIC_KEY"); pubkey != "" {
+		pk, _, err := sshutils.ParseAuthorizedKey(pubkey)
+		if err != nil {
+			return nil, fmt.Errorf("parsing public key: %w", err)
+		}
+		identity, err := d.store.GetIdentityByPublicKey(ctx, pk)
+		if err != nil {
+			return nil, fmt.Errorf("finding identity from public key %q: %w", pubkey, err)
+		}
+		return identity, nil
+	}
+	if username := os.Getenv("COMBINE_USERNAME"); username != "" {
+		identity, err := d.store.GetIdentityByUsername(ctx, username)
+		if err != nil {
+			return nil, fmt.Errorf("finding identity from username %q: %w", username, err)
+		}
+		return identity, nil
+	}
+	return nil, errors.New("no public key or username env var set")
 }
 
 // PreReceive is called by the git pre-receive hook.
@@ -35,28 +86,9 @@ func (d *Backend) PreReceive(_ context.Context, _, _ io.Writer, repo string, arg
 func (d *Backend) Update(ctx context.Context, _, _ io.Writer, repo string, arg hooks.HookArg) {
 	d.logger.Debug("update hook called", "repo", repo, "arg", arg)
 
-	var identity *domain.Identity
-	if pubkey := os.Getenv("COMBINE_PUBLIC_KEY"); pubkey != "" {
-		pk, _, err := sshutils.ParseAuthorizedKey(pubkey)
-		if err != nil {
-			d.logger.Error("error parsing public key", "err", err)
-			return
-		}
-
-		identity, err = d.store.GetIdentityByPublicKey(ctx, pk)
-		if err != nil {
-			d.logger.Error("error finding identity from public key", "key", pubkey, "err", err)
-			return
-		}
-	} else if username := os.Getenv("COMBINE_USERNAME"); username != "" {
-		var err error
-		identity, err = d.store.GetIdentityByUsername(ctx, username)
-		if err != nil {
-			d.logger.Error("error finding identity from username", "username", username, "err", err)
-			return
-		}
-	} else {
-		d.logger.Error("error finding identity: no public key or username env var set")
+	identity, err := d.hookIdentity(ctx)
+	if err != nil {
+		d.logger.Error("error finding identity", "err", err)
 		return
 	}
 

@@ -315,6 +315,12 @@ func (rp *repoPoll) pull(ctx context.Context, pr *ghPull, floor int64) error {
 // that up; without permission for the lookup the actor stays empty.
 func (rp *repoPoll) pullClosed(ctx context.Context, pr *ghPull, key string, emit func(action string, at int64, actor, sha, suffix string)) error {
 	if pr.MergedAt != nil {
+		if !rp.first {
+			rp.merged = append(rp.merged, UpstreamMergedPR{
+				SourceBranch: pr.Head.Ref, TargetBranch: pr.Base.Ref, HeadSHA: pr.Head.SHA,
+				Fork: rp.headRepo(pr.Head.Repo, pr.Base.Repo) != rp.full, MergedAt: *pr.MergedAt,
+			})
+		}
 		detail := ghPull{MergeCommitSHA: pr.MergeCommitSHA}
 		if _, err := rp.get(ctx, rp.path+"/pulls/"+key, nil, "", &detail); err != nil && !isDenied(err) {
 			return err

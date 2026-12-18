@@ -245,6 +245,33 @@ func (r *Repository) UpdateRefCAS(ctx context.Context, refName, newHash, oldHash
 	return fmt.Errorf("update-ref: %w: %s", err, trimmed)
 }
 
+// DeleteRefCAS atomically deletes refName if it still points to oldHash
+// (git update-ref -d <ref> <oldHash>), returning ErrRefConflict if the ref
+// moved concurrently, is missing, or its lock is contended.
+func (r *Repository) DeleteRefCAS(ctx context.Context, refName, oldHash string) error {
+	if oldHash == "" || IsZeroHash(oldHash) {
+		return fmt.Errorf("%w: delete of %s needs the expected old hash", ErrRefConflict, refName)
+	}
+	cmd := exec.CommandContext(ctx, "git", "update-ref", "-d", refName, oldHash)
+	cmd.Dir = r.Path
+	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(string(out))
+	if cur, curErr := r.ShowRefVerify(refName); curErr != nil || cur != oldHash {
+		return fmt.Errorf("%w: ref %s is no longer at %s: %s", ErrRefConflict, refName, oldHash, trimmed)
+	}
+	lower := strings.ToLower(trimmed)
+	for _, marker := range []string{"cannot lock ref", "lock", "expected", "is at"} {
+		if strings.Contains(lower, marker) {
+			return fmt.Errorf("%w: %s", ErrRefConflict, trimmed)
+		}
+	}
+	return fmt.Errorf("update-ref -d: %w: %s", err, trimmed)
+}
+
 // RebaseBranches replays head commits onto base on a bare repo, preserving
 // each commit's author, author date, and message (conventional-commit history
 // stays intact for semver tooling). When base is already an ancestor of head
