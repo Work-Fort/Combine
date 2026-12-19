@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 type pingStore struct {
@@ -25,64 +26,94 @@ type pingStore struct {
 
 func (s pingStore) Ping(context.Context) error { return s.pingErr }
 
-func TestHandleHealth_Healthy(t *testing.T) {
-	req := httptest.NewRequestWithContext(domain.WithStoreContext(context.Background(), pingStore{}), http.MethodGet, "/v1/health", nil)
+type healthBody struct {
+	Status string `json:"status"`
+	Checks []struct {
+		Name     string `json:"name"`
+		Severity string `json:"severity"`
+		Message  string `json:"message"`
+	} `json:"checks"`
+}
+
+func getHealth(t *testing.T, ctx context.Context) (*httptest.ResponseRecorder, healthBody) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/health", nil)
 	rec := httptest.NewRecorder()
-
 	handleHealth(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want %q", ct, "application/json")
 	}
-
-	var body map[string]string
+	var body healthBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("unmarshal body: %v", err)
+		t.Fatalf("unmarshal body %s: %v", rec.Body.String(), err)
 	}
-	if body["status"] != "healthy" {
-		t.Errorf("status = %q, want %q", body["status"], "healthy")
+	return rec, body
+}
+
+func (b healthBody) severity(name string) string {
+	for _, c := range b.Checks {
+		if c.Name == name {
+			return c.Severity
+		}
+	}
+	return ""
+}
+
+func TestHandleHealth_Healthy(t *testing.T) {
+	rec, body := getHealth(t, domain.WithStoreContext(context.Background(), pingStore{}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if body.Status != "healthy" || body.severity("db") != "ok" {
+		t.Errorf("body = %+v, want healthy with db ok", body)
 	}
 }
 
 func TestHandleHealth_Unhealthy(t *testing.T) {
-	store := pingStore{pingErr: errors.New("db down")}
-	req := httptest.NewRequestWithContext(domain.WithStoreContext(context.Background(), store), http.MethodGet, "/v1/health", nil)
-	rec := httptest.NewRecorder()
-
-	handleHealth(rec, req)
-
+	store := pingStore{pingErr: errors.New("dial tcp db.internal:5432: refused")}
+	rec, body := getHealth(t, domain.WithStoreContext(context.Background(), store))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
 	}
-
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("unmarshal body: %v", err)
+	if body.Status != "unhealthy" || body.severity("db") != "error" {
+		t.Errorf("body = %+v, want unhealthy with db error", body)
 	}
-	if body["status"] != "unhealthy" {
-		t.Errorf("status = %q, want %q", body["status"], "unhealthy")
+	if strings.Contains(rec.Body.String(), "db.internal") {
+		t.Errorf("body leaks the database error: %s", rec.Body.String())
 	}
 }
 
 func TestHandleHealth_NilStore(t *testing.T) {
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/health", nil)
-	rec := httptest.NewRecorder()
-
-	handleHealth(rec, req)
-
+	rec, body := getHealth(t, context.Background())
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
 	}
-
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("unmarshal body: %v", err)
+	if body.Status != "unhealthy" {
+		t.Errorf("status = %q, want %q", body.Status, "unhealthy")
 	}
-	if body["status"] != "unhealthy" {
-		t.Errorf("status = %q, want %q", body["status"], "unhealthy")
+}
+
+func TestHandleHealth_StaleBackgroundCheckDegrades(t *testing.T) {
+	reg := health.NewRegistry()
+	reg.Register("upstream-poller", func(context.Context) health.Result {
+		return health.Result{Severity: health.SeverityWarning, Message: "1 of 1 repositories have not polled successfully in 15m0s"}
+	})
+	reg.Register("hive-sync", func(context.Context) health.Result {
+		return health.Result{Severity: health.SeverityOK}
+	})
+	ctx := health.WithContext(domain.WithStoreContext(context.Background(), pingStore{}), reg)
+	rec, body := getHealth(t, ctx)
+	if rec.Code != health.StatusCodeDegraded {
+		t.Fatalf("status = %d, want 218", rec.Code)
+	}
+	if body.Status != "degraded" || body.severity("db") != "ok" || body.severity("upstream-poller") != "warning" || body.severity("hive-sync") != "ok" {
+		t.Errorf("body = %+v", body)
+	}
+
+	// The database being down still wins.
+	ctx = health.WithContext(domain.WithStoreContext(context.Background(), pingStore{pingErr: errors.New("down")}), reg)
+	if rec, body := getHealth(t, ctx); rec.Code != http.StatusServiceUnavailable || body.Status != "unhealthy" {
+		t.Errorf("db down + stale = %d %q, want 503 unhealthy", rec.Code, body.Status)
 	}
 }
 

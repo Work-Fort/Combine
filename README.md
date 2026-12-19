@@ -39,6 +39,8 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_LOCAL_MODE` | Local WorkFort mode (`true` or `false`) | `false` |
 | `COMBINE_SEED_FILE` | Seed file for local mode | `/seed/seed.json` |
 | `COMBINE_ANON_ACCESS` | Access without an account (`no-access`, `read-only`, `read-write` or `admin-access`) | database value, or `read-only` |
+| `COMBINE_STATS_ENABLED` | Serve Prometheus metrics (see [Health and metrics](#health-and-metrics)) | `true` |
+| `COMBINE_STATS_LISTEN_ADDR` | Metrics listen address (`stats.listen_addr`); localhost only by default | `localhost:23233` |
 
 ## Anonymous and keyless access
 
@@ -247,6 +249,44 @@ combine settings set upstream_events_retention_days 30
 An interval of `0` disables polling. See
 [the design](docs/2026-12-15-upstream-events-design.md) for event types and
 guarantees.
+
+## Health and metrics
+
+`GET /v1/health` needs no authentication and reports each check on its own,
+in the same shape as the other WorkFort services:
+
+```json
+{"status":"degraded","checks":[
+  {"name":"db","severity":"ok"},
+  {"name":"hive-sync","severity":"ok","message":"last success 12s ago"},
+  {"name":"upstream-poller","severity":"warning","message":"1 of 4 repositories have not polled successfully in 15m0s"}]}
+```
+
+| Check | Present | Fails as |
+|-------|---------|----------|
+| `db` | always | `error` when the database does not answer a ping |
+| `upstream-poller` | when the poller runs (`ok` while polling is off or no repository opts in) | `warning` when a repository with upstream events has had no poll in which every source succeeded for 3 poll intervals, at least 15 minutes |
+| `hive-sync` | with `--hive-url` | `warning` when no team sync succeeded for 5 sync intervals, at least 5 minutes |
+
+`status` is `healthy` (`200`), `degraded` (`218`) when a check warns, or
+`unhealthy` (`503`) when one fails. A stale poller or Hive sync only degrades
+Combine, so an outage of GitHub or Hive does not make it look down. Messages
+never name repositories, hosts or error details.
+
+The stats server serves Prometheus metrics at `/metrics` on
+`stats.listen_addr` (`COMBINE_STATS_LISTEN_ADDR`). It listens on
+`localhost:23233` by default, so Prometheus outside the host or container
+cannot scrape it until you set a reachable address, such as `0.0.0.0:23233`
+on an internal network. The liveness metrics are:
+
+| Metric | Meaning |
+|--------|---------|
+| `combine_build_info{version,commit,goversion}` | Always `1`; the running build |
+| `combine_database_up` | `1` if the database answered a ping at scrape time |
+| `combine_upstream_poll_last_success_timestamp_seconds{repo}` | Last upstream event poll of a repository in which every source succeeded |
+| `combine_upstream_poll_errors_total{reason}` | Failed source polls by `rate_limited`, `forbidden`, `not_found`, `unauthorized`, `error` or `panic` |
+| `combine_upstream_event_polls_total{source,status}` | Every source poll by outcome |
+| `combine_hive_sync_last_success_timestamp_seconds` | Last successful Hive team sync |
 
 ## Development
 

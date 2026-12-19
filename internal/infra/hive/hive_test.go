@@ -22,8 +22,10 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
@@ -303,5 +305,54 @@ func TestNewClientValidation(t *testing.T) {
 	}
 	if _, err := NewClient(Config{URL: "https://hive.example"}); err == nil {
 		t.Error("accepted a missing client certificate")
+	}
+}
+
+func TestHealthCheck(t *testing.T) {
+	fail := true
+	s, st, cfg := newHive(t, func(w http.ResponseWriter, _ *http.Request) {
+		if fail {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, doc("e-1", "bot"))
+	})
+	ctx := context.Background()
+	start := time.Now()
+	clock := start
+	s.now = func() time.Time { return clock }
+	if err := st.SetSetting(ctx, domain.SettingHiveSyncInterval, "2m"); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
+		t.Errorf("at start = %+v, want ok", r)
+	}
+	// Fails for 5 × 2m: degraded, without Hive's address in the message.
+	clock = start.Add(10 * time.Minute)
+	s.report(ctx, s.Sync(ctx))
+	r := s.HealthCheck(ctx)
+	if r.Severity != health.SeverityWarning || !strings.Contains(r.Message, "the last sync failed") {
+		t.Errorf("after failures = %+v, want warning", r)
+	}
+	if host := strings.TrimSuffix(strings.TrimPrefix(cfg.URL, "https://"), "/"); strings.Contains(r.Message, host) {
+		t.Errorf("message names Hive: %q", r.Message)
+	}
+
+	fail = false
+	s.report(ctx, s.Sync(ctx))
+	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
+		t.Errorf("after recovery = %+v, want ok", r)
+	}
+	if got := testutil.ToFloat64(lastSuccessGauge); got != float64(clock.Unix()) {
+		t.Errorf("last success gauge = %v, want %v", got, clock.Unix())
+	}
+	// The floor is 5m even with a short interval.
+	if err := st.SetSetting(ctx, domain.SettingHiveSyncInterval, "5s"); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(4 * time.Minute)
+	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
+		t.Errorf("4m after success at 5s interval = %+v, want ok", r)
 	}
 }

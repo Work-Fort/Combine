@@ -113,7 +113,7 @@ func TestHealth(t *testing.T) {
 	t.Parallel()
 	d := harness.StartDaemon(t, combineBin)
 
-	// Check /v1/health returns 200 with {"status":"healthy"}
+	// Check /v1/health returns 200 with status "healthy" and its checks.
 	resp, err := http.Get(fmt.Sprintf("http://%s/v1/health", d.HTTPAddr))
 	if err != nil {
 		t.Fatalf("GET /v1/health: %v", err)
@@ -123,12 +123,32 @@ func TestHealth(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("GET /v1/health: status %d, want 200", resp.StatusCode)
 	}
-	var healthResp map[string]string
+	var healthResp struct {
+		Status string `json:"status"`
+		Checks []struct {
+			Name     string `json:"name"`
+			Severity string `json:"severity"`
+		} `json:"checks"`
+	}
 	if err := json.Unmarshal(body, &healthResp); err != nil {
 		t.Fatalf("unmarshal /v1/health response: %v", err)
 	}
-	if healthResp["status"] != "healthy" {
-		t.Errorf("GET /v1/health: status = %q, want %q", healthResp["status"], "healthy")
+	if healthResp.Status != "healthy" {
+		t.Errorf("GET /v1/health: status = %q, want %q", healthResp.Status, "healthy")
+	}
+	checks := map[string]string{}
+	for _, c := range healthResp.Checks {
+		checks[c.Name] = c.Severity
+	}
+	if checks["db"] != "ok" {
+		t.Errorf("GET /v1/health: check db = %q, want ok (body %s)", checks["db"], body)
+	}
+	// Present only when the poller could start; idle, it is ok.
+	if sev, ok := checks["upstream-poller"]; ok && sev != "ok" {
+		t.Errorf("GET /v1/health: check upstream-poller = %q, want ok (body %s)", sev, body)
+	}
+	if _, ok := checks["hive-sync"]; ok {
+		t.Errorf("GET /v1/health: hive-sync reported without a Hive URL: %s", body)
 	}
 
 	// Check /ui/health returns the service manifest: 200 with ui_hash when

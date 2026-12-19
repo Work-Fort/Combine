@@ -1,18 +1,21 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/version"
 	webui "github.com/Work-Fort/Combine/web"
 )
@@ -24,17 +27,32 @@ const (
 	uiDisplay = "menu"
 )
 
+// dbHealthTimeout bounds the database ping of GET /v1/health.
+const dbHealthTimeout = 5 * time.Second
+
+// handleHealth reports each check separately: "db" (an error, so 503, when the
+// database does not answer) and any background checks registered in the
+// context's health registry, such as "upstream-poller" and "hive-sync" (a
+// warning, so 218 degraded, when stale). "status" stays "healthy",
+// "degraded" or "unhealthy" for existing probes.
 func handleHealth(w http.ResponseWriter, r *http.Request) {
-	store := domain.StoreFromContext(r.Context())
-	status := "healthy"
-	code := http.StatusOK
+	rep := health.FromContext(r.Context()).Report(r.Context(), health.Check{Name: "db", Fn: checkDatabase})
+	health.WriteReport(w, rep)
+}
 
-	if store == nil || store.Ping(r.Context()) != nil {
-		status = "unhealthy"
-		code = http.StatusServiceUnavailable
+func checkDatabase(ctx context.Context) health.Result {
+	store := domain.StoreFromContext(ctx)
+	if store == nil {
+		return health.Result{Severity: health.SeverityError, Message: "no database configured"}
 	}
-
-	writeJSON(w, code, map[string]string{"status": status})
+	ctx, cancel := context.WithTimeout(ctx, dbHealthTimeout)
+	defer cancel()
+	if err := store.Ping(ctx); err != nil {
+		// The cause may name the database host; it stays out of this
+		// unauthenticated response.
+		return health.Result{Severity: health.SeverityError, Message: "database is unreachable"}
+	}
+	return health.Result{Severity: health.SeverityOK}
 }
 
 // embeddedUI returns the Vite output embedded with -tags ui, rooted at dist.

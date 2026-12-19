@@ -29,6 +29,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/cron"
+	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/hive"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
@@ -276,6 +277,10 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		oidcValidator = provider
 	}
 
+	// GET /v1/health checks; the background tasks below register theirs.
+	healthChecks := health.NewRegistry()
+	ctx = health.WithContext(ctx, healthChecks)
+
 	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
 		OIDCValidator: oidcValidator,
 		Store:         store,
@@ -355,6 +360,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger.Warn("upstream event polling unavailable", "err", err)
 	} else {
 		be.Settings().OnChange(poller.Wake)
+		healthChecks.Register("upstream-poller", poller.HealthCheck)
 		pollerCtx, stopPoller := context.WithCancel(ctx)
 		pollerDone := make(chan struct{})
 		go func() {
@@ -381,6 +387,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		}
 		syncer := hive.NewSyncer(client, store, logger.WithPrefix("hive-teams"))
 		be.Settings().OnChange(syncer.Wake)
+		healthChecks.Register("hive-sync", syncer.HealthCheck)
 		syncCtx, stopSync := context.WithCancel(ctx)
 		syncDone := make(chan struct{})
 		go func() {
