@@ -5,8 +5,13 @@ import { installMockAPI } from './mock-api';
 
 declare const process: { env: Record<string, string | undefined> };
 
-const SHOTS: { name: string; path: string; full?: boolean }[] = [
+const FILES = '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go';
+
+const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean }[] = [
   { name: 'home', path: '/combine', full: true },
+  { name: 'pr-index-filtered', path: '/combine?repo=combine&q=fix', full: true },
+  { name: 'pr-review-bar-1920', path: `${FILES}&side=right&line=13`, width: 1920 },
+  { name: 'pr-inline-composer-1920', path: FILES, width: 1920, compose: true },
   { name: 'repo-overview', path: '/combine/repos/combine', full: true },
   { name: 'pr-overview', path: '/combine/repos/combine/pulls/7' },
   { name: 'pr-files-unified', path: '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },
@@ -14,6 +19,7 @@ const SHOTS: { name: string; path: string; full?: boolean }[] = [
   { name: 'pr-checks', path: '/combine/repos/combine/pulls/7?tab=checks' },
   { name: 'compare', path: '/combine/repos/combine/compare?base=master&head=feat%2Fcombine-ui', full: true },
   { name: 'upstream-pr', path: '/combine/repos/combine/upstream/pulls/42?tab=files' },
+  { name: 'upstream-pr-overview', path: '/combine/repos/combine/upstream/pulls/42', full: true },
   { name: 'commit', path: '/combine/repos/combine/commits/a1b2c3d' },
 ];
 
@@ -22,11 +28,19 @@ test.skip(!process.env.E2E_SHOTS, 'screenshots only with E2E_SHOTS=1');
 for (const theme of ['light', 'dark'] as const) {
   for (const s of SHOTS) {
     test(`${s.name} (${theme})`, async ({ page }) => {
+      if (s.width) await page.setViewportSize({ width: s.width, height: 1080 });
       await installMockAPI(page);
       const sep = s.path.includes('?') ? '&' : '?';
       await page.goto(`${s.path}${sep}theme=${theme}`);
       await page.waitForLoadState('networkidle');
       await page.waitForTimeout(400);
+      if (s.compose) {
+        // Open the inline composer on line 17 and type a draft.
+        const diff = page.locator('void-diff[data-path="internal/infra/httpapi/health.go"]');
+        await diff.locator('void-diff-line[new="17"]').click({ position: { x: 4, y: 4 } });
+        await diff.locator('void-diff-thread[data-line="17"] void-compose-input textarea').fill('Close the const block on its own line.');
+        await page.waitForTimeout(200);
+      }
       await page.screenshot({ path: `screenshots/${s.name}-${theme}.png`, fullPage: !!s.full });
     });
   }

@@ -347,6 +347,9 @@ type AllPullRequestsOptions struct {
 	RepoIDs []int64
 	// Status, if set, filters by status.
 	Status *PullRequestStatus
+	// Query, if set, keeps pull requests whose title, source or target
+	// branch or author username contains it (case-insensitive).
+	Query  string
 	Limit  int
 	Offset int
 }

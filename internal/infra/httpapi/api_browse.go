@@ -436,6 +436,38 @@ func handleBlobLines(w http.ResponseWriter, r *http.Request) {
 type repoPullRequestResponse struct {
 	Repo string `json:"repo"`
 	pullRequestResponse
+	// ReviewState sums up the reviews: changes_requested when a reviewer's
+	// latest verdict asks for changes, else approved when one approves, else
+	// commented when there are only comments; empty without reviews.
+	ReviewState string `json:"review_state,omitempty"`
+}
+
+// reviewSummary sums up reviews (oldest first) as in repoPullRequestResponse.
+func reviewSummary(reviews []*domain.PullRequestReview) string {
+	verdicts := map[string]domain.ReviewState{}
+	commented := false
+	for _, rv := range reviews {
+		switch rv.State {
+		case domain.ReviewStateApproved, domain.ReviewStateChangesRequested:
+			verdicts[rv.AuthorID] = rv.State
+		case domain.ReviewStateCommented:
+			commented = true
+		}
+	}
+	approved := false
+	for _, v := range verdicts {
+		if v == domain.ReviewStateChangesRequested {
+			return string(domain.ReviewStateChangesRequested)
+		}
+		approved = true
+	}
+	switch {
+	case approved:
+		return string(domain.ReviewStateApproved)
+	case commented:
+		return string(domain.ReviewStateCommented)
+	}
+	return ""
 }
 
 func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
@@ -464,6 +496,8 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts.Limit, opts.Offset = limit, (page-1)*limit
+	opts.Query = strings.TrimSpace(r.URL.Query().Get("q"))
+	repoFilter := r.URL.Query().Get("repo")
 
 	repos, err := be.Repositories(ctx)
 	if err != nil {
@@ -472,6 +506,9 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	names := map[int64]string{}
 	for _, repo := range repos {
+		if repoFilter != "" && repo.Name != repoFilter {
+			continue
+		}
 		if authorize(ctx, "pr:read", repo.Name, "") {
 			names[repo.ID] = repo.Name
 			opts.RepoIDs = append(opts.RepoIDs, repo.ID)
@@ -482,11 +519,46 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal", "failed to list pull requests")
 		return
 	}
+	total, err := store.CountAllPullRequests(ctx, opts)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "internal", "failed to count pull requests")
+		return
+	}
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	out := make([]repoPullRequestResponse, 0, len(prs))
+	opened := map[string]*gitpkg.Repository{}
 	for _, pr := range prs {
-		out = append(out, repoPullRequestResponse{Repo: names[pr.RepoID], pullRequestResponse: prToResponse(ctx, store, pr)})
+		item := repoPullRequestResponse{Repo: names[pr.RepoID], pullRequestResponse: prToResponse(ctx, store, pr)}
+		if pr.Status == domain.PullRequestStatusOpen {
+			// Open pull requests carry their branch tips, as GET .../pulls/{n}.
+			item.BaseSHA, item.HeadSHA = openPullRequestTips(ctx, be, opened, item.Repo, pr)
+		}
+		if reviews, err := store.ListReviewsByPRID(ctx, pr.ID); err == nil {
+			item.ReviewState = reviewSummary(reviews)
+		}
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// openPullRequestTips resolves the target and source branch tips of an open
+// pull request, or "" for a branch that is missing. opened caches the
+// repositories opened while listing.
+func openPullRequestTips(ctx context.Context, be *backend.Backend, opened map[string]*gitpkg.Repository, name string, pr *domain.PullRequest) (string, string) {
+	if be == nil {
+		return "", ""
+	}
+	repo, ok := opened[name]
+	if !ok {
+		repo, _ = be.OpenRepo(name)
+		opened[name] = repo
+	}
+	if repo == nil {
+		return "", ""
+	}
+	base, _ := repo.ResolveCommit(ctx, "refs/heads/"+pr.TargetBranch)
+	head, _ := repo.ResolveCommit(ctx, "refs/heads/"+pr.SourceBranch)
+	return base, head
 }
 
 // repoDefaultBranch returns the default branch of a repository, or "".

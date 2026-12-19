@@ -56,6 +56,15 @@ export function parseErrorBody(text: string, statusText = ''): { message: string
 }
 
 async function request<T>(method: string, path: string, body?: unknown, accept = 'application/json'): Promise<T> {
+  return (await requestWithHeaders<T>(method, path, body, accept)).data;
+}
+
+async function requestWithHeaders<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  accept = 'application/json',
+): Promise<{ data: T; headers: Headers }> {
   const headers: Record<string, string> = { Accept: accept };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;
@@ -74,14 +83,27 @@ async function request<T>(method: string, path: string, body?: unknown, accept =
     const { message, code } = parseErrorBody(text, res.statusText);
     throw new APIError(res.status, message, code);
   }
-  if (res.status === 204) return undefined as T;
-  if (accept !== 'application/json') return (await res.text()) as T;
+  if (res.status === 204) return { data: undefined as T, headers: res.headers };
+  if (accept !== 'application/json') return { data: (await res.text()) as T, headers: res.headers };
   const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers };
+}
+
+/** A page of a list endpoint and its total (`X-Total-Count`), if sent. */
+export interface Page<T> {
+  items: T[];
+  total?: number;
 }
 
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
+  /** GETs a list endpoint, reading its `X-Total-Count` header. */
+  page: async <T>(path: string): Promise<Page<T>> => {
+    const { data, headers } = await requestWithHeaders<T[]>('GET', path);
+    const raw = headers.get('X-Total-Count');
+    const total = raw === null || raw === '' ? undefined : Number(raw);
+    return { items: data ?? [], total: Number.isFinite(total) ? total : undefined };
+  },
   text: (path: string) => request<string>('GET', path, undefined, 'text/plain'),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),

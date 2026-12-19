@@ -29,7 +29,7 @@ import { eventValue, listen } from '../lib/events';
 import { plural, truncatedFilesNotice } from '../lib/format';
 import { useNav } from '../lib/nav';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
-import { copyText, describeError, Time } from './common';
+import { copyText, describeError, SUBMIT_KEYS, Time } from './common';
 
 export interface ThreadComment {
   id: number | string;
@@ -740,7 +740,7 @@ function Thread(props: {
       <Show when={props.data.composing && props.review}>
         <Composer
           initial=""
-          submitLabel="Add review comment"
+          submitLabel="Comment"
           onSubmit={(body) => {
             props.review!.addDraft({ path: props.path, side: props.side, line: props.line, body });
             props.onClose();
@@ -754,37 +754,35 @@ function Thread(props: {
 
 function Composer(props: { initial: string; submitLabel: string; onSubmit: (body: string) => void; onCancel: () => void }) {
   const [body, setBody] = createSignal(props.initial);
-  let ta: HTMLElement | undefined;
-  const submit = () => {
-    if (body().trim()) props.onSubmit(body().trim());
-  };
+  let input: HTMLElement | undefined;
   onSettled(() => {
-    requestAnimationFrame(() => (ta as HTMLElement & { focus: () => void } | undefined)?.focus());
+    requestAnimationFrame(() => (input as (HTMLElement & { focus: () => void }) | undefined)?.focus());
   });
   return (
-    <form
-      class="cmb-composer"
-      onSubmit={(e: SubmitEvent) => {
-        e.preventDefault();
-        submit();
-      }}
+    <void-compose-input
+      aria-label="Review comment"
+      placeholder="Leave a comment"
+      rows={1}
+      max-rows={8}
+      value={props.initial}
+      prop:keys={SUBMIT_KEYS}
+      ref={[
+        (el: HTMLElement) => (input = el),
+        listen('void-input', (e: Event) => setBody(eventValue(e))),
+        listen('void-submit', (e: Event) => {
+          e.preventDefault();
+          if (body().trim()) props.onSubmit(body().trim());
+        }),
+      ]}
     >
-      <void-textarea
-        aria-label="Review comment"
-        placeholder="Leave a comment"
-        rows={3}
-        autosize
-        value={props.initial}
-        ref={[(el: HTMLElement) => (ta = el), listen('void-input', (e: Event) => setBody(eventValue(e)))]}
-      />
-      <void-actions>
+      <void-compose-input-actions>
         <void-button size="sm" variant="ghost" onClick={() => props.onCancel()}>
           Cancel
         </void-button>
-        <void-button size="sm" variant="filled" disabled={!body().trim()} onClick={() => submit()}>
+        <void-button size="sm" variant="filled" type="submit" disabled={!body().trim()}>
           {props.submitLabel}
         </void-button>
-      </void-actions>
-    </form>
+      </void-compose-input-actions>
+    </void-compose-input>
   );
 }

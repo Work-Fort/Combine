@@ -375,6 +375,54 @@ function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
+const FILLER = [
+  ['fix(sync): retry rate-limited upstream fetches', 'fix/sync-retry', 'combine-dev'],
+  ['docs: describe the pull request index filters', 'docs/pr-index', 'docs-bot'],
+  ['feat(ci): show job durations in the checks tab', 'feat/ci-durations', 'combine-lead'],
+  ['chore(deps): bump vite to 8.0.3', 'chore/vite', 'renovate'],
+  ['refactor(store): share the LIKE escaper', 'refactor/like', 'combine-dev'],
+] as const;
+const FILLER_REPOS = ['combine', 'org/tools', 'documentation'] as const;
+const REVIEW_STATES = [undefined, 'approved', 'changes_requested', 'commented'] as const;
+
+/** The pull requests of GET /pulls: #7 and #3 of the fixture, then open fillers. */
+export function indexPulls(state: MockState): Record<string, unknown>[] {
+  const fillers = Array.from({ length: 30 }, (_, i) => {
+    const [title, branch, author] = FILLER[i % FILLER.length];
+    return {
+      ...state.pr,
+      repo: FILLER_REPOS[i % FILLER_REPOS.length],
+      number: 100 + i,
+      title,
+      source_branch: `${branch}-${i}`,
+      target_branch: i % 3 === 1 ? 'main' : 'master',
+      author: { id: `f${i}`, username: author },
+      status: 'open',
+      review_state: REVIEW_STATES[i % REVIEW_STATES.length],
+      head_sha: `${(i + 16).toString(16).padStart(2, '0')}${HEAD.slice(2)}`,
+      updated_at: ago(1 + i * 2),
+    };
+  });
+  return [
+    { ...state.pr, repo: 'combine', review_state: 'changes_requested' },
+    { ...state.pr, repo: 'org/tools', number: 3, title: 'chore: bump golangci-lint', status: 'merged', source_branch: 'chore/lint', target_branch: 'main', head_sha: undefined, updated_at: ago(30) },
+    ...fillers,
+  ];
+}
+
+/** The checks summary of a commit: #7's head fails, the fillers vary. */
+function ciSummary(sha: string | null) {
+  if (!sha || sha === HEAD) return { total: 3, passed: 2, failed: 1, pending: 0, other: 0 };
+  switch (parseInt(sha.slice(0, 2), 16) % 3) {
+    case 0:
+      return { total: 3, passed: 3, failed: 0, pending: 0, other: 0 };
+    case 1:
+      return { total: 3, passed: 1, failed: 0, pending: 2, other: 0 };
+    default:
+      return { total: 3, passed: 2, failed: 1, pending: 0, other: 0 };
+  }
+}
+
 /** Installs the mock API on a page. Returns the mutable state. */
 export async function installMockAPI(page: Page, state: MockState = createState()): Promise<MockState> {
   await page.route('**/api/v1/**', async (route) => {
@@ -389,11 +437,25 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     if (p === '/repos') return json(route, state.repos);
     if (p === '/pulls') {
       const status = q.get('status') ?? 'open';
-      const all: Record<string, unknown>[] = [
-        { ...state.pr, repo: 'combine' },
-        { ...state.pr, repo: 'org/tools', number: 3, title: 'chore: bump golangci-lint', status: 'merged', source_branch: 'chore/lint', target_branch: 'main', updated_at: ago(30) },
-      ];
-      return json(route, all.filter((x) => status === 'all' || x.status === status));
+      const repo = q.get('repo') ?? '';
+      const term = (q.get('q') ?? '').toLowerCase();
+      const limit = Number(q.get('limit') ?? 50);
+      const pageN = Number(q.get('page') ?? 1);
+      const matches = indexPulls(state).filter(
+        (x) =>
+          (status === 'all' || x.status === status) &&
+          (!repo || x.repo === repo) &&
+          (!term ||
+            [x.title, x.source_branch, x.target_branch, (x.author as { username: string }).username].some((v) =>
+              String(v).toLowerCase().includes(term),
+            )),
+      );
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'X-Total-Count': String(matches.length) },
+        body: JSON.stringify(matches.slice((pageN - 1) * limit, pageN * limit)),
+      });
     }
     if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)\/diff$/))) {
       if (q.get('path') === 'internal/domain/zz_generated.go' && q.get('full') === 'true') return json(route, fullGenerated());
@@ -485,7 +547,7 @@ export async function installMockAPI(page: Page, state: MockState = createState(
         repo: 'combine',
         upstream: 'Work-Fort/Combine',
         sha: q.get('sha'),
-        summary: { total: 3, passed: 2, failed: 1, pending: 0, other: 0 },
+        summary: ciSummary(q.get('sha')),
         checks: [
           { name: 'ci', state: 'success', status: 'completed', conclusion: 'success', check_id: 1, run_id: 555, job_id: 98, app: 'github-actions', completed_at: ago(0.4) },
           { name: 'e2e-postgres', state: 'failure', status: 'completed', conclusion: 'failure', check_id: 2, run_id: 555, job_id: 99, app: 'github-actions', completed_at: ago(0.3) },

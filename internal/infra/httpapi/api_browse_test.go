@@ -317,7 +317,7 @@ func TestPullRequestDiffAPI(t *testing.T) {
 		t.Errorf("bot all = %+v", all)
 	}
 	a.getJSON("bot", "/pulls", &all)
-	if len(all) != 1 || all[0].Repo != "org/other" || all[0].Status != "open" {
+	if len(all) != 1 || all[0].Repo != "org/other" || all[0].Status != "open" || all[0].HeadSHA != c2 || all[0].BaseSHA != c1 {
 		t.Errorf("bot open = %+v", all)
 	}
 	a.getJSON("ops", "/pulls?status=all&limit=1&page=2", &all)
@@ -333,6 +333,26 @@ func TestPullRequestDiffAPI(t *testing.T) {
 		t.Errorf("boss = %+v", all)
 	}
 	a.expect(400, "ops", "GET", "/pulls?status=draft", "", "invalid_request")
+
+	// X-Total-Count counts every match, ignoring the page.
+	if w := a.do("bot", "GET", "/pulls?status=all&limit=1", ""); w.Code != 200 || w.Header().Get("X-Total-Count") != "3" {
+		t.Errorf("bot total = %d %q", w.Code, w.Header().Get("X-Total-Count"))
+	}
+	a.getJSON("bot", "/pulls?status=all&repo=org/app", &all)
+	if len(all) != 2 || all[0].Repo != "org/app" || all[1].Repo != "org/app" {
+		t.Errorf("bot repo=org/app = %+v", all)
+	}
+	a.getJSON("bot", "/pulls?status=all&q=aGaIn", &all)
+	if len(all) != 1 || all[0].Title != "Again" {
+		t.Errorf("bot q=aGaIn = %+v", all)
+	}
+	a.getJSON("bot", "/pulls?status=all&q=feat2", &all)
+	if len(all) != 1 || all[0].Title != "Again" {
+		t.Errorf("bot q=feat2 = %+v", all)
+	}
+	if w := a.do("boss", "GET", "/pulls?status=all&repo=org/app", ""); w.Code != 200 || w.Header().Get("X-Total-Count") != "0" {
+		t.Errorf("boss repo=org/app = %d %q %s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
 }
 
 func TestUpstreamPRDiffAPI(t *testing.T) {
@@ -365,4 +385,26 @@ func TestUpstreamPRDiffAPI(t *testing.T) {
 	a.expect(403, "boss", "GET", "/repos/org/app/upstream/prs/1/diff", "", "forbidden")
 	a.expect(404, "ops", "GET", "/repos/org/app/upstream/prs/99/diff", "", "not_found")
 	a.expect(400, "ops", "GET", "/repos/org/app/upstream/prs/1/diff?full=true", "", "needs path")
+}
+
+func TestReviewSummary(t *testing.T) {
+	rv := func(author string, s domain.ReviewState) *domain.PullRequestReview {
+		return &domain.PullRequestReview{AuthorID: author, State: s}
+	}
+	for _, tc := range []struct {
+		name    string
+		reviews []*domain.PullRequestReview
+		want    string
+	}{
+		{"none", nil, ""},
+		{"comments", []*domain.PullRequestReview{rv("a", domain.ReviewStateCommented)}, "commented"},
+		{"approved", []*domain.PullRequestReview{rv("a", domain.ReviewStateCommented), rv("b", domain.ReviewStateApproved)}, "approved"},
+		{"changes win", []*domain.PullRequestReview{rv("a", domain.ReviewStateApproved), rv("b", domain.ReviewStateChangesRequested)}, "changes_requested"},
+		{"latest verdict counts", []*domain.PullRequestReview{rv("a", domain.ReviewStateChangesRequested), rv("a", domain.ReviewStateApproved)}, "approved"},
+		{"comment keeps verdict", []*domain.PullRequestReview{rv("a", domain.ReviewStateChangesRequested), rv("a", domain.ReviewStateCommented)}, "changes_requested"},
+	} {
+		if got := reviewSummary(tc.reviews); got != tc.want {
+			t.Errorf("%s: reviewSummary = %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }

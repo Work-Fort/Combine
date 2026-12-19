@@ -84,6 +84,40 @@ func PullRequests(t *testing.T, s domain.Store) {
 	if got := list(domain.AllPullRequestsOptions{Limit: 10}); len(got) != 0 {
 		t.Errorf("no repos = %v", got)
 	}
+	count := func(opts domain.AllPullRequestsOptions) int {
+		t.Helper()
+		n, err := s.CountAllPullRequests(ctx, opts)
+		if err != nil {
+			t.Fatalf("CountAllPullRequests: %v", err)
+		}
+		return n
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: ab, Limit: 1, Offset: 1}); n != 3 {
+		t.Errorf("count all = %d, want 3", n)
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: ab, Status: &open}); n != 2 {
+		t.Errorf("count open = %d, want 2", n)
+	}
+	if n := count(domain.AllPullRequestsOptions{}); n != 0 {
+		t.Errorf("count no repos = %d, want 0", n)
+	}
+	// Query matches title, branches and author username, case-insensitively,
+	// and treats LIKE wildcards literally.
+	if got := list(domain.AllPullRequestsOptions{RepoIDs: ab, Query: "A2", Limit: 10}); !slices.Equal(got, []string{"a2"}) {
+		t.Errorf("q=A2 = %v, want [a2]", got)
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: ab, Query: "FEA"}); n != 3 {
+		t.Errorf("count q=FEA (branch) = %d, want 3", n)
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: ab, Query: "store-author"}); n != 3 {
+		t.Errorf("count q=store-author (author) = %d, want 3", n)
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: ab, Query: "%"}); n != 0 {
+		t.Errorf("count q=%% = %d, want 0", n)
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: ab, Query: "a_"}); n != 0 {
+		t.Errorf("count q=a_ = %d, want 0", n)
+	}
 
 	// Reopening clears them.
 	a1.Status, a1.MergedAt, a1.BaseSHA, a1.HeadSHA = domain.PullRequestStatusOpen, nil, "", ""

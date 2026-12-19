@@ -6,7 +6,7 @@ import { useNav } from '../lib/nav';
 import { createResource } from '../lib/resource';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
 import { ChecksPanel } from './checks';
-import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, Time } from './common';
+import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
 import { DiffViewer } from './diff-viewer';
 
 const TABS = ['overview', 'files', 'checks'] as const;
@@ -28,7 +28,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
   const status = () => (pr()?.merged ? 'merged' : (pr()?.state ?? 'open'));
 
   return (
-    <void-page>
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current={`Upstream pull request #${props.number}`} />
       <Show when={pr.loading && !pr()}>
         <LoadingRows rows={4} />
@@ -145,6 +145,7 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
       setMsg({ ok: true, text: 'Review submitted upstream.' });
       props.onReviewed();
     });
+  const canReview = () => !busy() && (event() === 'APPROVE' || body().trim() !== '');
   const merge = () =>
     run(async () => {
       const res = await api.post<{ merged: boolean; message: string; sha: string }>(`${props.base}/merge`, {
@@ -168,17 +169,26 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
         </void-alert>
       </Show>
       <Show when={props.open}>
-      <void-panel variant="bordered">
+      <void-panel variant="bordered" aria-label="Review upstream">
         <void-panel-body>
-          <div class="cmb-review-row">
-            <void-textarea
-              aria-label="Upstream review body"
-              placeholder="Review summary (required for comments and change requests)"
-              rows={2}
-              autosize
-              ref={[(el: HTMLElement) => (textarea = el as HTMLElement & { value: string }), listen('void-input', (e: Event) => setBody(eventValue(e)))]}
-            />
-            <div class="cmb-review-actions">
+          <void-compose-input
+            aria-label="Upstream review body"
+            placeholder="Review summary (required for comments and change requests)"
+            rows={1}
+            max-rows={8}
+            allow-empty={event() === 'APPROVE'}
+            sending={busy()}
+            prop:keys={SUBMIT_KEYS}
+            ref={[
+              (el: HTMLElement) => (textarea = el as HTMLElement & { value: string }),
+              listen('void-input', (e: Event) => setBody(eventValue(e))),
+              listen('void-submit', (e: Event) => {
+                e.preventDefault();
+                if (canReview()) void review();
+              }),
+            ]}
+          >
+            <void-compose-input-actions>
               <void-select size="sm">
                 <select aria-label="Upstream review verdict" value={event()} onChange={(e) => setEvent(e.currentTarget.value)}>
                   <option value="COMMENT">Comment</option>
@@ -186,11 +196,11 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
                   <option value="REQUEST_CHANGES">Request changes</option>
                 </select>
               </void-select>
-              <void-button variant="filled" disabled={busy() || (event() !== 'APPROVE' && !body().trim())} onClick={() => void review()}>
+              <void-button variant="filled" size="sm" type="submit" disabled={!canReview()}>
                 Submit review
               </void-button>
-            </div>
-          </div>
+            </void-compose-input-actions>
+          </void-compose-input>
         </void-panel-body>
       </void-panel>
       <void-toolbar class="cmb-merge">

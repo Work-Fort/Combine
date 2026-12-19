@@ -44,7 +44,7 @@ export function Compare(props: { repo: string }) {
   const setRef = (key: 'base' | 'head', v: string) => nav.setQuery({ [key]: v || null, file: null, side: null, line: null });
 
   return (
-    <void-page>
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current="Compare" />
       <void-page-head>
         <span data-void-type="label">Compare</span>

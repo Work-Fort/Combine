@@ -170,12 +170,10 @@ func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
 
-func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
-	if len(opts.RepoIDs) == 0 {
-		return nil, nil
-	}
+// allPullRequestsWhere builds the WHERE clause and arguments of opts.
+func allPullRequestsWhere(opts domain.AllPullRequestsOptions) (string, []any) {
 	marks := make([]string, len(opts.RepoIDs))
-	args := make([]any, 0, len(opts.RepoIDs)+3)
+	args := make([]any, 0, len(opts.RepoIDs)+6)
 	for i, id := range opts.RepoIDs {
 		marks[i] = "?"
 		args = append(args, id)
@@ -185,6 +183,23 @@ func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequ
 		where += " AND status = ?"
 		args = append(args, string(*opts.Status))
 	}
+	if q := strings.TrimSpace(opts.Query); q != "" {
+		pat := "%" + likeEscaper.Replace(q) + "%"
+		where += ` AND (title LIKE ? ESCAPE '\' OR source_branch LIKE ? ESCAPE '\' OR target_branch LIKE ? ESCAPE '\'` +
+			` OR author_id IN (SELECT id FROM identities WHERE username LIKE ? ESCAPE '\'))`
+		args = append(args, pat, pat, pat, pat)
+	}
+	return where, args
+}
+
+// likeEscaper escapes the wildcards of a LIKE pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
+	if len(opts.RepoIDs) == 0 {
+		return nil, nil
+	}
+	where, args := allPullRequestsWhere(opts)
 	args = append(args, opts.Limit, opts.Offset)
 	rows, err := q.QueryContext(ctx,
 		`SELECT `+prColumns+` FROM pull_requests WHERE `+where+` ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`, args...)
@@ -195,10 +210,28 @@ func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequ
 	return scanPullRequests(rows)
 }
 
+func countAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) (int, error) {
+	if len(opts.RepoIDs) == 0 {
+		return 0, nil
+	}
+	where, args := allPullRequestsWhere(opts)
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM pull_requests WHERE `+where, args...).Scan(&n)
+	return n, err
+}
+
 func (s *Store) ListAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
 	return listAllPullRequests(ctx, s.q(), opts)
 }
 
 func (ts *txStore) ListAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
 	return listAllPullRequests(ctx, ts.q(), opts)
+}
+
+func (s *Store) CountAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) (int, error) {
+	return countAllPullRequests(ctx, s.q(), opts)
+}
+
+func (ts *txStore) CountAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) (int, error) {
+	return countAllPullRequests(ctx, ts.q(), opts)
 }

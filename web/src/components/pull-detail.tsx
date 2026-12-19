@@ -8,7 +8,7 @@ import { useNav } from '../lib/nav';
 import { createResource } from '../lib/resource';
 import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
 import { ChecksPanel } from './checks';
-import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, Time } from './common';
+import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
 import { DiffViewer, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
 
 const TABS = ['overview', 'commits', 'files', 'checks'] as const;
@@ -94,7 +94,7 @@ export function PullDetail(props: { repo: string; number: number }) {
   };
 
   return (
-    <void-page>
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current={`Pull request #${props.number}`} />
       <Show when={pr.loading && !pr()}>
         <LoadingRows rows={4} />
@@ -428,15 +428,24 @@ function ReviewBar(props: { base: string; drafts: Draft[]; onSubmitted: () => vo
   return (
     <void-panel variant="elevated" class="cmb-review-bar" aria-label="Submit review">
       <void-panel-body>
-        <div class="cmb-review-row">
-          <void-textarea
-            aria-label="Review summary"
-            placeholder="Leave a review summary (optional)"
-            rows={2}
-            autosize
-            ref={[(el: HTMLElement) => (textarea = el as HTMLElement & { value: string }), listen('void-input', (e: Event) => setBody(eventValue(e)))]}
-          />
-          <div class="cmb-review-actions">
+        <void-compose-input
+          aria-label="Review summary"
+          placeholder="Leave a review summary (optional)"
+          rows={1}
+          max-rows={8}
+          allow-empty={canSubmit()}
+          sending={busy()}
+          prop:keys={SUBMIT_KEYS}
+          ref={[
+            (el: HTMLElement) => (textarea = el as HTMLElement & { value: string }),
+            listen('void-input', (e: Event) => setBody(eventValue(e))),
+            listen('void-submit', (e: Event) => {
+              e.preventDefault();
+              if (canSubmit()) void submit();
+            }),
+          ]}
+        >
+          <void-compose-input-actions>
             <void-select size="sm">
               <select aria-label="Review verdict" value={state()} onChange={(e) => setState(e.currentTarget.value as ReviewState)}>
                 <option value="commented">Comment</option>
@@ -444,7 +453,7 @@ function ReviewBar(props: { base: string; drafts: Draft[]; onSubmitted: () => vo
                 <option value="changes_requested">Request changes</option>
               </select>
             </void-select>
-            <void-button variant="filled" disabled={!canSubmit()} onClick={() => void submit()}>
+            <void-button variant="filled" size="sm" type="submit" disabled={!canSubmit()}>
               {busy() ? 'Submitting…' : 'Submit review'}
               <Show when={props.drafts.length}>
                 {' '}
@@ -453,8 +462,8 @@ function ReviewBar(props: { base: string; drafts: Draft[]; onSubmitted: () => vo
                 </void-badge>
               </Show>
             </void-button>
-          </div>
-        </div>
+          </void-compose-input-actions>
+        </void-compose-input>
         <Show when={error()}>
           <void-alert color="error">
             <void-alert-description>{error()}</void-alert-description>
