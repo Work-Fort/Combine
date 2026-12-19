@@ -420,7 +420,8 @@ function ciState(x: Record<string, unknown>): string | undefined {
 /** The checks summary of a commit: #7's head fails, the fillers vary. */
 function ciSummary(sha: string | null) {
   if (!sha || sha === HEAD) return { total: 3, passed: 2, failed: 1, pending: 0, other: 0 };
-  switch (parseInt(sha.slice(0, 2), 16) % 3) {
+  // % 9 / 3, so the combine fillers (every third) still cycle through all three.
+  switch (Math.floor((parseInt(sha.slice(0, 2), 16) % 9) / 3)) {
     case 0:
       return { total: 3, passed: 3, failed: 0, pending: 0, other: 0 };
     case 1:
