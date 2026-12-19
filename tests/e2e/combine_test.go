@@ -40,6 +40,10 @@ var leakedClientEnv = []string{
 	"COMBINE_BOOTSTRAP_SUPER_ADMIN",
 	"COMBINE_ALLOW_KEYLESS",
 	"COMBINE_ANON_ACCESS",
+	// Git's own client certificate settings override http.<url>.ssl* config.
+	"GIT_SSL_CERT",
+	"GIT_SSL_KEY",
+	"GIT_SSL_CAINFO",
 }
 
 // scrubbedEnviron returns os.Environ() without any leakedClientEnv entries.

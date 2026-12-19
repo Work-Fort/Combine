@@ -25,6 +25,16 @@ export COMBINE_CLIENT_KEY="/path/to/client.key"
 export COMBINE_CA_CERT="/path/to/ca-bundle.pem"
 ```
 
+These variables configure the `combine` CLI only. For Git and Git LFS over the mTLS listener, set the certificate in Git config for the mTLS URL: `git-lfs` ignores `GIT_SSL_CERT`, `GIT_SSL_KEY` and `GIT_SSL_CAINFO`.
+
+```sh
+MTLS_URL=https://combine.example.invalid:23234
+git config --global http.$MTLS_URL/.sslCert   /path/to/client.crt
+git config --global http.$MTLS_URL/.sslKey    /path/to/client.key
+git config --global http.$MTLS_URL/.sslCAInfo /path/to/ca-bundle.pem
+git clone $MTLS_URL/org/repo.git
+```
+
 Every resource command also accepts `--server-url`, `--credentials-file`, `--token-file`, `--client-cert`, `--client-key`, `--ca-cert`, and `--json`.
 
 ## Core Resource Commands
