@@ -48,7 +48,7 @@ upstream pull request diffs (`domain.StructuredDiff`):
 | `GET /repos/{repo}/commits?ref=&page=&limit=` | `repo:read` | `{ref, page, limit, has_more, commits}`; limit 30, max 100. |
 | `GET /repos/{repo}/commits/{sha}` | `repo:read` | `{commit, diff}` against the first parent or the empty tree. |
 | `GET /repos/{repo}/compare?base=&head=&mode=` | `repo:read` | `base` defaults to the default branch, `mode` to `three_dot` (422 `no_merge_base` without common history); lists up to 250 commits plus `total_commits`. |
-| `GET /pulls?status=&page=&limit=` | `pr:read` per repo | Pull requests of every readable repository, newest update first; entries carry `repo`. `status` open (default), closed, merged or all; limit 50, max 200. |
+| `GET /pulls?status=&repo=&q=&page=&limit=` | `pr:read` per repo | Pull requests of every readable repository, newest update first; entries carry `repo`. `status` open (default), closed, merged or all; `repo` keeps one repository; `q` keeps pull requests whose title, source or target branch or author username contains it (case-insensitive); limit 50, max 200. Open entries carry their branch tips as `base_sha`/`head_sha`, as `GET /repos/{repo}/pulls/{n}` does. Entries also carry `review_state` (changes_requested when a reviewer's latest verdict asks for changes, else approved, else commented; absent without reviews). The body stays a JSON array; the `X-Total-Count` header holds the number of matches across all pages. |
 | `GET /repos/{repo}/upstream/prs/{n}/diff` | `pr:read` | Local three-dot diff when both commits are synced, else built from the forge's per-file patches. |
 
 `GET /repos` and `GET /repos/{repo}` add `default_branch`.

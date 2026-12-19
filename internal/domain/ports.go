@@ -128,6 +128,9 @@ type PullRequestStore interface {
 	// ListAllPullRequests lists pull requests of several repositories,
 	// most recently updated first.
 	ListAllPullRequests(ctx context.Context, opts AllPullRequestsOptions) ([]*PullRequest, error)
+	// CountAllPullRequests counts the pull requests ListAllPullRequests
+	// matches, ignoring Limit and Offset.
+	CountAllPullRequests(ctx context.Context, opts AllPullRequestsOptions) (int, error)
 }
 
 // ReviewStore is the port for pull request review persistence.

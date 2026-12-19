@@ -164,16 +164,32 @@ func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
 
-func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
-	if len(opts.RepoIDs) == 0 {
-		return nil, nil
-	}
+// allPullRequestsWhere builds the WHERE clause and arguments of opts.
+func allPullRequestsWhere(opts domain.AllPullRequestsOptions) (string, []any) {
 	args := []any{opts.RepoIDs}
 	where := "repo_id = ANY($1)"
 	if opts.Status != nil {
 		args = append(args, string(*opts.Status))
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
+	if q := strings.TrimSpace(opts.Query); q != "" {
+		args = append(args, "%"+likeEscaper.Replace(q)+"%")
+		n := len(args)
+		where += fmt.Sprintf(` AND (title ILIKE $%[1]d OR source_branch ILIKE $%[1]d OR target_branch ILIKE $%[1]d`+
+			` OR author_id IN (SELECT id FROM identities WHERE username ILIKE $%[1]d))`, n)
+	}
+	return where, args
+}
+
+// likeEscaper escapes the wildcards of a LIKE pattern (backslash is the
+// default escape character).
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
+	if len(opts.RepoIDs) == 0 {
+		return nil, nil
+	}
+	where, args := allPullRequestsWhere(opts)
 	args = append(args, opts.Limit, opts.Offset)
 	query := fmt.Sprintf(`SELECT `+prColumns+` FROM pull_requests WHERE `+where+
 		` ORDER BY updated_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
@@ -185,10 +201,28 @@ func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequ
 	return scanPullRequests(rows)
 }
 
+func countAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequestsOptions) (int, error) {
+	if len(opts.RepoIDs) == 0 {
+		return 0, nil
+	}
+	where, args := allPullRequestsWhere(opts)
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM pull_requests WHERE `+where, args...).Scan(&n)
+	return n, err
+}
+
 func (s *Store) ListAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
 	return listAllPullRequests(ctx, s.q(), opts)
 }
 
 func (ts *txStore) ListAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) ([]*domain.PullRequest, error) {
 	return listAllPullRequests(ctx, ts.q(), opts)
+}
+
+func (s *Store) CountAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) (int, error) {
+	return countAllPullRequests(ctx, s.q(), opts)
+}
+
+func (ts *txStore) CountAllPullRequests(ctx context.Context, opts domain.AllPullRequestsOptions) (int, error) {
+	return countAllPullRequests(ctx, ts.q(), opts)
 }
