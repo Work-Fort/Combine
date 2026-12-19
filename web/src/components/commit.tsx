@@ -17,7 +17,7 @@ export function CommitView(props: { repo: string; sha: string }) {
   const body = () => (detail()?.commit.message ?? '').split('\n').slice(1).join('\n').trim();
 
   return (
-    <void-page>
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current={`Commit ${props.sha.slice(0, 7)}`} />
       <Show when={detail.loading && !detail()}>
         <LoadingRows rows={5} />

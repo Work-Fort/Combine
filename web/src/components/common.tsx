@@ -161,3 +161,9 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Key bindings of multi-line review composers: Ctrl/Cmd+Enter submits, so
+ * Enter adds a new line as in a code review summary.
+ */
+export const SUBMIT_KEYS = { send: ['Control+Enter', 'Meta+Enter'] };

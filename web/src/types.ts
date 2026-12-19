@@ -50,6 +50,8 @@ export interface PullRequest {
 
 export interface RepoPullRequest extends PullRequest {
   repo: string;
+  /** Sum of the reviews; absent without reviews. */
+  review_state?: ReviewState;
 }
 
 export interface Commit {

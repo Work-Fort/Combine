@@ -67,4 +67,16 @@ describe('combine remote contract', () => {
     await expect(api.get('/repos/x/compare')).rejects.toMatchObject({ status: 422, message: 'no_merge_base' });
     await expect(api.get('/x')).rejects.toBeInstanceOf(APIError);
   });
+
+  it('reads the total of a page from X-Total-Count', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify([{ number: 1 }]), { status: 200, headers: { 'X-Total-Count': '42' } })),
+      ),
+    );
+    await expect(api.page('/pulls')).resolves.toEqual({ items: [{ number: 1 }], total: 42 });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 }))));
+    await expect(api.page('/pulls')).resolves.toEqual({ items: [], total: undefined });
+  });
 });

@@ -64,7 +64,7 @@ export function RepoOverview(props: { repo: string }) {
   const defaultBranch = createMemo(() => repo()?.default_branch ?? branches()?.find((b) => b.is_default)?.name ?? '');
 
   return (
-    <void-page>
+    <void-page width="wide">
       <Breadcrumbs repo={props.repo} />
       <Show when={repo.loading && !repo()}>
         <LoadingRows rows={4} />

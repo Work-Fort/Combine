@@ -15,22 +15,63 @@ const diffFor = (page: Page, path: string) => page.locator(`void-diff[data-path=
 
 test('home lists repositories and cross-repo pull requests', async ({ page }) => {
   await open(page, '/combine');
+  const repoTable = page.locator('void-table[aria-label="Repositories"]');
   await expect(page.getByRole('heading', { level: 1, name: 'Repositories' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'org/tools' })).toBeVisible();
+  await expect(repoTable.getByRole('link', { name: 'org/tools' })).toBeVisible();
   await expect(page.getByRole('link', { name: /#7 feat\(ui\)/ })).toBeVisible();
 
   await page.getByRole('searchbox', { name: 'Filter repositories' }).fill('doc');
-  await expect(page.getByRole('link', { name: 'documentation', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'org/tools', exact: true })).toHaveCount(0);
+  await expect(repoTable.getByRole('link', { name: 'documentation', exact: true })).toBeVisible();
+  await expect(repoTable.getByRole('link', { name: 'org/tools', exact: true })).toHaveCount(0);
 
   await page.locator('void-segmented-control-item', { hasText: 'Merged' }).click();
   await expect(page).toHaveURL(/status=merged/);
   await expect(page.getByRole('link', { name: /#3 chore: bump golangci-lint/ })).toBeVisible();
 });
 
+test('PR index: filters live in the URL, server pagination and empty states', async ({ page }) => {
+  await open(page, '/combine');
+  const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
+  await expect(rows).toHaveCount(25);
+  await expect(rows.first().locator('void-row-text [data-void-type="caption"]')).toContainText('feat/combine-ui');
+  await expect(rows.first()).toContainText('changes requested');
+  await expect(rows.first()).toContainText('failing');
+
+  // Page 2 holds the rest of the 31 open pull requests; back returns to page 1.
+  await page.locator('void-pagination').getByRole('link', { name: '2', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]page=2/);
+  await expect(rows).toHaveCount(6);
+  await page.goBack();
+  await expect(page).not.toHaveURL(/page=/);
+  await expect(rows).toHaveCount(25);
+
+  // Repository filter.
+  const combobox = page.getByRole('combobox', { name: 'Repository' });
+  await combobox.click();
+  await page.getByRole('option', { name: 'org/tools' }).click();
+  await expect(page).toHaveURL(/repo=org%2Ftools/);
+  await expect(rows).toHaveCount(10);
+  await expect(page.locator('void-pagination')).toHaveCount(0);
+
+  // Search (debounced) narrows by branch, title or author; filters reset the page.
+  await page.getByRole('searchbox', { name: 'Search pull requests' }).fill('renovate');
+  await expect(page).toHaveURL(/q=renovate/);
+  await expect(rows).toHaveCount(2);
+
+  await page.getByRole('searchbox', { name: 'Search pull requests' }).fill('nothing-matches');
+  await expect(page.locator('void-empty')).toContainText('No results for “nothing-matches” in org/tools');
+  await page.locator('void-empty void-button', { hasText: 'Clear filters' }).click();
+  await expect(page).not.toHaveURL(/repo=|q=/);
+  await expect(rows).toHaveCount(25);
+
+  // A deep link restores the filters.
+  await page.goto('/combine?status=closed&repo=documentation');
+  await expect(page.locator('void-empty')).toContainText('No closed pull requests in documentation');
+});
+
 test('multi-segment repository names route to the overview', async ({ page }) => {
   await open(page, '/combine');
-  await page.getByRole('link', { name: 'org/tools' }).click();
+  await page.locator('void-table[aria-label="Repositories"]').getByRole('link', { name: 'org/tools' }).click();
   await expect(page).toHaveURL(/\/combine\/repos\/org\/tools$/);
   await expect(page.getByRole('heading', { level: 1, name: 'org/tools' })).toBeVisible();
   await page.goBack();
@@ -111,26 +152,26 @@ test('PR review: existing threads, draft inline comments and submit', async ({ p
 
   // Comment on line 17 (new side): a press in the line's gutter fires void-diff-comment.
   await health.locator('void-diff-line[new="17"]').click({ position: { x: 4, y: 4 } });
-  const composer = health.locator('void-diff-thread[data-line="17"] void-textarea textarea');
+  const composer = health.locator('void-diff-thread[data-line="17"] void-compose-input textarea');
   await composer.fill('Close the const block on its own line.');
-  await health.locator('void-button', { hasText: 'Add review comment' }).click();
+  await health.locator('void-button', { hasText: /^\s*Comment\s*$/  }).click();
   await expect(health.locator('void-diff-thread[data-line="17"]')).toContainText('Pending');
 
   // Edit the draft, then add one on a removed line (left side).
   await health.locator('void-diff-thread[data-line="17"] void-button', { hasText: 'Edit' }).click();
-  await health.locator('void-diff-thread[data-line="17"] void-textarea textarea').fill('Closing paren: fine as is.');
+  await health.locator('void-diff-thread[data-line="17"] void-compose-input textarea').fill('Closing paren: fine as is.');
   await health.locator('void-button', { hasText: 'Update comment' }).click();
   // Keyboard: the focused line takes Enter.
   await health.locator('void-diff-line[kind="del"][old="14"]').click({ position: { x: 4, y: 4 } });
   await health.locator('void-diff-thread[data-side="left"][data-line="14"] void-button', { hasText: 'Cancel' }).click();
   await health.locator('void-diff-line[kind="del"][old="14"]').focus();
   await page.keyboard.press('Enter');
-  await health.locator('void-diff-thread[data-side="left"][data-line="14"] void-textarea textarea').fill('Dropping the 267 status is right.');
-  await health.locator('void-button', { hasText: 'Add review comment' }).click();
+  await health.locator('void-diff-thread[data-side="left"][data-line="14"] void-compose-input textarea').fill('Dropping the 267 status is right.');
+  await health.locator('void-button', { hasText: /^\s*Comment\s*$/  }).click();
 
   await expect(page.locator('.cmb-review-bar')).toContainText('2 comments');
   await page.getByLabel('Review verdict').selectOption('approved');
-  await page.locator('.cmb-review-bar void-textarea textarea').fill('LGTM');
+  await page.locator('.cmb-review-bar void-compose-input textarea').fill('LGTM');
   await page.locator('.cmb-review-bar void-button', { hasText: 'Submit review' }).click();
   await expect(page.locator('.cmb-review-bar')).toContainText('Review submitted.');
 
