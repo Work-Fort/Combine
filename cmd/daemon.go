@@ -57,6 +57,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("mtls-key", "", "Server TLS private key PEM path for mTLS listener")
 	cmd.Flags().String("mtls-client-ca", "", "Client CA PEM bundle path for mTLS listener")
 	cmd.Flags().String("mtls-san-suffix", "", "DNS SAN suffix for mTLS client identity extraction (falls back to CN)")
+	cmd.Flags().String("mtls-public-url", "", "Base URL at which clients reach the mTLS listener, such as https://combine:23234. Links in responses to mTLS requests, such as Git LFS transfer links, use it")
 	cmd.Flags().String("hive-url", "", "Hive base URL (https) to sync teams from. Team grants are off without it")
 	cmd.Flags().String("hive-cert", "", "Client certificate PEM path for Hive")
 	cmd.Flags().String("hive-key", "", "Client private key PEM path for Hive")

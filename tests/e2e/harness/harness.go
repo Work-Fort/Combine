@@ -272,6 +272,16 @@ func (d *Daemon) Restart(t *testing.T, extraEnv ...string) {
 	d.waitReady(t)
 }
 
+// Log returns what the daemon has logged so far, across restarts.
+func (d *Daemon) Log(t *testing.T) string {
+	t.Helper()
+	out, err := os.ReadFile(d.stderrFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
 // terminate sends SIGTERM to the daemon's process group, waits up to 10s, then
 // kills the group.
 func (d *Daemon) terminate() {

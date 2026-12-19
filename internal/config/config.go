@@ -96,6 +96,7 @@ func InitViper() {
 	viper.SetDefault("mtls.key", "")
 	viper.SetDefault("mtls.client_ca", "")
 	viper.SetDefault("mtls.san_suffix", "")
+	viper.SetDefault("mtls.public_url", "")
 
 	// Hive (team directory; team grants are off without a URL)
 	viper.SetDefault("hive.url", "")
@@ -314,6 +315,9 @@ func parseLocalMode() (bool, error) {
 // it uses. Upstreams are not among them.
 func (c *Config) ServiceURLs() []string {
 	urls := []string{c.HTTP.PublicURL, c.SSH.PublicURL, c.OIDC.Issuer, c.OIDC.JWKSURL, c.Hive.URL}
+	if c.MTLS.PublicURL != "" {
+		urls = append(urls, c.MTLS.PublicURL)
+	}
 	return append(urls, c.HTTP.InternalURLs...)
 }
 
@@ -363,6 +367,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"mtls-key":                 "mtls.key",
 		"mtls-client-ca":           "mtls.client_ca",
 		"mtls-san-suffix":          "mtls.san_suffix",
+		"mtls-public-url":          "mtls.public_url",
 		"hive-url":                 "hive.url",
 		"hive-cert":                "hive.cert",
 		"hive-key":                 "hive.key",
@@ -420,6 +425,9 @@ type MTLSConfig struct {
 	Key       string
 	ClientCA  string
 	SANSuffix string
+	// PublicURL is the base URL in links handed out to requests that arrive
+	// on the mTLS listener. Empty means internal URLs, then the HTTP public URL.
+	PublicURL string
 }
 
 // HiveConfig locates Hive and the client certificate presented to it. Teams are
@@ -671,6 +679,12 @@ func FromViper() (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
+	mtlsPublicURL, err := parseMTLSPublicURL(viper.GetString("mtls.public_url"))
+	if err != nil {
+		_, name := settingSource("mtls.public_url")
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+
 	corsOrigins := viper.GetStringSlice("http.cors.allowed_origins")
 	corsOrigins = append([]string{httpPublicURL}, corsOrigins...)
 
@@ -828,6 +842,7 @@ func FromViper() (*Config, error) {
 			Key:       mtlsKey,
 			ClientCA:  mtlsClientCA,
 			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
+			PublicURL: mtlsPublicURL,
 		},
 		Hive: hiveCfg,
 		Upstream: UpstreamConfig{
@@ -1051,6 +1066,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_HTTP_TLS_CERT_PATH=%s", c.HTTP.TLSCertPath),
 		fmt.Sprintf("COMBINE_HTTP_PUBLIC_URL=%s", c.HTTP.PublicURL),
 		fmt.Sprintf("COMBINE_HTTP_INTERNAL_URLS=%s", strings.Join(c.HTTP.InternalURLs, ",")),
+		fmt.Sprintf("COMBINE_MTLS_PUBLIC_URL=%s", c.MTLS.PublicURL),
 		fmt.Sprintf("COMBINE_HTTP_CORS_ALLOWED_HEADERS=%s", strings.Join(c.HTTP.CORS.AllowedHeaders, ",")),
 		fmt.Sprintf("COMBINE_HTTP_CORS_ALLOWED_ORIGINS=%s", strings.Join(c.HTTP.CORS.AllowedOrigins, ",")),
 		fmt.Sprintf("COMBINE_HTTP_CORS_ALLOWED_METHODS=%s", strings.Join(c.HTTP.CORS.AllowedMethods, ",")),

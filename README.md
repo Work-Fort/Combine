@@ -29,6 +29,7 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_HTTP_LISTEN_ADDR` | HTTP listen address | `:23232` |
 | `COMBINE_HTTP_PUBLIC_URL` | Base URL in links that Combine hands out | `http://localhost:23232` |
 | `COMBINE_HTTP_INTERNAL_URLS` | Further base URLs at which clients reach Combine, comma-separated (see [Local WorkFort mode](#local-workfort-mode)) | |
+| `COMBINE_MTLS_PUBLIC_URL` | Base URL at which clients reach the mTLS listener (see [Git LFS over mTLS](#git-lfs-over-mtls)) | |
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
 | `COMBINE_ALLOW_KEYLESS` | Accept Git over HTTP without credentials and SSH without a key (`true` or `false`) | database value, or `true` |
@@ -129,6 +130,33 @@ without user info, query or fragment, or the daemon does not start.
 
 Only LFS over HTTP uses this setting. Webhooks, `go get` and LFS for SSH remotes
 keep the public URL.
+
+### Git LFS over mTLS
+
+Requests on the mTLS listener (`--mtls-addr`) get links to the URL in
+`--mtls-public-url` (`COMBINE_MTLS_PUBLIC_URL`, config key `mtls.public_url`).
+Without it they get a matching internal URL, as above, or else the public URL,
+which agents holding only a client certificate usually cannot use. The daemon
+then logs one warning naming `mtls.public_url`. The URL must be `http` or
+`https` without user info, query or fragment, or the daemon does not start.
+
+```bash
+combine daemon --mtls-addr :23234 --mtls-cert server.crt --mtls-key server.key \
+  --mtls-client-ca clients.pem --mtls-public-url https://combine.example.invalid:23234
+```
+
+`git-lfs` ignores `GIT_SSL_CERT`, `GIT_SSL_KEY` and `GIT_SSL_CAINFO`, and these
+variables override the Git settings below for Git itself. Configure the client
+certificate in Git instead, for the mTLS URL, so that Git and `git-lfs` both
+use it:
+
+```sh
+MTLS_URL=https://combine.example.invalid:23234
+git config --global http.$MTLS_URL/.sslCert   /path/to/client.crt
+git config --global http.$MTLS_URL/.sslKey    /path/to/client.key
+git config --global http.$MTLS_URL/.sslCAInfo /path/to/ca-bundle.pem
+git clone $MTLS_URL/org/repo.git
+```
 
 ### Proxy and certificates for GitHub
 

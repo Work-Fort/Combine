@@ -9,8 +9,22 @@ description: Authentication (OIDC, TLS 1.3 mTLS, cbk_ scoped keys, SSH user CA) 
 
 - **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). `--oidc-jwks-url` / `COMBINE_OIDC_JWKS_URL` fetches the keys from that URL without contacting the issuer; tokens must still match `--oidc-issuer` exactly, and the audience. The caller's ID is `sub` and their username is `preferred_username`; see [Usernames](#usernames). A token without `preferred_username` keeps the stored username.
 - **Agents & Services (`--mtls-*`):** Dedicated TLS 1.3 mTLS listener (`GetConfigForClient` + `SIGHUP` CA bundle reload). Identity extracts a single-label DNS SAN under `--mtls-san-suffix` (or `Subject.CommonName`).
+  - **Links (`--mtls-public-url` / `COMBINE_MTLS_PUBLIC_URL` / `mtls.public_url`):** links in responses to mTLS requests, such as Git LFS transfer links, use this URL first, then a matching `--http-internal-urls` entry, then `--http-public-url`. Falling back to the public URL logs one warning naming `mtls.public_url`. The `Host` header never becomes part of a link.
+  - **Git LFS over mTLS:** `git-lfs` ignores `GIT_SSL_CERT`, `GIT_SSL_KEY` and `GIT_SSL_CAINFO` (and they override Git's own settings), so set the client certificate per URL in Git config instead; see the example below.
 - **Scoped API Keys (`cbk_`):** Generated via `POST /api/v1/user/tokens` or `combine admin token create --username <user> --name <label> --scopes repo:read,repo:write`, stored SHA-256 hashed at rest. Admins manage the keys of agents through `/api/v1/api-keys`; see below.
 - **Git over SSH (`--ssh-user-ca`):** Validates OpenSSH user certificates against hot-reloaded CA public keys alongside registered SSH public keys.
+
+### Git and Git LFS over mTLS
+
+Unset `GIT_SSL_CERT`, `GIT_SSL_KEY` and `GIT_SSL_CAINFO`, and configure the certificate for the mTLS URL, so that Git and `git-lfs` both present it:
+
+```sh
+MTLS_URL=https://combine.example.invalid:23234
+git config --global http.$MTLS_URL/.sslCert   /path/to/client.crt
+git config --global http.$MTLS_URL/.sslKey    /path/to/client.key
+git config --global http.$MTLS_URL/.sslCAInfo /path/to/ca-bundle.pem
+git clone $MTLS_URL/org/repo.git
+```
 
 ## Admin API for Agents' Keys
 

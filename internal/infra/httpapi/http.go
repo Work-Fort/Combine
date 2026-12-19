@@ -26,7 +26,9 @@ func NewHTTPServer(ctx context.Context, httpAuth *HTTPAuth) (*HTTPServer, error)
 
 // NewMTLSServer creates a dedicated TLS 1.3 mutual-TLS HTTP server listening on addr.
 func NewMTLSServer(ctx context.Context, addr string, tlsCfg *tls.Config, mtlsAuth *HTTPAuth) (*HTTPServer, error) {
-	return newHTTPServerAt(ctx, addr, tlsCfg, mtlsAuth), nil
+	s := newHTTPServerAt(ctx, addr, tlsCfg, mtlsAuth)
+	s.Server.Handler = markMTLSListener(s.Server.Handler)
+	return s, nil
 }
 
 func newHTTPServerAt(ctx context.Context, addr string, tlsCfg *tls.Config, httpAuth *HTTPAuth) *HTTPServer {
