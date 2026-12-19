@@ -407,7 +407,14 @@ export function indexPulls(state: MockState): Record<string, unknown>[] {
     { ...state.pr, repo: 'combine', review_state: 'changes_requested' },
     { ...state.pr, repo: 'org/tools', number: 3, title: 'chore: bump golangci-lint', status: 'merged', source_branch: 'chore/lint', target_branch: 'main', head_sha: undefined, updated_at: ago(30) },
     ...fillers,
-  ];
+  ].map((x) => ({ ...x, ci_state: ciState(x) }));
+}
+
+/** The ci_state of a GET /pulls entry: open ones of combine, the repository with an upstream. */
+function ciState(x: Record<string, unknown>): string | undefined {
+  if (x.repo !== 'combine' || x.status !== 'open' || typeof x.head_sha !== 'string') return undefined;
+  const s = ciSummary(x.head_sha);
+  return s.failed ? 'failing' : s.pending ? 'pending' : s.total ? 'success' : undefined;
 }
 
 /** The checks summary of a commit: #7's head fails, the fillers vary. */

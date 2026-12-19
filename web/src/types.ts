@@ -52,7 +52,12 @@ export interface RepoPullRequest extends PullRequest {
   repo: string;
   /** Sum of the reviews; absent without reviews. */
   review_state?: ReviewState;
+  /** CI summary of an open pull request's head on the upstream forge; absent when unknown. */
+  ci_state?: CIState;
 }
+
+/** The summarized CI state of a commit. */
+export type CIState = 'success' | 'failing' | 'pending';
 
 export interface Commit {
   sha: string;

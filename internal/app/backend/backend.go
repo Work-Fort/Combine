@@ -59,6 +59,8 @@ type Backend struct {
 	repoLocks map[string]*sync.Mutex
 
 	forgeState forgeState
+	// ciStates caches commit CI summaries for the pull request index.
+	ciStates forgeCIStates
 
 	// githubWebURL replaces https://github.com in the clone URLs of
 	// repositories created on GitHub, in tests.

@@ -408,3 +408,53 @@ func TestReviewSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestPullsCIState(t *testing.T) {
+	a := newBrowseAPI(t)
+	_, c2 := a.seed()
+	a.expect(200, "root", "PATCH", "/repos/org/app/upstream", `{"upstream_url":"https://github.com/acme/app"}`, "")
+	ref := domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "app"}
+	a.expect(201, "bot", "POST", "/repos/org/app/pulls", `{"title":"Feat","source_branch":"feat","target_branch":"main"}`, "")
+	// org/other has no upstream: no CI state.
+	runGit(t, a.work, "push", "-q", a.bare("org/other"), "main", "feat")
+	a.expect(201, "bot", "POST", "/repos/org/other/pulls", `{"title":"Other","source_branch":"feat","target_branch":"main"}`, "")
+
+	ciStates := func(user string) map[string]string {
+		t.Helper()
+		var all []repoPullRequestResponse
+		a.getJSON(user, "/pulls", &all)
+		out := map[string]string{}
+		for _, pr := range all {
+			out[pr.Repo] = pr.CIState
+		}
+		return out
+	}
+
+	// Unknown on the forge: left out, and not asked again right away.
+	if got := ciStates("bot"); got["org/app"] != "" || got["org/other"] != "" {
+		t.Errorf("unknown commit = %v", got)
+	}
+
+	a.f.PutChecks(ref, c2, []domain.ForgeCheck{
+		{Name: "lint", State: "success", Status: "completed", Conclusion: "success", CheckID: 1},
+		{Name: "test", State: "failure", Status: "completed", Conclusion: "failure", CheckID: 2},
+	})
+	// Reading the checks refreshes the cached summary.
+	a.expect(200, "ops", "GET", "/repos/org/app/ci/checks?sha="+c2, "", `"failed":1`)
+	if got := ciStates("ops"); got["org/app"] != "failing" {
+		t.Errorf("failing = %v", got)
+	}
+
+	// The index is served from the cache, not the forge.
+	a.f.PutChecks(ref, c2, []domain.ForgeCheck{{Name: "lint", State: "success", Status: "completed", Conclusion: "success", CheckID: 1}})
+	if got := ciStates("bot"); got["org/app"] != "failing" || got["org/other"] != "" {
+		t.Errorf("cached = %v", got)
+	}
+	a.expect(200, "ops", "GET", "/repos/org/app/ci/checks?sha="+c2, "", `"passed":1`)
+	if got := ciStates("bot"); got["org/app"] != "success" {
+		t.Errorf("success = %v", got)
+	}
+	if body := a.expect(200, "bot", "GET", "/pulls?status=all", "", ""); strings.Count(body, `"ci_state"`) != 1 {
+		t.Errorf("ci_state only on the open upstream entry: %s", body)
+	}
+}
