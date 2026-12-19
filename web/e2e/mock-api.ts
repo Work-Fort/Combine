@@ -407,13 +407,21 @@ export function indexPulls(state: MockState): Record<string, unknown>[] {
     { ...state.pr, repo: 'combine', review_state: 'changes_requested' },
     { ...state.pr, repo: 'org/tools', number: 3, title: 'chore: bump golangci-lint', status: 'merged', source_branch: 'chore/lint', target_branch: 'main', head_sha: undefined, updated_at: ago(30) },
     ...fillers,
-  ];
+  ].map((x) => ({ ...x, ci_state: ciState(x) }));
+}
+
+/** The ci_state of a GET /pulls entry: open ones of combine, the repository with an upstream. */
+function ciState(x: Record<string, unknown>): string | undefined {
+  if (x.repo !== 'combine' || x.status !== 'open' || typeof x.head_sha !== 'string') return undefined;
+  const s = ciSummary(x.head_sha);
+  return s.failed ? 'failing' : s.pending ? 'pending' : s.total ? 'success' : undefined;
 }
 
 /** The checks summary of a commit: #7's head fails, the fillers vary. */
 function ciSummary(sha: string | null) {
   if (!sha || sha === HEAD) return { total: 3, passed: 2, failed: 1, pending: 0, other: 0 };
-  switch (parseInt(sha.slice(0, 2), 16) % 3) {
+  // % 9 / 3, so the combine fillers (every third) still cycle through all three.
+  switch (Math.floor((parseInt(sha.slice(0, 2), 16) % 9) / 3)) {
     case 0:
       return { total: 3, passed: 3, failed: 0, pending: 0, other: 0 };
     case 1:

@@ -140,7 +140,14 @@ func (d *Backend) ForgeChecks(ctx context.Context, name, sha string, pr int) (*F
 		checks = []domain.ForgeCheck{}
 	}
 	res := &ForgeChecksResult{Repo: repo.Name, Upstream: ref.String(), SHA: sha, PR: pr, Checks: checks}
-	for _, c := range checks {
+	summarizeChecks(res)
+	d.rememberForgeChecks(repo.Name, res)
+	return res, nil
+}
+
+// summarizeChecks counts the checks of res by outcome.
+func summarizeChecks(res *ForgeChecksResult) {
+	for _, c := range res.Checks {
 		res.Summary.Total++
 		switch {
 		case c.State == domain.ForgeCheckPending:
@@ -153,7 +160,6 @@ func (d *Backend) ForgeChecks(ctx context.Context, name, sha string, pr int) (*F
 			res.Summary.Other++
 		}
 	}
-	return res, nil
 }
 
 // ForgeJobLog returns a CI job's log. By default it holds the failed steps'

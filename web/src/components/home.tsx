@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
-import { api, qs, repoPath } from '../client';
+import { api, qs } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { useNav, type Query } from '../lib/nav';
 import { createResource } from '../lib/resource';
-import type { ForgeChecks, Repo, RepoPullRequest, ReviewState } from '../types';
+import type { CIState, Repo, RepoPullRequest, ReviewState } from '../types';
 import { EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Time } from './common';
 
 export function SyncBadge(props: { repo: Repo }) {
@@ -47,42 +47,19 @@ export const PULLS_PAGE_SIZE = 25;
 /** How long typing in the search waits before it updates the URL (ms). */
 const SEARCH_DEBOUNCE = 300;
 
-/** The CI summary of a commit: passing, failing, pending, or none. */
-type CIState = 'passing' | 'failing' | 'pending' | 'none';
-
-const ciCache = new Map<string, Promise<CIState>>();
-
-function ciState(repo: string, sha: string): Promise<CIState> {
-  const key = `${repo}@${sha}`;
-  let p = ciCache.get(key);
-  if (!p) {
-    p = api.get<ForgeChecks>(`/repos/${repoPath(repo)}/ci/checks${qs({ sha })}`).then((c) =>
-      c.summary.failed ? 'failing' : c.summary.pending ? 'pending' : c.summary.total ? 'passing' : 'none',
-    );
-    // Forget failures, so a later visit asks again.
-    p.catch(() => ciCache.delete(key));
-    ciCache.set(key, p);
-  }
-  return p;
-}
-
-const CI_BADGE: Record<Exclude<CIState, 'none'>, 'success' | 'error' | 'caution'> = {
-  passing: 'success',
-  failing: 'error',
-  pending: 'caution',
+const CI_BADGE: Record<CIState, { color: 'success' | 'error' | 'caution'; label: string }> = {
+  success: { color: 'success', label: 'passing' },
+  failing: { color: 'error', label: 'failing' },
+  pending: { color: 'caution', label: 'pending' },
 };
 
-/** The CI state of an open pull request's head on the upstream forge. */
-function CICell(props: { pr: RepoPullRequest; upstream: boolean }) {
-  const [state] = createResource(
-    () => (props.upstream && props.pr.status === 'open' && props.pr.head_sha ? ([props.pr.repo, props.pr.head_sha] as const) : null),
-    ([repo, sha]) => ciState(repo, sha),
-  );
+/** The CI state of an open pull request's head on the upstream forge, as served by /pulls. */
+function CICell(props: { state?: CIState }) {
   return (
-    <Show when={state() && state() !== 'none' && state()} fallback={<span class="cmb-muted">—</span>}>
-      {(s) => (
-        <void-badge size="sm" variant="outline" color={CI_BADGE[s() as Exclude<CIState, 'none'>]}>
-          {s()}
+    <Show when={props.state && CI_BADGE[props.state]} fallback={<span class="cmb-muted">—</span>}>
+      {(b) => (
+        <void-badge size="sm" variant="outline" color={b().color}>
+          {b().label}
         </void-badge>
       )}
     </Show>
@@ -117,7 +94,6 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
     const n = Number(query().page);
     return Number.isInteger(n) && n > 1 ? n : 1;
   };
-  const upstreams = createMemo(() => new Set((props.repos ?? []).filter((r) => r.upstream_url).map((r) => r.name)));
 
   /** Changes filters (back to page 1); typing replaces the history entry. */
   const setFilter = (patch: Query, replace = false) => nav.setQuery({ ...patch, page: null }, { replace });
@@ -238,7 +214,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
                           <PullStatusBadge status={pr.status} />
                         </td>
                         <td>
-                          <CICell pr={pr} upstream={upstreams().has(pr.repo)} />
+                          <CICell state={pr.ci_state} />
                         </td>
                         <td>
                           <ReviewCell state={pr.review_state} />

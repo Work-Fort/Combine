@@ -440,6 +440,10 @@ type repoPullRequestResponse struct {
 	// latest verdict asks for changes, else approved when one approves, else
 	// commented when there are only comments; empty without reviews.
 	ReviewState string `json:"review_state,omitempty"`
+	// CIState sums up the upstream forge checks of an open pull request's
+	// head: success, failing or pending; empty when unknown. It is served
+	// from Combine's cache of forge CI summaries.
+	CIState string `json:"ci_state,omitempty"`
 }
 
 // reviewSummary sums up reviews (oldest first) as in repoPullRequestResponse.
@@ -505,6 +509,8 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names := map[int64]string{}
+	// ciRepos are the repositories whose forge CI state the caller may read.
+	ciRepos := map[string]bool{}
 	for _, repo := range repos {
 		if repoFilter != "" && repo.Name != repoFilter {
 			continue
@@ -512,6 +518,9 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 		if authorize(ctx, "pr:read", repo.Name, "") {
 			names[repo.ID] = repo.Name
 			opts.RepoIDs = append(opts.RepoIDs, repo.ID)
+			if repo.UpstreamURL != "" && authorize(ctx, "repo:read", repo.Name, "") {
+				ciRepos[repo.Name] = true
+			}
 		}
 	}
 	prs, err := store.ListAllPullRequests(ctx, opts)
@@ -538,7 +547,29 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, item)
 	}
+	addCIStates(ctx, be, out, ciRepos)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// addCIStates fills in the CI state of the open pull requests of a page in
+// one batch lookup.
+func addCIStates(ctx context.Context, be *backend.Backend, items []repoPullRequestResponse, repos map[string]bool) {
+	if be == nil {
+		return
+	}
+	var keys []backend.ForgeCIStateKey
+	for _, item := range items {
+		if item.Status == string(domain.PullRequestStatusOpen) && item.HeadSHA != "" && repos[item.Repo] {
+			keys = append(keys, backend.ForgeCIStateKey{Repo: item.Repo, SHA: item.HeadSHA})
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	states := be.ForgeCIStates(ctx, keys)
+	for i := range items {
+		items[i].CIState = states[backend.ForgeCIStateKey{Repo: items[i].Repo, SHA: items[i].HeadSHA}]
+	}
 }
 
 // openPullRequestTips resolves the target and source branch tips of an open

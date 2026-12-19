@@ -30,12 +30,20 @@ test('home lists repositories and cross-repo pull requests', async ({ page }) =>
 });
 
 test('PR index: filters live in the URL, server pagination and empty states', async ({ page }) => {
+  // CI states come with GET /pulls: the index asks the forge for none.
+  const ciRequests: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/ci/checks')) ciRequests.push(r.url());
+  });
   await open(page, '/combine');
   const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
   await expect(rows).toHaveCount(25);
   await expect(rows.first().locator('void-row-text [data-void-type="caption"]')).toContainText('feat/combine-ui');
   await expect(rows.first()).toContainText('changes requested');
   await expect(rows.first()).toContainText('failing');
+  await expect(rows.filter({ hasText: 'passing' }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: 'pending' }).first()).toBeVisible();
+  expect(ciRequests).toEqual([]);
 
   // Page 2 holds the rest of the 31 open pull requests; back returns to page 1.
   await page.locator('void-pagination').getByRole('link', { name: '2', exact: true }).click();
