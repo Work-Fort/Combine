@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Solid 2 removed the `on:*` JSX namespace. Custom element events (such as
 // @voidable/ui's `void-change`, `void-select`, `void-diff-comment`) are bound
-// with a ref directive: `<void-tree ref={listen('void-select', handler)} />`.
+// with a ref directive: `ref={listen('void-select', handler)}` on a void-tree.
 import { onCleanup } from 'solid-js';
 
 /**
