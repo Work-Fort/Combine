@@ -7,8 +7,11 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 const (
@@ -16,7 +19,18 @@ const (
 	// warnEvery limits how often a lasting failure is logged.
 	warnEvery   = 15 * time.Minute
 	maxErrorLen = 300
+	// staleMin is the least time without a successful sync before the
+	// health check warns; staleIntervals scales it with the interval.
+	staleMin       = 5 * time.Minute
+	staleIntervals = 5
 )
+
+var lastSuccessGauge = promauto.NewGauge(prometheus.GaugeOpts{
+	Namespace: "combine",
+	Subsystem: "hive",
+	Name:      "sync_last_success_timestamp_seconds",
+	Help:      "Unix time of the last successful Hive team sync",
+})
 
 // Store is the persistence the syncer needs.
 type Store interface {
@@ -35,11 +49,14 @@ type Syncer struct {
 	stopped  bool
 	lastWarn time.Time
 	wake     chan struct{}
+	beat     *health.Heartbeat
 }
 
 // NewSyncer returns a Syncer.
 func NewSyncer(client *Client, store Store, logger *log.Logger) *Syncer {
-	return &Syncer{client: client, store: store, logger: logger, now: time.Now, wake: make(chan struct{}, 1)}
+	s := &Syncer{client: client, store: store, logger: logger, now: time.Now, wake: make(chan struct{}, 1)}
+	s.beat = health.NewHeartbeat(func() time.Time { return s.now() })
+	return s
 }
 
 // Wake makes Run apply a changed interval to the current wait.
@@ -127,12 +144,17 @@ func (s *Syncer) report(ctx context.Context, err error) {
 		return
 	}
 	if err == nil {
+		s.beat.Success()
+		lastSuccessGauge.Set(float64(s.beat.LastSuccess().Unix()))
 		if s.failing {
 			s.logger.Info("Hive team sync recovered")
 		}
 		s.failing, s.stopped = false, false
 		return
 	}
+	// The cause may name Hive's address, which stays out of the
+	// unauthenticated health endpoint.
+	s.beat.Failure("the last sync failed")
 	now := s.now()
 	state, stopped := s.describe(ctx, now)
 	if s.failing && stopped == s.stopped && now.Sub(s.lastWarn) < warnEvery {
@@ -163,4 +185,14 @@ func (s *Syncer) describe(ctx context.Context, now time.Time) (state string, sto
 		return "stopped: no successful check since " + dir.CheckedAt.UTC().Format(time.RFC3339), true
 	}
 	return fmt.Sprintf("stop in %s unless the sync recovers", left.Round(time.Second)), false
+}
+
+// HealthCheck warns once no sync has succeeded for max(5 × interval, 5m). It
+// never reports an error: Hive being down must not make Combine look down.
+func (s *Syncer) HealthCheck(ctx context.Context) health.Result {
+	interval := domain.DefaultHiveSyncInterval
+	if settings, err := domain.LoadTeamSyncSettings(ctx, s.store); err == nil {
+		interval = settings.Interval
+	}
+	return s.beat.Check(max(staleIntervals*interval, staleMin))
 }

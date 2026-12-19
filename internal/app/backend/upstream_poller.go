@@ -67,6 +67,8 @@ type UpstreamPoller struct {
 	wake   chan struct{}
 	// sync syncs an auto-mode repository after a poll recorded a release.
 	sync func(ctx context.Context, name string)
+	// health tracks the last successful poll of each repository.
+	health *pollHealth
 }
 
 // NewUpstreamPoller validates the API configuration and returns a poller.
@@ -88,6 +90,7 @@ func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
 		jitter: rand.Float64,
 		tick:   pollerTick,
 		wake:   make(chan struct{}, 1),
+		health: newPollHealth(),
 		sync: func(ctx context.Context, name string) {
 			d.AutoSyncUpstream(ctx, name, AutoSyncRelease)
 		},
@@ -187,6 +190,7 @@ func (p *UpstreamPoller) Run(ctx context.Context) {
 			}
 		}
 		if settings.PollInterval == 0 {
+			p.health.track(now, 0, nil)
 			continue
 		}
 
@@ -198,13 +202,20 @@ func (p *UpstreamPoller) Run(ctx context.Context) {
 			continue
 		}
 
+		// Before any poll starts, so its outcome finds the repository.
+		tracked := make(map[int64]string)
+		for _, repo := range repos {
+			if repo.UpstreamEvents {
+				tracked[repo.ID] = repo.Name
+			}
+		}
+		p.health.track(now, settings.PollInterval, tracked)
+
 		mu.Lock()
-		enabled := make(map[int64]bool)
 		for _, repo := range repos {
 			if !repo.UpstreamEvents {
 				continue
 			}
-			enabled[repo.ID] = true
 			s := schedules[repo.ID]
 			if s == nil {
 				spread := min(settings.PollInterval, 5*time.Minute)
@@ -231,7 +242,7 @@ func (p *UpstreamPoller) Run(ctx context.Context) {
 			}()
 		}
 		for id, s := range schedules {
-			if !enabled[id] && !s.running {
+			if _, ok := tracked[id]; !ok && !s.running {
 				delete(schedules, id)
 			}
 		}
@@ -244,13 +255,17 @@ func (p *UpstreamPoller) pollOnce(ctx context.Context, repo *domain.Repo, retent
 	defer func() {
 		if r := recover(); r != nil {
 			p.logger.Error("panic while polling upstream events", "repo", repo.Name, "panic", r)
+			upstreamPollErrorsTotal.WithLabelValues(pollErrorPanic).Inc()
 			factor = 10
 		}
 	}()
 	pollCtx, cancel := context.WithTimeout(ctx, pollRepoTimeout)
 	defer cancel()
 
-	token, err := p.PollRepo(pollCtx, repo, retentionDays)
+	rp, token, err := p.pollRepoAndFollowUp(pollCtx, repo, retentionDays)
+	if err == nil && rp != nil && !rp.failed && ctx.Err() == nil {
+		p.health.success(repo.ID, p.now())
+	}
 	var limited *github.RateLimitError
 	switch {
 	case err == nil || ctx.Err() != nil || errors.Is(err, domain.ErrUpstreamFeedChanged):
@@ -315,6 +330,8 @@ type repoPoll struct {
 	// merged are the upstream pull requests this poll saw being merged,
 	// outside the backfill.
 	merged []UpstreamMergedPR
+	// failed means a source failed or was skipped after a lasting refusal.
+	failed bool
 }
 
 type pollSource struct {
@@ -342,6 +359,12 @@ var pollSources = []pollSource{
 // If the poll recorded a new release and the repository's sync mode is auto,
 // the repository is synced from its upstream right after the poll.
 func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (string, error) {
+	_, token, err := p.pollRepoAndFollowUp(ctx, repo, retentionDays)
+	return token, err
+}
+
+// pollRepoAndFollowUp is PollRepo, also returning the poll for its outcome.
+func (p *UpstreamPoller) pollRepoAndFollowUp(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, string, error) {
 	rp, token, err := p.pollRepo(ctx, repo, retentionDays)
 	// Before any sync, so local pull requests keep the base branch as it was
 	// before the merge.
@@ -353,7 +376,7 @@ func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retent
 	if rp != nil && rp.released && repo.UpstreamSyncMode == domain.UpstreamSyncAuto && ctx.Err() == nil {
 		p.sync(ctx, repo.Name)
 	}
-	return token, err
+	return rp, token, err
 }
 
 func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, string, error) {
@@ -412,6 +435,7 @@ func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retent
 			prev = &domain.UpstreamPollState{Source: src.name, State: "{}"}
 		}
 		if setupErr == nil && deniedStatus(prev.Status) && p.now().Sub(prev.LastPollAt) < deniedRetry {
+			rp.failed = true
 			continue
 		}
 		if err := rp.pollSource(ctx, src, prev, setupErr); err != nil {
@@ -467,6 +491,8 @@ func (rp *repoPoll) pollSource(ctx context.Context, src pollSource, prev *domain
 	} else {
 		next.Status = classifyPollError(pollErr)
 		next.Error = cleanText(pollErr.Error(), maxPollErrorLen)
+		rp.failed = true
+		upstreamPollErrorsTotal.WithLabelValues(next.Status).Inc()
 	}
 	upstreamEventPollsTotal.WithLabelValues(src.name, next.Status).Inc()
 
