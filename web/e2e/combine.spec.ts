@@ -46,11 +46,15 @@ test('PR index: filters live in the URL, server pagination and empty states', as
   expect(ciRequests).toEqual([]);
 
   // Page 2 holds the rest of the 31 open pull requests; back returns to page 1.
+  const range = page.locator('void-pagination .void-pagination-range');
+  await expect(range).toHaveText('1–25 of 31');
   await page.locator('void-pagination').getByRole('link', { name: '2', exact: true }).click();
   await expect(page).toHaveURL(/[?&]page=2/);
   await expect(rows).toHaveCount(6);
+  await expect(range).toHaveText('26–31 of 31');
   await page.goBack();
   await expect(page).not.toHaveURL(/page=/);
+  await expect(range).toHaveText('1–25 of 31');
   await expect(rows).toHaveCount(25);
 
   // Repository filter.
@@ -76,6 +80,32 @@ test('PR index: filters live in the URL, server pagination and empty states', as
   await page.goto('/combine?status=closed&repo=documentation');
   await expect(page.locator('void-empty')).toContainText('No closed pull requests in documentation');
 });
+
+for (const width of [390, 800, 1440, 1920]) {
+  test(`PR index: a long title stays inside its cell at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, '/combine');
+    const row = page.locator('void-table[aria-label="Pull requests"] tbody tr', { hasText: 'share the LIKE escaper' }).first();
+    const link = row.locator('void-row-text a');
+    await link.scrollIntoViewIfNeeded();
+    const m = await link.evaluate((a) => {
+      const cell = a.closest('td')!;
+      const c = cell.getBoundingClientRect();
+      const l = a.getBoundingClientRect();
+      // The stretched ::after of the link is laid out in its containing block: the title cell.
+      let box: Element | null = a;
+      while (box && getComputedStyle(box).position === 'static') box = box.parentElement;
+      return {
+        inside: l.left >= c.left - 1 && l.right <= c.right + 1,
+        contained: !!box && cell.contains(box),
+      };
+    });
+    expect(m).toEqual({ inside: true, contained: true });
+    // The title link does not cover the other cells.
+    await row.getByRole('link', { name: /^(combine|org\/tools|documentation)$/ }).click();
+    await expect(page).toHaveURL(/\/combine\/repos\/(combine|org\/tools|documentation)$/);
+  });
+}
 
 test('multi-segment repository names route to the overview', async ({ page }) => {
   await open(page, '/combine');

@@ -380,7 +380,12 @@ const FILLER = [
   ['docs: describe the pull request index filters', 'docs/pr-index', 'docs-bot'],
   ['feat(ci): show job durations in the checks tab', 'feat/ci-durations', 'combine-lead'],
   ['chore(deps): bump vite to 8.0.3', 'chore/vite', 'renovate'],
-  ['refactor(store): share the LIKE escaper', 'refactor/like', 'combine-dev'],
+  // Longer than one line at every width: it must stay inside its cell.
+  [
+    'refactor(store): share the LIKE escaper between the SQLite and PostgreSQL pull request, repository and review comment searches so that percent signs and underscores match literally everywhere',
+    'refactor/share-like-escaper-between-the-sqlite-and-postgres-searches',
+    'combine-dev',
+  ],
 ] as const;
 const FILLER_REPOS = ['combine', 'org/tools', 'documentation'] as const;
 const REVIEW_STATES = [undefined, 'approved', 'changes_requested', 'commented'] as const;

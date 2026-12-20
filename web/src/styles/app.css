@@ -357,9 +357,3 @@ void-diff-empty {
 .cmb-pull-filters void-input {
   inline-size: min(100%, 20rem);
 }
-
-/* void-row-text stretches its link over the nearest positioned ancestor;
-   in a table that is the title cell, not the page. */
-.cmb-pull-table td:has(> void-row-text) {
-  position: relative;
-}
