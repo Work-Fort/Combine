@@ -21,6 +21,7 @@ const SHOTS: { name: string; path: string; full?: boolean; width?: number; compo
   { name: 'pr-files-unified', path: '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },
   { name: 'pr-files-split', path: '/combine/repos/combine/pulls/7?tab=files&view=split&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },
   { name: 'pr-checks', path: '/combine/repos/combine/pulls/7?tab=checks' },
+  { name: 'pr-checks-390', path: '/combine/repos/combine/pulls/7?tab=checks', full: true, width: 390 },
   { name: 'compare', path: '/combine/repos/combine/compare?base=master&head=feat%2Fcombine-ui', full: true },
   { name: 'upstream-pr', path: '/combine/repos/combine/upstream/pulls/42?tab=files' },
   { name: 'upstream-pr-overview', path: '/combine/repos/combine/upstream/pulls/42', full: true },

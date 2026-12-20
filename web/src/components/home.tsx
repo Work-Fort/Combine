@@ -293,7 +293,7 @@ export function Home() {
             when={filtered().length}
             fallback={<EmptyState title={filter() ? `No repositories match “${filter()}”` : 'No repositories yet'} />}
           >
-            <void-table hoverable compact aria-label="Repositories">
+            <void-table hoverable compact aria-label="Repositories" stack="48rem">
               <table>
                 <thead>
                   <tr>
