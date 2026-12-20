@@ -281,7 +281,7 @@ export function DiffViewer(props: DiffViewerProps) {
         <span class="cmb-add">+{totals().add}</span>
         <span class="cmb-del">−{totals().del}</span>
         <void-spacer />
-        <label class="cmb-switch">
+        <span class="cmb-switch">
           <void-switch
             size="sm"
             checked={wrap()}
@@ -289,7 +289,7 @@ export function DiffViewer(props: DiffViewerProps) {
           >
             Wrap lines
           </void-switch>
-        </label>
+        </span>
         <void-segmented-control
           aria-label="Diff layout"
           size="sm"
