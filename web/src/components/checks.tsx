@@ -114,14 +114,14 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
               </void-alert>
             </Show>
             <Show when={c().checks.length} fallback={<EmptyState title="No checks reported for this commit" />}>
-              <void-table hoverable compact>
+              <void-table hoverable compact aria-label="Checks" stack="48rem">
                 <table>
                   <thead>
                     <tr>
-                      <th>Check</th>
+                      <th data-stack="title">Check</th>
                       <th>State</th>
                       <th>Finished</th>
-                      <th data-align="end">Actions</th>
+                      <th data-align="end" data-stack="actions">Actions</th>
                     </tr>
                   </thead>
                   <tbody>

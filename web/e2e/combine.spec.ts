@@ -107,6 +107,22 @@ for (const width of [390, 800, 1440, 1920]) {
   });
 }
 
+for (const { name, path, table } of [
+  { name: 'home page', path: '/combine', table: 'Repositories' },
+  { name: 'PR checks tab', path: `${PR}?tab=checks`, table: 'Checks' },
+]) {
+  test(`${name}: no horizontal overflow at 390px`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, path);
+    const host = page.locator(`void-table[aria-label="${table}"]`);
+    await expect(host.locator('tbody tr').first()).toBeVisible();
+    for (const el of [page.locator('html'), host]) {
+      const { scrollWidth, clientWidth } = await el.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }));
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    }
+  });
+}
+
 test('multi-segment repository names route to the overview', async ({ page }) => {
   await open(page, '/combine');
   await page.locator('void-table[aria-label="Repositories"]').getByRole('link', { name: 'org/tools' }).click();

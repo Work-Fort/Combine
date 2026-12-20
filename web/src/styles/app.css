@@ -22,8 +22,15 @@
 
 .cmb-inline {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--void-space-2, 0.5rem);
+}
+
+/* A long repository URL breaks instead of widening the page. */
+.cmb-inline > :is(a, code) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .cmb-wrap {
