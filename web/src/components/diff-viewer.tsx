@@ -28,8 +28,10 @@ import {
 import { eventValue, listen } from '../lib/events';
 import { plural, truncatedFilesNotice } from '../lib/format';
 import { useNav } from '../lib/nav';
+import { TREE_SIZE } from '../lib/preferences';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
 import { copyText, describeError, SUBMIT_KEYS, Time } from './common';
+import { DiffSplitter } from './diff-splitter';
 
 export interface ThreadComment {
   id: number | string;
@@ -308,8 +310,8 @@ export function DiffViewer(props: DiffViewerProps) {
           </void-empty>
         }
       >
-        <void-splitter class="cmb-diff-splitter">
-          <void-splitter-item size={24} min={12} max={50} class="cmb-pane cmb-tree-pane">
+        <DiffSplitter>
+          <void-splitter-item size={TREE_SIZE.initial} min={TREE_SIZE.min} max={TREE_SIZE.max} class="cmb-pane cmb-tree-pane">
             <div class="cmb-tree-head">
               <void-input
                 type="search"
@@ -373,7 +375,7 @@ export function DiffViewer(props: DiffViewerProps) {
               )}
             </For>
           </void-splitter-item>
-        </void-splitter>
+        </DiffSplitter>
       </Show>
     </div>
   );
