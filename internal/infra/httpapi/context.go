@@ -9,11 +9,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // NewContextHandler returns a new context middleware.
-// This middleware adds the config, backend, store, and logger to the request context.
+// This middleware adds the config, backend, store, logger, and health checks to
+// the request context.
 func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	cfg := config.FromContext(ctx)
 	be := backend.FromContext(ctx)
@@ -21,6 +23,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	datastore := domain.StoreFromContext(ctx)
 	httpAuth := httpAuthFromContext(ctx)
 	policyProvider := policy.ProviderFromContext(ctx)
+	healthChecks := health.FromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -37,6 +40,9 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			}
 			if policyProvider != nil {
 				ctx = policy.WithProviderContext(ctx, policyProvider)
+			}
+			if healthChecks != nil {
+				ctx = health.WithContext(ctx, healthChecks)
 			}
 			r = r.WithContext(ctx)
 

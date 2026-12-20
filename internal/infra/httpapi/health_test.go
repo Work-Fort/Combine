@@ -239,3 +239,27 @@ func TestComputeUIHash_ChangesWithContent(t *testing.T) {
 		t.Error("empty FS must hash to empty string")
 	}
 }
+
+// The background tasks register their checks on the server's context after the
+// router exists; requests must still see them.
+func TestHealth_BackgroundChecksReachRequests(t *testing.T) {
+	reg := health.NewRegistry()
+	ctx := health.WithContext(domain.WithStoreContext(context.Background(), pingStore{}), reg)
+	h := NewContextHandler(ctx)(http.HandlerFunc(handleHealth))
+	reg.Register("hive-sync", func(context.Context) health.Result {
+		return health.Result{Severity: health.SeverityWarning, Message: "stale"}
+	})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/health", nil))
+	if rec.Code != health.StatusCodeDegraded {
+		t.Errorf("status = %d, want %d", rec.Code, health.StatusCodeDegraded)
+	}
+	var body healthBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal body %s: %v", rec.Body.String(), err)
+	}
+	if body.severity("db") != "ok" || body.severity("hive-sync") != "warning" {
+		t.Errorf("body = %+v, want db ok and hive-sync warning", body)
+	}
+}
