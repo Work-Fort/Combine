@@ -5,6 +5,8 @@ import type { Location, Route } from './routes';
 export type Query = Record<string, string | undefined | null>;
 
 export interface Nav {
+  /** The fort Combine is mounted in; undefined when standalone. */
+  fort: () => string | undefined;
   /** The current location. */
   loc: () => Location;
   /** Navigates to a route (pushState) with the given query. */

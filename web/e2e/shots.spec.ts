@@ -2,18 +2,25 @@
 // Screenshots for visual review in both colour schemes (E2E_SHOTS=1).
 import { test } from '@playwright/test';
 import { installMockAPI } from './mock-api';
+import { installMockFlow, type MockFlowOptions } from './mock-flow';
 
 declare const process: { env: Record<string, string | undefined> };
 
 const FILES = '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go';
 
-const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean; tree?: number }[] = [
+const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean; tree?: number; flow?: MockFlowOptions }[] = [
   { name: 'home', path: '/combine', full: true },
   { name: 'pr-index-1920', path: '/combine', full: true, width: 1920 },
   { name: 'pr-index-800', path: '/combine', full: true, width: 800 },
   { name: 'pr-index-390', path: '/combine', full: true, width: 390 },
   { name: 'pr-index-page-2', path: '/combine?page=2', full: true },
   { name: 'pr-index-filtered', path: '/combine?repo=combine&q=fix', full: true },
+  ...[390, 1440].flatMap((width) => [
+    { name: `attention-on-${width}`, path: '/combine?fort=main&attention=1', full: width > 390, width, flow: {} },
+    { name: `attention-off-${width}`, path: '/combine?fort=main', full: width > 390, width, flow: {} },
+    { name: `attention-empty-${width}`, path: '/combine?fort=main&attention=1', full: width > 390, width, flow: { total: 0 } },
+    { name: `attention-flow-down-${width}`, path: '/combine?fort=main&attention=1', full: width > 390, width, flow: { status: 502 } },
+  ]),
   { name: 'pr-review-bar-1920', path: `${FILES}&side=right&line=13`, width: 1920 },
   { name: 'pr-inline-composer-1920', path: FILES, width: 1920, compose: true },
   { name: 'repo-overview', path: '/combine/repos/combine', full: true },
@@ -38,6 +45,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (s.width) await page.setViewportSize({ width: s.width, height: 1080 });
       await installMockAPI(page);
       if (s.tree) await page.addInitScript((v) => localStorage.setItem('combine:diff-tree-size', String(v)), s.tree);
+      if (s.flow) await installMockFlow(page, s.flow);
       const sep = s.path.includes('?') ? '&' : '?';
       await page.goto(`${s.path}${sep}theme=${theme}`);
       await page.waitForLoadState('networkidle');

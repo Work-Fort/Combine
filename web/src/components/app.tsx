@@ -33,6 +33,7 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
   };
 
   const nav: Nav = {
+    fort: () => props.fort || undefined,
     loc,
     go(route: Route, query: Query = {}, opts) {
       const next = { route, query: cleanQuery(query) };
