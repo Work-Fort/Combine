@@ -2,9 +2,11 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { api, qs } from '../client';
 import { eventValue, listen } from '../lib/events';
+import { FLOW_PROBLEM_TEXT } from '../lib/flow';
 import { useNav, type Query } from '../lib/nav';
 import { createResource } from '../lib/resource';
 import type { CIState, Repo, RepoPullRequest, ReviewState } from '../types';
+import { AttentionList, createAttention } from './attention';
 import { EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Time } from './common';
 
 export function SyncBadge(props: { repo: Repo }) {
@@ -107,11 +109,17 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
     }, SEARCH_DEBOUNCE);
   };
 
+  const attention = createAttention({
+    wanted: () => query().attention === '1',
+    page,
+    pageSize: PULLS_PAGE_SIZE,
+    setPage: (n) => nav.setQuery({ page: n > 1 ? String(n) : null }, { replace: true }),
+  });
+
   const [pulls, { refetch }] = createResource(
-    () => `/pulls${qs({ status: status(), repo: repo(), q: q(), page: page(), limit: PULLS_PAGE_SIZE })}`,
+    () => !attention.active() && `/pulls${qs({ status: status(), repo: repo(), q: q(), page: page(), limit: PULLS_PAGE_SIZE })}`,
     (path) => api.page<RepoPullRequest>(path),
   );
-  const pages = () => Math.max(1, Math.ceil((pulls()?.total ?? 0) / PULLS_PAGE_SIZE));
 
   const emptyTitle = () => {
     const what = `No ${status() === 'all' ? '' : `${status()} `}pull requests`;
@@ -120,6 +128,22 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
   };
 
   let section: HTMLElement | undefined;
+  const pagination = (total: number | undefined) => (
+    <Show when={(total ?? 0) > PULLS_PAGE_SIZE}>
+      <void-pagination
+        param="page"
+        total-items={total}
+        page-size={PULLS_PAGE_SIZE}
+        value={page()}
+        ref={listen('void-change', (e: Event) => {
+          e.preventDefault();
+          const n = (e as CustomEvent<{ value: number }>).detail.value;
+          nav.setQuery({ page: n > 1 ? String(n) : null });
+          section?.scrollIntoView?.({ block: 'start' });
+        })}
+      />
+    </Show>
+  );
 
   return (
     <void-section ref={(el: HTMLElement) => (section = el)}>
@@ -131,6 +155,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
           aria-label="Pull request status"
           size="sm"
           value={status()}
+          disabled={attention.active()}
           ref={listen('void-change', (e: Event) => setFilter({ status: eventValue(e) === 'open' ? null : eventValue(e) }, true))}
         >
           <For each={PR_STATUSES}>{(s) => <void-segmented-control-item value={s}>{s[0].toUpperCase() + s.slice(1)}</void-segmented-control-item>}</For>
@@ -140,6 +165,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
           aria-label="Repository"
           placeholder="All repositories"
           value={repo()}
+          disabled={attention.active()}
           ref={listen('void-change', (e: Event) => setFilter({ repo: eventValue(e) || null }))}
         >
           <void-combobox-content>
@@ -147,6 +173,31 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
             <For each={props.repos ?? []}>{(r) => <void-option value={r.name}>{r.name}</void-option>}</For>
           </void-combobox-content>
         </void-combobox>
+        <div class="cmb-attention">
+          <void-switch
+            size="sm"
+            checked={attention.active()}
+            disabled={!attention.ready()}
+            aria-describedby={attention.problem() ? 'cmb-attention-note' : undefined}
+            ref={listen('void-change', (e: Event) =>
+              setFilter({ attention: (e as CustomEvent<{ checked: boolean }>).detail.checked ? '1' : null }),
+            )}
+          >
+            Needs my attention
+            <Show when={attention.ready()}>
+              <void-badge size="sm" variant="outline" color={attention.total() ? 'info' : 'default'}>
+                {attention.total()}
+              </void-badge>
+            </Show>
+          </void-switch>
+          <Show when={attention.problem()}>
+            {(p) => (
+              <span id="cmb-attention-note" class="cmb-muted cmb-small">
+                {FLOW_PROBLEM_TEXT[p()]}
+              </span>
+            )}
+          </Show>
+        </div>
         <void-spacer />
         <void-input
           type="search"
@@ -154,96 +205,86 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
           placeholder="Search title, branch or author"
           aria-label="Search pull requests"
           value={q()}
+          disabled={attention.active()}
           ref={listen('void-input', (e: Event) => onSearch(eventValue(e)))}
         />
       </void-toolbar>
-      <Show when={pulls.loading && !pulls()}>
-        <LoadingRows />
-      </Show>
-      <Show when={pulls.error}>
-        <ErrorState error={pulls.error} onRetry={() => void refetch()} />
-      </Show>
-      <Show when={pulls()}>
-        {(res) => (
-          <Show
-            when={res().items.length}
-            fallback={
-              <void-empty bordered size="sm">
-                <h3>{emptyTitle()}</h3>
-                <Show when={repo() || q() || page() > 1}>
-                  <void-actions>
-                    <void-button size="sm" onClick={() => setFilter({ repo: null, q: null })}>
-                      Clear filters
-                    </void-button>
-                  </void-actions>
-                </Show>
-              </void-empty>
-            }
-          >
-            <void-table hoverable compact aria-label="Pull requests" stack="48rem">
-              <table>
-                <thead>
-                  <tr>
-                    <th data-stack="title">Pull request</th>
-                    <th>Repository</th>
-                    <th>Status</th>
-                    <th>CI</th>
-                    <th>Review</th>
-                    <th>Updated</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={res().items}>
-                    {(pr) => (
-                      <tr>
-                        <td>
-                          <void-row-text>
-                            <Link to={{ kind: 'pull', repo: pr.repo, number: pr.number }}>
-                              <span class="cmb-muted">#{pr.number}</span> {pr.title}
-                            </Link>
-                            <span data-void-type="caption">
-                              <code>{pr.source_branch}</code> → <code>{pr.target_branch}</code>
-                              <Show when={pr.author?.username}> · {pr.author.username}</Show>
-                            </span>
-                          </void-row-text>
-                        </td>
-                        <td>
-                          <Link to={{ kind: 'repo', repo: pr.repo }}>{pr.repo}</Link>
-                        </td>
-                        <td>
-                          <PullStatusBadge status={pr.status} />
-                        </td>
-                        <td>
-                          <CICell state={pr.ci_state} />
-                        </td>
-                        <td>
-                          <ReviewCell state={pr.review_state} />
-                        </td>
-                        <td>
-                          <Time iso={pr.updated_at} />
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </void-table>
-            <Show when={pages() > 1}>
-              <void-pagination
-                param="page"
-                total-items={res().total}
-                page-size={PULLS_PAGE_SIZE}
-                value={page()}
-                ref={listen('void-change', (e: Event) => {
-                  e.preventDefault();
-                  const n = (e as CustomEvent<{ value: number }>).detail.value;
-                  nav.setQuery({ page: n > 1 ? String(n) : null });
-                  section?.scrollIntoView?.({ block: 'start' });
-                })}
-              />
+      <Show when={!attention.active()} fallback={<AttentionList page={attention.data()} pagination={pagination} />}>
+        <Show when={pulls.loading && !pulls()}>
+          <LoadingRows />
+        </Show>
+        <Show when={pulls.error}>
+          <ErrorState error={pulls.error} onRetry={() => void refetch()} />
+        </Show>
+        <Show when={pulls()}>
+          {(res) => (
+            <Show
+              when={res().items.length}
+              fallback={
+                <void-empty bordered size="sm">
+                  <h3>{emptyTitle()}</h3>
+                  <Show when={repo() || q() || page() > 1}>
+                    <void-actions>
+                      <void-button size="sm" onClick={() => setFilter({ repo: null, q: null })}>
+                        Clear filters
+                      </void-button>
+                    </void-actions>
+                  </Show>
+                </void-empty>
+              }
+            >
+              <void-table hoverable compact aria-label="Pull requests" stack="48rem">
+                <table>
+                  <thead>
+                    <tr>
+                      <th data-stack="title">Pull request</th>
+                      <th>Repository</th>
+                      <th>Status</th>
+                      <th>CI</th>
+                      <th>Review</th>
+                      <th>Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={res().items}>
+                      {(pr) => (
+                        <tr>
+                          <td>
+                            <void-row-text>
+                              <Link to={{ kind: 'pull', repo: pr.repo, number: pr.number }}>
+                                <span class="cmb-muted">#{pr.number}</span> {pr.title}
+                              </Link>
+                              <span data-void-type="caption">
+                                <code>{pr.source_branch}</code> → <code>{pr.target_branch}</code>
+                                <Show when={pr.author?.username}> · {pr.author.username}</Show>
+                              </span>
+                            </void-row-text>
+                          </td>
+                          <td>
+                            <Link to={{ kind: 'repo', repo: pr.repo }}>{pr.repo}</Link>
+                          </td>
+                          <td>
+                            <PullStatusBadge status={pr.status} />
+                          </td>
+                          <td>
+                            <CICell state={pr.ci_state} />
+                          </td>
+                          <td>
+                            <ReviewCell state={pr.review_state} />
+                          </td>
+                          <td>
+                            <Time iso={pr.updated_at} />
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </void-table>
+              {pagination(res().total)}
             </Show>
-          </Show>
-        )}
+          )}
+        </Show>
       </Show>
     </void-section>
   );

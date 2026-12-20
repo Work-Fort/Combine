@@ -364,3 +364,10 @@ void-diff-empty {
 .cmb-pull-filters void-input {
   inline-size: min(100%, 20rem);
 }
+
+.cmb-attention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--void-space-2, 0.5rem);
+}
