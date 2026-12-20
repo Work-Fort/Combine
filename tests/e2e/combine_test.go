@@ -143,8 +143,8 @@ func TestHealth(t *testing.T) {
 	if checks["db"] != "ok" {
 		t.Errorf("GET /v1/health: check db = %q, want ok (body %s)", checks["db"], body)
 	}
-	// Present only when the poller could start; idle, it is ok.
-	if sev, ok := checks["upstream-poller"]; ok && sev != "ok" {
+	// The poller always runs; idle, it is ok.
+	if sev := checks["upstream-poller"]; sev != "ok" {
 		t.Errorf("GET /v1/health: check upstream-poller = %q, want ok (body %s)", sev, body)
 	}
 	if _, ok := checks["hive-sync"]; ok {

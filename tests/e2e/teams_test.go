@@ -110,6 +110,13 @@ func TestTeamGrants(t *testing.T) {
 	if st.State != "active" || !st.GrantsActive || len(st.Teams) != 2 || st.ETag != "epoch-2-hash" {
 		t.Errorf("status = %+v", st)
 	}
+	var hr struct {
+		Checks []struct{ Name, Severity string } `json:"checks"`
+	}
+	getJSON(t, root, "/v1/health", &hr)
+	if !slices.Contains(hr.Checks, struct{ Name, Severity string }{"hive-sync", "ok"}) {
+		t.Errorf("GET /v1/health: checks = %+v, want hive-sync ok", hr.Checks)
+	}
 	expect(400, "unknown team", root, "PUT", "/policy", rules("team:nope"))
 	expect(400, "team as super admin", root, "PUT", "/policy", map[string]any{"groups": map[string]any{"super_admin": []string{"team:eng"}}})
 	expect(400, "team in a group", root, "PUT", "/policy", map[string]any{"groups": map[string]any{"x": []string{"team:eng"}}})
