@@ -7,7 +7,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 const FILES = '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go';
 
-const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean }[] = [
+const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean; tree?: number }[] = [
   { name: 'home', path: '/combine', full: true },
   { name: 'pr-index-1920', path: '/combine', full: true, width: 1920 },
   { name: 'pr-index-800', path: '/combine', full: true, width: 800 },
@@ -20,6 +20,8 @@ const SHOTS: { name: string; path: string; full?: boolean; width?: number; compo
   { name: 'pr-overview', path: '/combine/repos/combine/pulls/7' },
   { name: 'pr-files-unified', path: '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },
   { name: 'pr-files-split', path: '/combine/repos/combine/pulls/7?tab=files&view=split&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },
+  { name: 'pr-files-tree-default', path: FILES },
+  { name: 'pr-files-tree-restored', path: FILES, tree: 38 },
   { name: 'pr-checks', path: '/combine/repos/combine/pulls/7?tab=checks' },
   { name: 'compare', path: '/combine/repos/combine/compare?base=master&head=feat%2Fcombine-ui', full: true },
   { name: 'upstream-pr', path: '/combine/repos/combine/upstream/pulls/42?tab=files' },
@@ -34,6 +36,7 @@ for (const theme of ['light', 'dark'] as const) {
     test(`${s.name} (${theme})`, async ({ page }) => {
       if (s.width) await page.setViewportSize({ width: s.width, height: 1080 });
       await installMockAPI(page);
+      if (s.tree) await page.addInitScript((v) => localStorage.setItem('combine:diff-tree-size', String(v)), s.tree);
       const sep = s.path.includes('?') ? '&' : '?';
       await page.goto(`${s.path}${sep}theme=${theme}`);
       await page.waitForLoadState('networkidle');
