@@ -9,6 +9,10 @@ const FILES = '/combine/repos/combine/pulls/7?tab=files&view=unified&file=intern
 
 const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean }[] = [
   { name: 'home', path: '/combine', full: true },
+  { name: 'pr-index-1920', path: '/combine', full: true, width: 1920 },
+  { name: 'pr-index-800', path: '/combine', full: true, width: 800 },
+  { name: 'pr-index-390', path: '/combine', full: true, width: 390 },
+  { name: 'pr-index-page-2', path: '/combine?page=2', full: true },
   { name: 'pr-index-filtered', path: '/combine?repo=combine&q=fix', full: true },
   { name: 'pr-review-bar-1920', path: `${FILES}&side=right&line=13`, width: 1920 },
   { name: 'pr-inline-composer-1920', path: FILES, width: 1920, compose: true },

@@ -180,7 +180,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
               </void-empty>
             }
           >
-            <void-table hoverable compact aria-label="Pull requests" stack="48rem" class="cmb-pull-table">
+            <void-table hoverable compact aria-label="Pull requests" stack="48rem">
               <table>
                 <thead>
                   <tr>
@@ -231,7 +231,8 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
             <Show when={pages() > 1}>
               <void-pagination
                 param="page"
-                total={pages()}
+                total-items={res().total}
+                page-size={PULLS_PAGE_SIZE}
                 value={page()}
                 ref={listen('void-change', (e: Event) => {
                   e.preventDefault();
