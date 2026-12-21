@@ -216,8 +216,8 @@ func TestTeamGrants(t *testing.T) {
 		t.Errorf("bot's teams = %q", me.Teams)
 	}
 
-	// A malformed answer changes nothing.
-	hive.Break(`{"etag":"x","teams":[{"id":"t","slug":"eng"}]}`)
+	// A malformed answer changes nothing: no teams list is not "no teams".
+	hive.Break(`{"etag":"x"}`)
 	waitFor("the failure", func() bool { return st.LastError != "" })
 	expect(200, "bot during an outage", botAPI, "GET", "/repos/app", nil)
 	hive.Break("")
