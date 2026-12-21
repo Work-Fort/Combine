@@ -2,7 +2,7 @@
 // The "Needs my attention" switch of the pull request index.
 import { expect, test, type Page } from '@playwright/test';
 import { installMockAPI } from './mock-api';
-import { installMockFlow, type MockFlowOptions } from './mock-flow';
+import { dismissFrame, installMockFlow, notificationFrame, type MockFlowOptions } from './mock-flow';
 
 async function open(page: Page, path: string, opts?: MockFlowOptions) {
   await installMockAPI(page);
@@ -61,7 +61,7 @@ test('paging follows the total of Flow and returns from a page that emptied', as
 
   await expect.poll(() => flow.sockets.length).toBe(1);
   flow.total = 20;
-  flow.sockets[0].send(JSON.stringify({ type: 'dismiss', channel: 'wi_30', up_to_id: '7' }));
+  flow.sockets[0].send(dismissFrame('wi_30', '7'));
   await expect(actions(page)).toHaveCount(20);
   await expect(page).not.toHaveURL(/page=/);
   await expect(toggle(page).locator('void-badge')).toHaveText('20');
@@ -74,7 +74,7 @@ test('live: one refetch per burst, reconnects, closes when leaving the page', as
   await expect.poll(() => flow.queries.length).toBe(2);
 
   flow.total = 32;
-  for (let id = 1; id <= 5; id++) flow.sockets[0].send(JSON.stringify({ id: String(id), channel: `wi_${id}`, title: 'Assigned' }));
+  for (let id = 1; id <= 5; id++) flow.sockets[0].send(notificationFrame(String(id), `wi_${id}`, 'Assigned'));
   await expect(toggle(page).locator('void-badge')).toHaveText('32');
   expect(flow.queries).toHaveLength(3);
 

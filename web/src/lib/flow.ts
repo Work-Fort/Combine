@@ -2,6 +2,15 @@
 // Flow's action queue, read in the browser as the signed-in user: Scope
 // proxies /forts/<fort>/api/flow/* to Flow with the session (the same way it
 // serves Combine's own apiBase), so there is no token here.
+import type { JsonValue } from '@bufbuild/protobuf';
+import {
+  fromWireJson,
+  NotificationDismissedSchema,
+  NotificationSchema,
+  ServiceManifestSchema,
+  type Notification,
+  type NotificationDismissed,
+} from '@workfort/proto';
 import { qs } from '../client';
 import type { Query } from './nav';
 import type { Route } from './routes';
@@ -89,7 +98,10 @@ export async function fetchAttention(base: string, limit: number, offset: number
     // A network error, or a body that isn't JSON (a login or fallback page).
     throw err instanceof FlowError ? err : new FlowError('unavailable');
   }
-  if (!body || !Array.isArray(body.items) || typeof body.total !== 'number') throw new FlowError('unavailable');
+  if (!body || typeof body !== 'object' || typeof body.total !== 'number') throw new FlowError('unavailable');
+  // ProtoJSON leaves out empty lists, so no items is fine when there are none.
+  if (body.items === undefined && body.total === 0) return { items: [], total: 0, offset };
+  if (!Array.isArray(body.items)) throw new FlowError('unavailable');
   const items = body.items as (Partial<FlowItem> | null)[];
   // An older Flow ignores has_pr and returns items without a link.
   if (items.some((i) => !i?.pr)) throw new FlowError('outdated');
@@ -126,6 +138,85 @@ export function attentionLink(pr: FlowPRLink): AttentionLink | null {
   return null;
 }
 
+/** Ping and badge frames: not in Proto (v0.15.0), so typed here. */
+export type FlowControlFrame = { type: 'ping' } | { type: 'badge'; count?: number };
+
+/** A frame of Flow's notification stream, read with Proto's types where it has them. */
+export type FlowFrame =
+  | { kind: 'notification'; notification: Notification }
+  | { kind: 'dismiss'; dismiss: NotificationDismissed }
+  | { kind: 'control'; frame: FlowControlFrame }
+  /** A frame type this reader doesn't know; ignored without a warning. */
+  | { kind: 'other'; type: string };
+
+/** A frame that can't be read; `reason` names what was wrong, never the content. */
+export class FrameError extends Error {
+  constructor(public reason: string) {
+    super(`unreadable Flow notification frame: ${reason}`);
+    this.name = 'FrameError';
+  }
+}
+
+/** A JSON number ID as a string: Proto asks readers to accept both while IDs move to strings. */
+function stringId(obj: Record<string, unknown>, key: string): Record<string, unknown> {
+  const v = obj[key];
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? { ...obj, [key]: String(v) } : obj;
+}
+
+/** Reads one stream frame; throws a FrameError when it can't be read. */
+export function readFrame(data: unknown): FlowFrame {
+  let json: unknown;
+  try {
+    json = JSON.parse(String(data));
+  } catch {
+    throw new FrameError('not JSON');
+  }
+  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new FrameError('not an object');
+  const obj = json as Record<string, unknown>;
+  const type = obj.type;
+  if (type === undefined) {
+    // A notification has an id and no type.
+    let n: Notification;
+    try {
+      n = fromWireJson(NotificationSchema, stringId(obj, 'id') as JsonValue);
+    } catch {
+      throw new FrameError('not a workfort.common.v1.Notification');
+    }
+    if (!n.id) throw new FrameError('notification without an id');
+    return { kind: 'notification', notification: n };
+  }
+  if (type === 'dismiss') {
+    try {
+      return { kind: 'dismiss', dismiss: fromWireJson(NotificationDismissedSchema, stringId(obj, 'up_to_id') as JsonValue) };
+    } catch {
+      throw new FrameError('not a workfort.common.v1.NotificationDismissed');
+    }
+  }
+  if (type === 'ping') return { kind: 'control', frame: { type } };
+  if (type === 'badge') {
+    // Only its arrival matters here, so a strange count doesn't make it unreadable.
+    return { kind: 'control', frame: typeof obj.count === 'number' ? { type, count: obj.count } : { type } };
+  }
+  if (typeof type !== 'string') throw new FrameError('type is not a string');
+  return { kind: 'other', type };
+}
+
+/**
+ * Reads notification_path from a /ui/health body (a
+ * workfort.common.v1.ServiceManifest); '' when it has none, or isn't a manifest.
+ */
+export function manifestNotificationPath(body: unknown): string {
+  try {
+    const p = fromWireJson(ServiceManifestSchema, body as JsonValue).notificationPath ?? '';
+    return p.startsWith('/') ? p : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Most warnings about unreadable frames that one watchFlow logs. */
+export const MAX_FRAME_WARNINGS = 5;
+
 /** Timing of the live connection (ms). */
 export const LIVE = {
   /** Messages within this time cause one refetch. */
@@ -153,6 +244,16 @@ export function watchFlow(base: string, onChange: () => void): () => void {
   let notify: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   const health = new AbortController();
+  let warnings = 0;
+
+  /** Logs an unreadable frame, at most MAX_FRAME_WARNINGS times, so a bad stream can't flood the console. */
+  const warn = (text: string) => {
+    if (warnings > MAX_FRAME_WARNINGS) return;
+    warnings++;
+    console.warn(
+      warnings > MAX_FRAME_WARNINGS ? 'combine: more unreadable Flow notification frames; no longer logging them' : `combine: ${text}`,
+    );
+  };
 
   const drop = () => {
     clearTimeout(watchdog);
@@ -174,9 +275,8 @@ export function watchFlow(base: string, onChange: () => void): () => void {
   const discover = async (): Promise<string> => {
     const res = await fetch(`${base}/ui/health`, { credentials: 'same-origin', signal: health.signal });
     // A Flow without the UI answers 503 or 267, still with its manifest.
-    const manifest = (await res.json()) as { notification_path?: unknown } | null;
-    const p = manifest?.notification_path;
-    if (typeof p === 'string' && p.startsWith('/')) return p;
+    const p = manifestNotificationPath(await res.json());
+    if (p) return p;
     if (!res.ok) throw new Error(`health: ${res.status}`);
     return '';
   };
@@ -186,21 +286,19 @@ export function watchFlow(base: string, onChange: () => void): () => void {
     watchdog = setTimeout(reconnect, LIVE.silence);
     // Not on open: Scope accepts the upgrade before it has reached Flow.
     backoff = LIVE.minBackoff;
-    let msg: { type?: unknown; id?: unknown } | null;
+    let frame: FlowFrame;
     try {
-      msg = JSON.parse(String(data)) as typeof msg;
-    } catch {
+      frame = readFrame(data);
+    } catch (err) {
+      warn(err instanceof FrameError ? err.message : 'unreadable Flow notification frame');
       return;
     }
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'ping') {
+    if (frame.kind === 'other') return;
+    if (frame.kind === 'control' && frame.frame.type === 'ping') {
       s.send('{"type":"pong"}');
       return;
     }
-    // A notification has an id and no type.
-    const isNotification = msg.type === undefined && typeof msg.id === 'string';
-    if (isNotification) lastId = msg.id as string;
-    if (!isNotification && msg.type !== 'dismiss' && msg.type !== 'badge') return;
+    if (frame.kind === 'notification') lastId = frame.notification.id;
     notify ??= setTimeout(() => {
       notify = undefined;
       onChange();

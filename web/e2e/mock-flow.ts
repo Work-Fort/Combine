@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Flow behind Scope's proxy for Playwright: GET /v1/items, /ui/health and
 // the notification stream of the fort "main".
+// Health and stream frames are written from Proto's types, as Flow writes them.
+import { create } from '@bufbuild/protobuf';
+import { timestampNow } from '@bufbuild/protobuf/wkt';
+import {
+  NotificationDismissedSchema,
+  NotificationSchema,
+  ServiceManifestSchema,
+  toWireJson,
+  toWireJsonString,
+} from '@workfort/proto';
 import type { Page, WebSocketRoute } from '@playwright/test';
+
+/** A workfort.common.v1.Notification frame, as Flow sends it. */
+export function notificationFrame(id: string, channel: string, title: string): string {
+  return toWireJsonString(NotificationSchema, create(NotificationSchema, { id, channel, title, urgency: 'passive', route: `/flow/items/${channel}`, sentAt: timestampNow() }));
+}
+
+/** A workfort.common.v1.NotificationDismissed frame, as Flow sends it. */
+export function dismissFrame(channel: string, upToId: string): string {
+  return toWireJsonString(NotificationDismissedSchema, create(NotificationDismissedSchema, { type: 'dismiss', channel, upToId }));
+}
+
+const MANIFEST = toWireJson(
+  ServiceManifestSchema,
+  create(ServiceManifestSchema, { name: 'flow', label: 'Flow', route: '/flow', status: 'ok', notificationPath: '/v1/notifications/subscribe' }),
+);
 
 export interface MockFlowOptions {
   total?: number;
@@ -37,7 +62,7 @@ export async function installMockFlow(page: Page, opts: MockFlowOptions = {}) {
     const url = new URL(route.request().url());
     const path = url.pathname.replace('/forts/main/api/flow', '');
     if (flow.status !== 200) return route.fulfill({ status: flow.status, body: 'service not found: flow' });
-    if (path === '/ui/health') return route.fulfill({ json: { name: 'flow', status: 'ok', notification_path: '/v1/notifications/subscribe' } });
+    if (path === '/ui/health') return route.fulfill({ json: MANIFEST });
     if (path !== '/v1/items') return route.fulfill({ status: 404, json: { error: 'not found' } });
     flow.queries.push(url.search);
     const offset = Number(url.searchParams.get('offset'));

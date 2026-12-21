@@ -1,6 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from '@bufbuild/protobuf';
+import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import {
+  NotificationDismissedSchema,
+  NotificationSchema,
+  ServiceManifestSchema,
+  toWireJson,
+  toWireJsonString,
+} from '@workfort/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attentionLink, fetchAttention, flowBase, LIVE, watchFlow } from '../src/lib/flow';
+import {
+  attentionLink,
+  fetchAttention,
+  flowBase,
+  LIVE,
+  manifestNotificationPath,
+  MAX_FRAME_WARNINGS,
+  readFrame,
+  watchFlow,
+} from '../src/lib/flow';
+
+// Samples written from Proto's types, the way Flow writes them (wire.Marshal).
+const notification = (id: string, body = 'Review the change') =>
+  toWireJsonString(
+    NotificationSchema,
+    create(NotificationSchema, {
+      id,
+      channel: 'wi_1',
+      title: 'Approval needed',
+      body,
+      urgency: 'active',
+      route: '/flow/items/wi_1',
+      sentAt: timestampFromDate(new Date('2026-12-21T12:00:00Z')),
+      metadata: { action_kind: 'approval' },
+    }),
+  );
+const dismiss = (upToId: string) =>
+  toWireJsonString(NotificationDismissedSchema, create(NotificationDismissedSchema, { type: 'dismiss', channel: 'wi_1', upToId }));
+const manifest = (notificationPath?: string) =>
+  toWireJson(ServiceManifestSchema, create(ServiceManifestSchema, { name: 'flow', label: 'Flow', route: '/flow', status: 'ok', notificationPath }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -57,9 +95,71 @@ describe('fetchAttention', () => {
     await expect(load()).rejects.toMatchObject({ problem });
   });
 
+  // Today's JSON always has `items`; Proto's JSON leaves out an empty list.
+  it.each([
+    ['today', JSON.stringify({ items: [], total: 0 })],
+    ['ProtoJSON', JSON.stringify({ total: 0 })],
+  ])('an empty list (%s)', async (_name, body) => {
+    answer(body);
+    await expect(load()).resolves.toEqual({ items: [], total: 0, offset: 50 });
+  });
+
+  it.each([
+    ['no items but a total', JSON.stringify({ total: 3 })],
+    ['no total', JSON.stringify({ items: [] })],
+    ['nothing', '{}'],
+    ['items that are not a list', JSON.stringify({ items: {}, total: 0 })],
+  ])('rejects %s', async (_name, body) => {
+    answer(body);
+    await expect(load()).rejects.toMatchObject({ problem: 'unavailable' });
+  });
+
   it('a network error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('failed')));
     await expect(load()).rejects.toMatchObject({ problem: 'unavailable' });
+  });
+});
+
+describe('readFrame', () => {
+  it('reads notifications and dismissals with the Proto types', () => {
+    const n = readFrame(notification('wi_1:42'));
+    expect(n).toMatchObject({ kind: 'notification', notification: { id: 'wi_1:42', channel: 'wi_1', urgency: 'active' } });
+    expect(readFrame(dismiss('42'))).toMatchObject({ kind: 'dismiss', dismiss: { type: 'dismiss', channel: 'wi_1', upToId: '42' } });
+  });
+
+  it('accepts numeric IDs, as Proto asks during the move to strings', () => {
+    expect(readFrame('{"id":42,"title":"A"}')).toMatchObject({ kind: 'notification', notification: { id: '42' } });
+    expect(readFrame('{"type":"dismiss","up_to_id":7}')).toMatchObject({ kind: 'dismiss', dismiss: { upToId: '7' } });
+  });
+
+  it('ignores unknown fields and keeps ping, badge and unknown types local', () => {
+    expect(readFrame('{"id":"1","later_field":true}')).toMatchObject({ kind: 'notification', notification: { id: '1' } });
+    expect(readFrame('{"type":"ping"}')).toEqual({ kind: 'control', frame: { type: 'ping' } });
+    expect(readFrame('{"type":"badge","count":3}')).toEqual({ kind: 'control', frame: { type: 'badge', count: 3 } });
+    expect(readFrame('{"type":"later"}')).toEqual({ kind: 'other', type: 'later' });
+  });
+
+  it.each([
+    ['not json', 'not JSON'],
+    ['null', 'not an object'],
+    ['[1]', 'not an object'],
+    ['{"title":"no id"}', 'notification without an id'],
+    ['{"id":"1","sent_at":"yesterday"}', 'not a workfort.common.v1.Notification'],
+    ['{"id":1.5}', 'not a workfort.common.v1.Notification'],
+    ['{"type":"dismiss","up_to_id":{}}', 'not a workfort.common.v1.NotificationDismissed'],
+    ['{"type":3}', 'type is not a string'],
+  ])('rejects %s', (data, reason) => {
+    expect(() => readFrame(data)).toThrow(expect.objectContaining({ reason }));
+  });
+});
+
+describe('manifestNotificationPath', () => {
+  it('reads the ServiceManifest', () => {
+    expect(manifestNotificationPath(manifest('/v1/notifications/subscribe'))).toBe('/v1/notifications/subscribe');
+    expect(manifestNotificationPath(manifest())).toBe('');
+    expect(manifestNotificationPath(manifest('ws://elsewhere/stream'))).toBe('');
+    expect(manifestNotificationPath(null)).toBe('');
+    expect(manifestNotificationPath({ notification_path: 5 })).toBe('');
   });
 });
 
@@ -83,7 +183,7 @@ describe('watchFlow', () => {
       this.onmessage?.({ data: typeof m === 'string' ? m : JSON.stringify(m) });
     }
   }
-  const health = (manifest: object, status = 200) =>
+  const health = (manifest: unknown, status = 200) =>
     vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(manifest), { status }))));
 
   beforeEach(() => {
@@ -93,7 +193,7 @@ describe('watchFlow', () => {
   });
 
   it('opens no connection when Flow advertises no path', async () => {
-    health({ name: 'flow' });
+    health(manifest());
     const stop = watchFlow('/forts/main/api/flow', () => {});
     await vi.advanceTimersByTimeAsync(LIVE.maxBackoff * 3);
     expect(FakeSocket.all).toHaveLength(0);
@@ -102,27 +202,55 @@ describe('watchFlow', () => {
   });
 
   it('debounces relevant messages, answers pings and ignores the rest', async () => {
-    health({ notification_path: '/v1/notifications/subscribe' }, 503);
+    health(manifest('/v1/notifications/subscribe'), 503);
     const changed = vi.fn();
     const stop = watchFlow('/forts/main/api/flow', changed);
     await vi.advanceTimersByTimeAsync(0);
     const [s] = FakeSocket.all;
     expect(s.url).toMatch(/^ws:\/\/[^/]+\/forts\/main\/api\/flow\/v1\/notifications\/subscribe\?dismiss=true/);
 
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     for (const m of [{ type: 'ping' }, { type: 'later' }, 'not json', 'null']) s.message(m);
     await vi.advanceTimersByTimeAsync(LIVE.debounce * 2);
     expect(changed).not.toHaveBeenCalled();
     expect(s.sent).toEqual(['{"type":"pong"}']);
 
-    for (const m of [{ id: '4' }, { type: 'dismiss' }, { type: 'badge', count: 1 }]) s.message(m);
+    // Unreadable frames are logged; an unknown type is not.
+    expect(warn.mock.calls).toEqual([
+      ['combine: unreadable Flow notification frame: not JSON'],
+      ['combine: unreadable Flow notification frame: not an object'],
+    ]);
+
+    for (const m of [notification('4'), dismiss('4'), { type: 'badge', count: 1 }]) s.message(m);
     await vi.advanceTimersByTimeAsync(LIVE.debounce);
     expect(changed).toHaveBeenCalledTimes(1);
+
+    // A numeric ID still refreshes the list and becomes the resume point.
+    s.message('{"id":5}');
+    await vi.advanceTimersByTimeAsync(LIVE.debounce);
+    expect(changed).toHaveBeenCalledTimes(2);
+    s.onclose!();
+    await vi.advanceTimersByTimeAsync(LIVE.minBackoff);
+    expect(FakeSocket.all.at(-1)!.url).toContain('since=5');
     stop();
     expect(s.closed).toBe(true);
   });
 
+  it('limits warnings about unreadable frames and never logs their content', async () => {
+    health(manifest('/stream'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const stop = watchFlow('', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const [s] = FakeSocket.all;
+    for (let i = 0; i < 50; i++) s.message(`{"id":"${i}","body":"secret ${i}","sent_at":"never"}`);
+    expect(warn).toHaveBeenCalledTimes(MAX_FRAME_WARNINGS + 1);
+    expect(warn.mock.calls.at(-1)![0]).toMatch(/no longer logging/);
+    expect(warn.mock.calls.flat().join('\n')).not.toMatch(/secret/);
+    stop();
+  });
+
   it('reconnects with a capped backoff until stopped', async () => {
-    health({ notification_path: '/stream' });
+    health(manifest('/stream'));
     const stop = watchFlow('', () => {});
     await vi.advanceTimersByTimeAsync(0);
     // Connections that close before any message keep backing off.
