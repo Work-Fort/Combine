@@ -107,8 +107,10 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 	return parseDirectory(body)
 }
 
-// parseDirectory validates a whole response. Unknown fields are ignored;
-// missing ones are errors, because an absent list must not read as "no teams".
+// parseDirectory validates a whole response. Unknown fields are ignored. A
+// missing teams list is an error, because it must not read as "no teams". A
+// team's missing or null members mean an empty team: Proto's JSON leaves out
+// empty lists.
 func parseDirectory(body []byte) (*directory, error) {
 	var doc struct {
 		ETag  string `json:"etag"`
@@ -116,7 +118,7 @@ func parseDirectory(body []byte) (*directory, error) {
 			ID          string `json:"id"`
 			Slug        string `json:"slug"`
 			DisplayName string `json:"display_name"`
-			Members     *[]struct {
+			Members     []struct {
 				Kind      string `json:"kind"`
 				Principal string `json:"principal"`
 				Username  string `json:"username"`
@@ -142,12 +144,10 @@ func parseDirectory(body []byte) (*directory, error) {
 			return nil, fmt.Errorf("malformed hive response: teams[%d]: invalid slug %q", i, t.Slug)
 		case slugs[t.Slug] || ids[t.ID]:
 			return nil, fmt.Errorf("malformed hive response: teams[%d]: duplicate team %q", i, t.Slug)
-		case t.Members == nil:
-			return nil, fmt.Errorf("malformed hive response: team %q: missing members", t.Slug)
 		}
 		slugs[t.Slug], ids[t.ID] = true, true
-		team := domain.Team{ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]domain.TeamMember, 0, len(*t.Members))}
-		for j, m := range *t.Members {
+		team := domain.Team{ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]domain.TeamMember, 0, len(t.Members))}
+		for j, m := range t.Members {
 			p := domain.Principal{Kind: m.Kind, ID: m.Principal}
 			if !p.Valid() || strings.TrimSpace(p.ID) != p.ID {
 				return nil, fmt.Errorf("malformed hive response: team %q: members[%d]: invalid kind or principal", t.Slug, j)

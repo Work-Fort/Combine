@@ -174,7 +174,8 @@ func TestSync(t *testing.T) {
 		"null teams":        text(`{"etag":"e-10","teams":null}`),
 		"no etag":           text(`{"teams":[]}`),
 		"etag with a quote": text(`{"etag":"a\"b","teams":[]}`),
-		"no members":        text(`{"etag":"e","teams":[{"id":"t1","slug":"eng"}]}`),
+		"members no list":   text(`{"etag":"e","teams":[{"id":"t1","slug":"eng","members":{}}]}`),
+		"null member":       text(`{"etag":"e","teams":[{"id":"t1","slug":"eng","members":[null]}]}`),
 		"no id":             text(`{"etag":"e","teams":[{"slug":"eng","members":[]}]}`),
 		"bad slug":          text(`{"etag":"e","teams":[{"id":"t1","slug":"Eng ","members":[]}]}`),
 		"duplicate slug":    text(`{"etag":"e","teams":[{"id":"t1","slug":"eng","members":[]},{"id":"t2","slug":"eng","members":[]}]}`),
@@ -294,6 +295,44 @@ func TestParseRealHiveResponse(t *testing.T) {
 		len(d.teams[0].Members) != 0 || len(d.teams[1].Members) != 3 ||
 		d.teams[1].Members[2] != (domain.TeamMember{Principal: domain.Principal{Kind: "user", ID: "sub-alice"}, Username: "alice"}) {
 		t.Errorf("directory = %+v", d)
+	}
+}
+
+// An empty team may come with an empty, a null or no members list. It must not
+// fail the sync, and it replaces the members the team had before.
+func TestSyncEmptyTeam(t *testing.T) {
+	data, err := os.ReadFile("testdata/directory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const empty = `,"members":[]`
+	if strings.Count(string(data), empty) != 1 {
+		t.Fatal("testdata/directory.json needs exactly one empty team")
+	}
+	for name, members := range map[string]string{"empty": empty, "null": `,"members":null`, "missing": ""} {
+		t.Run(name, func(t *testing.T) {
+			body := `{"etag":"e-1","teams":[{"id":"tm_4afa36a4cc47c09e","slug":"empty-team","members":[` +
+				`{"kind":"agent","principal":"bot","username":"bot"}]}]}`
+			s, st, _ := newHive(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) })
+			ctx := context.Background()
+			if err := s.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if d, err := st.GetTeamDirectory(ctx); err != nil || len(d.Teams) != 1 || len(d.Teams[0].Members) != 1 {
+				t.Fatalf("before: %+v, %v", d, err)
+			}
+			body = strings.Replace(string(data), empty, members, 1)
+			if err := s.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			d, err := st.GetTeamDirectory(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(d.Teams) != 2 || d.Teams[0].Slug != "empty-team" || len(d.Teams[0].Members) != 0 || len(d.Teams[1].Members) != 3 {
+				t.Errorf("after: %+v", d)
+			}
+		})
 	}
 }
 
