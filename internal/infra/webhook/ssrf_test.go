@@ -2,6 +2,8 @@ package webhook
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -213,5 +215,26 @@ func TestPrivateIPResolution(t *testing.T) {
 
 	if !isSSRFError(err) {
 		t.Errorf("Expected SSRF blocking error, got: %v", err)
+	}
+}
+
+// TestDialChecksResolvedAddress makes sure that a hostname is judged by the
+// address it resolves to when the webhook is sent, since DNS may have changed
+// after the URL was validated.
+func TestDialChecksResolvedAddress(t *testing.T) {
+	reached := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = sendWebhookWithContext(t.Context(), domain.Webhook{URL: "http://localhost:" + port}, EventPush, nil)
+	if !errors.Is(err, ErrPrivateIP) {
+		t.Errorf("got error %v, want ErrPrivateIP", err)
+	}
+	if reached {
+		t.Error("the request reached a loopback server")
 	}
 }

@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/go-querystring/query"
@@ -40,28 +42,13 @@ type Delivery struct {
 var secureHTTPClient = &http.Client{
 	Timeout: 30 * time.Second,
 	Transport: &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			// Parse the address to get the IP
-			host, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err //nolint:wrapcheck
-			}
-
-			// Validate the resolved IP before connecting
-			ip := net.ParseIP(host)
-			if ip != nil {
-				if err := ValidateIPBeforeDial(ip); err != nil {
-					return nil, fmt.Errorf("blocked connection to private IP: %w", err)
-				}
-			}
-
-			// Use standard dialer with timeout
-			dialer := &net.Dialer{
-				Timeout:   10 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}
-			return dialer.DialContext(ctx, network, addr)
-		},
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+			// Control runs for every address a hostname resolves to, right
+			// before the connection, so DNS changes can't get around the check.
+			Control: checkDialAddress,
+		}).DialContext,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -71,6 +58,22 @@ var secureHTTPClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
+}
+
+// checkDialAddress refuses connections to private and internal addresses.
+func checkDialAddress(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err //nolint:wrapcheck
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("blocked connection to unknown address: %w", err)
+	}
+	if err := ValidateIPBeforeDial(addr.WithZone("").AsSlice()); err != nil {
+		return fmt.Errorf("blocked connection to private IP: %w", err)
+	}
+	return nil
 }
 
 // do sends a webhook.
