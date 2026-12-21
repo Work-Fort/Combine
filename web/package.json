@@ -13,15 +13,17 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
     "@solidjs/web": "^2.0.5",
     "@voidable/theme": "0.48.0",
     "@voidable/ui": "0.48.0",
+    "@workfort/proto": "0.15.0",
     "solid-js": "^2.0.5"
   },
   "devDependencies": {
     "@module-federation/vite": "^1.26.1",
-    "@solidjs/vite-plugin": "^3.0.1",
     "@playwright/test": "^1.50.0",
+    "@solidjs/vite-plugin": "^3.0.1",
     "jsdom": "^25.0.0",
     "typescript": "^5.6.0",
     "vite": "^8.0.0",
