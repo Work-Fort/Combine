@@ -198,16 +198,21 @@ func TestBundleReadAPI(t *testing.T) {
 	if w := do("bot", "GET", live, "", userSubjectHeader, alice); w.Code != 200 || wire.Unmarshal(w.Body.Bytes(), &promoted) != nil || promoted.GetDigest() != digest {
 		t.Fatalf("live for alice = %d: %s", w.Code, w.Body)
 	}
+	// A user who may not open the app gets the same 404 as an unknown project.
+	hidden := do("bot", "GET", live, "", userSubjectHeader, "sub-bob")
+	unknownProject := do("bot", "GET", "/bundles/promotions/prj_9/app_1/live", "", userSubjectHeader, alice)
+	if hidden.Code != 404 || unknownProject.Code != 404 || hidden.Body.String() != unknownProject.Body.String() {
+		t.Errorf("hidden = %d %s, unknown project = %d %s", hidden.Code, hidden.Body, unknownProject.Code, unknownProject.Body)
+	}
 	for name, c := range map[string]struct {
 		caller  string
 		headers []string
 		want    int
 	}{
-		"user who may not open it": {"bot", []string{userSubjectHeader, "sub-bob"}, 403},
-		"only reads":               {"kazw", []string{userSubjectHeader, alice}, 403},
-		"only acts for users":      {"ops", []string{userSubjectHeader, alice}, 403},
-		"no user":                  {"bot", nil, 403},
-		"two users":                {"bot", []string{userSubjectHeader, alice, userSubjectHeader, alice}, 400},
+		"only reads":          {"kazw", []string{userSubjectHeader, alice}, 403},
+		"only acts for users": {"ops", []string{userSubjectHeader, alice}, 403},
+		"no user":             {"bot", nil, 403},
+		"two users":           {"bot", []string{userSubjectHeader, alice, userSubjectHeader, alice}, 400},
 	} {
 		if w := do(c.caller, "GET", live, "", c.headers...); w.Code != c.want {
 			t.Errorf("%s = %d, want %d: %s", name, w.Code, c.want, w.Body)

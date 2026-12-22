@@ -100,21 +100,30 @@ func mayBundle(ctx context.Context, capability, projectID, appID string) bool {
 // mayReadPromotion reports whether the caller may see what is live on the
 // channels of an app: whoever promotes it, people who may open the app, and a
 // service with bundle:read that reads for such a person (onBehalfOf, from the
-// user header; it then also needs bundle:act-for-user).
-func mayReadPromotion(ctx context.Context, projectID, appID, onBehalfOf string) bool {
+// user header; it then also needs bundle:act-for-user). hidden is set when only
+// that person may not open the app: the answer is then the same 404 as for an
+// unknown build, as on the file routes, and 403 stays for a service that lacks
+// a right.
+func mayReadPromotion(ctx context.Context, projectID, appID, onBehalfOf string) (ok, hidden bool) {
 	if mayBundle(ctx, policy.CapBundlePromote, projectID, appID) {
-		return true
+		return true, false
 	}
-	caller, ok := auth.IdentityFromContext(ctx)
-	if !ok {
-		return false
+	caller, signedIn := auth.IdentityFromContext(ctx)
+	if !signedIn {
+		return false, false
 	}
 	if onBehalfOf != "" && !mayBundle(ctx, policy.CapBundleRead, projectID, appID) {
-		return false
+		return false, false
 	}
 	access := arcade.FromContext(ctx)
 	user, err := access.Player(ctx, caller, onBehalfOf)
-	return err == nil && access.MayOpen(ctx, user, domain.GameBuild{ProjectID: projectID, GameID: appID})
+	if err != nil {
+		return false, false
+	}
+	if access.MayOpen(ctx, user, domain.GameBuild{ProjectID: projectID, GameID: appID}) {
+		return true, false
+	}
+	return false, onBehalfOf != ""
 }
 
 func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +311,10 @@ func handleGetBundlePromotion(w http.ResponseWriter, r *http.Request) {
 	}
 	// Refused before looking, so that "not promoted" is only ever told to those
 	// who may know it.
-	if !mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID, strings.Join(subject, "")) {
+	if ok, hidden := mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID, strings.Join(subject, "")); hidden {
+		writeBundleError(w, r, bundles.ErrNotFound)
+		return
+	} else if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
