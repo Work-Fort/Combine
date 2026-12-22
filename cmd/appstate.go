@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -24,13 +26,14 @@ import (
 
 // startAppState opens the module for app state and adds its API, health check and
 // metrics to the returned context. This file is all that connects it to Combine.
-func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, set *settings.Service, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
+func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, set *settings.Service, users userNames, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
 	m, err := appstate.Open(ctx, appstate.Options{
 		DSN:            cfg.DB.DataSource,
 		Dir:            cfg.AppStateDir(),
 		User:           signedInUser,
 		Gateway:        appGateway(arcade.FromContext(ctx)),
 		Access:         buildAccess{arcade.FromContext(ctx), builds},
+		Name:           users.name,
 		Limits:         appStateLimits(set),
 		TrustedOrigins: cfg.HTTP.CORS.AllowedOrigins,
 		Logger:         logger,
@@ -54,10 +57,12 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 func appStateLimits(set *settings.Service) func(context.Context) (appstate.Limits, error) {
 	return func(ctx context.Context) (appstate.Limits, error) {
 		var l appstate.Limits
+		var days int
 		for key, into := range map[string]*int{
 			domain.SettingAppStateSnapshotFiles:   &l.SnapshotFiles,
 			domain.SettingAppStateWritesPerMinute: &l.SlotWritesPerMinute,
 			domain.SettingAppStateKeepSnapshots:   &l.KeepSnapshots,
+			domain.SettingAppStateInvitationDays:  &days,
 		} {
 			v, err := set.Usable(ctx, key)
 			if err != nil {
@@ -67,6 +72,7 @@ func appStateLimits(set *settings.Service) func(context.Context) (appstate.Limit
 				return l, fmt.Errorf("setting %s: %w", key, err)
 			}
 		}
+		l.InvitationTTL = time.Duration(days) * 24 * time.Hour
 		for key, into := range map[string]*int64{
 			domain.SettingAppStateSnapshotSize: &l.SnapshotBytes,
 			domain.SettingAppStateUserLimit:    &l.UserBytes,
@@ -82,6 +88,38 @@ func appStateLimits(set *settings.Service) func(context.Context) (appstate.Limit
 		}
 		return l, nil
 	}
+}
+
+// userNames finds the names of users that others get to see.
+type userNames struct {
+	store interface {
+		GetIdentityByID(ctx context.Context, id string) (*domain.Identity, error)
+		GetTeamDirectory(ctx context.Context) (*domain.TeamDirectory, error)
+	}
+}
+
+// name returns the display name or username of a user, by OIDC subject. Hive
+// also knows those who have not signed in yet.
+func (n userNames) name(ctx context.Context, userID string) (string, error) {
+	id, err := n.store.GetIdentityByID(ctx, userID)
+	if err == nil {
+		return cmp.Or(id.DisplayName, id.Username), nil
+	}
+	if !errors.Is(err, domain.ErrIdentityNotFound) {
+		return "", err
+	}
+	dir, err := n.store.GetTeamDirectory(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, team := range dir.Teams {
+		for _, member := range team.Members {
+			if member.Kind == domain.PrincipalUser && member.ID == userID {
+				return member.Username, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // signedInUser accepts only the sign-in of a person, not an API key or a client
