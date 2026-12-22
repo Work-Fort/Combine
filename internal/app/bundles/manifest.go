@@ -40,23 +40,41 @@ var (
 	jobPattern = regexp.MustCompile(`^[!-~]{1,256}$`)
 )
 
-// appID returns the app that a request names, in the deprecated game_id if the
-// client does not know app_id yet.
-func appID(req *combinev1.BeginWebBundleUploadRequest) string {
-	return cmp.Or(req.GetAppId(), req.GetGameId())
+// appRef is any message that names an app.
+type appRef interface {
+	GetAppId() string
+	GetGameId() string
+}
+
+// appID returns the app that a message names, in the deprecated game_id if the
+// client does not know app_id yet. checkAppID refuses one that names two.
+func appID(m appRef) string {
+	return cmp.Or(m.GetAppId(), m.GetGameId())
+}
+
+// checkAppID returns the app that a message names. Every route whose request
+// carries an app uses it, before any authorization.
+func checkAppID(m appRef) (string, error) {
+	app := appID(m)
+	switch {
+	case m.GetGameId() != "" && m.GetGameId() != app:
+		return "", refuse(CodeInvalidRequest, "app_id and the deprecated game_id differ")
+	case !idPattern.MatchString(app):
+		return "", refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	}
+	return app, nil
 }
 
 // CheckTarget verifies the IDs of a begin request and returns the project and
 // app that the caller needs permission for.
 func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) (projectID, app string, err error) {
-	projectID, app = req.GetProjectId(), appID(req)
+	projectID = req.GetProjectId()
+	if app, err = checkAppID(req); err != nil {
+		return projectID, app, err
+	}
 	switch {
-	case req.GetGameId() != "" && req.GetGameId() != app:
-		err = refuse(CodeInvalidRequest, "app_id and the deprecated game_id differ")
 	case !idPattern.MatchString(projectID):
 		err = refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
-	case !idPattern.MatchString(app):
-		err = refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	case !jobPattern.MatchString(req.GetJobId()):
 		err = refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
 	case !commitPattern.MatchString(req.GetSourceSha()):

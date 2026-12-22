@@ -153,7 +153,7 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 		receipt, err := tx.GetWebBundleReceipt(ctx, job)
 		if err == nil {
 			if receipt.Digest != next.Digest || receipt.SourceSHA != next.SourceSHA {
-				return refuse(CodeJobConflict, "job %s already uploaded a different bundle or source SHA for this game", job.JobID)
+				return refuse(CodeJobConflict, "job %s already uploaded a different bundle or source SHA for this app", job.JobID)
 			}
 			resp.Receipt = toProto(receipt)
 			return nil
@@ -236,7 +236,7 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 		return nil, err
 	}
 	if replaced != nil {
-		s.logger.Info("replaced an unfinished web bundle upload", "project", job.ProjectID, "game", job.GameID, "job", job.JobID)
+		s.logger.Info("replaced an unfinished web bundle upload", "project", job.ProjectID, "app", job.GameID, "job", job.JobID)
 		s.removeUnrecorded(ctx, replaced.ProjectID, replaced.Files)
 	}
 	return resp, nil
@@ -590,7 +590,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return err
 		}
 		if dropped != nil {
-			s.logger.Info("dropped an abandoned web bundle upload", "project", dropped.ProjectID, "game", dropped.GameID, "job", dropped.JobID)
+			s.logger.Info("dropped an abandoned web bundle upload", "project", dropped.ProjectID, "app", dropped.GameID, "job", dropped.JobID)
 			s.removeUnrecorded(ctx, dropped.ProjectID, dropped.Files)
 		}
 	}

@@ -92,3 +92,25 @@ func TestCheckTargetAppID(t *testing.T) {
 		}
 	}
 }
+
+// The rule is the same for every request that names an app.
+func TestCheckAppID(t *testing.T) {
+	for name, build := range map[string]func(app, old string) appRef{
+		"begin":          func(a, o string) appRef { return &combinev1.BeginWebBundleUploadRequest{AppId: a, GameId: o} },
+		"promotion":      func(a, o string) appRef { return &combinev1.WebBundleReleaseTarget{AppId: a, GameId: o} },
+		"get visibility": func(a, o string) appRef { return &combinev1.GetWebBundleVisibilityRequest{AppId: a, GameId: o} },
+		"set visibility": func(a, o string) appRef { return &combinev1.SetWebBundleVisibilityRequest{AppId: a, GameId: o} },
+		"builds":         func(a, o string) appRef { return &combinev1.ListWebBundleBuildsRequest{AppId: a, GameId: o} },
+	} {
+		for _, c := range []struct{ app, old, want string }{
+			{"a", "", "a"}, {"", "a", "a"}, {"a", "a", "a"}, {"a", "b", ""}, {"", "", ""}, {"", "../x", ""},
+		} {
+			app, err := checkAppID(build(c.app, c.old))
+			if c.want == "" {
+				wantCode(t, err, CodeInvalidRequest)
+			} else if err != nil || app != c.want {
+				t.Errorf("%s: app_id %q, game_id %q = %q, %v", name, c.app, c.old, app, err)
+			}
+		}
+	}
+}
