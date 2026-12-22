@@ -158,7 +158,7 @@ func (e *env) stored(want int) {
 	e.Helper()
 	got := 0
 	err := filepath.WalkDir(e.dir, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+		if err == nil && !d.IsDir() && path != filepath.Join(e.dir, recordsFile) {
 			got++
 			if strings.Contains(path, incompleteDir) {
 				e.Errorf("left over: %s", path)

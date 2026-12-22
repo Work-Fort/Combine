@@ -16,6 +16,8 @@ const (
 	// which can be a volume of its own, because a file can only be moved in one
 	// step within a filesystem.
 	incompleteDir = "incomplete"
+	// objectsDir holds the contents, in a folder for each user.
+	objectsDir = "objects"
 	// storageRecheck limits how often the folder is tested, since anyone may ask
 	// for the health report.
 	storageRecheck = 5 * time.Second

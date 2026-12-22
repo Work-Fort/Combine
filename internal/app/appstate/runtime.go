@@ -303,7 +303,7 @@ func (m *Module) storeFile(ctx context.Context, s *slot, writeID, sha string, le
 		if err := tx.extendWrite(ctx, writeID, now.Add(writeTTL).UnixMicro()); err != nil {
 			return err
 		}
-		return m.storage.keep(temp, s.userID, sha)
+		return m.storage.keep(temp, m.storage.objectPath(s.userID, sha))
 	})
 	if err != nil {
 		return nil, err
@@ -408,23 +408,6 @@ func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*c
 	return snap, conflict
 }
 
-func (m *Module) deleteSlot(ctx context.Context, userID, slotID string) error {
-	if err := m.store.locked(ctx, userID, func(tx tx) error {
-		n, err := tx.exec(ctx, `DELETE FROM app_state_slots WHERE id = ? AND user_id = ?`, slotID, userID)
-		if err != nil {
-			return fmt.Errorf("delete slot: %w", err)
-		}
-		if n == 0 {
-			return errNotFound
-		}
-		return tx.withdrawDeleted(ctx, userID, m.now().UnixMicro())
-	}); err != nil {
-		return err
-	}
-	m.deleteUnused(ctx, userID)
-	return nil
-}
-
 // deleteUnused deletes the user's contents that nothing uses any more. What
 // fails, sweep repeats.
 func (m *Module) deleteUnused(ctx context.Context, userID string) {
@@ -453,8 +436,14 @@ func (m *Module) deleteUnused(ctx context.Context, userID string) {
 	}
 }
 
-// sweep drops expired writes, and deletes contents that nothing uses.
+// sweep repeats what failed earlier, drops expired writes, and deletes contents that nothing uses.
 func (m *Module) sweep(ctx context.Context) error {
+	if err := m.prepare(ctx); err != nil {
+		return err
+	}
+	if err := m.retryRecords(ctx); err != nil {
+		m.logger.Error("failed to catch up with app state deletions; trying again later", "err", err)
+	}
 	now := m.now().UnixMicro()
 	expired, err := m.store.expiredWrites(ctx, now)
 	if err != nil {

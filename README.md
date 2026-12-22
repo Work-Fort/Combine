@@ -481,7 +481,9 @@ Combine creates it only in local mode, because a missing folder can mean a missi
 mount.
 Uploads in progress stay inside it, in `incomplete`. If the folder is missing or
 not writable, Combine logs an error, `GET /v1/health` warns in the check
-`app-state`, and new slots and writes get `503 storage_unavailable`.
+`app-state`, and new slots and writes get `503 storage_unavailable`. If it is
+missing when Combine starts, every call gets that until it is there, because the
+folder also says [what was deleted](#deleting-app-state).
 
 A slot belongs to one user and one build of an app. The user manages slots; the
 app gateway loads and writes them. The bodies are the Proto types in
@@ -494,6 +496,7 @@ app gateway loads and writes them. The bodies are the Proto types in
 | `POST /combine/v1/app-state/user/slots` | `CreateAppStateSlotRequest` | The new slot |
 | `PATCH /combine/v1/app-state/user/slots/{slot_id}` | `RenameAppStateSlotRequest` | The slot |
 | `DELETE /combine/v1/app-state/user/slots/{slot_id}` | None | `DeleteAppStateSlotResponse` |
+| `POST /combine/v1/app-state/user/delete-all` | `DeleteAllAppStateRequest` (`{}`) | `DeleteAllAppStateResponse` |
 | `POST /combine/v1/app-state/user/snapshots/{snapshot_id}/fork` | `ForkAppStateSnapshotRequest` | The new slot |
 | `POST /combine/v1/app-state/user/snapshots/{snapshot_id}/share` | `ShareAppStateSnapshotRequest`, at most 50 people | An invitation for each person |
 | `GET /combine/v1/app-state/user/invitations` | `direction` (`received` or `sent`, required), `state`, `snapshot_id` (only with `sent`), `page_size`, `page_token` | Invitations, newest first |
@@ -569,8 +572,7 @@ types are in `workfort/combine/v1/app_state_runtime.proto`, under
   for 30 days. An unfinished write is dropped after an hour without a new file.
   If the snapshot was removed since, a repeated `complete` gets it without its
   files.
-- Files are stored by SHA-256 for each user, in `objects`. Deleting a slot also
-  deletes the files that only it had.
+- Files are stored by SHA-256 for each user, in `objects`.
 
 ### Limits of app state
 
@@ -599,6 +601,74 @@ a restart, and a lower limit deletes nothing by itself:
 - The metrics `combine_app_state_storage_used_bytes` and
   `combine_app_state_storage_budget_bytes` show the space, and
   [an alert rule](docs/prometheus/combine.rules.yml) fires at 80%.
+
+### Deleting app state
+
+A user can delete one slot, or everything at once with `delete-all`. Both are for
+the signed-in user only; the app gateway cannot call them.
+
+- The slots go in one step, with their history, conflicts and writes in progress.
+  From then on the gateway gets `404 not_found` for them, also for an upload that
+  is still running.
+- Pending invitations to its snapshots are withdrawn. They stay in the lists of both
+  people, with the slot's label, but can no longer be accepted.
+- Files that no other slot of the user has are deleted right after. If Combine
+  stops in between, it deletes them on its next start. What other users have is
+  theirs and stays.
+- `delete-all` can be repeated safely.
+- Combine logs the user ID and the number of slots, never labels, file names or
+  content.
+- Each deletion is recorded, with the ID of the slot and the time only, in the
+  database and in the file `<data>/app-state/deletions`. Records never expire.
+
+**A deleted slot can remain in older backups until they expire.** The records keep
+it from coming back when one is restored.
+
+### Backing up and restoring app state
+
+Back up the database first, then `<data>/app-state` (`incomplete` can stay out).
+Files that are deleted in between belong to slots or old snapshots that are gone
+too. Copy the small file `deletions` more often if you can: a restore can only
+apply the deletions that it knows of.
+
+To restore:
+
+1. Stop Combine.
+2. Keep the newest copy of `<data>/app-state/deletions` that you have. Restore the
+   database and the folder, then add the lines of that copy to the restored file:
+   `cat newest-deletions >> <data>/app-state/deletions`. Repeated lines do no harm.
+   Everything must belong to the user that Combine runs as.
+3. Run `combine app-state cleanup`. It counts the files that the restored database
+   does not know, such as those of slots that were deleted since. If the number is
+   plausible, delete them with `combine app-state cleanup --delete`.
+4. Start Combine. Before it serves any app state, it deletes the restored slots
+   that have a record, and logs `deleted app state again that a restored backup
+   brought back`.
+
+### Moving app state
+
+`combine app-state export` writes the app state of all users, tables and files, to
+one tar file, and `combine app-state import` adds it to a server that has none:
+
+```bash
+combine app-state export app-state.tar    # on the old host
+combine app-state import app-state.tar    # on the new one
+```
+
+- Run them on the host, as the user and with the configuration (such as
+  `COMBINE_DATA_PATH` and `COMBINE_DB_DATA_SOURCE`) of the server. They refuse to
+  run while a server uses app state, and a server does not start with it while they
+  run. Stop Combine, or restart it with `--app-state-enabled=false`. With SQLite,
+  stop it for an import, which can keep the database busy.
+- Both sides need the same version of Combine. The new side needs an existing
+  `<data>/app-state` folder. Limits are settings, and are not in the export.
+- The import checks the SHA-256 of every file. If anything is wrong or missing, it
+  imports nothing. After a crash, `combine app-state cleanup --delete` removes the
+  files that it left, and it can be run again.
+- An export fails if stored files are missing or damaged. `--skip-damaged` exports
+  the rest.
+- The file has private data of the users in plain form. Deletion records are in it
+  too, but deleted slots are not. Delete it when you are done.
 
 The code is in `internal/app/appstate`. It has its own tables (`app_state_*`),
 migrations and database connections, imports no other package of Combine, and

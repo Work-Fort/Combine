@@ -12,11 +12,19 @@ import (
 	"time"
 )
 
-// objectPath is where a content of a user is stored. User IDs can have any
-// characters, so the folder has the hash of the ID.
+// objectPath is where a content of a user is stored.
 func (s *storage) objectPath(userID, sha string) string {
-	user := sha256.Sum256([]byte(userID))
-	return filepath.Join(s.dir, "objects", hex.EncodeToString(user[:]), sha[:2], sha)
+	return s.objectIn(userFolder(userID), sha)
+}
+
+func (s *storage) objectIn(folder, sha string) string {
+	return filepath.Join(s.dir, objectsDir, folder, sha[:2], sha)
+}
+
+// userFolder is the hash of a user ID, which can have any characters.
+func userFolder(userID string) string {
+	sum := sha256.Sum256([]byte(userID))
+	return hex.EncodeToString(sum[:])
 }
 
 // has reports whether a content is really on disk.
@@ -81,9 +89,8 @@ func (s *sourceReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// keep moves a received file to its place, in one step.
-func (s *storage) keep(temp, userID, sha string) error {
-	object := s.objectPath(userID, sha)
+// keep moves a received file to its place, an objectPath, in one step.
+func (s *storage) keep(temp, object string) error {
 	// Not MkdirAll, which would create a missing storage folder too.
 	prefix := filepath.Dir(object)
 	user := filepath.Dir(prefix)

@@ -435,14 +435,14 @@ func (t tx) deleteObjects(ctx context.Context, userID string, shas []string) err
 func (s *store) strings(ctx context.Context, q rowQuerier, query string, args ...any) ([]string, error) {
 	rows, err := q.QueryContext(ctx, s.bind(query), args...)
 	if err != nil {
-		return nil, fmt.Errorf("list unused objects: %w", err)
+		return nil, fmt.Errorf("read app state: %w", err)
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var v string
 		if err := rows.Scan(&v); err != nil {
-			return nil, fmt.Errorf("list unused objects: %w", err)
+			return nil, fmt.Errorf("read app state: %w", err)
 		}
 		out = append(out, v)
 	}

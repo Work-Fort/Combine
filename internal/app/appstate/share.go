@@ -366,7 +366,7 @@ func (m *Module) accept(ctx context.Context, userID, id string, req *combinev1.A
 			return err
 		}
 		for sha, temp := range files {
-			if err := m.storage.keep(temp, userID, sha); err != nil {
+			if err := m.storage.keep(temp, m.storage.objectPath(userID, sha)); err != nil {
 				return err
 			}
 		}
