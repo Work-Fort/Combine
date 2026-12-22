@@ -237,15 +237,14 @@ func (p *Policy) WithTeams(t *Teams) *Policy {
 	return &cp
 }
 
-// teamRefs returns the slugs of all teams the rules name, in order. It leaves
+// teamRefs returns the slugs of all teams that rules and bundle assignments
+// name, in order. It leaves
 // out wildcards, which name no team.
 func (p *Policy) teamRefs() []string {
 	var out []string
-	for _, r := range p.Combine {
-		for _, pr := range r.Principals {
-			if slug, ok := teamSlug(pr); ok && !hasWildcard(slug) && !slices.Contains(out, slug) {
-				out = append(out, slug)
-			}
+	for _, pr := range p.principals() {
+		if slug, ok := teamSlug(pr); ok && !hasWildcard(slug) && !slices.Contains(out, slug) {
+			out = append(out, slug)
 		}
 	}
 	return out

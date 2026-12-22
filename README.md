@@ -561,6 +561,7 @@ in the same shape as the other WorkFort services:
 | `upstream-poller` | when the poller runs (`ok` while polling is off or no repository opts in) | `warning` when a repository with upstream events has had no poll in which every source succeeded for 3 poll intervals, at least 15 minutes |
 | `app-state` | with `--app-state-enabled` | `warning` when the app state folder is missing or not writable |
 | `hive-sync` | with `--hive-url` | `warning` when no team sync succeeded for 5 sync intervals, at least 5 minutes |
+| `hive-bundles` | with `--hive-url` | `warning` when the cached permission bundles are past Hive's `max_age`, or none were fetched within 5 minutes of the start. The message shows their age |
 
 `status` is `healthy` (`200`), `degraded` (`218`) when a check warns, or
 `unhealthy` (`503`) when one fails. A stale poller or Hive sync only degrades
@@ -581,6 +582,7 @@ on an internal network. The liveness metrics are:
 | `combine_upstream_poll_errors_total{reason}` | Failed source polls by `rate_limited`, `forbidden`, `not_found`, `unauthorized`, `error` or `panic` |
 | `combine_upstream_event_polls_total{source,status}` | Every source poll by outcome |
 | `combine_hive_sync_last_success_timestamp_seconds` | Last successful Hive team sync |
+| `combine_hive_bundles_last_success_timestamp_seconds` | Last successful fetch of Hive's permission bundles; `time()` minus this is the age of the cached copy |
 | `combine_web_bundle_storage_used_bytes` | Web bundles stored, plus the space that uploads in progress reserve |
 | `combine_web_bundle_storage_budget_bytes` | Space that web bundles may use (`web_bundle_budget`) |
 

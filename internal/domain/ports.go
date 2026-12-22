@@ -212,6 +212,7 @@ type Store interface {
 	ForcePublishStore
 	SuperAdminAuditStore
 	TeamDirectoryStore
+	PolicyBundleStore
 	ForgeDesiredStore
 	ForgeCIRerunStore
 	WebBundleStore

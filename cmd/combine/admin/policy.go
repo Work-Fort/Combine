@@ -95,6 +95,9 @@ func newPolicyCmd() *cobra.Command {
 			if err := policy.CheckTeams(active.Teams, old, pol); err != nil {
 				return err
 			}
+			if err := policy.CheckBundles(active.Bundles, old, pol); err != nil {
+				return err
+			}
 			bootstrap := policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins}
 			super, _, err := pol.WithBootstrap(bootstrap).SuperAdminWarnings(ctx, store)
 			if err != nil {
@@ -104,7 +107,7 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, w := range append(pol.WithTeams(active.Teams).Warnings(), super...) {
+			for _, w := range append(pol.WithTeams(active.Teams).WithBundles(active.Bundles).Warnings(), super...) {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "imported policy revision %d (sha256 %s)\n", rev.Revision, rev.SHA256)

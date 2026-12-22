@@ -117,7 +117,7 @@ func SharedCapabilities() *policyv1.ListCapabilitiesResponse {
 }
 
 // Shared returns the document of p in the shared model: one rule per rule, in
-// order, and the groups by name.
+// order, the groups by name, and its own bundle assignments.
 func (p *Policy) Shared() *policyv1.Policy {
 	out := &policyv1.Policy{}
 	for _, name := range slices.Sorted(maps.Keys(p.Groups)) {
@@ -126,6 +126,11 @@ func (p *Policy) Shared() *policyv1.Policy {
 	for i := range p.Combine {
 		r := &p.Combine[i]
 		out.Rules = append(out.Rules, &policyv1.Rule{Principals: r.Principals, Grants: r.sharedGrants()})
+	}
+	for _, a := range p.BundleAssignments {
+		out.BundleAssignments = append(out.BundleAssignments, &policyv1.BundleAssignment{
+			Id: a.ID, Bundle: a.Bundle, Principals: a.Principals, Scope: a.Scope, Description: a.Description,
+		})
 	}
 	return out
 }

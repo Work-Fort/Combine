@@ -5,6 +5,7 @@ package policy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -103,12 +104,16 @@ var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundleRe
 type Policy struct {
 	Groups  map[string][]string `json:"groups"`
 	Combine []Rule              `json:"combine"`
+	// BundleAssignments give shared bundles from Hive to principals.
+	BundleAssignments []BundleAssignment `json:"bundle_assignments,omitempty"`
 
 	// bootstrap comes from static daemon configuration and is never part of the
 	// stored document.
 	bootstrap Bootstrap
 	// teams is the synced copy of Hive's teams, also not part of the document.
 	teams *Teams
+	// bundles is the synced copy of Hive's permission bundles, likewise.
+	bundles *Bundles
 }
 
 // Rule grants capabilities on matching repositories (and optional branch globs)
@@ -126,7 +131,8 @@ type Rule struct {
 // Parse parses and validates a HuJSON or JSON policy document.
 // Comments and trailing commas are stripped before strict decoding.
 // Unknown top-level keys are ignored so a shared permissions.hujson can serve
-// multiple WorkFort services; fields inside "groups" and "combine" are strictly validated.
+// multiple WorkFort services; fields inside "groups", "combine" and
+// "bundle_assignments" are strictly validated.
 func Parse(data []byte) (*Policy, error) {
 	std, err := hujson.Standardize(data)
 	if err != nil {
@@ -179,20 +185,8 @@ func Parse(data []byte) (*Policy, error) {
 			}
 			rule.repoGlob = g
 		}
-		if len(rule.Principals) == 0 {
-			return nil, fmt.Errorf("combine[%d]: principals must not be empty", i)
-		}
-		for j, pr := range rule.Principals {
-			pr = strings.TrimSpace(pr)
-			if pr == "" {
-				return nil, fmt.Errorf("combine[%d].principals[%d]: principal must not be empty", i, j)
-			}
-			if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
-				return nil, fmt.Errorf("combine[%d].principals[%d]: group name must not be empty", i, j)
-			}
-			if slug, ok := teamSlug(pr); ok && slug == "" {
-				return nil, fmt.Errorf("combine[%d].principals[%d]: team slug must not be empty", i, j)
-			}
+		if err := checkPrincipals(rule.Principals); err != nil {
+			return nil, fmt.Errorf("combine[%d]%w", i, err)
 		}
 		if len(rule.Capabilities) == 0 {
 			return nil, fmt.Errorf("combine[%d]: capabilities must not be empty", i)
@@ -223,7 +217,37 @@ func Parse(data []byte) (*Policy, error) {
 		}
 	}
 
+	if raw, ok := top["bundle_assignments"]; ok && !isNullJSON(raw) {
+		if err := decodeStrict(raw, &p.BundleAssignments); err != nil {
+			return nil, fmt.Errorf("decode bundle_assignments: %w", err)
+		}
+		if err := parseAssignments(p.BundleAssignments); err != nil {
+			return nil, err
+		}
+	}
+
 	return p, nil
+}
+
+// checkPrincipals validates the principals of a rule or bundle assignment. Its
+// errors continue the path of what they belong to.
+func checkPrincipals(principals []string) error {
+	if len(principals) == 0 {
+		return errors.New(": principals must not be empty")
+	}
+	for j, pr := range principals {
+		pr = strings.TrimSpace(pr)
+		if pr == "" {
+			return fmt.Errorf(".principals[%d]: principal must not be empty", j)
+		}
+		if strings.HasPrefix(pr, "group:") && strings.TrimSpace(strings.TrimPrefix(pr, "group:")) == "" {
+			return fmt.Errorf(".principals[%d]: group name must not be empty", j)
+		}
+		if slug, ok := teamSlug(pr); ok && slug == "" {
+			return fmt.Errorf(".principals[%d]: team slug must not be empty", j)
+		}
+	}
+	return nil
 }
 
 func isNullJSON(raw json.RawMessage) bool {
@@ -276,6 +300,11 @@ func (p *Policy) Mentions(name string) bool {
 	if slices.ContainsFunc(slices.Concat(p.bootstrap.Admins, p.bootstrap.SuperAdmins, p.principals()), names) {
 		return true
 	}
+	for _, a := range p.centralAssignments() {
+		if slices.ContainsFunc(a.Principals, names) {
+			return true
+		}
+	}
 	for _, members := range p.Groups {
 		if slices.ContainsFunc(members, names) {
 			return true
@@ -317,10 +346,20 @@ func (p *Policy) EffectiveGroups(c Caller) []string {
 	return out
 }
 
-// Can reports whether a bootstrap admin entry or a rule allows c to exercise
-// capability on repo (and optional branch). It ignores super admins and token
-// scopes: use Allows to authorize a call. Default is deny if policy is nil or no
-// rule matches.
+// groupSet is EffectiveGroups as a set.
+func (p *Policy) groupSet(c Caller) map[string]struct{} {
+	groups := p.EffectiveGroups(c)
+	set := make(map[string]struct{}, len(groups))
+	for _, g := range groups {
+		set[g] = struct{}{}
+	}
+	return set
+}
+
+// Can reports whether a bootstrap admin entry, a rule or a bundle allows c to
+// exercise capability on repo (and optional branch). It ignores super admins and
+// token scopes: use Allows to authorize a call. Default is deny if policy is nil
+// or nothing matches.
 func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 	if p == nil {
 		return false
@@ -335,11 +374,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 	}
 
 	global := IsGlobalCapability(capability)
-	groups := p.EffectiveGroups(c)
-	groupSet := make(map[string]struct{}, len(groups))
-	for _, g := range groups {
-		groupSet[g] = struct{}{}
-	}
+	groupSet := p.groupSet(c)
 
 	for i := range p.Combine {
 		rule := &p.Combine[i]
@@ -359,7 +394,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 			return true
 		}
 	}
-	return false
+	return len(p.bundleGrants(c, groupSet, capability, repo, branch, true).Sources) > 0
 }
 
 // WithBootstrap returns a copy of p that honors the bootstrap principals b.
@@ -469,28 +504,33 @@ func matchCapability(caps []string, want string) bool {
 }
 
 func (p *Policy) matchesPrincipal(principals []string, c Caller, groupSet map[string]struct{}) bool {
+	return p.matchingPrincipal(principals, c, groupSet) != ""
+}
+
+// matchingPrincipal returns the first of principals that covers c, or "".
+func (p *Policy) matchingPrincipal(principals []string, c Caller, groupSet map[string]struct{}) string {
 	for _, entry := range principals {
 		if entry == "*" {
 			if c.exact {
 				continue
 			}
-			return true
+			return entry
 		}
 		if slug, ok := teamSlug(entry); ok {
 			if !hasWildcard(slug) && p.teams.grants(slug, c.Principal) {
-				return true
+				return entry
 			}
 			continue
 		}
 		if g, ok := strings.CutPrefix(entry, groupPrefix); ok {
 			if _, in := groupSet[g]; in && !hasWildcard(g) {
-				return true
+				return entry
 			}
 			continue
 		}
 		if c.matches(entry) {
-			return true
+			return entry
 		}
 	}
-	return false
+	return ""
 }

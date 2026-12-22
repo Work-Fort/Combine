@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -12,7 +13,7 @@ import (
 // Canonical returns the validated JSON form of p as stored in the database.
 // Rule order is preserved.
 func (p *Policy) Canonical() ([]byte, error) {
-	doc := Policy{Groups: p.Groups, Combine: p.Combine}
+	doc := Policy{Groups: p.Groups, Combine: p.Combine, BundleAssignments: p.BundleAssignments}
 	if doc.Groups == nil {
 		doc.Groups = map[string][]string{}
 	}
@@ -44,11 +45,16 @@ func (p *Policy) Clone() *Policy {
 			Branches:     slices.Clone(r.Branches),
 		})
 	}
+	for _, a := range p.BundleAssignments {
+		a.Principals, a.Scope = slices.Clone(a.Principals), maps.Clone(a.Scope)
+		out.BundleAssignments = append(out.BundleAssignments, a)
+	}
 	return out
 }
 
 // HasAdminGrant reports whether the document gives anyone policy:admin, through
-// a rule or as a super admin.
+// a rule or as a super admin. Bundles don't count: their privileged grants stop
+// while Hive is unreachable.
 func (p *Policy) HasAdminGrant(ctx context.Context, store domain.IdentityStore) (bool, error) {
 	if found, err := AnySuperAdmin(ctx, store, p.Groups[SuperAdminGroup]); found || err != nil {
 		return found, err

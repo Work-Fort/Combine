@@ -405,16 +405,17 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		syncer := hive.NewSyncer(client, store, logger.WithPrefix("hive-teams"))
 		be.Settings().OnChange(syncer.Wake)
 		healthChecks.Register("hive-sync", syncer.HealthCheck)
+		bundleSyncer := hive.NewBundleSyncer(client, store, logger.WithPrefix("hive-bundles"))
+		be.Settings().OnChange(bundleSyncer.Wake)
+		healthChecks.Register("hive-bundles", bundleSyncer.HealthCheck)
 		syncCtx, stopSync := context.WithCancel(ctx)
-		syncDone := make(chan struct{})
-		go func() {
-			defer close(syncDone)
-			syncer.Run(syncCtx)
-		}()
+		var syncs sync.WaitGroup
+		syncs.Go(func() { syncer.Run(syncCtx) })
+		syncs.Go(func() { bundleSyncer.Run(syncCtx) })
 		// Runs before the store closes.
 		defer func() {
 			stopSync()
-			<-syncDone
+			syncs.Wait()
 		}()
 	}
 

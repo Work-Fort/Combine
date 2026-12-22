@@ -188,7 +188,7 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 		writePolicyError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	proposed = proposed.WithTeams(req.snap.Teams)
+	proposed = proposed.WithTeams(req.snap.Teams).WithBundles(req.snap.Bundles)
 
 	store := domain.StoreFromContext(ctx)
 	caller := policy.CallerOf(req.id)
@@ -205,12 +205,15 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	if err == nil {
 		err = policy.CheckTeams(req.snap.Teams, req.snap.Policy, proposed)
 	}
+	if err == nil {
+		err = policy.CheckBundles(req.snap.Bundles, req.snap.Policy, proposed)
+	}
 	if err != nil {
 		status := http.StatusInternalServerError
 		switch {
 		case errors.Is(err, policy.ErrProtected), errors.Is(err, policy.ErrSuperAdminRequired):
 			status = http.StatusForbidden
-		case errors.Is(err, policy.ErrInvalidSuperAdmins), errors.Is(err, policy.ErrInvalidTeams), errors.Is(err, policy.ErrInvalidWildcard):
+		case errors.Is(err, policy.ErrInvalidSuperAdmins), errors.Is(err, policy.ErrInvalidTeams), errors.Is(err, policy.ErrInvalidBundles), errors.Is(err, policy.ErrInvalidWildcard):
 			status = http.StatusBadRequest
 		default:
 			log.FromContext(ctx).Error("failed to check policy change", "err", err)
