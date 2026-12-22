@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"charm.land/log/v2"
@@ -13,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Work-Fort/Combine/internal/app/arcade"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -23,16 +25,19 @@ import (
 const (
 	// maxBundleIndexBody fits an index of the most files with the longest paths.
 	maxBundleIndexBody = 4 << 20
+	maxPromoteBody     = 16 << 10
 	// bundleReadTimeout ends an upload whose client stopped sending.
 	bundleReadTimeout = time.Minute
 )
 
-// RegisterBundleRoutes registers the API for uploading and reading private web
+// RegisterBundleRoutes registers the API for uploading, reading and promoting web
 // bundles.
 func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/uploads", handleBeginBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/uploads/{upload}/files/{sha256}", handleUploadBundleFile).Methods("PUT")
 	r.HandleFunc("/bundles/uploads/{upload}/complete", handleCompleteBundleUpload).Methods("POST")
+	r.HandleFunc("/bundles/promotions", handlePromoteBundle).Methods("POST")
+	r.HandleFunc("/bundles/promotions/{project}/{app}/{channel}", handleGetBundlePromotion).Methods("GET")
 	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/covers/{project}/{app}/{digest}", handleGetBundleCover).Methods("GET", "HEAD")
@@ -49,6 +54,9 @@ var bundleErrorStatus = map[string]int{
 	bundles.CodeJobConflict:    http.StatusConflict,
 	bundles.CodeUploadNotFound: http.StatusNotFound,
 	bundles.CodeUnknownFile:    http.StatusNotFound,
+	bundles.CodeNoReceipt:      http.StatusUnprocessableEntity,
+	bundles.CodeStaleRevision:  http.StatusConflict,
+	bundles.CodeNotPromoted:    http.StatusNotFound,
 	bundles.CodeNotFound:       http.StatusNotFound,
 }
 
@@ -67,7 +75,9 @@ func writeProto(w http.ResponseWriter, r *http.Request, status int, m proto.Mess
 func writeBundleError(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *bundles.Error
 	if errors.As(err, &refused) {
-		writeProto(w, r, bundleErrorStatus[refused.Code], &combinev1.WebBundleError{Code: refused.Code, Message: refused.Message})
+		writeProto(w, r, bundleErrorStatus[refused.Code], &combinev1.WebBundleError{
+			Code: refused.Code, Message: refused.Message, ExistingReceipt: refused.Receipt, CurrentPromotion: refused.Current,
+		})
 		return
 	}
 	log.FromContext(r.Context()).Error("web bundle request failed", "err", err)
@@ -77,11 +87,44 @@ func writeBundleError(w http.ResponseWriter, r *http.Request, err error) {
 // checkBundlePolicy requires capability for an app. Unlike checkPolicy, it
 // denies when no policy is active.
 func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, appID string) bool {
-	if policy.ActiveFromContext(r.Context()) == nil {
+	if !mayBundle(r.Context(), capability, projectID, appID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return false
 	}
-	return checkPolicy(w, r, capability, policy.BundleTarget(projectID, appID), "")
+	return true
+}
+
+func mayBundle(ctx context.Context, capability, projectID, appID string) bool {
+	return policy.ActiveFromContext(ctx) != nil && authorize(ctx, capability, policy.BundleTarget(projectID, appID), "")
+}
+
+// mayReadPromotion reports whether the caller may see what is live on the
+// channels of an app: whoever promotes it, people who may open the app, and a
+// service with bundle:read that reads for such a person (onBehalfOf, from the
+// user header; it then also needs bundle:act-for-user). hidden is set when only
+// that person may not open the app: the answer is then the same 404 as for an
+// unknown build, as on the file routes, and 403 stays for a service that lacks
+// a right.
+func mayReadPromotion(ctx context.Context, projectID, appID, onBehalfOf string) (ok, hidden bool) {
+	if mayBundle(ctx, policy.CapBundlePromote, projectID, appID) {
+		return true, false
+	}
+	caller, signedIn := auth.IdentityFromContext(ctx)
+	if !signedIn {
+		return false, false
+	}
+	if onBehalfOf != "" && !mayBundle(ctx, policy.CapBundleRead, projectID, appID) {
+		return false, false
+	}
+	access := arcade.FromContext(ctx)
+	user, err := access.Player(ctx, caller, onBehalfOf)
+	if err != nil {
+		return false, false
+	}
+	if access.MayOpen(ctx, user, domain.GameBuild{ProjectID: projectID, GameID: appID}) {
+		return true, false
+	}
+	return false, onBehalfOf != ""
 }
 
 func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
@@ -225,4 +268,61 @@ func handleCompleteBundleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	logBundleUpload(r.Context(), "web bundle upload completed", u.job, u.by)
 	writeProto(w, r, http.StatusOK, &combinev1.CompleteWebBundleUploadResponse{Receipt: receipt})
+}
+
+func handlePromoteBundle(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPromoteBody))
+	var req combinev1.PromoteWebBundleRequest
+	if err == nil {
+		err = wire.Unmarshal(body, &req)
+	}
+	if err != nil {
+		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: "the body must be a PromoteWebBundleRequest"})
+		return
+	}
+	target := req.GetTarget()
+	channel, err := bundles.CheckRelease(target)
+	if err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
+	if !checkBundlePolicy(w, r, policy.CapBundlePromote, channel.ProjectID, channel.AppID) {
+		return
+	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	promotion, err := backend.FromContext(r.Context()).Bundles().Promote(r.Context(), target, caller.Subject)
+	if err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
+	writeProto(w, r, http.StatusOK, &combinev1.PromoteWebBundleResponse{Promotion: promotion})
+}
+
+func handleGetBundlePromotion(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	channel := domain.WebBundleChannel{ProjectID: vars["project"], AppID: vars["app"], Channel: vars["channel"]}
+	if err := bundles.CheckChannel(channel); err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
+	subject := r.Header.Values(userSubjectHeader)
+	if len(subject) > 1 {
+		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: userSubjectHeader + " must name the user once"})
+		return
+	}
+	// Refused before looking, so that "not promoted" is only ever told to those
+	// who may know it.
+	if ok, hidden := mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID, strings.Join(subject, "")); hidden {
+		writeBundleError(w, r, bundles.ErrNotFound)
+		return
+	} else if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+	promotion, err := backend.FromContext(r.Context()).Bundles().Promotion(r.Context(), channel)
+	if err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
+	writeProto(w, r, http.StatusOK, promotion)
 }

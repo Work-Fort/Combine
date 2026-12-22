@@ -1,6 +1,6 @@
 // Package bundles stores private web bundles: immutable static web builds that
-// trusted build jobs upload file by file. Nothing here syncs to an upstream or
-// changes which build is live.
+// trusted build jobs upload file by file, and which of them is live on a channel.
+// Uploading never changes what is live, and nothing here syncs to an upstream.
 package bundles
 
 import (
@@ -46,12 +46,19 @@ const (
 	CodeJobConflict    = "job_conflict"
 	CodeUploadNotFound = "upload_not_found"
 	CodeUnknownFile    = "unknown_file"
+	CodeNoReceipt      = "no_receipt"
+	CodeStaleRevision  = "stale_revision"
+	CodeNotPromoted    = "not_promoted"
 	CodeNotFound       = "not_found"
 )
 
 // Error is a refused request.
 type Error struct {
 	Code, Message string
+	// Receipt is that of the completed upload, with CodeJobConflict.
+	Receipt *combinev1.WebBundleReceipt
+	// Current is the live build with CodeStaleRevision, or nil if there is none.
+	Current *combinev1.WebBundlePromotion
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -152,7 +159,11 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 		receipt, err := tx.GetWebBundleReceipt(ctx, job)
 		if err == nil {
 			if receipt.Digest != next.Digest || receipt.SourceSHA != next.SourceSHA {
-				return refuse(CodeJobConflict, "job %s already uploaded a different bundle or source SHA for this app", job.JobID)
+				return &Error{
+					Code:    CodeJobConflict,
+					Message: fmt.Sprintf("job %s already uploaded a different bundle or source SHA for this app", job.JobID),
+					Receipt: toProto(receipt),
+				}
 			}
 			resp.Receipt = toProto(receipt)
 			return nil
