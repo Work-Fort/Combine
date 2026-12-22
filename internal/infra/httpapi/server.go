@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 
 	"charm.land/log/v2"
 	"github.com/gorilla/handlers"
@@ -20,7 +21,8 @@ type module struct {
 }
 
 // WithModule makes NewRouter serve handler under the path prefix, to
-// authenticated callers. Modules are separate from the rest of the API: handler
+// authenticated callers. Answers are never compressed, because a module can
+// send files. Modules are separate from the rest of the API: handler
 // makes all other decisions about access.
 func WithModule(ctx context.Context, prefix string, handler http.Handler) context.Context {
 	modules, _ := ctx.Value(moduleContextKey{}).([]module)
@@ -41,6 +43,8 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	// Web UI (no auth required): /ui/health and the embedded MFE at /ui/*,
 	// registered before GitController whose /{repo:.*} routes are greedy.
 	registerUIRoutes(router, embeddedUI(), uiVersion())
+
+	modules, _ := ctx.Value(moduleContextKey{}).([]module)
 
 	// REST API routes (auth required)
 	if httpAuth != nil {
@@ -63,7 +67,6 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 		RegisterTokenRoutes(api)
 		RegisterAPIKeyRoutes(api)
 
-		modules, _ := ctx.Value(moduleContextKey{}).([]module)
 		for _, m := range modules {
 			router.PathPrefix(m.prefix).Handler(httpAuth.Middleware(m.handler))
 		}
@@ -78,7 +81,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	// Adds context to the request
 	h := NewLoggingMiddleware(router, logger)
 	h = NewContextHandler(ctx)(h)
-	h = bundleFileHandler(h, handlers.CompressHandler(h))
+	h = bundleFileHandler(h, compressExcept(modules, h))
 	h = handlers.RecoveryHandler()(h)
 
 	cfg := config.FromContext(ctx)
@@ -89,4 +92,16 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	)(h)
 
 	return h
+}
+
+// compressExcept compresses the answers of h, but not those of modules.
+func compressExcept(modules []module, h http.Handler) http.Handler {
+	compressed := handlers.CompressHandler(h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slices.ContainsFunc(modules, func(m module) bool { return strings.HasPrefix(r.URL.Path, m.prefix) }) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		compressed.ServeHTTP(w, r)
+	})
 }

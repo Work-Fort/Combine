@@ -425,10 +425,10 @@ The folder can be a volume of its own, to back it up and snapshot it separately.
 Combine never creates it, because a missing folder can mean a missing mount.
 Uploads in progress stay inside it, in `incomplete`. If the folder is missing or
 not writable, Combine logs an error, `GET /v1/health` warns in the check
-`app-state`, and new slots get `503 storage_unavailable`.
+`app-state`, and new slots and writes get `503 storage_unavailable`.
 
-A slot belongs to one user and one build of an app. So far slots can only be
-managed, and stay empty. The bodies are the Proto types in
+A slot belongs to one user and one build of an app. The user manages slots; the
+app gateway loads and writes them. The bodies are the Proto types in
 `workfort/combine/v1/app_state_user.proto`; the error codes are in
 `app_state.proto`:
 
@@ -450,6 +450,36 @@ managed, and stay empty. The bodies are the Proto types in
   `http.cors.allowed_origins`. Never list an origin that serves hosted apps there.
 - Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
   415), `forbidden` (403) and `storage_unavailable` (503).
+
+### Load and write a slot
+
+These calls are for the app gateway only: a service with the capability
+`bundle:act-for-user`. Anyone else gets `403 forbidden`, people included. The
+types are in `workfort/combine/v1/app_state_runtime.proto`, under
+`/combine/v1/app-state/runtime/`:
+
+| Call | Body | Answer |
+|------|------|--------|
+| `POST load` | `LoadAppStateRequest` | The current snapshot, or none while the slot is empty |
+| `GET snapshots/{snapshot_id}/files/{sha256}` | None | The bytes of a file |
+| `POST writes` | `BeginAppStateWriteRequest` | `write_id` and the files to send |
+| `PUT writes/{write_id}/files/{sha256}` | The bytes of a file | `UploadAppStateFileResponse` |
+| `POST writes/{write_id}/complete` | `CompleteAppStateWriteRequest` | The new current snapshot |
+
+- Every call carries an `AppStateGrant`: in the body, or for the two calls with
+  raw bytes in the header `Combine-App-State-Grant` (its JSON in unpadded
+  base64url). The slot must belong to the user and the build it names, and the
+  user must still be allowed to open the build. Otherwise the answer is `404
+  not_found`, like for a slot that does not exist.
+- If the gateway passes on the `Origin` of a write, it must be the grant's host.
+- A snapshot has at most 256 files and 32 MiB, otherwise `413 too_large`.
+- The slot switches to the new snapshot in one step when the write completes. A
+  write that did not start from the current revision gets `409 stale_revision`
+  then, and changes nothing.
+- A retry with the same `idempotency_key` resumes the write, or gets its result
+  for 30 days. An unfinished write is dropped after an hour without a new file.
+- Files are stored by SHA-256 for each user, in `objects`. Deleting a slot also
+  deletes the files that only it had.
 
 The code is in `internal/app/appstate`. It has its own tables (`app_state_*`),
 migrations and database connections, imports no other package of Combine, and

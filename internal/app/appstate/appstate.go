@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -79,7 +80,10 @@ type Options struct {
 	// User returns the immutable user ID of the person who signed in, or
 	// false if the credentials do not prove that a person is calling.
 	User func(*http.Request) (string, bool)
-	// Access may be nil: then nobody may create a slot.
+	// Gateway reports whether the app gateway is calling, which may load and
+	// write the slot of a user it names. If nil, nobody may.
+	Gateway func(*http.Request) bool
+	// Access may be nil: then nobody may use any build.
 	Access Access
 	// TrustedOrigins are web origins, besides the API's own, whose pages may
 	// change app state.
@@ -93,9 +97,14 @@ type Module struct {
 	storage *storage
 	access  Access
 	user    func(*http.Request) (string, bool)
+	gateway func(*http.Request) bool
 	csrf    *http.CrossOriginProtection
 	logger  *log.Logger
 	now     func() time.Time
+	stop    func() // ends what Start began
+
+	mu        sync.Mutex
+	receiving map[string]chan struct{} // files being received, closed when done
 }
 
 // Open migrates the module's tables. An unusable storage folder is not an
@@ -108,9 +117,13 @@ func Open(ctx context.Context, opts Options) (*Module, error) {
 		storage: &storage{dir: opts.Dir, recheck: storageRecheck, logger: opts.Logger},
 		access:  opts.Access,
 		user:    opts.User,
+		gateway: opts.Gateway,
 		csrf:    http.NewCrossOriginProtection(),
 		logger:  opts.Logger,
 		now:     time.Now,
+		stop:    func() {},
+
+		receiving: make(map[string]chan struct{}),
 	}
 	for _, origin := range opts.TrustedOrigins {
 		if err := m.csrf.AddTrustedOrigin(origin); err != nil {
@@ -125,8 +138,11 @@ func Open(ctx context.Context, opts Options) (*Module, error) {
 	return m, nil
 }
 
-// Close closes the module's database connections.
-func (m *Module) Close() error { return m.store.close() }
+// Close stops cleaning up and closes the module's database connections.
+func (m *Module) Close() error {
+	m.stop()
+	return m.store.close()
+}
 
 // StorageProblem says in plain words why new state is refused, or returns "". The
 // text is safe to show without authentication.
@@ -163,7 +179,7 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 		return nil, invalid("page_token is not valid")
 	}
 	if req.GetConflictsOnly() {
-		// Nothing can be written yet, so no slot has a conflict.
+		// Stale writes are refused and not kept yet, so no slot has a conflict.
 		return &combinev1.ListAppStateSlotsResponse{}, nil
 	}
 
@@ -220,7 +236,7 @@ func (m *Module) createSlot(ctx context.Context, userID string, req *combinev1.C
 		return nil, errNotFound
 	}
 	if m.storage.problem() != "" {
-		return nil, &apiError{http.StatusServiceUnavailable, codeStorageUnavailable, "app state cannot be stored right now"}
+		return nil, errStorage
 	}
 
 	now := m.now().UnixMicro()

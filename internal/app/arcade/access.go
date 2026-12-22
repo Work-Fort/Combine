@@ -42,18 +42,24 @@ func NewAccess(policies *policy.Provider, channels Channels, localOwner string) 
 // someone else: only a service with the capability bundle:act-for-user may do
 // that. Errors wrap domain.ErrNoPlayer.
 func (a *Access) Player(ctx context.Context, caller auth.Identity, onBehalfOf string) (domain.Player, error) {
-	person := caller.IsHuman() || caller.Principal.Kind == domain.PrincipalUser
 	if onBehalfOf == "" {
 		if !caller.IsHuman() || caller.Subject == "" {
 			return domain.Player{}, fmt.Errorf("%w: sign in as a person", domain.ErrNoPlayer)
 		}
 		return domain.Player{Subject: caller.Subject}, nil
 	}
-	if a == nil || person ||
-		!a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForUser, "", "") {
+	if !a.ActsForUsers(ctx, caller) {
 		return domain.Player{}, fmt.Errorf("%w: naming a user requires a service with %s", domain.ErrNoPlayer, policy.CapActForUser)
 	}
 	return domain.Player{Subject: onBehalfOf}, nil
+}
+
+// ActsForUsers reports whether caller is a service with the capability
+// bundle:act-for-user, which may name the user it acts for.
+func (a *Access) ActsForUsers(ctx context.Context, caller auth.Identity) bool {
+	person := caller.IsHuman() || caller.Principal.Kind == domain.PrincipalUser
+	return a != nil && !person &&
+		a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForUser, "", "")
 }
 
 // MayOpen implements domain.GameAccess. A build that was never promoted is only

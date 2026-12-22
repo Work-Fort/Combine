@@ -75,7 +75,8 @@ func resetPostgres(t *testing.T, dsn string) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(t.Context(), `DROP TABLE IF EXISTS app_state_slots, `+versionTable); err != nil {
+	if _, err := db.ExecContext(t.Context(), `DROP TABLE IF EXISTS app_state_write_files, app_state_writes,
+		app_state_snapshot_files, app_state_snapshots, app_state_objects, app_state_slots, `+versionTable); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -93,6 +94,7 @@ func open(t *testing.T, dsn, dir string) *env {
 			p := r.Header.Get("Test-User")
 			return p, p != ""
 		},
+		Gateway: func(r *http.Request) bool { return r.Header.Get("Test-Service") == "gateway" },
 	})
 	if err != nil {
 		t.Fatal(err)

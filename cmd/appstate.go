@@ -25,6 +25,7 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 		DSN:            cfg.DB.DataSource,
 		Dir:            cfg.AppStateDir(),
 		User:           signedInUser,
+		Gateway:        appGateway(arcade.FromContext(ctx)),
 		Access:         buildAccess{arcade.FromContext(ctx), builds},
 		TrustedOrigins: cfg.HTTP.CORS.AllowedOrigins,
 		Logger:         logger,
@@ -39,6 +40,7 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 		}
 		return health.Result{Severity: health.SeverityOK}
 	})
+	m.Start()
 	return web.WithModule(ctx, appstate.PathPrefix, m.Handler()), m, nil
 }
 
@@ -47,6 +49,15 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 func signedInUser(r *http.Request) (string, bool) {
 	id, ok := infraauth.IdentityFromContext(r.Context())
 	return id.Subject, ok && id.IsHuman()
+}
+
+// appGateway accepts only a service that may act for the users it names, never
+// a person.
+func appGateway(rule *arcade.Access) func(*http.Request) bool {
+	return func(r *http.Request) bool {
+		id, ok := infraauth.IdentityFromContext(r.Context())
+		return ok && rule.ActsForUsers(r.Context(), id)
+	}
 }
 
 // buildAccess gives the module Combine's answer to who may use a build: whoever
