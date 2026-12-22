@@ -12,12 +12,14 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-var live = domain.WebBundleChannel{ProjectID: "prj_1", GameID: "game_1", Channel: "live"}
+var live = domain.WebBundleChannel{ProjectID: "prj_1", AppID: "app_1", Channel: "live"}
 
-// build uploads a build of game_1 and returns its receipt.
+// build uploads a build of app_1 and returns its receipt.
 func (e *env) build(job, commit string, contents ...string) *combinev1.WebBundleReceipt {
 	e.Helper()
-	up := e.begin(request(job, commit, bundle(contents...)))
+	req := request(job, commit, bundle(contents...))
+	req.AppId, req.GameId = "app_1", ""
+	up := e.begin(req)
 	for _, c := range contents {
 		e.put(up.GetUploadId(), c)
 	}
@@ -26,7 +28,7 @@ func (e *env) build(job, commit string, contents ...string) *combinev1.WebBundle
 
 func target(r *combinev1.WebBundleReceipt, channel string, prior int64) *combinev1.WebBundleReleaseTarget {
 	return &combinev1.WebBundleReleaseTarget{
-		ProjectId: r.GetProjectId(), GameId: r.GetGameId(), Channel: channel,
+		ProjectId: r.GetProjectId(), AppId: r.GetAppId(), Channel: channel,
 		SourceSha: r.GetSourceSha(), Digest: r.GetDigest(), ExpectedPriorRevision: &prior,
 	}
 }
@@ -123,10 +125,11 @@ func TestPromoteNeedsReceipt(t *testing.T) {
 		a, b := e.build("job1", commitA, "one"), e.build("job2", commitB, "two")
 		// Begun, but never completed.
 		open := request("job3", commitA, bundle("three"))
+		open.AppId, open.GameId = "app_1", ""
 		e.begin(open)
 		for name, change := range map[string]func(*combinev1.WebBundleReleaseTarget){
 			"project":        func(r *combinev1.WebBundleReleaseTarget) { r.ProjectId = "prj_2" },
-			"game":           func(r *combinev1.WebBundleReleaseTarget) { r.GameId = "game_2" },
+			"app":            func(r *combinev1.WebBundleReleaseTarget) { r.AppId = "app_2" },
 			"source SHA":     func(r *combinev1.WebBundleReleaseTarget) { r.SourceSha = b.GetSourceSha() },
 			"digest":         func(r *combinev1.WebBundleReleaseTarget) { r.Digest = b.GetDigest() },
 			"unknown digest": func(r *combinev1.WebBundleReleaseTarget) { r.Digest = sum("x") },
@@ -174,7 +177,9 @@ func TestPromoteConcurrently(t *testing.T) {
 func TestJobConflictCarriesReceipt(t *testing.T) {
 	onStores(t, func(e *env) {
 		receipt := e.build("job1", commitA, "one")
-		_, err := e.svc.Begin(e.Context(), request("job1", commitA, bundle("two")))
+		next := request("job1", commitA, bundle("two"))
+		next.AppId, next.GameId = "app_1", ""
+		_, err := e.svc.Begin(e.Context(), "nexus", next)
 		wantCode(e, err, CodeJobConflict)
 		var refused *Error
 		if errors.As(err, &refused) && !proto.Equal(refused.Receipt, receipt) {
@@ -183,17 +188,36 @@ func TestJobConflictCarriesReceipt(t *testing.T) {
 	})
 }
 
+// Clients that only know game_id reach the same channel, and answers name the
+// app both ways.
+func TestPromoteWithDeprecatedID(t *testing.T) {
+	onStores(t, func(e *env) {
+		old := target(e.build("job1", commitA, "one"), "live", 0)
+		old.AppId, old.GameId = "", old.AppId
+		p := e.promote(old, 1)
+		if p.GetAppId() != "app_1" || p.GetGameId() != "app_1" {
+			t.Errorf("promotion = %v", p)
+		}
+		e.live(p)
+	})
+}
+
 func TestCheckRelease(t *testing.T) {
 	valid := func() *combinev1.WebBundleReleaseTarget {
-		return target(&combinev1.WebBundleReceipt{ProjectId: "prj_1", GameId: "game_1", SourceSha: commitA, Digest: sum("x")}, "live", 0)
+		return target(&combinev1.WebBundleReceipt{ProjectId: "prj_1", AppId: "app_1", SourceSha: commitA, Digest: sum("x")}, "live", 0)
 	}
-	if err := CheckRelease(valid()); err != nil {
-		t.Fatal(err)
+	for name, ids := range map[string][2]string{"app_id": {"app_1", ""}, "only game_id": {"", "app_1"}, "both": {"app_1", "app_1"}} {
+		r := valid()
+		r.AppId, r.GameId = ids[0], ids[1]
+		if channel, err := CheckRelease(r); err != nil || channel != live {
+			t.Errorf("%s: %+v, %v", name, channel, err)
+		}
 	}
 	negative := int64(-1)
 	for name, change := range map[string]func(*combinev1.WebBundleReleaseTarget){
 		"project":           func(r *combinev1.WebBundleReleaseTarget) { r.ProjectId = "a/b" },
-		"game":              func(r *combinev1.WebBundleReleaseTarget) { r.GameId = "" },
+		"no app":            func(r *combinev1.WebBundleReleaseTarget) { r.AppId = "" },
+		"different IDs":     func(r *combinev1.WebBundleReleaseTarget) { r.GameId = "app_2" },
 		"no channel":        func(r *combinev1.WebBundleReleaseTarget) { r.Channel = "" },
 		"upper case":        func(r *combinev1.WebBundleReleaseTarget) { r.Channel = "Live" },
 		"short SHA":         func(r *combinev1.WebBundleReleaseTarget) { r.SourceSha = commitA[:7] },
@@ -203,11 +227,12 @@ func TestCheckRelease(t *testing.T) {
 	} {
 		r := valid()
 		change(r)
-		if err := CheckRelease(r); err == nil {
+		if _, err := CheckRelease(r); err == nil {
 			t.Errorf("%s: accepted", name)
 		} else {
 			wantCode(t, err, CodeInvalidRequest)
 		}
 	}
-	wantCode(t, CheckRelease(nil), CodeInvalidRequest)
+	_, err := CheckRelease(nil)
+	wantCode(t, err, CodeInvalidRequest)
 }

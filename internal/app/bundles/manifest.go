@@ -1,6 +1,7 @@
 package bundles
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -39,29 +40,51 @@ var (
 	jobPattern = regexp.MustCompile(`^[!-~]{1,256}$`)
 )
 
-// CheckTarget verifies the IDs of a begin request, which name what the caller
-// needs permission for.
-func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) error {
-	if err := checkGame(req.GetProjectId(), req.GetGameId()); err != nil {
-		return err
+// appNamer is a request that names an app.
+type appNamer interface {
+	GetProjectId() string
+	GetAppId() string
+	GetGameId() string
+}
+
+// appID returns the app that a request names, in the deprecated game_id if the
+// client does not know app_id yet.
+func appID(req appNamer) string {
+	return cmp.Or(req.GetAppId(), req.GetGameId())
+}
+
+// checkApp verifies the project and app that a request names.
+func checkApp(req appNamer) error {
+	if req.GetGameId() != "" && req.GetGameId() != appID(req) {
+		return refuse(CodeInvalidRequest, "app_id and the deprecated game_id differ")
 	}
+	return checkIDs(req.GetProjectId(), appID(req))
+}
+
+func checkIDs(projectID, app string) error {
 	switch {
-	case !jobPattern.MatchString(req.GetJobId()):
-		return refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
-	case !commitPattern.MatchString(req.GetSourceSha()):
-		return refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
+	case !idPattern.MatchString(projectID):
+		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case !idPattern.MatchString(app):
+		return refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	}
 	return nil
 }
 
-func checkGame(projectID, gameID string) error {
-	switch {
-	case !idPattern.MatchString(projectID):
-		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
-	case !idPattern.MatchString(gameID):
-		return refuse(CodeInvalidRequest, "game_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+// CheckTarget verifies the IDs of a begin request and returns the project and
+// app that the caller needs permission for.
+func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) (projectID, app string, err error) {
+	projectID, app = req.GetProjectId(), appID(req)
+	if err := checkApp(req); err != nil {
+		return projectID, app, err
 	}
-	return nil
+	switch {
+	case !jobPattern.MatchString(req.GetJobId()):
+		err = refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
+	case !commitPattern.MatchString(req.GetSourceSha()):
+		err = refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
+	}
+	return projectID, app, err
 }
 
 // checkManifest verifies m against the rules in web_bundle.proto and returns

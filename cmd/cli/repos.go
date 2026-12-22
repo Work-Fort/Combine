@@ -1,13 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
 )
 
@@ -684,6 +684,28 @@ func addEventFlags(c *cobra.Command, payload map[string]any, events bool, releas
 	}
 }
 
+// eventPage holds the fields of the upstream event feed that the table shows.
+// It reads both the plain JSON feed and the ProtoJSON form of
+// workfort.combine.v1.UpstreamEventPage, which writes 64-bit integers as
+// strings and omits empty fields: json.Number accepts a number or a string.
+// run_id also differs between the two, so decode it as json.Number if needed.
+type eventPage struct {
+	Events []struct {
+		Seq        json.Number `json:"seq"`
+		OccurredAt time.Time   `json:"occurred_at"`
+		Type       string      `json:"type"`
+		Action     string      `json:"action"`
+		Result     string      `json:"result"`
+		Branch     string      `json:"branch"`
+		Number     int64       `json:"number"`
+		Tag        string      `json:"tag"`
+		Actor      string      `json:"actor"`
+		Title      string      `json:"title"`
+	} `json:"events"`
+	NextAfter json.Number `json:"next_after"`
+	HasMore   bool        `json:"has_more"`
+}
+
 func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 	var after int64
 	var limit int
@@ -697,7 +719,7 @@ func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var page domain.UpstreamEventPage
+			var page eventPage
 			raw, err := client.DoJSON(c.Context(), http.MethodGet,
 				fmt.Sprintf("%s/upstream/events?after=%d&limit=%d", apiclient.RepoPath(args[0]), after, limit), nil, &page)
 			if err != nil {
@@ -716,14 +738,14 @@ func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 				case e.Tag != "":
 					ref = e.Tag
 				}
-				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s.%s\t%s\t%s\t%s\t%s\n",
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s.%s\t%s\t%s\t%s\t%s\n",
 					e.Seq, e.OccurredAt.Format(time.RFC3339), e.Type, e.Action, e.Result, oneLine(ref, 40), e.Actor, oneLine(e.Title, 60))
 			}
 			if err := tw.Flush(); err != nil {
 				return err
 			}
 			if page.HasMore {
-				_, err = fmt.Fprintf(c.OutOrStdout(), "more events: --after %d\n", page.NextAfter)
+				_, err = fmt.Fprintf(c.OutOrStdout(), "more events: --after %s\n", page.NextAfter)
 			}
 			return err
 		},

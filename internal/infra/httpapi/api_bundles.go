@@ -29,14 +29,16 @@ const (
 	bundleReadTimeout = time.Minute
 )
 
-// RegisterBundleRoutes registers the API for uploading and promoting private web
+// RegisterBundleRoutes registers the API for uploading, reading and promoting web
 // bundles.
 func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/uploads", handleBeginBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/uploads/{upload}/files/{sha256}", handleUploadBundleFile).Methods("PUT")
 	r.HandleFunc("/bundles/uploads/{upload}/complete", handleCompleteBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/promotions", handlePromoteBundle).Methods("POST")
-	r.HandleFunc("/bundles/promotions/{project}/{game}/{channel}", handleGetBundlePromotion).Methods("GET")
+	r.HandleFunc("/bundles/promotions/{project}/{app}/{channel}", handleGetBundlePromotion).Methods("GET")
+	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
+	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
 }
 
 var bundleErrorStatus = map[string]int{
@@ -53,6 +55,7 @@ var bundleErrorStatus = map[string]int{
 	bundles.CodeNoReceipt:      http.StatusUnprocessableEntity,
 	bundles.CodeStaleRevision:  http.StatusConflict,
 	bundles.CodeNotPromoted:    http.StatusNotFound,
+	bundles.CodeNotFound:       http.StatusNotFound,
 }
 
 func writeProto(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {
@@ -79,33 +82,33 @@ func writeBundleError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProto(w, r, http.StatusInternalServerError, &combinev1.WebBundleError{Code: "internal", Message: "internal error"})
 }
 
-// checkBundlePolicy requires capability for a game. Unlike checkPolicy, it
+// checkBundlePolicy requires capability for an app. Unlike checkPolicy, it
 // denies when no policy is active.
-func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, gameID string) bool {
-	if !mayBundle(r.Context(), capability, projectID, gameID) {
+func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, appID string) bool {
+	if !mayBundle(r.Context(), capability, projectID, appID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return false
 	}
 	return true
 }
 
-func mayBundle(ctx context.Context, capability, projectID, gameID string) bool {
-	return policy.ActiveFromContext(ctx) != nil && authorize(ctx, capability, policy.BundleTarget(projectID, gameID), "")
+func mayBundle(ctx context.Context, capability, projectID, appID string) bool {
+	return policy.ActiveFromContext(ctx) != nil && authorize(ctx, capability, policy.BundleTarget(projectID, appID), "")
 }
 
 // mayReadPromotion reports whether the caller may see what is live on the
-// channels of a game: people who may open the game, and whoever promotes it.
-func mayReadPromotion(ctx context.Context, projectID, gameID string) bool {
-	if mayBundle(ctx, policy.CapBundlePromote, projectID, gameID) {
+// channels of an app: people who may open the app, and whoever promotes it.
+func mayReadPromotion(ctx context.Context, projectID, appID string) bool {
+	if mayBundle(ctx, policy.CapBundlePromote, projectID, appID) {
 		return true
 	}
 	caller, ok := auth.IdentityFromContext(ctx)
 	if !ok {
 		return false
 	}
-	games := arcade.FromContext(ctx)
-	player, err := games.Player(ctx, caller, "")
-	return err == nil && games.MayOpen(ctx, player, domain.GameBuild{ProjectID: projectID, GameID: gameID})
+	access := arcade.FromContext(ctx)
+	user, err := access.Player(ctx, caller, "")
+	return err == nil && access.MayOpen(ctx, user, domain.GameBuild{ProjectID: projectID, GameID: appID})
 }
 
 func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
@@ -123,43 +126,99 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: "the body must be a BeginWebBundleUploadRequest"})
 		return
 	}
-	if err := bundles.CheckTarget(&req); err != nil {
-		writeBundleError(w, r, err)
-		return
-	}
-	if !checkBundlePolicy(w, r, policy.CapBundleUpload, req.GetProjectId(), req.GetGameId()) {
-		return
-	}
-	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), &req)
+	projectID, appID, err := bundles.CheckTarget(&req)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
+	owner := domain.Principal{Kind: req.GetOwner().GetKind(), ID: req.GetOwner().GetId()}
+	if req.GetOwner() == nil {
+		if !checkBundlePolicy(w, r, policy.CapBundleUpload, projectID, appID) {
+			return
+		}
+	} else if !mayUploadForOwner(r.Context(), owner, projectID, appID) {
+		// One answer for every reason, so that it doesn't tell which owners
+		// exist or may upload.
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), caller.Subject, &req)
+	if err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
+	logBundleUpload(r.Context(), "web bundle upload began",
+		domain.WebBundleJob{ProjectID: projectID, GameID: appID, JobID: req.GetJobId()},
+		domain.WebBundleUploader{Caller: caller.Subject, Owner: owner})
 	writeProto(w, r, http.StatusOK, resp)
 }
 
-// authorizeBundleUpload requires bundle:upload for the game of an upload.
-func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundles.Service, string, bool) {
-	if _, ok := auth.IdentityFromContext(r.Context()); !ok {
+// mayUploadForOwner reports whether the caller may name an owner, and owner may
+// upload to the app.
+func mayUploadForOwner(ctx context.Context, owner domain.Principal, projectID, appID string) bool {
+	pol := policy.ActiveFromContext(ctx)
+	if pol == nil || !authorize(ctx, policy.CapBundleUploadForOwner, "", "") {
+		return false
+	}
+	return pol.AllowsOwner(owner, policy.CapBundleUpload, policy.BundleTarget(projectID, appID))
+}
+
+// bundleUpload is an upload that the caller may continue.
+type bundleUpload struct {
+	svc *bundles.Service
+	id  string
+	job domain.WebBundleJob
+	by  domain.WebBundleUploader
+}
+
+// authorizeBundleUpload requires that the caller began the upload and that its
+// owner, or without one the caller, may still upload to the app.
+func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundleUpload, bool) {
+	forbidden := func() (*bundleUpload, bool) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-		return nil, "", false
+		return nil, false
 	}
-	svc, id := backend.FromContext(r.Context()).Bundles(), mux.Vars(r)["upload"]
-	target, err := svc.Target(r.Context(), id)
-	if err != nil {
+	caller, ok := auth.IdentityFromContext(r.Context())
+	if !ok {
+		return forbidden()
+	}
+	u := &bundleUpload{svc: backend.FromContext(r.Context()).Bundles(), id: mux.Vars(r)["upload"]}
+	var err error
+	if u.job, u.by, err = u.svc.Target(r.Context(), u.id); err != nil {
 		writeBundleError(w, r, err)
-		return nil, "", false
+		return nil, false
 	}
-	return svc, id, checkBundlePolicy(w, r, policy.CapBundleUpload, target.ProjectID, target.GameID)
+	// Uploads from before the caller was recorded have none.
+	if u.by.Caller == "" || u.by.Caller != caller.Subject {
+		return forbidden()
+	}
+	if u.by.Owner == (domain.Principal{}) {
+		return u, checkBundlePolicy(w, r, policy.CapBundleUpload, u.job.ProjectID, u.job.GameID)
+	}
+	if !mayUploadForOwner(r.Context(), u.by.Owner, u.job.ProjectID, u.job.GameID) {
+		return forbidden()
+	}
+	return u, true
+}
+
+// logBundleUpload logs a step of an upload with who makes it and for whom.
+func logBundleUpload(ctx context.Context, msg string, job domain.WebBundleJob, by domain.WebBundleUploader) {
+	// The log library reserves the key "caller".
+	fields := []any{"principal", by.Caller, "project", job.ProjectID, "app", job.GameID, "job_id", job.JobID}
+	if by.Owner != (domain.Principal{}) {
+		fields = append(fields, "owner", by.Owner.Kind+":"+by.Owner.ID)
+	}
+	log.FromContext(ctx).Info(msg, fields...)
 }
 
 func handleUploadBundleFile(w http.ResponseWriter, r *http.Request) {
-	svc, id, ok := authorizeBundleUpload(w, r)
+	u, ok := authorizeBundleUpload(w, r)
 	if !ok {
 		return
 	}
 	rc := http.NewResponseController(w)
-	resp, err := svc.StoreFile(r.Context(), id, mux.Vars(r)["sha256"], r.ContentLength, &steadyReader{r: r.Body, rc: rc})
+	resp, err := u.svc.StoreFile(r.Context(), u.id, mux.Vars(r)["sha256"], r.ContentLength, &steadyReader{r: r.Body, rc: rc})
 	// Best effort, like setting it: the connection may serve more requests.
 	_ = rc.SetReadDeadline(time.Time{})
 	if err != nil {
@@ -182,15 +241,16 @@ func (s *steadyReader) Read(p []byte) (int, error) {
 }
 
 func handleCompleteBundleUpload(w http.ResponseWriter, r *http.Request) {
-	svc, id, ok := authorizeBundleUpload(w, r)
+	u, ok := authorizeBundleUpload(w, r)
 	if !ok {
 		return
 	}
-	receipt, err := svc.Complete(r.Context(), id)
+	receipt, err := u.svc.Complete(r.Context(), u.id)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
+	logBundleUpload(r.Context(), "web bundle upload completed", u.job, u.by)
 	writeProto(w, r, http.StatusOK, &combinev1.CompleteWebBundleUploadResponse{Receipt: receipt})
 }
 
@@ -205,11 +265,12 @@ func handlePromoteBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := req.GetTarget()
-	if err := bundles.CheckRelease(target); err != nil {
+	channel, err := bundles.CheckRelease(target)
+	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
-	if !checkBundlePolicy(w, r, policy.CapBundlePromote, target.GetProjectId(), target.GetGameId()) {
+	if !checkBundlePolicy(w, r, policy.CapBundlePromote, channel.ProjectID, channel.AppID) {
 		return
 	}
 	caller, _ := auth.IdentityFromContext(r.Context())
@@ -223,14 +284,14 @@ func handlePromoteBundle(w http.ResponseWriter, r *http.Request) {
 
 func handleGetBundlePromotion(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
-	channel := domain.WebBundleChannel{ProjectID: vars["project"], GameID: vars["game"], Channel: vars["channel"]}
+	channel := domain.WebBundleChannel{ProjectID: vars["project"], AppID: vars["app"], Channel: vars["channel"]}
 	if err := bundles.CheckChannel(channel); err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
 	// Refused before looking, so that "not promoted" is only ever told to those
 	// who may know it.
-	if !mayReadPromotion(r.Context(), channel.ProjectID, channel.GameID) {
+	if !mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}

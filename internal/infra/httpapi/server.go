@@ -56,7 +56,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	// Adds context to the request
 	h := NewLoggingMiddleware(router, logger)
 	h = NewContextHandler(ctx)(h)
-	h = handlers.CompressHandler(h)
+	h = bundleFileHandler(h, handlers.CompressHandler(h))
 	h = handlers.RecoveryHandler()(h)
 
 	cfg := config.FromContext(ctx)

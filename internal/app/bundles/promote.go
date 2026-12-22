@@ -18,7 +18,7 @@ var channelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // CheckChannel verifies the names of a channel, which say what the caller needs
 // permission for.
 func CheckChannel(c domain.WebBundleChannel) error {
-	if err := checkGame(c.ProjectID, c.GameID); err != nil {
+	if err := checkIDs(c.ProjectID, c.AppID); err != nil {
 		return err
 	}
 	if !channelPattern.MatchString(c.Channel) {
@@ -27,24 +27,30 @@ func CheckChannel(c domain.WebBundleChannel) error {
 	return nil
 }
 
-// CheckRelease verifies the form of a promotion target.
-func CheckRelease(t *combinev1.WebBundleReleaseTarget) error {
-	if err := CheckChannel(channelOf(t)); err != nil {
-		return err
+// CheckRelease verifies the form of a promotion target and returns the channel
+// that the caller needs permission for.
+func CheckRelease(t *combinev1.WebBundleReleaseTarget) (domain.WebBundleChannel, error) {
+	channel := channelOf(t)
+	if err := checkApp(t); err != nil {
+		return channel, err
 	}
+	if err := CheckChannel(channel); err != nil {
+		return channel, err
+	}
+	var err error
 	switch {
 	case !commitPattern.MatchString(t.GetSourceSha()):
-		return refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
+		err = refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
 	case !sha256Pattern.MatchString(t.GetDigest()):
-		return refuse(CodeInvalidRequest, "digest must be 64 lowercase hex characters")
+		err = refuse(CodeInvalidRequest, "digest must be 64 lowercase hex characters")
 	case t.ExpectedPriorRevision == nil || t.GetExpectedPriorRevision() < 0:
-		return refuse(CodeInvalidRequest, "expected_prior_revision is required; it is 0 if nothing was ever promoted on the channel")
+		err = refuse(CodeInvalidRequest, "expected_prior_revision is required; it is 0 if nothing was ever promoted on the channel")
 	}
-	return nil
+	return channel, err
 }
 
 func channelOf(t *combinev1.WebBundleReleaseTarget) domain.WebBundleChannel {
-	return domain.WebBundleChannel{ProjectID: t.GetProjectId(), GameID: t.GetGameId(), Channel: t.GetChannel()}
+	return domain.WebBundleChannel{ProjectID: t.GetProjectId(), AppID: appID(t), Channel: t.GetChannel()}
 }
 
 // Promote makes a build live on a channel for the caller with the subject by.
@@ -55,12 +61,12 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 	var live *domain.WebBundlePromotion
 	promoted := false
 	err := s.locked(ctx, func(tx domain.Store) error {
-		ok, err := tx.HasWebBundleReceipt(ctx, channel.ProjectID, channel.GameID, target.GetSourceSha(), target.GetDigest())
+		ok, err := tx.HasWebBundleReceipt(ctx, channel.ProjectID, channel.AppID, target.GetSourceSha(), target.GetDigest())
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return refuse(CodeNoReceipt, "this game has no uploaded build with this source SHA and digest")
+			return refuse(CodeNoReceipt, "this app has no uploaded build with this source SHA and digest")
 		}
 		live, err = tx.GetWebBundlePromotion(ctx, channel)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -91,8 +97,8 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 		return nil, err
 	}
 	if promoted {
-		s.logger.Info("promoted a web bundle", "project", live.ProjectID, "game", live.GameID, "channel", live.Channel,
-			"revision", live.Revision, "source_sha", live.SourceSHA, "digest", live.Digest, "caller", by)
+		s.logger.Info("promoted a web bundle", "project", live.ProjectID, "app", live.AppID, "channel", live.Channel,
+			"revision", live.Revision, "source_sha", live.SourceSHA, "digest", live.Digest, "principal", by)
 	}
 	return promotionToProto(live), nil
 }
@@ -112,7 +118,7 @@ func (s *Service) Promotion(ctx context.Context, c domain.WebBundleChannel) (*co
 
 func promotionToProto(p *domain.WebBundlePromotion) *combinev1.WebBundlePromotion {
 	return &combinev1.WebBundlePromotion{
-		ProjectId: p.ProjectID, GameId: p.GameID, Channel: p.Channel, Digest: p.Digest, Revision: p.Revision,
+		ProjectId: p.ProjectID, AppId: p.AppID, GameId: p.AppID, Channel: p.Channel, Digest: p.Digest, Revision: p.Revision,
 		SourceSha: p.SourceSHA, PromotedAt: timestamppb.New(p.PromotedAt),
 	}
 }

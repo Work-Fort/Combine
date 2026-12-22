@@ -23,6 +23,7 @@ var KnownCapabilities = map[string]struct{}{
 	"repo:admin":      {},
 	CapRepoForgeAdmin: {},
 	CapBundleUpload:   {},
+	CapBundleRead:     {},
 	CapBundlePromote:  {},
 	"pr:read":         {},
 	"pr:write":        {},
@@ -36,11 +37,13 @@ var KnownCapabilities = map[string]struct{}{
 	CapPolicyAdmin:    {},
 
 	CapAgentKeyManage: {},
-	CapActForPlayer:   {},
+	CapActForUser:     {},
+
+	CapBundleUploadForOwner: {},
 }
 
 // Capabilities over the authorization policy itself, over agents' API keys and
-// over players. They are global, so only rules with repo "*" and no branch restriction can
+// to act for someone else. They are global, so only rules with repo "*" and no branch restriction can
 // grant them.
 const (
 	CapPolicyRead    = "policy:read"
@@ -49,10 +52,16 @@ const (
 	// CapAgentKeyManage covers the API keys of agents without those rights.
 	CapAgentKeyManage = "agent-key:manage"
 
-	// CapActForPlayer lets a service open games on behalf of a player it names.
+	// CapActForUser lets a service act on behalf of a user it names, such as
+	// reading a web bundle for them.
 	// It is for Pylon alone, so only a rule that names it grants it: "*" does
 	// not, and neither does being a super admin or bootstrap admin.
-	CapActForPlayer = "arcade:act-for-player"
+	CapActForUser = "bundle:act-for-user"
+
+	// CapBundleUploadForOwner lets a service name the owner that it uploads a web
+	// bundle for, who must hold CapBundleUpload. It allows no upload by itself.
+	// Like CapActForUser, only a rule that names it grants it.
+	CapBundleUploadForOwner = "bundle:upload-for-owner"
 
 	policyCapPrefix = "policy:"
 )
@@ -69,20 +78,25 @@ const CapRepoForgeAdmin = "repo:forge_admin"
 // Its target is BundleTarget, not a repository.
 const CapBundleUpload = "bundle:upload"
 
-// CapBundlePromote decides which build of a game is live on a channel, rollbacks
+// CapBundleRead reads the files and manifests of web bundles for users who may
+// open the app, which is checked separately. It is for the service that serves
+// the apps, Pylon, and works like CapBundleUpload. Neither includes the other.
+const CapBundleRead = "bundle:read"
+
+// CapBundlePromote decides which build of an app is live on a channel, rollbacks
 // included. It is for the service that approves releases, and works like
 // CapBundleUpload. Neither includes the other.
 const CapBundlePromote = "bundle:promote"
 
 // BundleTarget is what the repo pattern of a rule matches for the web bundles of
-// a game, such as "bundle:prj_1/*". Repository names have no colon.
-func BundleTarget(projectID, gameID string) string {
-	return "bundle:" + projectID + "/" + gameID
+// an app, such as "bundle:prj_1/*". Repository names have no colon.
+func BundleTarget(projectID, appID string) string {
+	return "bundle:" + projectID + "/" + appID
 }
 
 // namedCapabilities are those that "*" grants only in rules for every
 // repository and branch.
-var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundlePromote}
+var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote}
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.
@@ -192,7 +206,7 @@ func Parse(data []byte) (*Policy, error) {
 			}
 		}
 		if (rule.Repo != "*" || len(rule.Branches) > 0) && slices.ContainsFunc(rule.Capabilities, IsGlobalCapability) {
-			return nil, fmt.Errorf("combine[%d]: policy:*, agent-key:manage and arcade:act-for-player capabilities require repo \"*\" and no branches", i)
+			return nil, fmt.Errorf("combine[%d]: policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner capabilities require repo \"*\" and no branches", i)
 		}
 		if len(rule.Branches) > 0 {
 			rule.branchGlobs = make([]glob.Glob, 0, len(rule.Branches))
@@ -316,7 +330,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 	}
 
 	c = p.settle(c)
-	if capability != CapActForPlayer && p.IsBootstrap(c) {
+	if !explicitOnly(capability) && p.IsBootstrap(c) {
 		return true
 	}
 
@@ -378,10 +392,16 @@ func (p *Policy) IsBootstrap(c Caller) bool {
 }
 
 // IsGlobalCapability reports whether capability is one that only rules for
-// every repository can grant: policy:*, agent-key:manage or
-// arcade:act-for-player.
+// every repository can grant: policy:*, agent-key:manage,
+// bundle:act-for-user or bundle:upload-for-owner.
 func IsGlobalCapability(capability string) bool {
-	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage || capability == CapActForPlayer
+	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage || explicitOnly(capability)
+}
+
+// explicitOnly reports whether only a rule that names capability grants it: "*"
+// does not, and neither does being a super admin or bootstrap admin.
+func explicitOnly(capability string) bool {
+	return capability == CapActForUser || capability == CapBundleUploadForOwner
 }
 
 // ScopesExceed reports whether a credential with the wanted scopes could use a
@@ -428,9 +448,9 @@ func matchBranch(rule *Rule, branch string) bool {
 
 // ruleGrants reports whether rule names capability. "*" stands for one of
 // namedCapabilities only in rules for every repository and branch, and never for
-// CapActForPlayer.
+// capabilities that are explicitOnly.
 func ruleGrants(rule *Rule, capability string) bool {
-	if capability == CapActForPlayer {
+	if explicitOnly(capability) {
 		return slices.Contains(rule.Capabilities, capability)
 	}
 	if slices.Contains(namedCapabilities, capability) && (rule.Repo != "*" || len(rule.Branches) > 0) {
@@ -451,6 +471,9 @@ func matchCapability(caps []string, want string) bool {
 func (p *Policy) matchesPrincipal(principals []string, c Caller, groupSet map[string]struct{}) bool {
 	for _, entry := range principals {
 		if entry == "*" {
+			if c.exact {
+				continue
+			}
 			return true
 		}
 		if slug, ok := teamSlug(entry); ok {

@@ -73,9 +73,9 @@ func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, 
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)
-	policies := policy.NewProvider(st, nil, bootstrap)
-	ctx = policy.WithProviderContext(ctx, policies)
-	ctx = arcade.WithContext(ctx, arcade.NewAccess(policies, ""))
+	provider := policy.NewProvider(st, nil, bootstrap)
+	ctx = policy.WithProviderContext(ctx, provider)
+	ctx = arcade.WithContext(ctx, arcade.NewAccess(provider, ""))
 	return NewRouter(ctx, ha)
 }
 

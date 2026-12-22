@@ -10,26 +10,26 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-func hasWebBundleReceipt(ctx context.Context, q querier, projectID, gameID, sourceSHA, digest string) (bool, error) {
+func hasWebBundleReceipt(ctx context.Context, q querier, projectID, appID, sourceSHA, digest string) (bool, error) {
 	var n int
 	if err := q.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM web_bundle_receipts WHERE project_id = ? AND game_id = ? AND source_sha = ? AND digest = ?`,
-		projectID, gameID, sourceSHA, digest).Scan(&n); err != nil {
+		projectID, appID, sourceSHA, digest).Scan(&n); err != nil {
 		return false, fmt.Errorf("find web bundle receipt: %w", err)
 	}
 	return n > 0, nil
 }
 
-const webBundlePromotionColumns = `project_id, game_id, channel, revision, source_sha, digest, promoted_by, promoted_at`
+const webBundlePromotionColumns = `project_id, app_id, channel, revision, source_sha, digest, promoted_by, promoted_at`
 
 func getWebBundlePromotion(ctx context.Context, q querier, c domain.WebBundleChannel) (*domain.WebBundlePromotion, error) {
 	var p domain.WebBundlePromotion
 	var at int64
 	err := q.QueryRowContext(ctx,
 		`SELECT `+webBundlePromotionColumns+` FROM web_bundle_promotions
-		 WHERE project_id = ? AND game_id = ? AND channel = ? ORDER BY revision DESC LIMIT 1`,
-		c.ProjectID, c.GameID, c.Channel).
-		Scan(&p.ProjectID, &p.GameID, &p.Channel, &p.Revision, &p.SourceSHA, &p.Digest, &p.PromotedBy, &at)
+		 WHERE project_id = ? AND app_id = ? AND channel = ? ORDER BY revision DESC LIMIT 1`,
+		c.ProjectID, c.AppID, c.Channel).
+		Scan(&p.ProjectID, &p.AppID, &p.Channel, &p.Revision, &p.SourceSHA, &p.Digest, &p.PromotedBy, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -43,7 +43,7 @@ func getWebBundlePromotion(ctx context.Context, q querier, c domain.WebBundleCha
 func createWebBundlePromotion(ctx context.Context, q querier, p *domain.WebBundlePromotion) error {
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO web_bundle_promotions (`+webBundlePromotionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ProjectID, p.GameID, p.Channel, p.Revision, p.SourceSHA, p.Digest, p.PromotedBy, p.PromotedAt.Unix())
+		p.ProjectID, p.AppID, p.Channel, p.Revision, p.SourceSHA, p.Digest, p.PromotedBy, p.PromotedAt.Unix())
 	if isUniqueViolation(err) {
 		return domain.ErrAlreadyExists
 	}
@@ -55,8 +55,8 @@ func createWebBundlePromotion(ctx context.Context, q querier, p *domain.WebBundl
 
 // Store methods.
 
-func (s *Store) HasWebBundleReceipt(ctx context.Context, projectID, gameID, sourceSHA, digest string) (bool, error) {
-	return hasWebBundleReceipt(ctx, s.q(), projectID, gameID, sourceSHA, digest)
+func (s *Store) HasWebBundleReceipt(ctx context.Context, projectID, appID, sourceSHA, digest string) (bool, error) {
+	return hasWebBundleReceipt(ctx, s.q(), projectID, appID, sourceSHA, digest)
 }
 
 func (s *Store) GetWebBundlePromotion(ctx context.Context, c domain.WebBundleChannel) (*domain.WebBundlePromotion, error) {
@@ -69,8 +69,8 @@ func (s *Store) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundl
 
 // txStore methods.
 
-func (ts *txStore) HasWebBundleReceipt(ctx context.Context, projectID, gameID, sourceSHA, digest string) (bool, error) {
-	return hasWebBundleReceipt(ctx, ts.q(), projectID, gameID, sourceSHA, digest)
+func (ts *txStore) HasWebBundleReceipt(ctx context.Context, projectID, appID, sourceSHA, digest string) (bool, error) {
+	return hasWebBundleReceipt(ctx, ts.q(), projectID, appID, sourceSHA, digest)
 }
 
 func (ts *txStore) GetWebBundlePromotion(ctx context.Context, c domain.WebBundleChannel) (*domain.WebBundlePromotion, error) {

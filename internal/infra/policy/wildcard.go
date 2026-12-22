@@ -41,7 +41,10 @@ func wildcardMatches(entry, name string) bool {
 // by wildcard. A username that the caller may have picked matches no wildcard.
 // Super admins and bootstrap principals are never matched by wildcard.
 func (c Caller) matches(entry string) bool {
-	return c.is(entry) || wildcardMatches(entry, c.Subject) || c.NameVouched && wildcardMatches(entry, c.Username)
+	if c.is(entry) {
+		return true
+	}
+	return !c.exact && (wildcardMatches(entry, c.Subject) || c.NameVouched && wildcardMatches(entry, c.Username))
 }
 
 // groupLists reports whether members, those of the named group, include c.

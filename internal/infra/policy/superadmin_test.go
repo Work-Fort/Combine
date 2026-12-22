@@ -68,8 +68,8 @@ func TestSuperAdminEvaluation(t *testing.T) {
 				t.Errorf("%s: %s: super admin = %v, want %v", name, who, got, c.want)
 			}
 			for capability := range policy.KnownCapabilities {
-				// Even super admins cannot act for players.
-				want := c.want && capability != policy.CapActForPlayer
+				// Even super admins cannot act for someone else.
+				want := c.want && capability != policy.CapActForUser && capability != policy.CapBundleUploadForOwner
 				if got := snap.Policy.Allows(caller, capability, "any/repo", "main"); got != want {
 					t.Errorf("%s: %s: %s = %v, want %v", name, who, capability, got, want)
 				}

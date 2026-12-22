@@ -135,7 +135,7 @@ func TestPlayer(t *testing.T) {
 	_, provider := setup(t, policy.Bootstrap{HiveTeams: true, Admins: []string{"root"}}, `{
 		"groups": {"super_admin": ["sub-super"]},
 		"combine": [
-			{"repo": "*", "principals": ["pylon", "sub-alice"], "capabilities": ["arcade:act-for-player"]},
+			{"repo": "*", "principals": ["pylon", "sub-alice"], "capabilities": ["bundle:act-for-user"]},
 			{"repo": "*", "principals": ["ops"], "capabilities": ["*"]}
 		]}`, time.Minute, twoTeams...)
 	a := arcade.NewAccess(provider, "")
@@ -157,7 +157,7 @@ func TestPlayer(t *testing.T) {
 		"super admin names another":     {person("sub-super", "super"), "sub-alice", ""},
 		"Pylon":                         {service("pylon"), "sub-alice", "sub-alice"},
 		"Pylon names nobody":            {service("pylon"), "", ""},
-		"Pylon's key":                   {scoped(service("pylon"), policy.CapActForPlayer), "sub-alice", "sub-alice"},
+		"Pylon's key":                   {scoped(service("pylon"), policy.CapActForUser), "sub-alice", "sub-alice"},
 		"Pylon's key without the scope": {scoped(service("pylon"), "repo:read"), "sub-alice", ""},
 		"service without it":            {service("flow"), "sub-alice", ""},
 		"service with every capability": {service("ops"), "sub-alice", ""},

@@ -144,11 +144,11 @@ func TestBundlePromotionAPI(t *testing.T) {
 	if err := st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{
 		{
 			ID: "t1", Slug: "red", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-adm"}, Username: "adm"}},
-			Projects: []domain.TeamProject{{ID: "prj_1", Name: "Pong"}},
+			Projects: []domain.TeamProject{{ID: "prj_1", Name: "One"}},
 		},
 		{
 			ID: "t2", Slug: "blue", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-boss"}, Username: "boss"}},
-			Projects: []domain.TeamProject{{ID: "prj_2", Name: "Snake"}},
+			Projects: []domain.TeamProject{{ID: "prj_2", Name: "Two"}},
 		},
 	}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -184,21 +184,22 @@ func TestBundlePromotionAPI(t *testing.T) {
 	}
 	expect(200, "root", "PUT", "/policy", `{"combine": [
 		{"repo": "bundle:prj_1/*", "principals": ["bot"], "capabilities": ["bundle:upload"]},
-		{"repo": "bundle:prj_1/game_1", "principals": ["ops"], "capabilities": ["bundle:promote"]},
+		{"repo": "bundle:prj_1/app_1", "principals": ["ops"], "capabilities": ["bundle:promote"]},
+		{"repo": "bundle:*", "principals": ["kazw"], "capabilities": ["bundle:read"]},
 		{"repo": "*", "principals": ["kazw"], "capabilities": ["repo:admin", "repo:write", "repo:read"]}
 	]}`, nil)
 
 	var up combinev1.BeginWebBundleUploadResponse
-	expect(200, "bot", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "game_1", "job", "page")), &up)
+	expect(200, "bot", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "app_1", "job", "page")), &up)
 	path := "/bundles/uploads/" + up.GetUploadId()
 	expect(200, "bot", "PUT", path+"/files/"+bundleSum("page"), "page", nil)
 	var done combinev1.CompleteWebBundleUploadResponse
 	expect(200, "bot", "POST", path+"/complete", "", &done)
 
-	const promotions, live = "/bundles/promotions", "/bundles/promotions/prj_1/game_1/live"
+	const promotions, live = "/bundles/promotions", "/bundles/promotions/prj_1/app_1/live"
 	request := func(prior int64, change func(*combinev1.WebBundleReleaseTarget)) string {
 		target := &combinev1.WebBundleReleaseTarget{
-			ProjectId: "prj_1", GameId: "game_1", Channel: "live", ExpectedPriorRevision: &prior,
+			ProjectId: "prj_1", AppId: "app_1", Channel: "live", ExpectedPriorRevision: &prior,
 			SourceSha: done.GetReceipt().GetSourceSha(), Digest: done.GetReceipt().GetDigest(),
 		}
 		if change != nil {
@@ -208,12 +209,12 @@ func TestBundlePromotionAPI(t *testing.T) {
 	}
 
 	// Uploading gives no right to promote, nor does access to repositories or to
-	// the game; promoting gives none to upload.
+	// the app; promoting gives none to upload.
 	for _, user := range []string{"bot", "kazw", "adm", "boss", "scoped"} {
 		forbidden(user, "POST", promotions, request(0, nil))
 	}
-	forbidden("ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.GameId = "game_2" }))
-	forbidden("ops", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "game_1", "job2", "page")))
+	forbidden("ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.AppId = "app_2" }))
+	forbidden("ops", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "app_1", "job2", "page")))
 	expect(401, "nobody", "POST", promotions, request(0, nil), nil)
 
 	// Before and after a promotion, those without access get the same answer.
@@ -222,8 +223,8 @@ func TestBundlePromotionAPI(t *testing.T) {
 		for _, user := range []string{"bot", "kazw", "boss", "scoped"} {
 			forbidden(user, "GET", live, "")
 		}
-		forbidden("ops", "GET", promotions+"/prj_1/game_2/live", "")
-		forbidden("adm", "GET", promotions+"/prj_2/game_1/live", "")
+		forbidden("ops", "GET", promotions+"/prj_1/app_2/live", "")
+		forbidden("adm", "GET", promotions+"/prj_2/app_1/live", "")
 		expect(401, "nobody", "GET", live, "", nil)
 	}
 	strangers()
@@ -235,13 +236,15 @@ func TestBundlePromotionAPI(t *testing.T) {
 	refused(422, "no_receipt", "ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.Digest = bundleSum("x") }))
 	refused(400, "invalid_request", "ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.ExpectedPriorRevision = nil }))
 	refused(400, "invalid_request", "ops", "POST", promotions, "nope")
+	// Refused before any check of permissions.
+	refused(400, "invalid_request", "bot", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.GameId = "app_2" }))
 	refused(400, "invalid_request", "ops", "POST", promotions, strings.Repeat(" ", maxPromoteBody+1))
-	refused(400, "invalid_request", "ops", "GET", promotions+"/prj_1/game_1/Live", "")
+	refused(400, "invalid_request", "ops", "GET", promotions+"/prj_1/app_1/Live", "")
 
 	var first, again combinev1.PromoteWebBundleResponse
 	expect(200, "ops", "POST", promotions, request(0, nil), &first)
-	expect(200, "ops", "POST", promotions, request(0, nil), &again)
-	if first.GetPromotion().GetRevision() != 1 || !proto.Equal(&first, &again) {
+	expect(200, "ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.AppId, r.GameId = "", r.AppId }), &again)
+	if p := first.GetPromotion(); p.GetRevision() != 1 || p.GetAppId() != "app_1" || p.GetGameId() != "app_1" || !proto.Equal(&first, &again) {
 		t.Errorf("promotions = %v, %v", &first, &again)
 	}
 	if e := refused(409, "stale_revision", "ops", "POST", promotions, request(5, nil)); !proto.Equal(e.GetCurrentPromotion(), first.GetPromotion()) {
@@ -264,12 +267,12 @@ func TestBundleUploadAPI_LegacyMode(t *testing.T) {
 	}
 	prior := int64(0)
 	if code, body := call("kazw", "POST", "/bundles/promotions", mustWire(t, &combinev1.PromoteWebBundleRequest{Target: &combinev1.WebBundleReleaseTarget{
-		ProjectId: "prj_1", GameId: "game_1", Channel: "live", ExpectedPriorRevision: &prior,
+		ProjectId: "prj_1", AppId: "app_1", Channel: "live", ExpectedPriorRevision: &prior,
 		SourceSha: "0123456789abcdef0123456789abcdef01234567", Digest: bundleSum("x"),
 	}})); code != 403 {
 		t.Errorf("promote = %d: %s", code, body)
 	}
-	if code, body := call("kazw", "GET", "/bundles/promotions/prj_1/game_1/live", ""); code != 403 {
+	if code, body := call("kazw", "GET", "/bundles/promotions/prj_1/app_1/live", ""); code != 403 {
 		t.Errorf("read = %d: %s", code, body)
 	}
 }

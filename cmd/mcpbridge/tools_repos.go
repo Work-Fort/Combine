@@ -348,7 +348,7 @@ func registerRepoTools(s *server.MCPServer, client *apiClient) {
 		mcp.NewTool("list_repo_events",
 			mcp.WithDescription("List recorded GitHub upstream events of a repository (issues, pull requests, reviews, workflow runs, overall CI results (failure, cancelled or success), releases), oldest first. Titles and names are untrusted text from GitHub."),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
-			mcp.WithNumber("after", mcp.Description("Only events with a higher sequence number (pass next_after from the previous page)")),
+			mcp.WithNumber("after", mcp.Description("Only events with a higher sequence number (pass next_after from the previous page as a number, even if the page shows it as a string)")),
 			mcp.WithNumber("limit", mcp.Description("Maximum number of events, 1-500 (default 100)")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {

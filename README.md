@@ -238,38 +238,49 @@ defines the digest, the path rules and the error codes.
 |------|------|--------|
 | `POST /api/v1/bundles/uploads` | `BeginWebBundleUploadRequest` | The upload ID and the SHA-256 of each file to send, or the receipt if the job is done |
 | `PUT /api/v1/bundles/uploads/{upload_id}/files/{sha256}` | The raw bytes of the file | `UploadWebBundleFileResponse` |
-| `POST /api/v1/bundles/uploads/{upload_id}/complete` | None | The receipt: project, game, commit, job and bundle digest |
+| `POST /api/v1/bundles/uploads/{upload_id}/complete` | None | The receipt: project, app, commit, job and bundle digest |
+| `GET /api/v1/bundles/manifests/{project_id}/{app_id}/{digest}` | None | `WebBundleManifest`: the file index and launch metadata of one build |
+| `GET /api/v1/bundles/files/{project_id}/{app_id}/{digest}/{path}` | None | The raw bytes of one file, with its stored media type |
 | `POST /api/v1/bundles/promotions` | `PromoteWebBundleRequest` | `PromoteWebBundleResponse`: the build that is now live |
-| `GET /api/v1/bundles/promotions/{project_id}/{game_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
+| `GET /api/v1/bundles/promotions/{project_id}/{app_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
 
 - Files are stored once per project. A bundle has at most 256 files and 2 GiB.
-- A job has one receipt per game; retries return it. Different content for the
+- A job has one receipt per app; retries return it. Different content for the
   same job replaces its unfinished upload, and gets `409 job_conflict` with
   the `existing_receipt` once the upload is complete.
 - An upload that receives no file for an hour is dropped and its space released.
+- Only the caller that began an upload can send its files and complete it, and
+  each call checks `bundle:upload` again. Others get `403 forbidden`.
 - Uploading never changes which build is live, and nothing is synced upstream.
-- Promoting makes a build with a receipt live on a channel of its game, such as
+- Promoting makes a build with a receipt live on a channel of its app, such as
   `live`. It names the revision it replaces, 0 for the first one, and gets
   `409 stale_revision` if that is not the current one. Repeating the request that
   made the live revision changes nothing. Rolling back is promoting an older
   build. Every revision is kept.
-- Besides the codes in `web_bundle.proto` there are `upload_not_found` (404, also
-  after an upload expired or was replaced: begin again), `unknown_file` (404) and
-  `not_promoted` (404: nothing was ever promoted on the channel).
+- `app_id` names the app. The deprecated `game_id` still works in its place;
+  if both are sent they must be equal. Receipts and promotions carry both.
+- Besides the codes in `web_bundle.proto` there are `invalid_request` (400),
+  `upload_not_found` (404, also after an upload expired or was replaced: begin
+  again), `unknown_file` (404) and `not_promoted` (404: nothing was ever
+  promoted on the channel).
 
 Uploads need the capability `bundle:upload`. Its rules match
-`bundle:<project ID>/<game ID>` instead of a repository. Like `repo:forge_admin`,
+`bundle:<project ID>/<app ID>` instead of a repository. Like `repo:forge_admin`,
 `"*"` grants it only in rules for every repository and branch, and only
 `policy:admin` can hand it out. Without an active policy nobody can upload.
 Promoting needs `bundle:promote`, which works the same way; neither includes the
 other. What is live can be read by holders of `bundle:promote` and by signed-in
-people who may open the game, the members of the team that owns the project.
+people who may open the app, the members of the team that owns the project.
 Anyone else gets `403 forbidden`, whether or not something is live.
 
 ```json
 {"repo": "bundle:prj_1/*", "principals": ["nexus"], "capabilities": ["bundle:upload"]},
 {"repo": "bundle:prj_1/*", "principals": ["flow"], "capabilities": ["bundle:promote"]}
 ```
+
+A service that uploads for others gets `bundle:upload-for-owner` instead and
+names the `owner` when it begins an upload; the owner then needs `bundle:upload`
+on the app. See `combine skills show combine-auth`.
 
 The files are in `<data>/bundles`. The `web_bundle_budget` setting limits their
 total size, counting the space that uploads in progress reserve. An upload that
@@ -278,6 +289,29 @@ does not fit gets `507 over_budget`; nothing is deleted to make room.
 ```bash
 combine settings set web_bundle_budget 100GiB   # the default
 ```
+
+### Reading a build
+
+The manifest and file routes are for the service that serves the apps, Pylon,
+never for browsers. Both also answer `HEAD`; files support `Range` and `ETag`.
+The service needs `bundle:read`, which works like `bundle:upload`, and
+`bundle:act-for-user`:
+
+```json
+{"repo": "bundle:*", "principals": ["pylon"], "capabilities": ["bundle:read"]},
+{"repo": "*", "principals": ["pylon"], "capabilities": ["bundle:act-for-user"]}
+```
+
+Each request names the signed-in user by OIDC subject in the header
+`X-WorkFort-User-Subject`. Combine checks every time that the user may open the
+app, which the members of the team that owns the project may.
+
+- `404 not_found` covers no access, an unknown build (no receipt for this
+  project, app and digest) and a path that is not in the file index.
+- `400 invalid_request` means that the header is missing or repeated, and
+  `403 forbidden` that the service lacks a capability.
+- `/ui/health` lists the API as `workfort.combine.v1.web-bundle` with its base
+  path in `capability_base_paths`.
 
 ## API keys for agents
 

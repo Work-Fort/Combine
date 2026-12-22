@@ -3,8 +3,11 @@ package policy
 import "testing"
 
 func TestBundleCapabilitiesMustBeNamed(t *testing.T) {
-	for _, c := range [][2]string{{CapBundleUpload, CapBundlePromote}, {CapBundlePromote, CapBundleUpload}} {
-		t.Run(c[0], func(t *testing.T) { testBundleCapability(t, c[0], c[1]) })
+	for _, c := range [][2]string{
+		{CapBundleUpload, CapBundleRead}, {CapBundleRead, CapBundlePromote}, {CapBundlePromote, CapBundleUpload},
+		{CapBundleUpload, CapBundlePromote}, {CapBundlePromote, CapBundleRead},
+	} {
+		t.Run(c[0]+" without "+c[1], func(t *testing.T) { testBundleCapability(t, c[0], c[1]) })
 	}
 }
 

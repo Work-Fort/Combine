@@ -45,11 +45,22 @@ type WebBundleJob struct {
 	ProjectID, GameID, JobID string
 }
 
+// WebBundleUploader says who uploads a bundle. It never changes after an upload
+// began.
+type WebBundleUploader struct {
+	// Caller is the subject of the caller that began the upload, the only one
+	// that may continue it. It is empty for uploads from before it was recorded.
+	Caller string
+	// Owner is whom the caller uploads for. It is zero if that is the caller.
+	Owner Principal
+}
+
 // WebBundleUpload is an upload in progress. It reserves the space of its files
 // that are not stored yet.
 type WebBundleUpload struct {
 	ID string
 	WebBundleJob
+	WebBundleUploader
 	SourceSHA string
 	Digest    string
 	// Manifest is the ProtoJSON of the WebBundleManifest.
@@ -79,15 +90,16 @@ type WebBundle struct {
 // WebBundleReceipt proves that the bundle of a job was checked and stored.
 type WebBundleReceipt struct {
 	WebBundleJob
+	WebBundleUploader
 	UploadID   string
 	SourceSHA  string
 	Digest     string
 	UploadedAt time.Time
 }
 
-// WebBundleChannel names a channel of a game, on which one build is live.
+// WebBundleChannel names a channel of an app, on which one build is live.
 type WebBundleChannel struct {
-	ProjectID, GameID, Channel string
+	ProjectID, AppID, Channel string
 }
 
 // WebBundlePromotion is one revision of a channel: the build that was made live.
@@ -116,10 +128,13 @@ type WebBundleStore interface {
 	// CreateWebBundle records a bundle and the contents it uses. It does
 	// nothing if the project already has the bundle.
 	CreateWebBundle(ctx context.Context, b *WebBundle, contents []WebBundleContent) error
+	// GetWebBundleOfApp returns a bundle only if a receipt binds the project, the
+	// app and the digest.
+	GetWebBundleOfApp(ctx context.Context, projectID, appID, digest string) (*WebBundle, error)
 
 	// HasWebBundleReceipt reports whether any job has a receipt for this build of
-	// a game.
-	HasWebBundleReceipt(ctx context.Context, projectID, gameID, sourceSHA, digest string) (bool, error)
+	// an app.
+	HasWebBundleReceipt(ctx context.Context, projectID, appID, sourceSHA, digest string) (bool, error)
 
 	// GetWebBundlePromotion returns the live build of a channel.
 	GetWebBundlePromotion(ctx context.Context, c WebBundleChannel) (*WebBundlePromotion, error)

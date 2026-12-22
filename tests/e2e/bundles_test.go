@@ -68,7 +68,7 @@ func TestWebBundleUpload(t *testing.T) {
 			files = append(files, map[string]any{"path": path, "sha256": sha, "size": len(c), "media_type": "application/octet-stream"})
 		}
 		b, err := json.Marshal(map[string]any{
-			"project_id": project, "game_id": "game_1", "job_id": job, "source_sha": "0123456789abcdef0123456789abcdef01234567",
+			"project_id": project, "game_id": "app_1", "job_id": job, "source_sha": "0123456789abcdef0123456789abcdef01234567",
 			"manifest": map[string]any{"files": files, "launch": map[string]any{"entry_point": "index.html", "title": "Game"}},
 		})
 		if err != nil {
@@ -103,12 +103,12 @@ func TestWebBundleUpload(t *testing.T) {
 	}
 
 	flow := d.APIClient(t, "flow")
-	const live = "/api/v1/bundles/promotions/prj_1/game_1/live"
+	const live = "/api/v1/bundles/promotions/prj_1/app_1/live"
 	if got := status(t, flow, "GET", live, nil); got != http.StatusNotFound {
 		t.Errorf("promotion before the first = %d", got)
 	}
 	promote := map[string]any{"target": map[string]any{
-		"project_id": "prj_1", "game_id": "game_1", "channel": "live", "expected_prior_revision": "0",
+		"project_id": "prj_1", "app_id": "app_1", "channel": "live", "expected_prior_revision": "0",
 		"source_sha": receipt["source_sha"], "digest": receipt["digest"],
 	}}
 	if got := status(t, flow, "POST", "/api/v1/bundles/promotions", promote); got != http.StatusOK {
