@@ -19,5 +19,7 @@ type Storage interface {
 	Put(name string, r io.Reader) (int64, error)
 	Delete(name string) error
 	Exists(name string) (bool, error)
+	// List returns the names of all files below dir. It is empty if dir does not exist.
+	List(dir string) ([]string, error)
 	Rename(oldName, newName string) error
 }

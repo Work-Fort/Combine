@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"os"
 	"path"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -62,4 +64,63 @@ func StoreObject(ctx context.Context, store domain.Store, strg storage.Storage, 
 		return strg.Rename(temp, object)
 	}
 	return err
+}
+
+// RecordStoredObject records the file that is stored as the object oid, but that
+// the database does not know. It reads the whole file and records its real size.
+// A file with another hash is moved aside. It returns false if there is no good
+// file, so that the object counts as missing.
+func RecordStoredObject(ctx context.Context, store domain.Store, strg storage.Storage, repoID int64, oid string) (Pointer, bool, error) {
+	name := path.Join("objects", Pointer{Oid: oid}.RelativePath())
+	found, info, err := HashObject(strg, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Pointer{}, false, nil
+	}
+	if err != nil {
+		return Pointer{}, false, err
+	}
+	if found.Oid != oid {
+		_, err := MoveAside(strg, name, info)
+		return Pointer{}, false, err
+	}
+	err = store.CreateLFSObject(ctx, repoID, oid, found.Size)
+	if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
+		return Pointer{}, false, err
+	}
+	return found, true, nil
+}
+
+// HashObject reads a stored file and returns the object ID and size that its
+// content has. The file info identifies the file that was read.
+func HashObject(strg storage.Storage, name string) (Pointer, fs.FileInfo, error) {
+	f, err := strg.Open(name)
+	if err != nil {
+		return Pointer{}, nil, err
+	}
+	defer f.Close() //nolint: errcheck
+	info, err := f.Stat()
+	if err != nil {
+		return Pointer{}, nil, err
+	}
+	p, err := GeneratePointer(f)
+	return p, info, err
+}
+
+// MoveAside moves a bad file from the objects to the directory "corrupt" and
+// returns its new name. It leaves the file alone and returns "" if it is gone or
+// is no longer the one that info describes, because an upload replaced it.
+func MoveAside(strg storage.Storage, name string, info fs.FileInfo) (string, error) {
+	now, err := strg.Stat(name)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !os.SameFile(now, info) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	aside := path.Join("corrupt", path.Base(name)+"-"+rand.Text())
+	err = strg.Rename(name, aside)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return aside, err
 }

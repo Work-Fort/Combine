@@ -58,10 +58,12 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 		}
 
 		if exist && (obj == nil || obj.ID == 0) {
-			if err := d.store.CreateLFSObject(ctx, repo.ID, pointer.Oid, pointer.Size); err != nil {
+			_, exist, err = lfs.RecordStoredObject(ctx, d.store, strg, repo.ID, pointer.Oid)
+			if err != nil {
 				return err
 			}
-		} else if !exist {
+		}
+		if !exist {
 			batch = append(batch, pointer.Pointer)
 			// Limit batch requests to 20 objects
 			if len(batch) >= 20 {
@@ -78,5 +80,8 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 		return err
 	}
 
+	if len(batch) > 0 {
+		return download(batch)
+	}
 	return nil
 }

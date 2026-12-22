@@ -162,3 +162,43 @@ func TestLFSTransferDownloadRefusesPaths(t *testing.T) {
 		t.Errorf("recorded %d objects, %v", len(objs), err)
 	}
 }
+
+// Files without a row are checked before they are recorded, with their real size.
+func TestLFSTransferBatchChecksUnrecordedFiles(t *testing.T) {
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	repo := &domain.Repo{Name: "app"}
+	if err := st.CreateRepo(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	strg := storage.NewLocalStorage(t.TempDir())
+	const content = "the right content"
+	good, err := lfs.GeneratePointer(strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := lfs.Pointer{Oid: strings.Repeat("0", 64), Size: good.Size}
+	for _, p := range []lfs.Pointer{good, bad} {
+		if _, err := strg.Put("objects/"+p.RelativePath(), strings.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tr := &lfsTransfer{ctx: t.Context(), store: st, repo: repo, storage: strg}
+	items, err := tr.Batch("", []transfer.BatchItem{
+		{Pointer: transfer.Pointer{Oid: good.Oid, Size: 999}},
+		{Pointer: transfer.Pointer{Oid: bad.Oid, Size: bad.Size}},
+	}, nil)
+	if err != nil || !items[0].Present || items[1].Present {
+		t.Errorf("Batch = %+v, %v", items, err)
+	}
+	if objs, err := st.ListLFSObjects(t.Context(), repo.ID); err != nil || len(objs) != 1 || objs[0].Oid != good.Oid || objs[0].Size != good.Size {
+		t.Errorf("recorded %+v, %v", objs, err)
+	}
+	if aside, err := strg.List("corrupt"); err != nil || len(aside) != 1 {
+		t.Errorf("moved aside: %v, %v", aside, err)
+	}
+}

@@ -125,6 +125,20 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			// Check a file that the database doesn't know before recording it.
+			if exist && (obj == nil || obj.ID == 0) {
+				var stored lfs.Pointer
+				stored, exist, err = lfs.RecordStoredObject(ctx, datastore, strg, repo.ID, o.Oid)
+				if err != nil {
+					logger.Error("error recording stored object", "oid", o.Oid, "repo", name, "err", err)
+					renderJSON(w, http.StatusInternalServerError, lfs.ErrorResponse{
+						Message: "internal server error",
+					})
+					return
+				}
+				obj = &domain.LFSObject{Oid: stored.Oid, Size: stored.Size}
+			}
+
 			if !exist {
 				objects = append(objects, &lfs.ObjectResponse{
 					Pointer: o,
@@ -133,7 +147,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 						Message: "object not found",
 					},
 				})
-			} else if obj != nil && obj.Size != o.Size {
+			} else if obj.Size != o.Size {
 				objects = append(objects, &lfs.ObjectResponse{
 					Pointer: o,
 					Error: &lfs.ObjectError{
@@ -157,17 +171,6 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 						lfs.ActionDownload: download,
 					},
 				})
-
-				// If the object doesn't exist in the database, create it
-				if exist && (obj == nil || obj.ID == 0) {
-					if err := datastore.CreateLFSObject(ctx, repo.ID, o.Oid, o.Size); err != nil {
-						logger.Error("error creating object in datastore", "oid", o.Oid, "repo", name, "err", err)
-						renderJSON(w, http.StatusInternalServerError, lfs.ErrorResponse{
-							Message: "internal server error",
-						})
-						return
-					}
-				}
 			}
 		}
 	case lfs.OperationUpload:

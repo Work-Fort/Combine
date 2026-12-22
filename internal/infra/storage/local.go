@@ -88,6 +88,33 @@ func (l *LocalStorage) Exists(name string) (bool, error) {
 	return false, err
 }
 
+// List implements Storage.
+func (l *LocalStorage) List(dir string) ([]string, error) {
+	dir, err := l.resolve(dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name, err := filepath.Rel(l.root, p)
+		if err != nil {
+			return err
+		}
+		names = append(names, filepath.ToSlash(name))
+		return nil
+	})
+	return names, err
+}
+
 // Rename implements Storage.
 func (l *LocalStorage) Rename(oldName, newName string) error {
 	oldName, err := l.resolve(oldName)

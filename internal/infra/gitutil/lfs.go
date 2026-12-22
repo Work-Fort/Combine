@@ -99,7 +99,8 @@ func (t *lfsTransfer) Batch(_ string, pointers []transfer.BatchItem, _ transfer.
 		}
 
 		if pointers[i].Present && (obj == nil || obj.ID == 0) {
-			if err := t.store.CreateLFSObject(t.ctx, t.repo.ID, pointers[i].Oid, pointers[i].Size); err != nil {
+			_, pointers[i].Present, err = lfs.RecordStoredObject(t.ctx, t.store, t.storage, t.repo.ID, pointers[i].Oid)
+			if err != nil {
 				return pointers, err
 			}
 		}
