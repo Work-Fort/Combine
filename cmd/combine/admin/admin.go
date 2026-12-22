@@ -58,5 +58,6 @@ func init() {
 		newPolicyCmd(),
 		newUpstreamEventsCmd(),
 		newTeamSyncCmd(),
+		newLFSCmd(),
 	)
 }
