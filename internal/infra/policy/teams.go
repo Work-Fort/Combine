@@ -56,17 +56,22 @@ type Teams struct {
 	dir      domain.TeamDirectory
 	settings domain.TeamSyncSettings
 	members  map[string]map[domain.Principal]bool
+	// owners maps project IDs to the slug of the owning team.
+	owners map[string]string
 }
 
 // NewTeams indexes dir. enabled is false when no Hive is configured.
 func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSettings) *Teams {
-	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams))}
+	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams)), owners: map[string]string{}}
 	for _, team := range dir.Teams {
 		set := make(map[domain.Principal]bool, len(team.Members))
 		for _, m := range team.Members {
 			set[m.Principal] = true
 		}
 		t.members[team.Slug] = set
+		for _, p := range team.Projects {
+			t.owners[p.ID] = team.Slug
+		}
 	}
 	return t
 }
@@ -139,6 +144,35 @@ func (t *Teams) Of(who domain.Principal) []string {
 			out = append(out, team.Slug)
 		}
 	}
+	return out
+}
+
+// OwnsProject reports whether who currently counts as a member of the team that
+// owns the project with this ID.
+func (t *Teams) OwnsProject(who domain.Principal, projectID string) bool {
+	if t == nil {
+		return false
+	}
+	slug, ok := t.owners[projectID]
+	return ok && t.grants(slug, who)
+}
+
+// ProjectsOf returns the sorted IDs of all projects for which OwnsProject is
+// true.
+func (t *Teams) ProjectsOf(who domain.Principal) []string {
+	out := []string{}
+	if t == nil {
+		return out
+	}
+	for _, team := range t.dir.Teams {
+		if !t.grants(team.Slug, who) {
+			continue
+		}
+		for _, p := range team.Projects {
+			out = append(out, p.ID)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

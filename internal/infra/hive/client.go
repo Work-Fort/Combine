@@ -113,7 +113,8 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 // parseDirectory validates a whole response. Unknown fields are ignored. Proto's
 // JSON leaves out empty lists, so a team's missing or null members mean an empty
 // team. A missing teams list is only an empty directory if team_count is 0:
-// without a count it must not read as "no teams".
+// without a count it must not read as "no teams". A Hive that does not send
+// projects yet looks like one whose teams own none.
 func parseDirectory(body []byte) (*directory, error) {
 	var doc hivev1.TeamDirectory
 	if err := wire.Unmarshal(body, &doc); err != nil {
@@ -130,7 +131,7 @@ func parseDirectory(body []byte) (*directory, error) {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
 	out := &directory{etag: doc.GetEtag(), teams: make([]domain.Team, 0, len(doc.GetTeams()))}
-	slugs, ids := map[string]bool{}, map[string]bool{}
+	slugs, ids, projects := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i, t := range doc.GetTeams() {
 		switch {
 		case t.GetId() == "":
@@ -141,13 +142,28 @@ func parseDirectory(body []byte) (*directory, error) {
 			return nil, fmt.Errorf("malformed hive response: teams[%d]: duplicate team %q", i, t.GetSlug())
 		}
 		slugs[t.GetSlug()], ids[t.GetId()] = true, true
-		team := domain.Team{ID: t.GetId(), Slug: t.GetSlug(), DisplayName: t.GetDisplayName(), Members: make([]domain.TeamMember, 0, len(t.GetMembers()))}
+		team := domain.Team{
+			ID: t.GetId(), Slug: t.GetSlug(), DisplayName: t.GetDisplayName(),
+			Members:  make([]domain.TeamMember, 0, len(t.GetMembers())),
+			Projects: make([]domain.TeamProject, 0, len(t.GetProjects())),
+		}
 		for j, m := range t.GetMembers() {
 			p := domain.Principal{Kind: m.GetKind(), ID: m.GetPrincipal()}
 			if !p.Valid() || strings.TrimSpace(p.ID) != p.ID {
 				return nil, fmt.Errorf("malformed hive response: team %q: members[%d]: invalid kind or principal", t.GetSlug(), j)
 			}
 			team.Members = append(team.Members, domain.TeamMember{Principal: p, Username: m.GetUsername()})
+		}
+		for j, p := range t.GetProjects() {
+			switch id := p.GetId(); {
+			case id == "" || strings.TrimSpace(id) != id:
+				return nil, fmt.Errorf("malformed hive response: team %q: projects[%d]: missing or invalid id", t.GetSlug(), j)
+			case projects[id]:
+				// A project has exactly one owner.
+				return nil, fmt.Errorf("malformed hive response: team %q: duplicate project %q", t.GetSlug(), id)
+			}
+			projects[p.GetId()] = true
+			team.Projects = append(team.Projects, domain.TeamProject{ID: p.GetId(), Name: p.GetName()})
 		}
 		out.teams = append(out.teams, team)
 	}

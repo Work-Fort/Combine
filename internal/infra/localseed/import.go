@@ -124,6 +124,30 @@ func (s *seed) save(ctx context.Context, tx domain.Store) error {
 	return domain.SaveLocalOIDC(ctx, tx, domain.LocalOIDC{Issuer: s.OIDC.Issuer, JWKSURL: s.OIDC.JWKSURL, Audience: s.OIDC.Audience})
 }
 
+// Owner returns the OIDC subject of the person the seed named, or "" if no seed
+// was imported. The seed file is gone by then, but its import is always the
+// first policy revision, and revisions never change.
+func Owner(ctx context.Context, store domain.PolicyStore) (string, error) {
+	rev, err := store.GetPolicyRevision(ctx, 1)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the seeded policy: %w", err)
+	}
+	if rev.CreatedBy != importedBy || rev.Note != Schema {
+		return "", nil
+	}
+	pol, err := policy.Parse([]byte(rev.PolicyJSON))
+	if err != nil {
+		return "", fmt.Errorf("parse the seeded policy: %w", err)
+	}
+	if members := pol.Groups[policy.SuperAdminGroup]; len(members) == 1 {
+		return members[0], nil
+	}
+	return "", nil
+}
+
 func upsertIdentity(ctx context.Context, tx domain.Store, id, username, displayName, identityType string) error {
 	// The database may hold identities from before it had a policy.
 	switch other, err := tx.GetIdentityByUsername(ctx, username); {

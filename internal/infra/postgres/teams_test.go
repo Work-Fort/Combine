@@ -70,7 +70,7 @@ func testTeamDirectory(t *testing.T, st domain.Store, corrupt func() error) {
 	teams := []domain.Team{{ID: "tm_1", Slug: "eng", DisplayName: "Eng ✓", Members: []domain.TeamMember{
 		{Principal: domain.Principal{Kind: "agent", ID: "bot"}, Username: "bot"},
 		{Principal: domain.Principal{Kind: "user", ID: "sub"}, Username: "alice"},
-	}}}
+	}, Projects: []domain.TeamProject{{ID: "prj_1", Name: "Pong ✓"}}}, {ID: "tm_2", Slug: "ops", Projects: []domain.TeamProject{}}, {ID: "tm_3", Slug: "old"}}
 	must(st.ReplaceTeamDirectory(ctx, "e-2", teams, t0))
 	want := domain.TeamDirectory{ETag: "e-2", Teams: teams, CheckedAt: t0, LastAttemptAt: t0}
 	expect(want)

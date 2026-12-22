@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"charm.land/log/v2"
@@ -115,7 +116,7 @@ func (s *Syncer) sync(ctx context.Context) error {
 	var etag string
 	stored, err := s.store.GetTeamDirectory(ctx)
 	switch {
-	case err == nil && !stored.CheckedAt.IsZero():
+	case err == nil && !stored.CheckedAt.IsZero() && !lacksProjects(stored.Teams):
 		etag = stored.ETag
 	case err != nil && !errors.Is(err, domain.ErrInvalidTeamDirectory):
 		return err
@@ -135,6 +136,12 @@ func (s *Syncer) sync(ctx context.Context) error {
 	}
 	s.logger.Info("synced teams from Hive", "teams", len(dir.teams), "etag", dir.etag)
 	return nil
+}
+
+// lacksProjects reports whether an older version of Combine stored teams. It
+// left out the projects, so the same ETag must not confirm its copy.
+func lacksProjects(teams []domain.Team) bool {
+	return slices.ContainsFunc(teams, func(t domain.Team) bool { return t.Projects == nil })
 }
 
 // report logs the first failure, then one every warnEvery, the moment team

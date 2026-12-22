@@ -34,12 +34,21 @@ type TeamMember struct {
 	Username string `json:"username"`
 }
 
+// TeamProject is a project that a team owns. Match it by ID only: the name can
+// change.
+type TeamProject struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // Team is a team owned by Hive.
 type Team struct {
 	ID          string       `json:"id"`
 	Slug        string       `json:"slug"`
 	DisplayName string       `json:"display_name"`
 	Members     []TeamMember `json:"members"`
+	// Projects is nil only in a copy stored before Combine kept projects.
+	Projects []TeamProject `json:"projects"`
 }
 
 // TeamDirectory is the local copy of Hive's teams and the state of its sync.

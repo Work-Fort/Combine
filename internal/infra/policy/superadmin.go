@@ -115,7 +115,7 @@ func (p *Policy) Allows(c Caller, capability, repo, branch string) bool {
 	if _, known := KnownCapabilities[capability]; !known || !ScopeAllows(c.Scopes, capability) {
 		return false
 	}
-	return p.IsSuperAdmin(c) || p.Can(c, capability, repo, branch)
+	return capability != CapActForPlayer && p.IsSuperAdmin(c) || p.Can(c, capability, repo, branch)
 }
 
 // salvageSuperAdmins extracts the super admin group from a stored policy that

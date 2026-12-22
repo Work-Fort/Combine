@@ -1,0 +1,108 @@
+package hive
+
+import (
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+
+	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
+)
+
+func games(t *testing.T, etag string, projects []*hivev1.DirectoryProject, subs ...string) string {
+	t.Helper()
+	team := &hivev1.DirectoryTeam{Id: "t1", Slug: "eng", DisplayName: "Eng", Projects: projects}
+	for _, s := range subs {
+		team.Members = append(team.Members, &hivev1.DirectoryTeamMember{Kind: "user", Principal: s, Username: "name-of-" + s})
+	}
+	return marshal(t, &hivev1.TeamDirectory{Etag: etag, TeamCount: proto.Int32(1), Teams: []*hivev1.DirectoryTeam{team}})
+}
+
+// The team sync alone gives and takes access to games.
+func TestSyncProjects(t *testing.T) {
+	ctx := t.Context()
+	var body, match string
+	s, st, _ := newHive(t, func(w http.ResponseWriter, r *http.Request) {
+		// Like Hive, answer 304 to a client that has the current directory.
+		if match = r.Header.Get("If-None-Match"); match != "" && strings.Contains(body, `"etag":`+match) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	provider := policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true})
+	access := arcade.NewAccess(provider, "")
+	expect := func(step string, want ...string) {
+		t.Helper()
+		if err := s.Sync(ctx); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		provider.Invalidate()
+		var got []string
+		for _, sub := range []string{"alice", "bob"} {
+			if access.MayOpen(ctx, domain.Player{Subject: sub}, domain.GameBuild{ProjectID: "prj_1", GameID: "g", Digest: "d"}) {
+				got = append(got, sub)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q may open the game, want %q", step, got, want)
+		}
+	}
+	pong := []*hivev1.DirectoryProject{{Id: "prj_1", Name: "Pong"}}
+
+	body = games(t, "e1", nil, "alice", "bob")
+	if strings.Contains(body, "projects") {
+		t.Fatalf("not what a Hive without projects sends: %s", body)
+	}
+	expect("Hive without projects")
+	body = games(t, "e2", pong, "alice", "bob")
+	expect("Hive with projects", "alice", "bob")
+	expect("unchanged", "alice", "bob")
+	if match != `"e2"` {
+		t.Errorf("If-None-Match = %s", match)
+	}
+	body = games(t, "e3", pong, "bob")
+	expect("removed member", "bob")
+	body = games(t, "e4", nil, "bob")
+	expect("project gone")
+
+	// A copy without projects, stored by an older version, is fetched again
+	// although the ETag still matches.
+	body = games(t, "e5", pong, "bob")
+	if err := st.ReplaceTeamDirectory(ctx, "e5", []domain.Team{{ID: "t1", Slug: "eng"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	expect("upgrade", "bob")
+}
+
+func TestParseProjects(t *testing.T) {
+	project := func(ids ...string) (out []*hivev1.DirectoryProject) {
+		for _, id := range ids {
+			out = append(out, &hivev1.DirectoryProject{Id: id, Name: "Pong"})
+		}
+		return out
+	}
+	dir, err := parseDirectory([]byte(games(t, "e", project("prj_1", "prj_2"))))
+	if err != nil || !slices.Equal(dir.teams[0].Projects, []domain.TeamProject{{ID: "prj_1", Name: "Pong"}, {ID: "prj_2", Name: "Pong"}}) {
+		t.Fatalf("directory = %+v, %v", dir, err)
+	}
+	shared := marshal(t, &hivev1.TeamDirectory{Etag: "e", Teams: []*hivev1.DirectoryTeam{
+		{Id: "t1", Slug: "a", Projects: project("prj_1")}, {Id: "t2", Slug: "b", Projects: project("prj_1")},
+	}})
+	for name, body := range map[string]string{
+		"no ID": games(t, "e", project("")), "padded ID": games(t, "e", project(" prj_1")),
+		"twice": games(t, "e", project("prj_1", "prj_1")), "two owners": shared,
+	} {
+		if _, err := parseDirectory([]byte(body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
