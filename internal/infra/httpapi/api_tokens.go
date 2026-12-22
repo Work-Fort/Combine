@@ -110,7 +110,7 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 
 	authID, _ := auth.IdentityFromContext(ctx)
 	if policy.ScopesExceed(authID.Scopes, req.Scopes) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this credential's scopes don't include policy:*, agent-key:manage or arcade:act-for-player, so the new token needs explicit scopes without them"})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this credential's scopes don't include policy:*, agent-key:manage, arcade:act-for-player or bundle:upload-for-owner, so the new token needs explicit scopes without them"})
 		return
 	}
 

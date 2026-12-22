@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
@@ -96,7 +98,14 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
-	if !checkBundlePolicy(w, r, policy.CapBundleUpload, req.GetProjectId(), req.GetGameId()) {
+	if req.GetOwner() == nil {
+		if !checkBundlePolicy(w, r, policy.CapBundleUpload, req.GetProjectId(), req.GetGameId()) {
+			return
+		}
+	} else if !mayUploadForOwner(r.Context(), &req) {
+		// One answer for every reason, so that it doesn't tell which owners
+		// exist or may upload.
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
 	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), &req)
@@ -104,7 +113,24 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	fields := []any{"caller", caller.Subject, "project", req.GetProjectId(), "app", req.GetGameId(), "job_id", req.GetJobId()}
+	if o := req.GetOwner(); o != nil {
+		fields = append(fields, "owner", o.GetKind()+":"+o.GetId())
+	}
+	log.FromContext(r.Context()).Info("web bundle upload began", fields...)
 	writeProto(w, r, http.StatusOK, resp)
+}
+
+// mayUploadForOwner reports whether the caller may name an owner, and the owner
+// of req may upload to its app.
+func mayUploadForOwner(ctx context.Context, req *combinev1.BeginWebBundleUploadRequest) bool {
+	pol := policy.ActiveFromContext(ctx)
+	if pol == nil || !authorize(ctx, policy.CapBundleUploadForOwner, "", "") {
+		return false
+	}
+	owner := domain.Principal{Kind: req.GetOwner().GetKind(), ID: req.GetOwner().GetId()}
+	return pol.AllowsOwner(owner, policy.CapBundleUpload, policy.BundleTarget(req.GetProjectId(), req.GetGameId()))
 }
 
 // authorizeBundleUpload requires bundle:upload for the game of an upload.
