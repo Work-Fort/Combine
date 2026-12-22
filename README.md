@@ -323,6 +323,52 @@ image of at most 5 MiB by its content, and its `media_type` in the file index
 must match. Everything else is `404 not_found`: no access, a caller that is not
 a person, an unknown build, no cover or one of another type.
 
+## App state
+
+Combine can keep what hosted web apps store for each user. The module is off by
+default, and it is built to move to a service of its own later. To turn it on,
+create its storage folder and start Combine with `--app-state-enabled`
+(`COMBINE_APP_STATE_ENABLED=true`):
+
+```bash
+mkdir <data>/app-state   # or mount a volume there
+combine serve --app-state-enabled
+```
+
+The folder can be a volume of its own, to back it up and snapshot it separately.
+Combine never creates it, because a missing folder can mean a missing mount.
+Uploads in progress stay inside it, in `incomplete`. If the folder is missing or
+not writable, Combine logs an error, `GET /v1/health` warns in the check
+`app-state`, and new slots get `503 storage_unavailable`.
+
+A slot belongs to one user and one build of an app. So far slots can only be
+managed, and stay empty. The bodies are the Proto types in
+`workfort/combine/v1/app_state_user.proto`; the error codes are in
+`app_state.proto`:
+
+| Call | Body or query | Answer |
+|------|---------------|--------|
+| `GET /combine/v1/app-state/user/slots` | `project_id`, `app_id`, `bundle_digest`, `label_query`, `conflicts_only`, `page_size` (default 50, at most 200), `page_token` | The user's slots, last updated first |
+| `POST /combine/v1/app-state/user/slots` | `CreateAppStateSlotRequest` | The new slot |
+| `PATCH /combine/v1/app-state/user/slots/{slot_id}` | `RenameAppStateSlotRequest` | The slot |
+| `DELETE /combine/v1/app-state/user/slots/{slot_id}` | None | `DeleteAppStateSlotResponse` |
+
+- The user is always the person who signed in through OIDC. API keys and client
+  certificates get `403 forbidden`. Policy rules and admin roles give no access,
+  and someone else's slot is `404 not_found`, like one that does not exist.
+- Creating a slot requires a stored build that the user may open: they must be a
+  member of the Hive team that owns its project (in local mode without a Hive,
+  the owner from the seed). Otherwise create is `404 not_found`. Listing,
+  renaming and deleting do not depend on it.
+- Browsers can change app state only from Combine's own origin or one in
+  `http.cors.allowed_origins`.
+- Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
+  415), `forbidden` (403) and `storage_unavailable` (503).
+
+The code is in `internal/app/appstate`. It has its own tables (`app_state_*`),
+migrations and database connections, imports no other package of Combine, and
+only `cmd` imports it. A test checks that.
+
 ## API keys for agents
 
 `/api/v1/api-keys` lets a `policy:admin` or `agent-key:manage` holder create, list and revoke `cbk_` keys for
@@ -373,6 +419,7 @@ in the same shape as the other WorkFort services:
 |-------|---------|----------|
 | `db` | always | `error` when the database does not answer a ping |
 | `upstream-poller` | when the poller runs (`ok` while polling is off or no repository opts in) | `warning` when a repository with upstream events has had no poll in which every source succeeded for 3 poll intervals, at least 15 minutes |
+| `app-state` | with `--app-state-enabled` | `warning` when the app state folder is missing or not writable |
 | `hive-sync` | with `--hive-url` | `warning` when no team sync succeeded for 5 sync intervals, at least 5 minutes |
 
 `status` is `healthy` (`200`), `degraded` (`218`) when a check warns, or

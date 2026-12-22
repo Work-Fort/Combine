@@ -174,6 +174,9 @@ func InitViper() {
 	viper.SetDefault("local_mode", false)
 	viper.SetDefault("seed_file", "")
 
+	// What hosted web apps store for a user
+	viper.SetDefault("app_state.enabled", false)
+
 	// Test run
 	viper.SetDefault("testrun", false)
 
@@ -295,10 +298,11 @@ func parseTrueFalse(s string) (bool, error) {
 	return s == "true", nil
 }
 
-// parseLocalMode refuses unusable values, because the server would start without
-// the policy that local mode guarantees.
-func parseLocalMode() (bool, error) {
-	v, err := startupValue("local_mode", func(s string) (bool, error) {
+// parseSwitch reads a setting that is off by default. It refuses unusable
+// values: a server that silently ignores local mode, for example, would start
+// without the policy that it guarantees.
+func parseSwitch(viperKey string) (bool, error) {
+	v, err := startupValue(viperKey, func(s string) (bool, error) {
 		b, err := strconv.ParseBool(s)
 		if err != nil {
 			return false, errors.New("must be true or false")
@@ -377,6 +381,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"policy-file":              "policy_file",
 		"local-mode":               "local_mode",
 		"seed-file":                "seed_file",
+		"app-state-enabled":        "app_state.enabled",
 		"allow-keyless":            "allow_keyless",
 		"anon-access":              "anon_access",
 		"bootstrap-admin":          "bootstrap_admins",
@@ -620,7 +625,17 @@ type Config struct {
 	LocalMode bool
 	SeedFile  string
 
+	// AppStateEnabled turns on the module that keeps what hosted web apps store
+	// for each user.
+	AppStateEnabled bool
+
 	TestRun bool
+}
+
+// AppStateDir is the storage folder of app state. It can be a volume of
+// its own, so the server never creates it.
+func (c *Config) AppStateDir() string {
+	return filepath.Join(c.DataPath, "app-state")
 }
 
 // -----------------------------------------------------------------------
@@ -708,7 +723,11 @@ func FromViper() (*Config, error) {
 	if jwksCacheFile != "" && !filepath.IsAbs(jwksCacheFile) {
 		jwksCacheFile = filepath.Join(dataPath, jwksCacheFile)
 	}
-	localMode, err := parseLocalMode()
+	localMode, err := parseSwitch("local_mode")
+	if err != nil {
+		return nil, err
+	}
+	appStateEnabled, err := parseSwitch("app_state.enabled")
 	if err != nil {
 		return nil, err
 	}
@@ -825,6 +844,7 @@ func FromViper() (*Config, error) {
 		BootstrapAdmins:      bootstrapAdmins,
 		BootstrapSuperAdmins: bootstrapSuperAdmins,
 		LocalMode:            localMode,
+		AppStateEnabled:      appStateEnabled,
 		SeedFile:             strings.TrimSpace(viper.GetString("seed_file")),
 		TestRun:              viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
