@@ -327,7 +327,8 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsMulticast() ||
 		addr.IsUnspecified() ||
 		cgnatPrefix.Contains(addr) ||
-		webhook.ValidateIPBeforeDial(addr.AsSlice()) != nil
+		// IPv6 addresses that stand for an internal IPv4 address
+		addr.Is6() && webhook.ValidateIPBeforeDial(addr.AsSlice()) != nil
 }
 
 func (d *Backend) repoSyncLock(name string) *sync.Mutex {

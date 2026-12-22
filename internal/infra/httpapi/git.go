@@ -290,6 +290,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 				ctx = domain.WithRepoContext(ctx, repo)
 				r = r.WithContext(ctx)
+				unreadable = false
 			}
 
 			fallthrough
