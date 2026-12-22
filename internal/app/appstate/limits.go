@@ -61,7 +61,7 @@ func staleError(snapshotID string, currentRevision int64) error {
 var (
 	errUserFull = &apiError{
 		http.StatusInsufficientStorage, codeOverQuota,
-		"not saved: this would go over the user's storage limit for app state; deleting slots or conflicts makes room",
+		"not saved: this would go over the user's storage limit for app state; deleting some of it makes room",
 	}
 	errTotalFull = &apiError{
 		http.StatusInsufficientStorage, codeOverQuota,
