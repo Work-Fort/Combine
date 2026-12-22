@@ -43,6 +43,7 @@ func init() {
 		admin.Command,
 		cli.NewWhoamiCmd(),
 		cli.NewSettingsCmd(),
+		cli.NewBundlesCmd(),
 		cli.NewReposCmd(),
 		cli.NewCICmd(),
 		cli.NewUpstreamCmd(),

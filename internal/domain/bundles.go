@@ -16,6 +16,19 @@ const SettingWebBundleBudget = "web_bundle_budget"
 // DefaultWebBundleBudget applies until an administrator sets the budget.
 const DefaultWebBundleBudget = "100GiB"
 
+const (
+	// SettingWebBundleCleanupSchedule says when unneeded web bundles are removed.
+	SettingWebBundleCleanupSchedule = "web_bundle_cleanup_schedule"
+	// SettingWebBundleKeepUnpromoted is how many builds of each app the cleanup
+	// keeps besides those that were ever promoted.
+	SettingWebBundleKeepUnpromoted = "web_bundle_keep_unpromoted"
+	// DefaultWebBundleKeepUnpromoted applies until an administrator sets it.
+	DefaultWebBundleKeepUnpromoted = 20
+	// MaxWebBundleKeepUnpromoted is the most that may be set. The least is 1, so
+	// that the newest build can still be promoted.
+	MaxWebBundleKeepUnpromoted = 10000
+)
+
 // ParseWebBundleBudget returns the bytes of a budget such as 100GiB, or of a
 // plain number of bytes. 0 refuses every upload that needs space.
 func ParseWebBundleBudget(v string) (int64, error) {
@@ -115,6 +128,14 @@ type WebBundlePromotion struct {
 	PromotedAt time.Time
 }
 
+// WebBundleBuild is a bundle as a build of one app. Apps of a project that
+// uploaded the same content share the bundle.
+type WebBundleBuild struct {
+	ProjectID, AppID, Digest string
+	// UploadedAt is when a job last uploaded it for the app.
+	UploadedAt time.Time
+}
+
 // WebBundleStore persists private web bundles. File contents are objects,
 // shared by the bundles of one project. Getters return ErrNotFound.
 type WebBundleStore interface {
@@ -141,6 +162,15 @@ type WebBundleStore interface {
 	// CreateWebBundlePromotion adds a revision. It returns ErrAlreadyExists if
 	// the channel has that revision.
 	CreateWebBundlePromotion(ctx context.Context, p *WebBundlePromotion) error
+
+	// ListRemovableWebBundles returns the builds, oldest first, that were never
+	// promoted on any channel of their app and are not among the keep newest
+	// such builds of it.
+	ListRemovableWebBundles(ctx context.Context, keep int) ([]WebBundleBuild, error)
+	// DeleteWebBundleOfApp deletes the receipts of a build. If no other app has
+	// the bundle, it deletes that too and returns the deleted objects: those
+	// that no other bundle and no upload uses.
+	DeleteWebBundleOfApp(ctx context.Context, projectID, appID, digest string) ([]WebBundleContent, error)
 
 	GetWebBundleUpload(ctx context.Context, id string) (*WebBundleUpload, error)
 	GetWebBundleUploadByJob(ctx context.Context, job WebBundleJob) (*WebBundleUpload, error)
