@@ -2,41 +2,25 @@
 // Flow's action queue, read in the browser as the signed-in user: Scope
 // proxies /forts/<fort>/api/flow/* to Flow with the session (the same way it
 // serves Combine's own apiBase), so there is no token here.
-import type { JsonValue } from '@bufbuild/protobuf';
+import type { JsonObject, JsonValue } from '@bufbuild/protobuf';
 import {
   fromWireJson,
   NotificationDismissedSchema,
   NotificationSchema,
+  SearchWorkItemsResponseSchema,
   ServiceManifestSchema,
   type Notification,
   type NotificationDismissed,
+  type SearchWorkItemsResponse,
+  type WorkItemPullRequest,
+  type WorkItemRow,
 } from '@workfort/proto';
 import { qs } from '../client';
 import type { Query } from './nav';
 import type { Route } from './routes';
 
-/** The pull request or Combine branch a Flow work item is linked to (Flow v0.81.0). */
-export interface FlowPRLink {
-  forge?: string;
-  /** The forge repository (`owner/name`). */
-  repo?: string;
-  /** The forge's pull request number; absent or 0 before it is published. */
-  number?: number;
-  url?: string;
-  state?: string;
-  combine_repo?: string;
-  combine_branch?: string;
-}
-
-/** The fields of a GET /v1/items row used here. */
-export interface FlowItem {
-  id: string;
-  title: string;
-  /** What the item waits for from the caller: assigned, approval or both. */
-  action_kind?: string;
-  updated_at?: string;
-  pr: FlowPRLink;
-}
+/** A GET /v1/items row with the pull request or Combine branch it is linked to (Flow v0.81.0). */
+export type FlowItem = WorkItemRow & { pr: WorkItemPullRequest };
 
 export interface AttentionPage {
   items: FlowItem[];
@@ -86,31 +70,38 @@ function problemOfStatus(status: number): FlowProblem {
 /** Loads a page of the attention list; rejects with a FlowError. */
 export async function fetchAttention(base: string, limit: number, offset: number): Promise<AttentionPage> {
   let res: Response;
-  let body: { items?: unknown; total?: unknown } | null;
+  let body: JsonValue;
   try {
     res = await fetch(`${base}${attentionPath(limit, offset)}`, {
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
     });
     if (!res.ok) throw new FlowError(problemOfStatus(res.status));
-    body = (await res.json()) as typeof body;
+    body = (await res.json()) as JsonValue;
   } catch (err) {
     // A network error, or a body that isn't JSON (a login or fallback page).
     throw err instanceof FlowError ? err : new FlowError('unavailable');
   }
-  if (!body || typeof body !== 'object' || typeof body.total !== 'number') throw new FlowError('unavailable');
-  // ProtoJSON leaves out empty lists, so no items is fine when there are none.
-  if (body.items === undefined && body.total === 0) return { items: [], total: 0, offset };
-  if (!Array.isArray(body.items)) throw new FlowError('unavailable');
-  const items = body.items as (Partial<FlowItem> | null)[];
+  let list: SearchWorkItemsResponse;
+  try {
+    list = fromWireJson(SearchWorkItemsResponseSchema, body);
+  } catch {
+    throw new FlowError('unavailable');
+  }
+  const { items, total } = list;
+  if (total === undefined) throw new FlowError('unavailable');
+  // ProtoJSON leaves out empty lists, so no items is fine when this page has
+  // none: an empty list, or a page past the end (the caller goes back to the
+  // last one). The decoded list is empty either way, so this looks at the JSON.
+  if (offset < total && (body as JsonObject).items == null) throw new FlowError('unavailable');
   // An older Flow ignores has_pr and returns items without a link.
-  if (items.some((i) => !i?.pr)) throw new FlowError('outdated');
-  return { items: items as FlowItem[], total: body.total, offset };
+  if (!items.every((i): i is FlowItem => !!i.pr)) throw new FlowError('outdated');
+  return { items, total, offset };
 }
 
 /** The Combine repository of a link; '' when unset or not a plain path. */
-export function combineRepo(pr: FlowPRLink): string {
-  const repo = (pr.combine_repo ?? '').trim();
+export function combineRepo(pr: WorkItemPullRequest): string {
+  const repo = pr.combineRepo.trim();
   return repo.split('/').some((s) => s === '' || s === '.' || s === '..') ? '' : repo;
 }
 
@@ -121,16 +112,16 @@ export type AttentionLink = { to: Route; query?: Query } | { url: string };
  * comparison of its branch with the default branch, else the forge's own page
  * (https only, since the URL comes from a work item field), else nowhere.
  */
-export function attentionLink(pr: FlowPRLink): AttentionLink | null {
+export function attentionLink(pr: WorkItemPullRequest): AttentionLink | null {
   const repo = combineRepo(pr);
-  if (repo && Number.isSafeInteger(pr.number) && pr.number! > 0) {
-    return { to: { kind: 'upstream-pull', repo, number: pr.number! } };
+  if (repo && pr.number > 0) {
+    return { to: { kind: 'upstream-pull', repo, number: pr.number } };
   }
-  const branch = (pr.combine_branch ?? '').trim().replace(/^refs\/heads\//, '');
+  const branch = pr.combineBranch.trim().replace(/^refs\/heads\//, '');
   // The compare page's base defaults to the default branch.
   if (repo && branch) return { to: { kind: 'compare', repo }, query: { head: branch } };
   try {
-    const url = new URL(pr.url ?? '');
+    const url = new URL(pr.url);
     if (url.protocol === 'https:') return { url: url.href };
   } catch {
     // Not an absolute URL.

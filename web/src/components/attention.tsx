@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The "Needs my attention" mode of the pull request index: the caller's open
 // Flow actions that have a pull request.
+import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { For, Match, onCleanup, Show, Switch } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { attentionLink, combineRepo, fetchAttention, flowBase, flowProblem, watchFlow, type AttentionPage, type FlowItem, type FlowProblem } from '../lib/flow';
@@ -100,12 +101,12 @@ function TitleCell(props: { item: FlowItem }) {
           )}
         </Match>
       </Switch>
-      <Show when={pr().number || pr().combine_branch}>
+      <Show when={pr().number || pr().combineBranch}>
         <span data-void-type="caption">
           <Show when={pr().number}>#{pr().number}</Show>
-          <Show when={pr().number && pr().combine_branch}> · </Show>
-          <Show when={pr().combine_branch}>
-            <code>{pr().combine_branch}</code>
+          <Show when={pr().number && pr().combineBranch}> · </Show>
+          <Show when={pr().combineBranch}>
+            <code>{pr().combineBranch}</code>
           </Show>
         </span>
       </Show>
@@ -167,14 +168,14 @@ export function AttentionList(props: { page: AttentionPage | undefined; paginati
                       </td>
                       <td>
                         <Show when={item.pr.state} fallback={<span class="cmb-muted">—</span>}>
-                          <PullStatusBadge status={item.pr.state!.toLowerCase()} />
+                          <PullStatusBadge status={item.pr.state.toLowerCase()} />
                         </Show>
                       </td>
                       <td>
-                        <ActionCell kind={item.action_kind} />
+                        <ActionCell kind={item.actionKind} />
                       </td>
                       <td>
-                        <Time iso={item.updated_at} />
+                        <Time iso={item.updatedAt && timestampDate(item.updatedAt).toISOString()} />
                       </td>
                     </tr>
                   )}
