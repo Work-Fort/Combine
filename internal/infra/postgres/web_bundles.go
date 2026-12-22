@@ -20,18 +20,25 @@ func lockWebBundles(ctx context.Context, q querier) error {
 	return nil
 }
 
-const webBundleReceiptColumns = `project_id, game_id, job_id, upload_id, source_sha, digest, uploaded_at`
+const webBundleReceiptColumns = `project_id, game_id, job_id, upload_id, source_sha, digest, uploaded_at, caller, owner_kind, owner_id`
+
+// scanWebBundleUploader sets u from nullable columns.
+func scanWebBundleUploader(u *domain.WebBundleUploader, caller, kind, id sql.NullString) {
+	u.Caller, u.Owner = caller.String, domain.Principal{Kind: kind.String, ID: id.String}
+}
 
 func scanWebBundleReceipt(row *sql.Row) (*domain.WebBundleReceipt, error) {
 	var r domain.WebBundleReceipt
 	var at int64
-	err := row.Scan(&r.ProjectID, &r.GameID, &r.JobID, &r.UploadID, &r.SourceSHA, &r.Digest, &at)
+	var caller, kind, id sql.NullString
+	err := row.Scan(&r.ProjectID, &r.GameID, &r.JobID, &r.UploadID, &r.SourceSHA, &r.Digest, &at, &caller, &kind, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get web bundle receipt: %w", err)
 	}
+	scanWebBundleUploader(&r.WebBundleUploader, caller, kind, id)
 	r.UploadedAt = time.Unix(at, 0).UTC()
 	return &r, nil
 }
@@ -49,8 +56,9 @@ func getWebBundleReceiptByUpload(ctx context.Context, q querier, uploadID string
 
 func createWebBundleReceipt(ctx context.Context, q querier, r *domain.WebBundleReceipt) error {
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO web_bundle_receipts (`+webBundleReceiptColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		r.ProjectID, r.GameID, r.JobID, r.UploadID, r.SourceSHA, r.Digest, r.UploadedAt.Unix())
+		`INSERT INTO web_bundle_receipts (`+webBundleReceiptColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		r.ProjectID, r.GameID, r.JobID, r.UploadID, r.SourceSHA, r.Digest, r.UploadedAt.Unix(),
+		nullString(r.Caller), nullString(r.Owner.Kind), nullString(r.Owner.ID))
 	if isUniqueViolation(err) {
 		return domain.ErrAlreadyExists
 	}
@@ -94,18 +102,20 @@ func getWebBundleOfApp(ctx context.Context, q querier, projectID, appID, digest 
 	return &b, nil
 }
 
-const selectWebBundleUpload = `SELECT id, project_id, game_id, job_id, source_sha, digest, manifest, created_at, expires_at FROM web_bundle_uploads `
+const selectWebBundleUpload = `SELECT id, project_id, game_id, job_id, source_sha, digest, manifest, created_at, expires_at, caller, owner_kind, owner_id FROM web_bundle_uploads `
 
 func scanWebBundleUpload(ctx context.Context, q querier, row *sql.Row) (*domain.WebBundleUpload, error) {
 	var u domain.WebBundleUpload
 	var created, expires int64
-	err := row.Scan(&u.ID, &u.ProjectID, &u.GameID, &u.JobID, &u.SourceSHA, &u.Digest, &u.Manifest, &created, &expires)
+	var caller, kind, id sql.NullString
+	err := row.Scan(&u.ID, &u.ProjectID, &u.GameID, &u.JobID, &u.SourceSHA, &u.Digest, &u.Manifest, &created, &expires, &caller, &kind, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get web bundle upload: %w", err)
 	}
+	scanWebBundleUploader(&u.WebBundleUploader, caller, kind, id)
 	u.CreatedAt, u.ExpiresAt = time.Unix(created, 0).UTC(), time.Unix(expires, 0).UTC()
 
 	rows, err := q.QueryContext(ctx,
@@ -137,9 +147,10 @@ func getWebBundleUploadByJob(ctx context.Context, q querier, job domain.WebBundl
 
 func createWebBundleUpload(ctx context.Context, q querier, u *domain.WebBundleUpload) error {
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO web_bundle_uploads (id, project_id, game_id, job_id, source_sha, digest, manifest, created_at, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		u.ID, u.ProjectID, u.GameID, u.JobID, u.SourceSHA, u.Digest, u.Manifest, u.CreatedAt.Unix(), u.ExpiresAt.Unix())
+		`INSERT INTO web_bundle_uploads (id, project_id, game_id, job_id, source_sha, digest, manifest, created_at, expires_at, caller, owner_kind, owner_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		u.ID, u.ProjectID, u.GameID, u.JobID, u.SourceSHA, u.Digest, u.Manifest, u.CreatedAt.Unix(), u.ExpiresAt.Unix(),
+		nullString(u.Caller), nullString(u.Owner.Kind), nullString(u.Owner.ID))
 	if isUniqueViolation(err) {
 		return domain.ErrAlreadyExists
 	}

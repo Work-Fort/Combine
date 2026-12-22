@@ -115,8 +115,10 @@ func (s *Service) locked(ctx context.Context, fn func(tx domain.Store) error) er
 }
 
 // Begin declares a bundle and reserves space for the files that its project
-// does not store yet. CheckTarget must have accepted req.
-func (s *Service) Begin(ctx context.Context, req *combinev1.BeginWebBundleUploadRequest) (*combinev1.BeginWebBundleUploadResponse, error) {
+// does not store yet. CheckTarget must have accepted req, and caller must be
+// allowed to upload for the owner that req names. Only caller may continue the
+// upload.
+func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.BeginWebBundleUploadRequest) (*combinev1.BeginWebBundleUploadResponse, error) {
 	contents, err := checkManifest(req.GetManifest())
 	if err != nil {
 		return nil, err
@@ -137,7 +139,12 @@ func (s *Service) Begin(ctx context.Context, req *combinev1.BeginWebBundleUpload
 	now := s.now()
 	job := domain.WebBundleJob{ProjectID: req.GetProjectId(), GameID: appID(req), JobID: req.GetJobId()}
 	next := &domain.WebBundleUpload{
-		ID: "upl_" + rand.Text(), WebBundleJob: job, SourceSHA: req.GetSourceSha(), Digest: Digest(req.GetManifest()),
+		ID: "upl_" + rand.Text(), WebBundleJob: job,
+		WebBundleUploader: domain.WebBundleUploader{
+			Caller: caller,
+			Owner:  domain.Principal{Kind: req.GetOwner().GetKind(), ID: req.GetOwner().GetId()},
+		},
+		SourceSHA: req.GetSourceSha(), Digest: Digest(req.GetManifest()),
 		Manifest: string(manifest), CreatedAt: now, ExpiresAt: now.Add(UploadTTL), Files: contents,
 	}
 	resp := &combinev1.BeginWebBundleUploadResponse{}
@@ -158,7 +165,7 @@ func (s *Service) Begin(ctx context.Context, req *combinev1.BeginWebBundleUpload
 		id, reserves := next.ID, true
 		current, err := tx.GetWebBundleUploadByJob(ctx, job)
 		switch {
-		case err == nil && current.Digest == next.Digest && current.SourceSHA == next.SourceSHA:
+		case err == nil && current.Digest == next.Digest && current.SourceSHA == next.SourceSHA && current.WebBundleUploader == next.WebBundleUploader:
 			// Its space is reserved already.
 			id, reserves = current.ID, false
 			if err := tx.ExtendWebBundleUpload(ctx, id, next.ExpiresAt); err != nil {
@@ -229,20 +236,21 @@ func (s *Service) Begin(ctx context.Context, req *combinev1.BeginWebBundleUpload
 	return resp, nil
 }
 
-// Target returns the job that an upload or its receipt belongs to.
-func (s *Service) Target(ctx context.Context, uploadID string) (domain.WebBundleJob, error) {
+// Target returns the job that an upload or its receipt belongs to, and who
+// uploads it.
+func (s *Service) Target(ctx context.Context, uploadID string) (domain.WebBundleJob, domain.WebBundleUploader, error) {
 	receipt, err := s.store.GetWebBundleReceiptByUpload(ctx, uploadID)
 	if err == nil {
-		return receipt.WebBundleJob, nil
+		return receipt.WebBundleJob, receipt.WebBundleUploader, nil
 	}
 	if !errors.Is(err, domain.ErrNotFound) {
-		return domain.WebBundleJob{}, err
+		return domain.WebBundleJob{}, domain.WebBundleUploader{}, err
 	}
 	upload, err := s.upload(ctx, s.store, uploadID)
 	if err != nil {
-		return domain.WebBundleJob{}, err
+		return domain.WebBundleJob{}, domain.WebBundleUploader{}, err
 	}
-	return upload.WebBundleJob, nil
+	return upload.WebBundleJob, upload.WebBundleUploader, nil
 }
 
 // upload returns an upload that has not expired.
@@ -472,7 +480,7 @@ func (s *Service) Complete(ctx context.Context, uploadID string) (*combinev1.Web
 			return err
 		}
 		receipt = &domain.WebBundleReceipt{
-			WebBundleJob: upload.WebBundleJob, UploadID: uploadID, SourceSHA: upload.SourceSHA, Digest: digest, UploadedAt: now,
+			WebBundleJob: upload.WebBundleJob, WebBundleUploader: upload.WebBundleUploader, UploadID: uploadID, SourceSHA: upload.SourceSHA, Digest: digest, UploadedAt: now,
 		}
 		if err := tx.CreateWebBundleReceipt(ctx, receipt); err != nil {
 			return err

@@ -137,7 +137,7 @@ func request(job, commit string, m *combinev1.WebBundleManifest) *combinev1.Begi
 
 func (e *env) begin(req *combinev1.BeginWebBundleUploadRequest) *combinev1.BeginWebBundleUploadResponse {
 	e.Helper()
-	resp, err := e.svc.Begin(e.Context(), req)
+	resp, err := e.svc.Begin(e.Context(), "sub-bot", req)
 	if err != nil {
 		e.Fatalf("begin: %v", err)
 	}
@@ -242,9 +242,9 @@ func TestUploadAndReceipts(t *testing.T) {
 		e.usage(16)
 
 		// The job is done, so it cannot change its mind.
-		_, err = e.svc.Begin(e.Context(), request("job1", commitA, bundle("other")))
+		_, err = e.svc.Begin(e.Context(), "sub-bot", request("job1", commitA, bundle("other")))
 		wantCode(t, err, CodeJobConflict)
-		_, err = e.svc.Begin(e.Context(), request("job1", commitB, m))
+		_, err = e.svc.Begin(e.Context(), "sub-bot", request("job1", commitB, m))
 		wantCode(t, err, CodeJobConflict)
 	})
 }
@@ -332,18 +332,18 @@ func TestBudget(t *testing.T) {
 	onStores(t, func(e *env) {
 		e.budget("10")
 		first := e.begin(request("job1", commitA, bundle("123456"))) // reserves 6
-		_, err := e.svc.Begin(e.Context(), request("job2", commitA, bundle("abcde")))
+		_, err := e.svc.Begin(e.Context(), "sub-bot", request("job2", commitA, bundle("abcde")))
 		wantCode(t, err, CodeOverBudget)
 		e.usage(6)
 		e.put(first.GetUploadId(), "123456")
 		e.complete(first.GetUploadId())
 
-		_, err = e.svc.Begin(e.Context(), request("job2", commitA, bundle("abcde")))
+		_, err = e.svc.Begin(e.Context(), "sub-bot", request("job2", commitA, bundle("abcde")))
 		wantCode(t, err, CodeOverBudget)
 		second := e.begin(request("job2", commitA, bundle("abcd"))) // exactly full
 
 		// A replacement that does not fit leaves the unfinished upload alone.
-		_, err = e.svc.Begin(e.Context(), request("job2", commitA, bundle("abcde")))
+		_, err = e.svc.Begin(e.Context(), "sub-bot", request("job2", commitA, bundle("abcde")))
 		wantCode(t, err, CodeOverBudget)
 		e.put(second.GetUploadId(), "abcd")
 
@@ -351,7 +351,7 @@ func TestBudget(t *testing.T) {
 		e.budget("0")
 		e.complete(e.begin(request("job3", commitB, bundle("123456"))).GetUploadId())
 		e.complete(second.GetUploadId())
-		_, err = e.svc.Begin(e.Context(), request("job4", commitA, bundle("x")))
+		_, err = e.svc.Begin(e.Context(), "sub-bot", request("job4", commitA, bundle("x")))
 		wantCode(t, err, CodeOverBudget)
 		e.usage(10)
 		e.files(2)
@@ -367,7 +367,7 @@ func TestBudgetConcurrent(t *testing.T) {
 		for i := range 20 {
 			wg.Go(func() {
 				content := fmt.Sprintf("content %02d", i) // 10 bytes
-				_, err := e.svc.Begin(context.Background(), request(fmt.Sprint("job", i), commitA, bundle(content)))
+				_, err := e.svc.Begin(context.Background(), "sub-bot", request(fmt.Sprint("job", i), commitA, bundle(content)))
 				results <- err
 			})
 		}
@@ -654,4 +654,49 @@ type countingReader struct{ n int }
 func (c *countingReader) Read(p []byte) (int, error) {
 	c.n += len(p)
 	return copy(p, bytes.Repeat([]byte("x"), len(p))), nil
+}
+
+// Only the caller and owner that began an upload get it back. Anyone else who
+// may upload to the app starts a new one, so nobody is stuck with an upload that
+// they cannot continue.
+func TestBeginBindsUploader(t *testing.T) {
+	onStores(t, func(e *env) {
+		begin := func(caller, kind, owner string) *combinev1.BeginWebBundleUploadResponse {
+			t.Helper()
+			req := request("job", commitA, bundle("page", "wasm"))
+			if owner != "" {
+				req.Owner = &combinev1.UploadOwner{Kind: kind, Id: owner}
+			}
+			resp, err := e.svc.Begin(e.Context(), caller, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp
+		}
+		last := begin("sub-bot", "user", "sub-ann").GetUploadId()
+		if again := begin("sub-bot", "user", "sub-ann").GetUploadId(); again != last {
+			t.Errorf("the same uploader got %s, not %s", again, last)
+		}
+		e.put(last, "page")
+		for _, c := range [][3]string{{"sub-bot", "agent", "sub-ann"}, {"sub-bot", "user", "sub-bob"}, {"sub-bot", "", ""}, {"sub-ops", "", ""}} {
+			next := begin(c[0], c[1], c[2])
+			if next.GetUploadId() == last {
+				t.Errorf("%v continues the upload of another", c)
+			}
+			// What is stored stays.
+			e.missing(next, "wasm")
+			_, err := e.svc.Complete(e.Context(), last)
+			wantCode(t, err, CodeUploadNotFound)
+			last = next.GetUploadId()
+		}
+		e.usage(8)
+
+		last = begin("sub-bot", "agent", "builder").GetUploadId()
+		e.put(last, "wasm")
+		e.complete(last)
+		want := domain.WebBundleUploader{Caller: "sub-bot", Owner: domain.Principal{Kind: "agent", ID: "builder"}}
+		if _, by, err := e.svc.Target(e.Context(), last); err != nil || by != want {
+			t.Errorf("the receipt has %+v, %v; want %+v", by, err, want)
+		}
+	})
 }

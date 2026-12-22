@@ -103,63 +103,94 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
+	owner := domain.Principal{Kind: req.GetOwner().GetKind(), ID: req.GetOwner().GetId()}
 	if req.GetOwner() == nil {
 		if !checkBundlePolicy(w, r, policy.CapBundleUpload, projectID, appID) {
 			return
 		}
-	} else if !mayUploadForOwner(r.Context(), req.GetOwner(), projectID, appID) {
+	} else if !mayUploadForOwner(r.Context(), owner, projectID, appID) {
 		// One answer for every reason, so that it doesn't tell which owners
 		// exist or may upload.
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
-	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), &req)
+	caller, _ := auth.IdentityFromContext(r.Context())
+	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), caller.Subject, &req)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
-	fields := []any{"principal", caller.Subject, "project", projectID, "app", appID, "job_id", req.GetJobId()}
-	if o := req.GetOwner(); o != nil {
-		fields = append(fields, "owner", o.GetKind()+":"+o.GetId())
-	}
-	log.FromContext(r.Context()).Info("web bundle upload began", fields...)
+	logBundleUpload(r.Context(), "web bundle upload began",
+		domain.WebBundleJob{ProjectID: projectID, GameID: appID, JobID: req.GetJobId()},
+		domain.WebBundleUploader{Caller: caller.Subject, Owner: owner})
 	writeProto(w, r, http.StatusOK, resp)
 }
 
 // mayUploadForOwner reports whether the caller may name an owner, and owner may
 // upload to the app.
-func mayUploadForOwner(ctx context.Context, o *combinev1.UploadOwner, projectID, appID string) bool {
+func mayUploadForOwner(ctx context.Context, owner domain.Principal, projectID, appID string) bool {
 	pol := policy.ActiveFromContext(ctx)
 	if pol == nil || !authorize(ctx, policy.CapBundleUploadForOwner, "", "") {
 		return false
 	}
-	owner := domain.Principal{Kind: o.GetKind(), ID: o.GetId()}
 	return pol.AllowsOwner(owner, policy.CapBundleUpload, policy.BundleTarget(projectID, appID))
 }
 
-// authorizeBundleUpload requires bundle:upload for the game of an upload.
-func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundles.Service, string, bool) {
-	if _, ok := auth.IdentityFromContext(r.Context()); !ok {
+// bundleUpload is an upload that the caller may continue.
+type bundleUpload struct {
+	svc *bundles.Service
+	id  string
+	job domain.WebBundleJob
+	by  domain.WebBundleUploader
+}
+
+// authorizeBundleUpload requires that the caller began the upload and that its
+// owner, or without one the caller, may still upload to the app.
+func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundleUpload, bool) {
+	forbidden := func() (*bundleUpload, bool) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-		return nil, "", false
+		return nil, false
 	}
-	svc, id := backend.FromContext(r.Context()).Bundles(), mux.Vars(r)["upload"]
-	target, err := svc.Target(r.Context(), id)
-	if err != nil {
+	caller, ok := auth.IdentityFromContext(r.Context())
+	if !ok {
+		return forbidden()
+	}
+	u := &bundleUpload{svc: backend.FromContext(r.Context()).Bundles(), id: mux.Vars(r)["upload"]}
+	var err error
+	if u.job, u.by, err = u.svc.Target(r.Context(), u.id); err != nil {
 		writeBundleError(w, r, err)
-		return nil, "", false
+		return nil, false
 	}
-	return svc, id, checkBundlePolicy(w, r, policy.CapBundleUpload, target.ProjectID, target.GameID)
+	// Uploads from before the caller was recorded have none.
+	if u.by.Caller == "" || u.by.Caller != caller.Subject {
+		return forbidden()
+	}
+	if u.by.Owner == (domain.Principal{}) {
+		return u, checkBundlePolicy(w, r, policy.CapBundleUpload, u.job.ProjectID, u.job.GameID)
+	}
+	if !mayUploadForOwner(r.Context(), u.by.Owner, u.job.ProjectID, u.job.GameID) {
+		return forbidden()
+	}
+	return u, true
+}
+
+// logBundleUpload logs a step of an upload with who makes it and for whom.
+func logBundleUpload(ctx context.Context, msg string, job domain.WebBundleJob, by domain.WebBundleUploader) {
+	// The log library reserves the key "caller".
+	fields := []any{"principal", by.Caller, "project", job.ProjectID, "app", job.GameID, "job_id", job.JobID}
+	if by.Owner != (domain.Principal{}) {
+		fields = append(fields, "owner", by.Owner.Kind+":"+by.Owner.ID)
+	}
+	log.FromContext(ctx).Info(msg, fields...)
 }
 
 func handleUploadBundleFile(w http.ResponseWriter, r *http.Request) {
-	svc, id, ok := authorizeBundleUpload(w, r)
+	u, ok := authorizeBundleUpload(w, r)
 	if !ok {
 		return
 	}
 	rc := http.NewResponseController(w)
-	resp, err := svc.StoreFile(r.Context(), id, mux.Vars(r)["sha256"], r.ContentLength, &steadyReader{r: r.Body, rc: rc})
+	resp, err := u.svc.StoreFile(r.Context(), u.id, mux.Vars(r)["sha256"], r.ContentLength, &steadyReader{r: r.Body, rc: rc})
 	// Best effort, like setting it: the connection may serve more requests.
 	_ = rc.SetReadDeadline(time.Time{})
 	if err != nil {
@@ -182,14 +213,15 @@ func (s *steadyReader) Read(p []byte) (int, error) {
 }
 
 func handleCompleteBundleUpload(w http.ResponseWriter, r *http.Request) {
-	svc, id, ok := authorizeBundleUpload(w, r)
+	u, ok := authorizeBundleUpload(w, r)
 	if !ok {
 		return
 	}
-	receipt, err := svc.Complete(r.Context(), id)
+	receipt, err := u.svc.Complete(r.Context(), u.id)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
+	logBundleUpload(r.Context(), "web bundle upload completed", u.job, u.by)
 	writeProto(w, r, http.StatusOK, &combinev1.CompleteWebBundleUploadResponse{Receipt: receipt})
 }

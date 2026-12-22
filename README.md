@@ -247,6 +247,8 @@ defines the digest, the path rules and the error codes.
   same job replaces its unfinished upload, and gets `409 job_conflict` once the
   upload is complete.
 - An upload that receives no file for an hour is dropped and its space released.
+- Only the caller that began an upload can send its files and complete it, and
+  each call checks `bundle:upload` again. Others get `403 forbidden`.
 - Uploading never changes which build is live, and nothing is synced upstream.
 - `app_id` names the app. The deprecated `game_id` still works in its place;
   if both are sent they must be equal. Receipts carry both.
