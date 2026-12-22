@@ -42,6 +42,7 @@ type env struct {
 	*testing.T
 	svc   *Service
 	store domain.Store
+	logs  *bytes.Buffer
 	mu    sync.Mutex
 	clock time.Time
 }
@@ -62,8 +63,9 @@ func onStores(t *testing.T, fn func(e *env)) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = st.Close() })
-			logger := log.New(io.Discard)
-			e := &env{T: t, store: st, clock: time.Now()}
+			logs := &bytes.Buffer{}
+			logger := log.NewWithOptions(logs, log.Options{Formatter: log.JSONFormatter})
+			e := &env{T: t, store: st, logs: logs, clock: time.Now()}
 			e.svc = New(st, settings.New(st, nil, logger), filepath.Join(t.TempDir(), "bundles"), logger)
 			e.svc.now = func() time.Time {
 				e.mu.Lock()
@@ -111,6 +113,17 @@ func (e *env) files(want int) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) || n != want {
 		e.Errorf("%d files on disk, %v; want %d", n, err, want)
 	}
+}
+
+// logged checks that one log line contains all parts.
+func (e *env) logged(parts ...string) {
+	e.Helper()
+	for line := range strings.Lines(e.logs.String()) {
+		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(line, p) }) {
+			return
+		}
+	}
+	e.Errorf("no log line has %q: %s", parts, e.logs)
 }
 
 func wantCode(t testing.TB, err error, code string) {
@@ -423,6 +436,7 @@ func TestAbandonedUploads(t *testing.T) {
 		if _, err := e.svc.StoreFile(e.Context(), dead, sum("never sent"), -1, strings.NewReader("never sent")); err == nil {
 			t.Error("stored a file of an expired upload")
 		}
+		e.logged("dropped an abandoned web bundle upload", `"app":"game_1"`)
 		e.usage(10 + 6)
 		e.files(3)
 		e.complete(active)
@@ -440,6 +454,7 @@ func TestReplaceUnfinishedUpload(t *testing.T) {
 
 		next := e.begin(request("job", commitA, bundle("common", "newer")))
 		e.missing(next, "newer")
+		e.logged("replaced an unfinished web bundle upload", `"app":"game_1"`)
 		e.usage(11)
 		e.files(1)
 		_, err := e.svc.StoreFile(e.Context(), old, sum("xyz"), 3, strings.NewReader("xyz"))

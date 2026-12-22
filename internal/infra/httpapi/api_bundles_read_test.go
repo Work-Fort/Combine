@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,6 +190,68 @@ func TestBundleUploadAPI_AppID(t *testing.T) {
 			t.Errorf("%s: two different IDs = %d: %s", user, code, body)
 		}
 	}
+}
+
+// Either field names the app on every step of an upload.
+func TestBundleUploadAPI_AppIDFields(t *testing.T) {
+	var logged bytes.Buffer
+	call := newPolicyAPIOn(t, openTestStore(t), policy.Bootstrap{Admins: []string{"root"}}, log.NewWithOptions(&logged, log.Options{Formatter: log.JSONFormatter}))
+	expect := func(want int, method, path, body string, into proto.Message) {
+		t.Helper()
+		code, resp := call("bot", method, path, body)
+		if code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, resp)
+		}
+		if into != nil {
+			if err := wire.Unmarshal([]byte(resp), into); err != nil {
+				t.Fatalf("%s: %v", resp, err)
+			}
+		}
+	}
+	// The policy target is the resolved app.
+	if code, resp := call("root", "PUT", "/policy", `{"combine": [
+		{"repo": "bundle:prj_1/app_1", "principals": ["bot"], "capabilities": ["bundle:upload"]}
+	]}`); code != 200 {
+		t.Fatalf("policy = %d: %s", code, resp)
+	}
+	request := func(job, app, old string) string {
+		req := bundleRequest("prj_1", old, job, "page")
+		req.AppId = app
+		return mustWire(t, req)
+	}
+	for job, c := range map[string]struct{ app, old string }{
+		"app_id": {"app_1", ""}, "game_id": {"", "app_1"}, "both": {"app_1", "app_1"},
+	} {
+		t.Run(job, func(t *testing.T) {
+			logged.Reset()
+			var up combinev1.BeginWebBundleUploadResponse
+			expect(200, "POST", "/bundles/uploads", request(job, c.app, c.old), &up)
+			path := "/bundles/uploads/" + up.GetUploadId()
+			expect(200, "PUT", path+"/files/"+bundleSum("page"), "page", nil)
+			var done combinev1.CompleteWebBundleUploadResponse
+			expect(200, "POST", path+"/complete", "", &done)
+			if r := done.GetReceipt(); r.GetAppId() != "app_1" || r.GetGameId() != "app_1" {
+				t.Errorf("receipt = %v", r)
+			}
+			if n := strings.Count(logged.String(), `"app":"app_1"`); n != 2 {
+				t.Errorf("%d log lines name the app, want 2: %s", n, &logged)
+			}
+			// It is stored under the resolved app, whichever field names it.
+			for _, retry := range []string{request(job, "app_1", ""), request(job, "", "app_1")} {
+				var again combinev1.BeginWebBundleUploadResponse
+				expect(200, "POST", "/bundles/uploads", retry, &again)
+				if !proto.Equal(again.GetReceipt(), done.GetReceipt()) {
+					t.Errorf("retry = %v, want the receipt %v", &again, done.GetReceipt())
+				}
+			}
+		})
+	}
+	var refused combinev1.WebBundleError
+	expect(400, "POST", "/bundles/uploads", request("differ", "app_1", "app_2"), &refused)
+	if refused.GetCode() != "invalid_request" {
+		t.Errorf("two different IDs = %v", &refused)
+	}
+	expect(403, "POST", "/bundles/uploads", request("other", "app_2", ""), nil)
 }
 
 func TestUIHealthNamesBundleAPI(t *testing.T) {
