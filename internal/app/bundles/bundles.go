@@ -82,13 +82,17 @@ type Service struct {
 	// request at a time writes a file of an upload, so what is on disk never
 	// exceeds what the upload reserved.
 	receiving map[string]chan struct{}
+
+	// promoted has an element while a promotion is not in the promoted folder.
+	promoted chan struct{}
 }
 
-// New returns a Service that keeps its files in dir.
+// New returns a Service that keeps its files in dir, and those of promoted builds
+// in PromotedDir next to it too.
 func New(store domain.Store, settings *settings.Service, dir string, logger *log.Logger) *Service {
 	return &Service{
 		store: store, settings: settings, dir: dir, logger: logger, now: time.Now,
-		receiving: make(map[string]chan struct{}),
+		receiving: make(map[string]chan struct{}), promoted: make(chan struct{}, 1),
 	}
 }
 
@@ -626,18 +630,29 @@ func (s *Service) removeStaleTemps() error {
 	return nil
 }
 
-// Run sweeps until ctx is done.
+// Run sweeps and keeps the promoted folder up to date until ctx is done. It
+// repairs the folder when it starts. Call it only once.
 func (s *Service) Run(ctx context.Context) {
-	ticker := time.NewTicker(SweepInterval)
-	defer ticker.Stop()
-	for {
+	backedUp := s.updateBackup(ctx)
+	sweep := func() {
 		if err := s.Sweep(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Error("failed to drop abandoned web bundle uploads", "err", err)
 		}
+	}
+	sweep()
+	ticker := time.NewTicker(SweepInterval)
+	defer ticker.Stop()
+	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.promoted:
+			backedUp = s.updateBackup(ctx)
 		case <-ticker.C:
+			sweep()
+			if !backedUp {
+				backedUp = s.updateBackup(ctx)
+			}
 		}
 	}
 }

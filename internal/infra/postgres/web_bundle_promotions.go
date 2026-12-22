@@ -53,6 +53,39 @@ func createWebBundlePromotion(ctx context.Context, q querier, p *domain.WebBundl
 	return nil
 }
 
+func listPromotedWebBundles(ctx context.Context, q querier) ([]domain.WebBundle, error) {
+	rows, err := q.QueryContext(ctx,
+		`WITH live AS (
+		   SELECT p.project_id, p.app_id, p.channel, p.digest FROM web_bundle_promotions p
+		   WHERE p.revision = (SELECT MAX(m.revision) FROM web_bundle_promotions m
+		     WHERE m.project_id = p.project_id AND m.app_id = p.app_id AND m.channel = p.channel)
+		 ), prior AS (
+		   SELECT p.project_id, p.digest FROM web_bundle_promotions p
+		   JOIN live l ON l.project_id = p.project_id AND l.app_id = p.app_id AND l.channel = p.channel
+		   WHERE p.revision = (SELECT MAX(m.revision) FROM web_bundle_promotions m
+		     WHERE m.project_id = p.project_id AND m.app_id = p.app_id AND m.channel = p.channel AND m.digest <> l.digest)
+		 )
+		 SELECT b.project_id, b.digest, b.manifest, b.created_at FROM web_bundles b
+		 JOIN (SELECT project_id, digest FROM live UNION SELECT project_id, digest FROM prior) k
+		   ON k.project_id = b.project_id AND k.digest = b.digest
+		 ORDER BY b.project_id, b.digest`)
+	if err != nil {
+		return nil, fmt.Errorf("list promoted web bundles: %w", err)
+	}
+	defer rows.Close()
+	var bundles []domain.WebBundle
+	for rows.Next() {
+		var b domain.WebBundle
+		var created int64
+		if err := rows.Scan(&b.ProjectID, &b.Digest, &b.Manifest, &created); err != nil {
+			return nil, fmt.Errorf("scan promoted web bundle: %w", err)
+		}
+		b.CreatedAt = time.Unix(created, 0).UTC()
+		bundles = append(bundles, b)
+	}
+	return bundles, rows.Err()
+}
+
 // Store methods.
 
 func (s *Store) HasWebBundleReceipt(ctx context.Context, projectID, appID, sourceSHA, digest string) (bool, error) {
@@ -67,6 +100,10 @@ func (s *Store) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundl
 	return createWebBundlePromotion(ctx, s.q(), p)
 }
 
+func (s *Store) ListPromotedWebBundles(ctx context.Context) ([]domain.WebBundle, error) {
+	return listPromotedWebBundles(ctx, s.q())
+}
+
 // txStore methods.
 
 func (ts *txStore) HasWebBundleReceipt(ctx context.Context, projectID, appID, sourceSHA, digest string) (bool, error) {
@@ -79,4 +116,8 @@ func (ts *txStore) GetWebBundlePromotion(ctx context.Context, c domain.WebBundle
 
 func (ts *txStore) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundlePromotion) error {
 	return createWebBundlePromotion(ctx, ts.q(), p)
+}
+
+func (ts *txStore) ListPromotedWebBundles(ctx context.Context) ([]domain.WebBundle, error) {
+	return listPromotedWebBundles(ctx, ts.q())
 }

@@ -293,6 +293,36 @@ does not fit gets `507 over_budget`; nothing is deleted to make room.
 combine settings set web_bundle_budget 100GiB   # the default
 ```
 
+### Backing up and restoring builds
+
+`<data>/bundles-promoted` holds the builds that are live on any channel, and for
+each channel the last different build that was live before, to roll back to.
+Back up this folder and the database; `<data>/bundles` can stay out. Other builds
+are not in the backup.
+
+- `objects` has the files as hard links to those in `<data>/bundles`, so they take
+  no extra space. Both folders must be on the same volume. `index` has a copy of
+  each build's file index, `<project ID>/<digest>.json`.
+- Combine updates the folder right after each promotion and rollback, and repairs
+  it on start. A failure is logged and tried again every 5 minutes; it never fails
+  the promotion.
+- Back up the database first, then the folder. The folder then has the live builds
+  that the database names, even if one is promoted in between.
+
+To restore after losing the disk:
+
+1. Stop Combine.
+2. Restore the database, and the folder to `<data>/bundles-promoted`. All of it must
+   belong to the user that Combine runs as.
+3. Start Combine. It checks the SHA-256 of each file and links it back into
+   `<data>/bundles`, logging `restored a web bundle file from the backup folder`.
+   The live builds then open again and can be rolled back.
+4. The database still lists the other builds, but their files are gone. Upload one
+   again with a new job before promoting it.
+
+A log line `failed to update the backup folder of promoted web bundles` names the
+files that the backup lacks.
+
 ### Removing old builds
 
 Every hour Combine removes the builds that nobody needs any more. It keeps every
