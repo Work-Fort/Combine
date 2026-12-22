@@ -233,7 +233,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if err != nil {
 		return fmt.Errorf("local mode: %w", err)
 	}
-	ctx = arcade.WithContext(ctx, arcade.NewAccess(policyProvider, gameOwner))
+	ctx = arcade.WithContext(ctx, arcade.NewAccess(policyProvider, store, gameOwner))
 	warnings, unknown, err := policyProvider.Snapshot(ctx).Policy.SuperAdminWarnings(ctx, store)
 	if err != nil {
 		return fmt.Errorf("check super admins: %w", err)

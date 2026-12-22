@@ -60,8 +60,8 @@ type buildAccess struct {
 
 func (a buildAccess) MayUse(ctx context.Context, userID, projectID, appID, bundleDigest string) (bool, error) {
 	build := domain.GameBuild{ProjectID: projectID, GameID: appID, Digest: bundleDigest}
-	if !a.rule.MayOpen(ctx, domain.Player{Subject: userID}, build) {
-		return false, nil
+	if ok, err := a.rule.MayOpen(ctx, domain.Player{Subject: userID}, build); !ok || err != nil {
+		return false, err
 	}
 	_, err := a.builds.Manifest(ctx, projectID, appID, bundleDigest)
 	if errors.Is(err, bundles.ErrNotFound) {

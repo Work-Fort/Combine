@@ -39,7 +39,7 @@ func TestSyncProjects(t *testing.T) {
 		_, _ = io.WriteString(w, body)
 	})
 	provider := policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true})
-	access := arcade.NewAccess(provider, "")
+	access := arcade.NewAccess(provider, st, "")
 	expect := func(step string, want ...string) {
 		t.Helper()
 		if err := s.Sync(ctx); err != nil {
@@ -48,7 +48,11 @@ func TestSyncProjects(t *testing.T) {
 		provider.Invalidate()
 		var got []string
 		for _, sub := range []string{"alice", "bob"} {
-			if access.MayOpen(ctx, domain.Player{Subject: sub}, domain.GameBuild{ProjectID: "prj_1", GameID: "g", Digest: "d"}) {
+			ok, err := access.MayOpen(ctx, domain.Player{Subject: sub}, domain.GameBuild{ProjectID: "prj_1", GameID: "g", Digest: "d"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
 				got = append(got, sub)
 			}
 		}

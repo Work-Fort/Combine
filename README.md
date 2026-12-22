@@ -243,6 +243,8 @@ defines the digest, the path rules and the error codes.
 | `GET /api/v1/bundles/files/{project_id}/{app_id}/{digest}/{path}` | None | The raw bytes of one file, with its stored media type |
 | `POST /api/v1/bundles/promotions` | `PromoteWebBundleRequest` | `PromoteWebBundleResponse`: the build that is now live |
 | `GET /api/v1/bundles/promotions/{project_id}/{app_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
+| `GET /api/v1/bundles/visibility/{project_id}/{app_id}/{channel}` | None | `GetWebBundleVisibilityResponse`: who may open what is promoted on the channel |
+| `POST /api/v1/bundles/visibility` | `SetWebBundleVisibilityRequest` | `SetWebBundleVisibilityResponse`: the setting after the change |
 | `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
 | `GET /api/v1/bundles/cleanup` | None | Dry run: the old builds that a cleanup would remove and the bytes it frees (JSON, `policy:admin`) |
 | `POST /api/v1/bundles/cleanup` | None | The same after removing them |
@@ -273,7 +275,8 @@ Uploads need the capability `bundle:upload`. Its rules match
 `policy:admin` can hand it out. Without an active policy nobody can upload.
 Promoting needs `bundle:promote`, which works the same way; neither includes the
 other. What is live can be read by holders of `bundle:promote` and by signed-in
-people who may open the app, the members of the team that owns the project.
+people who may see the channel: the members of the team that owns the project,
+and everyone signed in if the team [opened the channel](#who-may-open-an-app).
 Anyone else gets `403 forbidden`, whether or not something is live.
 
 ```json
@@ -292,6 +295,28 @@ does not fit gets `507 over_budget`; nothing is deleted to make room.
 ```bash
 combine settings set web_bundle_budget 100GiB   # the default
 ```
+
+### Who may open an app
+
+Members of the Hive team that owns the project may open every build of its apps.
+For everyone else, each channel of an app has a visibility:
+
+| Visibility | Who may open the builds that are or were promoted on the channel |
+|------------|------------------------------------------------------------------|
+| `team` (default) | Only the team |
+| `signed_in` | Every signed-in user |
+
+- Each channel counts by itself, so opening `live` leaves a test channel closed.
+  A build that was never promoted on an open channel stays with the team.
+- Builds that were live before stay open, so a new promotion cuts nobody off.
+  Reading what is live only ever names the current build.
+- Any member of the team can change it, signed in as themselves; no capability,
+  API key or service can. Requests from other web origins are refused.
+- Each change is logged and kept with who made it and when. Only the team sees
+  that (`updated_by`, `updated_at`).
+- A change applies from the next request, also back to `team`.
+- Nothing is open to people who are not signed in, nor while Combine has no
+  current copy of the Hive teams or the project has no team.
 
 ### Removing old builds
 
@@ -322,7 +347,7 @@ The service needs `bundle:read`, which works like `bundle:upload`, and
 
 Each request names the signed-in user by OIDC subject in the header
 `X-WorkFort-User-Subject`. Combine checks every time that the user may open the
-app, which the members of the team that owns the project may.
+build: see [Who may open an app](#who-may-open-an-app).
 
 - `404 not_found` covers no access, an unknown build (no receipt for this
   project, app and digest) and a path that is not in the file index.
