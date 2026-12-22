@@ -26,12 +26,12 @@ func ParseWebBundleBudget(v string) (int64, error) {
 	return int64(n), nil
 }
 
-// FormatWebBundleBudget returns the shortest exact form of a budget.
+// FormatWebBundleBudget returns a budget in the largest unit that keeps it exact.
 func FormatWebBundleBudget(n int64) string {
 	for _, u := range []struct {
 		name string
 		size int64
-	}{{"TiB", 1 << 40}, {"GiB", 1 << 30}, {"MiB", 1 << 20}, {"KiB", 1 << 10}} {
+	}{{"TiB", 1 << 40}, {"GiB", 1 << 30}, {"MiB", 1 << 20}} {
 		if n > 0 && n%u.size == 0 {
 			return strconv.FormatInt(n/u.size, 10) + u.name
 		}

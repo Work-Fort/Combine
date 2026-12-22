@@ -114,7 +114,7 @@ func TestPrecedenceAndAudit(t *testing.T) {
 		}
 
 		list, err := s.List(ctx)
-		if err != nil || len(list) != 11 {
+		if err != nil || len(list) != 12 {
 			t.Fatalf("list = %v, %v", list, err)
 		}
 		for _, key := range []string{"allow_keyless", "anon_access", "nope"} {
@@ -144,8 +144,12 @@ func TestValidation(t *testing.T) {
 		domain.SettingGitRefFormat:                {"files": "files", "reftable": "reftable", "": "", "Files": "", "x": ""},
 		domain.SettingUpstreamEventsPollInterval:  {"0": "0s", "10s": "10s", "90s": "1m30s", "9s": "", "-1m": "", "60": ""},
 		domain.SettingUpstreamEventsRetentionDays: {"0": "0", "36500": "36500", "-1": "", "36501": "", "30d": ""},
-		domain.SettingHiveSyncInterval:            {"5s": "5s", "15m": "15m0s", "4s": "", "16m": "", "0": ""},
-		domain.SettingHiveTeamStaleAfter:          {"1h": "1h0m0s", "168h": "168h0m0s", "59m": "", "169h": ""},
+		domain.SettingWebBundleBudget: {
+			"100GiB": "100GiB", "102400 MiB": "100GiB", "1024": "1024", "1000": "1000", "100GB": "100000000000", "0": "0", "0.5TiB": "512GiB",
+			"": "", "-1": "", "lots": "", "2EiB": "",
+		},
+		domain.SettingHiveSyncInterval:   {"5s": "5s", "15m": "15m0s", "4s": "", "16m": "", "0": ""},
+		domain.SettingHiveTeamStaleAfter: {"1h": "1h0m0s", "168h": "168h0m0s", "59m": "", "169h": ""},
 	}
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		ctx := t.Context()
