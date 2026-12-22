@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
 // Bad uploads over SSH are refused, and a good one can follow on the same
@@ -104,5 +106,59 @@ func TestLFSTransferUploadChecksContent(t *testing.T) {
 	}
 	if stored := files(); len(stored) != 1 || !strings.HasSuffix(stored[0], filepath.Join("objects", p.RelativePath())) {
 		t.Errorf("files = %v", stored)
+	}
+}
+
+// An object ID that is a path never reaches a file outside the repository's
+// objects.
+func TestLFSTransferDownloadRefusesPaths(t *testing.T) {
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	repo := &domain.Repo{Name: "app"}
+	if err := st.CreateRepo(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	objects := filepath.Join(dir, "lfs", strconv.FormatInt(repo.ID, 10), "objects")
+	if err := os.MkdirAll(objects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte("top secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const oid = "../../secret"
+	// Without the check this ID names the file.
+	if _, err := os.Stat(filepath.Join(objects, transfer.Pointer{Oid: oid}.RelativePath())); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+	ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
+	ctx = log.WithContext(ctx, log.New(io.Discard))
+
+	var in, out bytes.Buffer
+	client := transfer.NewPktline(nil, &in, nil)
+	if err := client.WritePacketText("get-object " + oid); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WriteFlush(); err != nil {
+		t.Fatal(err)
+	}
+	// The connection may end with an error; what counts is what was sent.
+	_ = LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{"app", lfs.OperationDownload}})
+	if got := out.String(); strings.Contains(got, "top secret") || strings.Contains(got, "status 200") {
+		t.Errorf("answer = %q", got)
+	}
+
+	tr := &lfsTransfer{ctx: ctx, store: st, repo: repo, storage: storage.NewLocalStorage(filepath.Dir(objects))}
+	items, err := tr.Batch("", []transfer.BatchItem{{Pointer: transfer.Pointer{Oid: oid, Size: 10}}}, nil)
+	if err != nil || len(items) != 1 || items[0].Present {
+		t.Errorf("Batch = %+v, %v", items, err)
+	}
+	if objs, err := st.ListLFSObjects(t.Context(), repo.ID); err != nil || len(objs) != 0 {
+		t.Errorf("recorded %d objects, %v", len(objs), err)
 	}
 }

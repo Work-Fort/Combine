@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -81,6 +82,12 @@ func LFSTransfer(ctx context.Context, cmd ServiceCommand) error {
 // Batch implements transfer.Backend.
 func (t *lfsTransfer) Batch(_ string, pointers []transfer.BatchItem, _ transfer.Args) ([]transfer.BatchItem, error) {
 	for i := range pointers {
+		// The object ID becomes part of a path.
+		if !(lfs.Pointer{Oid: pointers[i].Oid}).IsValid() {
+			pointers[i].Present = false
+			continue
+		}
+
 		obj, err := t.store.GetLFSObjectByOid(t.ctx, t.repo.ID, pointers[i].Oid)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return pointers, err
@@ -103,6 +110,11 @@ func (t *lfsTransfer) Batch(_ string, pointers []transfer.BatchItem, _ transfer.
 
 // Download implements transfer.Backend.
 func (t *lfsTransfer) Download(oid string, _ transfer.Args) (io.ReadCloser, int64, error) {
+	// The object ID becomes part of a path.
+	if !(lfs.Pointer{Oid: oid}).IsValid() {
+		return nil, 0, fs.ErrNotExist
+	}
+
 	cfg := config.FromContext(t.ctx)
 	repoID := strconv.FormatInt(t.repo.ID, 10)
 	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
