@@ -2,13 +2,16 @@
 
 Status: approved by WorkFort (#nexus#1164), with the additions folded in below. Owner: Combine.
 
+Bundles are generic web app bundles (#nexus#1203): this design uses the app ID that
+replaces `game_id` (wi_273d5a7e), and ships in the same Proto release.
+
 ## Problem
 
 Nexus runs jobs for many people and agents and uploads their output to Combine as web
 bundles (Nexus `wi_bab208b8`). Today Combine checks only the caller: whoever holds
-`bundle:upload` on `bundle:<project ID>/<game ID>` may upload. If Nexus held that
-capability, anyone who can submit a Nexus job could get output uploaded to any game the
-rule covers. Nexus would be a confused deputy. Who may upload to a game is Combine's
+`bundle:upload` on `bundle:<project ID>/<app ID>` may upload. If Nexus held that
+capability, anyone who can submit a Nexus job could get output uploaded to any app the
+rule covers. Nexus would be a confused deputy. Who may upload to an app is Combine's
 policy, so Combine must check the job's owner.
 
 ## Design
@@ -32,7 +35,7 @@ Nexus gets this capability and **not** `bundle:upload`.
 ```proto
 // The principal the upload is made for, such as the owner of a Nexus job. Set
 // only by a service with bundle:upload-for-owner; the owner must hold
-// bundle:upload on the game. Empty means the caller uploads for itself.
+// bundle:upload on the app. Empty means the caller uploads for itself.
 optional UploadOwner owner = N;
 
 message UploadOwner {
@@ -50,8 +53,8 @@ The `X-Nexus-Job-Owner` header stays audit-only and never counts for authorizati
 
 | owner set | caller holds | result |
 |---|---|---|
-| no | `bundle:upload` on the game | allowed, as today |
-| yes | `bundle:upload-for-owner` **and** the owner holds `bundle:upload` on the game | allowed |
+| no | `bundle:upload` on the app | allowed, as today |
+| yes | `bundle:upload-for-owner` **and** the owner holds `bundle:upload` on the app | allowed |
 | yes | anything else | 403 `forbidden`, the same answer as today |
 
 An unknown, malformed or unauthorized owner, and a `kind` other than `user` or `agent`,
@@ -67,7 +70,7 @@ caller from the subject alone:
 - Usernames, wildcards and OIDC groups don't count, because without a token Combine can't
   confirm them. Super admin and bootstrap status don't count either, because they need a
   person's credential.
-- Projects and games are granted to owners through subject or team rules, the normal way
+- Projects and apps are granted to owners through subject or team rules, the normal way
   under Hive.
 
 ### 4. The upload session is bound
@@ -104,23 +107,24 @@ keeps the owner, so a later promotion shows whose output it was.
 
 ## Threat model: who names the owner
 
-Settled in #nexus#1165 to #nexus#1176.
+Settled in #nexus#1165 to #nexus#1184 and #nexus#1193 (option B, #nexus#1169).
 
-- **Nexus** records the job submitter's authenticated principal when the job is submitted,
-  and its kind from the auth method: `user` for an OIDC session, `agent` for a Hive agent
-  key or certificate. It sends only that as `owner`, never a field that the job, its spec
-  or `job.owner` supplies. A job with an `output_sink` whose submitter is neither (loopback,
-  a service certificate that isn't an agent) or that has no owner is refused at submit, so
-  Nexus never begins an upload without an owner (Nexus `wi_77fb1840`).
-- **Flow is a deputy too.** Builds run in the Flow instance of the project that owns the
-  game's repo, under Flow's one Nexus identity, `service-flow`. Flow names the item's
-  requester as the owner, with its kind (Flow `wi_ef136424`), only from the authenticated
-  principal behind the item. `service-flow` needs full job access in the Nexus policy (no
-  `job_scope`), so that Nexus accepts the owner it names, and gets **no** `bundle:upload` in
-  Combine.
-- **So the owner check is only as strong as Nexus's list of callers with full job access.**
-  They set the owner on someone else's behalf. Keep that list to Flow and admins in the
-  Nexus policy.
+- **Nexus never takes `owner` from anything the job's contents control.**
+  - For a limited caller (`job_scope`), the owner is the caller's own authenticated
+    principal.
+  - A full-access caller (today `service-flow` and admins) names the owner in `job.owner`
+    with `owner_kind` (`user` or `agent`). Nexus refuses a job with an `output_sink` and no
+    valid owner and kind, so it never begins an upload without an owner (Nexus
+    `wi_77fb1840`).
+- **Flow is a deputy too.** A build runs in the Flow instance of the project that owns
+  the app's repo, under Flow's one Nexus identity, `service-flow`. Flow names the
+  authenticated principal who caused the build, and only one it recorded: the caller who
+  triggered a manual build, or the approver of the merge gate for a build on a merged PR.
+  A PR merged outside Flow, a schedule, or anything else without a recorded principal is
+  refused (Flow `wi_ef136424`, #nexus#1180). `service-flow` gets **no** `bundle:upload`
+  in Combine.
+- **So the owner check is only as strong as Nexus's list of full-access callers.** That
+  list is the trust anchor: keep it to Flow and admins in the Nexus policy.
 - There is no `service` kind. A service never uploads for itself through Nexus.
 - Combine refuses any `kind` other than `user` or `agent`, so a Hive agent ID and an OIDC
   subject can't be confused.
@@ -139,7 +143,7 @@ Settled in #nexus#1165 to #nexus#1176.
 ## Choices made
 
 - **One capability per feature, not a general "act for anyone".** A Nexus key that leaks
-  then can only upload bundles for owners who could upload themselves, not open games or
+  then can only upload bundles for owners who could upload themselves, not open apps or
   change repositories as them.
 - **Re-check on every request and bind the session**, rather than one or the other:
   binding stops a session being taken over, and the re-check honours revocation.
