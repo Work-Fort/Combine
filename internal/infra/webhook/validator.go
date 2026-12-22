@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,20 @@ func isPrivateOrInternalIP(ip net.IP) bool {
 	// Multicast addresses
 	if ip.IsMulticast() {
 		return true
+	}
+
+	// IPv6 addresses that stand for an IPv4 address
+	if ip.To4() == nil && len(ip) == net.IPv6len {
+		switch {
+		case bytes.HasPrefix(ip, []byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}), // NAT64, 64:ff9b::/96
+			bytes.HasPrefix(ip, make([]byte, 12)): // IPv4-compatible, ::/96
+			return isPrivateOrInternalIP(net.IPv4(ip[12], ip[13], ip[14], ip[15]))
+		case ip[0] == 0x20 && ip[1] == 0x02: // 6to4, 2002::/16
+			return isPrivateOrInternalIP(net.IPv4(ip[2], ip[3], ip[4], ip[5]))
+		case bytes.HasPrefix(ip, []byte{0x00, 0x64, 0xff, 0x9b, 0, 1}), // local NAT64, 64:ff9b:1::/48
+			bytes.HasPrefix(ip, []byte{0x20, 0x01, 0, 0}): // Teredo, 2001::/32
+			return true
+		}
 	}
 
 	// Additional checks for IPv4

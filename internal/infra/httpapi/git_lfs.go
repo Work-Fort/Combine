@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -578,7 +579,7 @@ func serviceLfsLocksGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if id > 0 {
-		lock, err := datastore.GetLFSLockByID(ctx, id)
+		lock, err := lockInRepo(ctx, datastore, repo, id)
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
@@ -839,7 +840,7 @@ func serviceLfsLocksDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lock, err := datastore.GetLFSLockByID(ctx, lockID)
+	lock, err := lockInRepo(ctx, datastore, repo, lockID)
 	if err != nil {
 		logger.Error("error getting lock", "err", err)
 		renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
@@ -918,6 +919,19 @@ func serviceLfsLocksDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderJSON(w, http.StatusOK, lfs.LockResponse{Lock: l})
+}
+
+// lockInRepo returns a lock of this repository. IDs are shared by all
+// repositories, and the caller's access was only checked for this one.
+func lockInRepo(ctx context.Context, store domain.Store, repo *domain.Repo, id int64) (*domain.LFSLock, error) {
+	lock, err := store.GetLFSLockByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if lock.RepoID != repo.ID {
+		return nil, domain.ErrNotFound
+	}
+	return lock, nil
 }
 
 func renderJSON(w http.ResponseWriter, statusCode int, v interface{}) {

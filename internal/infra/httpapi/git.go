@@ -195,6 +195,19 @@ func askCredentials(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("LFS-Authenticate", `Basic realm="Git LFS" charset="UTF-8", Token, Bearer`)
 }
 
+// accessLevelFor returns what the caller may do with a repository, under the
+// active policy or the stored access rules.
+func accessLevelFor(ctx context.Context, repoName string, identity *domain.Identity) domain.AccessLevel {
+	if policy.ActiveFromContext(ctx) != nil {
+		return policyAccessLevel(ctx, repoName)
+	}
+	level := backend.FromContext(ctx).AccessLevelForIdentity(ctx, repoName, identity)
+	if authID, ok := auth.IdentityFromContext(ctx); ok && len(authID.Scopes) > 0 {
+		level = min(level, policyAccessLevel(ctx, repoName))
+	}
+	return level
+}
+
 // withAccess handles auth.
 func withAccess(next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -240,24 +253,19 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		}
 
 		service := git.Service(mux.Vars(r)["service"])
-		if service == "" {
-			// Get service from request params
+		file := mux.Vars(r)["file"]
+		if service == "" && file == "info/refs" {
+			// Only this route names its service in the query. Anywhere else the
+			// caller could pick which checks apply.
 			service = getServiceType(r)
 		}
 
-		accessLevel := be.AccessLevelForIdentity(ctx, repoName, identity)
-		if policy.ActiveFromContext(ctx) != nil {
-			accessLevel = policyAccessLevel(ctx, repoName)
-		} else if authID.AuthMethod != "" && len(authID.Scopes) > 0 {
-			scopedMax := policyAccessLevel(ctx, repoName)
-			if scopedMax < accessLevel {
-				accessLevel = scopedMax
-			}
-		}
+		accessLevel := accessLevelFor(ctx, repoName, identity)
 		ctx = domain.WithAccessLevelContext(ctx, accessLevel)
 		r = r.WithContext(ctx)
 
-		file := mux.Vars(r)["file"]
+		// A repository the caller can't read gets the same answer as a missing one.
+		unreadable := repo == nil || accessLevel < domain.ReadOnlyAccess
 
 		switch {
 		case service == git.ReceivePackService:
@@ -286,15 +294,16 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 			fallthrough
 		case service == git.UploadPackService || service == git.UploadArchiveService:
-			if repo == nil {
-				renderNotFound(w, r)
-				return
-			} else if errors.Is(err, ErrInvalidToken) {
+			switch {
+			case errors.Is(err, ErrInvalidToken):
 				renderForbidden(w, r)
 				return
-			} else if accessLevel < domain.ReadOnlyAccess {
+			case unreadable && identity == nil:
 				askCredentials(w, r)
 				renderUnauthorized(w, r)
+				return
+			case unreadable:
+				renderNotFound(w, r)
 				return
 			}
 
@@ -332,27 +341,30 @@ func withAccess(next http.Handler) http.HandlerFunc {
 				}
 			}
 
-			if accessLevel < domain.ReadOnlyAccess {
-				if repo == nil {
-					renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
-						Message: "repository not found",
-					})
-				} else if errors.Is(err, ErrInvalidToken) {
+			if unreadable {
+				switch {
+				case errors.Is(err, ErrInvalidToken):
 					renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{
 						Message: "bad credentials",
 					})
-				} else {
+				case identity == nil:
 					askCredentials(w, r)
 					renderJSON(w, http.StatusUnauthorized, lfs.ErrorResponse{
 						Message: "credentials needed",
+					})
+				default:
+					renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
+						Message: "repository not found",
 					})
 				}
 				return
 			}
 		}
 
+		_, isGitRoute := next.(GitRoute)
 		switch {
-		case r.URL.Query().Get("go-get") == "1" && accessLevel >= domain.ReadOnlyAccess:
+		case !isGitRoute && r.URL.Query().Get("go-get") == "1" && accessLevel >= domain.ReadOnlyAccess:
+			// GoGetHandler looks for a parent repository and checks access to it.
 			break
 		case errors.Is(err, ErrInvalidToken):
 			renderForbidden(w, r)

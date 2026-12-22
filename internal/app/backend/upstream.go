@@ -27,6 +27,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
+	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 var (
@@ -325,7 +326,8 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsLinkLocalMulticast() ||
 		addr.IsMulticast() ||
 		addr.IsUnspecified() ||
-		cgnatPrefix.Contains(addr)
+		cgnatPrefix.Contains(addr) ||
+		webhook.ValidateIPBeforeDial(addr.AsSlice()) != nil
 }
 
 func (d *Backend) repoSyncLock(name string) *sync.Mutex {
@@ -774,15 +776,19 @@ func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOption
 
 	if !opts.DryRun {
 		now := time.Now().UTC()
-		repo.UpstreamLastSyncAt = &now
+		status, message := "ok", ""
 		if syncErr != nil {
-			repo.UpstreamLastSyncStatus = "error"
-			repo.UpstreamLastSyncError = syncErr.Error()
-		} else {
-			repo.UpstreamLastSyncStatus = "ok"
-			repo.UpstreamLastSyncError = ""
+			status, message = "error", syncErr.Error()
 		}
-		if updateErr := d.store.UpdateRepo(ctx, repo); updateErr != nil {
+		// Read again: a setting such as private may have changed during the sync.
+		if updateErr := d.store.Transaction(ctx, func(tx domain.Store) error {
+			repo, err := tx.GetRepoByName(ctx, name)
+			if err != nil {
+				return err
+			}
+			repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError = &now, status, message
+			return tx.UpdateRepo(ctx, repo)
+		}); updateErr != nil {
 			d.logger.Error("failed to record upstream sync status", "repo", name, "err", updateErr)
 		}
 		d.cache.Delete(name)
