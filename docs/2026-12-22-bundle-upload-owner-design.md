@@ -102,12 +102,28 @@ The owner can't be changed after Begin.
 Begin, Complete and promotion log `caller`, `owner` and `job_id`. A bundle's record
 keeps the owner, so a later promotion shows whose output it was.
 
-## Trust rule for Nexus
+## Threat model: who names the owner
 
-Nexus sets `owner` only from the authenticated identity of whoever submitted the job,
-never from a field that the job or its spec supplies. With the delegation capability,
-Nexus can name any owner who qualifies, so the whole design depends on this rule (Nexus
-`wi_77fb1840`).
+Settled in #nexus#1165 to #nexus#1176.
+
+- **Nexus** records the job submitter's authenticated principal when the job is submitted,
+  and its kind from the auth method: `user` for an OIDC session, `agent` for a Hive agent
+  key or certificate. It sends only that as `owner`, never a field that the job, its spec
+  or `job.owner` supplies. A job with an `output_sink` whose submitter is neither (loopback,
+  a service certificate that isn't an agent) or that has no owner is refused at submit, so
+  Nexus never begins an upload without an owner (Nexus `wi_77fb1840`).
+- **Flow is a deputy too.** Builds run in the Flow instance of the project that owns the
+  game's repo, under Flow's one Nexus identity, `service-flow`. Flow names the item's
+  requester as the owner, with its kind (Flow `wi_ef136424`), only from the authenticated
+  principal behind the item. `service-flow` needs full job access in the Nexus policy (no
+  `job_scope`), so that Nexus accepts the owner it names, and gets **no** `bundle:upload` in
+  Combine.
+- **So the owner check is only as strong as Nexus's list of callers with full job access.**
+  They set the owner on someone else's behalf. Keep that list to Flow and admins in the
+  Nexus policy.
+- There is no `service` kind. A service never uploads for itself through Nexus.
+- Combine refuses any `kind` other than `user` or `agent`, so a Hive agent ID and an OIDC
+  subject can't be confused.
 
 ## Rollout
 
