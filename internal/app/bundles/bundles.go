@@ -247,7 +247,7 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 		return nil, err
 	}
 	if replaced != nil {
-		s.logger.Info("replaced an unfinished web bundle upload", "project", job.ProjectID, "game", job.GameID, "job", job.JobID)
+		s.logger.Info("replaced an unfinished web bundle upload", "project", job.ProjectID, "app", job.GameID, "job", job.JobID)
 		s.removeUnrecorded(ctx, replaced.ProjectID, replaced.Files)
 	}
 	return resp, nil
@@ -601,7 +601,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return err
 		}
 		if dropped != nil {
-			s.logger.Info("dropped an abandoned web bundle upload", "project", dropped.ProjectID, "game", dropped.GameID, "job", dropped.JobID)
+			s.logger.Info("dropped an abandoned web bundle upload", "project", dropped.ProjectID, "app", dropped.GameID, "job", dropped.JobID)
 			s.removeUnrecorded(ctx, dropped.ProjectID, dropped.Files)
 		}
 	}

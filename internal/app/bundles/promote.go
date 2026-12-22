@@ -18,10 +18,12 @@ var channelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // CheckChannel verifies the names of a channel, which say what the caller needs
 // permission for.
 func CheckChannel(c domain.WebBundleChannel) error {
-	if err := checkIDs(c.ProjectID, c.AppID); err != nil {
-		return err
-	}
-	if !channelPattern.MatchString(c.Channel) {
+	switch {
+	case !idPattern.MatchString(c.ProjectID):
+		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case !idPattern.MatchString(c.AppID):
+		return refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case !channelPattern.MatchString(c.Channel):
 		return refuse(CodeInvalidRequest, "channel must be 1 to 64 lowercase letters, digits, dots, dashes or underscores")
 	}
 	return nil
@@ -31,7 +33,7 @@ func CheckChannel(c domain.WebBundleChannel) error {
 // that the caller needs permission for.
 func CheckRelease(t *combinev1.WebBundleReleaseTarget) (domain.WebBundleChannel, error) {
 	channel := channelOf(t)
-	if err := checkApp(t); err != nil {
+	if _, err := checkAppID(t); err != nil {
 		return channel, err
 	}
 	if err := CheckChannel(channel); err != nil {

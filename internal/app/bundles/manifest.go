@@ -40,45 +40,41 @@ var (
 	jobPattern = regexp.MustCompile(`^[!-~]{1,256}$`)
 )
 
-// appNamer is a request that names an app.
-type appNamer interface {
-	GetProjectId() string
+// appRef is any message that names an app.
+type appRef interface {
 	GetAppId() string
 	GetGameId() string
 }
 
-// appID returns the app that a request names, in the deprecated game_id if the
-// client does not know app_id yet.
-func appID(req appNamer) string {
-	return cmp.Or(req.GetAppId(), req.GetGameId())
+// appID returns the app that a message names, in the deprecated game_id if the
+// client does not know app_id yet. checkAppID refuses one that names two.
+func appID(m appRef) string {
+	return cmp.Or(m.GetAppId(), m.GetGameId())
 }
 
-// checkApp verifies the project and app that a request names.
-func checkApp(req appNamer) error {
-	if req.GetGameId() != "" && req.GetGameId() != appID(req) {
-		return refuse(CodeInvalidRequest, "app_id and the deprecated game_id differ")
-	}
-	return checkIDs(req.GetProjectId(), appID(req))
-}
-
-func checkIDs(projectID, app string) error {
+// checkAppID returns the app that a message names. Every route whose request
+// carries an app uses it, before any authorization.
+func checkAppID(m appRef) (string, error) {
+	app := appID(m)
 	switch {
-	case !idPattern.MatchString(projectID):
-		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case m.GetGameId() != "" && m.GetGameId() != app:
+		return "", refuse(CodeInvalidRequest, "app_id and the deprecated game_id differ")
 	case !idPattern.MatchString(app):
-		return refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+		return "", refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	}
-	return nil
+	return app, nil
 }
 
 // CheckTarget verifies the IDs of a begin request and returns the project and
 // app that the caller needs permission for.
 func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) (projectID, app string, err error) {
-	projectID, app = req.GetProjectId(), appID(req)
-	if err := checkApp(req); err != nil {
+	projectID = req.GetProjectId()
+	if app, err = checkAppID(req); err != nil {
 		return projectID, app, err
 	}
 	switch {
+	case !idPattern.MatchString(projectID):
+		err = refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	case !jobPattern.MatchString(req.GetJobId()):
 		err = refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
 	case !commitPattern.MatchString(req.GetSourceSha()):
