@@ -440,7 +440,7 @@ func (m *Module) sweep(ctx context.Context) error {
 		return err
 	}
 	if err := m.retryRecords(ctx); err != nil {
-		return err
+		m.logger.Error("failed to catch up with app state deletions; trying again later", "err", err)
 	}
 	now := m.now().UnixMicro()
 	expired, err := m.store.expiredWrites(ctx, now)

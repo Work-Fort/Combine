@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -111,9 +112,9 @@ type Module struct {
 	receiving map[string]chan struct{} // files being received, closed when done
 
 	recordsMu     sync.Mutex
-	prepared      bool     // see prepare
-	recordsBehind bool     // the file of deletions lacks some
-	folder        *os.File // the storage folder, locked
+	prepared      atomic.Bool // see prepare
+	recordsBehind bool        // the file of deletions lacks some
+	folder        *os.File    // the storage folder, locked
 }
 
 // Open migrates the module's tables. An unusable storage folder is not an

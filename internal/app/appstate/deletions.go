@@ -136,9 +136,12 @@ func (m *Module) recordDeletions(records map[string]int64) {
 // which a restored backup may lack. Without the storage folder they are not all
 // known, so it fails with errStorage and is tried again with each request.
 func (m *Module) prepare(ctx context.Context) error {
+	if m.prepared.Load() {
+		return nil
+	}
 	m.recordsMu.Lock()
 	defer m.recordsMu.Unlock()
-	if m.prepared {
+	if m.prepared.Load() {
 		return nil
 	}
 	if m.folder == nil {
@@ -154,7 +157,7 @@ func (m *Module) prepare(ctx context.Context) error {
 	if err := m.syncRecords(ctx); err != nil {
 		return err
 	}
-	m.prepared = true
+	m.prepared.Store(true)
 	return nil
 }
 
