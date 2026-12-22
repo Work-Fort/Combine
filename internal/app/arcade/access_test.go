@@ -192,12 +192,22 @@ func TestOpenedChannels(t *testing.T) {
 		if got, err := c.access.MaySee(t.Context(), user, channel); got != c.seeLive || (err != nil) != c.fails {
 			t.Errorf("%s: may see live = %t, %v", name, got, err)
 		}
+		// A list decides the same without asking for each entry.
+		if c.fails {
+			continue
+		}
+		if got := c.access.Viewer(t.Context(), user).MaySee(c.project, open.set["live"]); got != c.seeLive {
+			t.Errorf("%s: may see live in a list = %t", name, got)
+		}
 	}
 	// Each channel counts by itself, and an unknown value is as good as none.
 	for _, name := range []string{"test", "odd", "new"} {
 		channel := domain.WebBundleChannel{ProjectID: "prj_1", AppID: "app_1", Channel: name}
 		if ok, err := arcade.NewAccess(hive, open, "").MaySee(t.Context(), domain.Player{Subject: "sub-bob"}, channel); ok || err != nil {
 			t.Errorf("may see %s = %t, %v", name, ok, err)
+		}
+		if arcade.NewAccess(hive, open, "").Viewer(t.Context(), domain.Player{Subject: "sub-bob"}).MaySee("prj_1", open.set[name]) {
+			t.Errorf("may see %s in a list", name)
 		}
 	}
 	// Opening a channel makes nobody a member.

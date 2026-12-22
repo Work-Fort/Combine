@@ -63,6 +63,36 @@ func listLiveWebBundles(ctx context.Context, q querier, projectID, appID string)
 	return live, rows.Err()
 }
 
+func listLiveWebBundlesOfAll(ctx context.Context, q querier, channel string) ([]domain.LiveWebBundle, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT p.project_id, p.app_id, p.channel, p.revision, p.source_sha, p.digest, p.promoted_by, p.promoted_at,
+		   (b.manifest::json -> 'launch')::text,
+		   COALESCE((SELECT v.visibility FROM web_bundle_visibility v
+		     WHERE v.project_id = p.project_id AND v.app_id = p.app_id AND v.channel = p.channel
+		     ORDER BY v.revision DESC LIMIT 1), '')
+		 FROM web_bundle_promotions p
+		 JOIN web_bundles b ON b.project_id = p.project_id AND b.digest = p.digest
+		 WHERE p.revision = (SELECT MAX(m.revision) FROM web_bundle_promotions m
+		   WHERE m.project_id = p.project_id AND m.app_id = p.app_id AND m.channel = p.channel)
+		 AND ($1 = '' OR p.channel = $1)`, channel)
+	if err != nil {
+		return nil, fmt.Errorf("list live web bundles of all apps: %w", err)
+	}
+	defer rows.Close()
+	var live []domain.LiveWebBundle
+	for rows.Next() {
+		var b domain.LiveWebBundle
+		var at int64
+		if err := rows.Scan(&b.ProjectID, &b.AppID, &b.Channel, &b.Revision, &b.SourceSHA, &b.Digest, &b.PromotedBy, &at,
+			&b.Launch, &b.Visibility); err != nil {
+			return nil, fmt.Errorf("scan live web bundle: %w", err)
+		}
+		b.PromotedAt = time.Unix(at, 0).UTC()
+		live = append(live, b)
+	}
+	return live, rows.Err()
+}
+
 func createWebBundlePromotion(ctx context.Context, q querier, p *domain.WebBundlePromotion) error {
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO web_bundle_promotions (`+webBundlePromotionColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -123,6 +153,10 @@ func (s *Store) ListLiveWebBundles(ctx context.Context, projectID, appID string)
 	return listLiveWebBundles(ctx, s.q(), projectID, appID)
 }
 
+func (s *Store) ListLiveWebBundlesOfAll(ctx context.Context, channel string) ([]domain.LiveWebBundle, error) {
+	return listLiveWebBundlesOfAll(ctx, s.q(), channel)
+}
+
 func (s *Store) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundlePromotion) error {
 	return createWebBundlePromotion(ctx, s.q(), p)
 }
@@ -143,6 +177,10 @@ func (ts *txStore) GetWebBundlePromotion(ctx context.Context, c domain.WebBundle
 
 func (ts *txStore) ListLiveWebBundles(ctx context.Context, projectID, appID string) ([]domain.WebBundlePromotion, error) {
 	return listLiveWebBundles(ctx, ts.q(), projectID, appID)
+}
+
+func (ts *txStore) ListLiveWebBundlesOfAll(ctx context.Context, channel string) ([]domain.LiveWebBundle, error) {
+	return listLiveWebBundlesOfAll(ctx, ts.q(), channel)
 }
 
 func (ts *txStore) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundlePromotion) error {
