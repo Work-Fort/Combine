@@ -55,6 +55,10 @@ var definitions = []Definition{
 		intParser(0, domain.MaxUpstreamEventsRetentionDays),
 	},
 	{
+		domain.SettingWebBundleBudget, "Space for all web bundles together, counting uploads in progress (e.g. 100GiB). Uploads over it are refused; nothing is deleted", domain.DefaultWebBundleBudget,
+		parseWebBundleBudget,
+	},
+	{
 		domain.SettingHiveSyncInterval, fmt.Sprintf("How often to sync teams from Hive (%s to %s)", domain.MinHiveSyncInterval, domain.MaxHiveSyncInterval), domain.DefaultHiveSyncInterval.String(),
 		durationParser(func(d time.Duration) error {
 			return domain.TeamSyncSettings{Interval: d, StaleAfter: domain.DefaultHiveTeamStaleAfter}.Validate()
@@ -138,6 +142,11 @@ func parsePublishIdentity(v string) (string, error) {
 
 func parseRefFormat(v string) (string, error) {
 	return v, git.ValidateRefFormat(v)
+}
+
+func parseWebBundleBudget(v string) (string, error) {
+	n, err := domain.ParseWebBundleBudget(v)
+	return domain.FormatWebBundleBudget(n), err
 }
 
 func intParser(lowest, highest int) func(string) (string, error) {

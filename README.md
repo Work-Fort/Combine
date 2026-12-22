@@ -216,6 +216,46 @@ The flags `--git-maintenance-schedule`, `--git-maintenance-workers`,
 variables, are deprecated. They apply only while the database has no value. See
 [the design](docs/2026-12-15-db-settings-design.md).
 
+## Web bundles
+
+Combine stores private web bundles: immutable static web builds, such as a game
+exported for the browser. A trusted service uploads them for a build job; the
+bodies are the Proto types in `workfort/combine/v1/web_bundle.proto`, which also
+defines the digest, the path rules and the error codes.
+
+| Call | Body | Answer |
+|------|------|--------|
+| `POST /api/v1/bundles/uploads` | `BeginWebBundleUploadRequest` | The upload ID and the SHA-256 of each file to send, or the receipt if the job is done |
+| `PUT /api/v1/bundles/uploads/{upload_id}/files/{sha256}` | The raw bytes of the file | `UploadWebBundleFileResponse` |
+| `POST /api/v1/bundles/uploads/{upload_id}/complete` | None | The receipt: project, game, commit, job and bundle digest |
+
+- Files are stored once per project. A bundle has at most 256 files and 2 GiB.
+- A job has one receipt per game; retries return it. Different content for the
+  same job replaces its unfinished upload, and gets `409 job_conflict` once the
+  upload is complete.
+- An upload that receives no file for an hour is dropped and its space released.
+- Uploading never changes which build is live, and nothing is synced upstream.
+- Besides the codes in `web_bundle.proto` there are `invalid_request` (400),
+  `upload_not_found` (404, also after an upload expired or was replaced: begin
+  again) and `unknown_file` (404).
+
+Uploads need the capability `bundle:upload`. Its rules match
+`bundle:<project ID>/<game ID>` instead of a repository. Like `repo:forge_admin`,
+`"*"` grants it only in rules for every repository and branch, and only
+`policy:admin` can hand it out. Without an active policy nobody can upload.
+
+```json
+{"repo": "bundle:prj_1/*", "principals": ["nexus"], "capabilities": ["bundle:upload"]}
+```
+
+The files are in `<data>/bundles`. The `web_bundle_budget` setting limits their
+total size, counting the space that uploads in progress reserve. An upload that
+does not fit gets `507 over_budget`; nothing is deleted to make room.
+
+```bash
+combine settings set web_bundle_budget 100GiB   # the default
+```
+
 ## API keys for agents
 
 `/api/v1/api-keys` lets a `policy:admin` or `agent-key:manage` holder create, list and revoke `cbk_` keys for
@@ -287,6 +327,11 @@ on an internal network. The liveness metrics are:
 | `combine_upstream_poll_errors_total{reason}` | Failed source polls by `rate_limited`, `forbidden`, `not_found`, `unauthorized`, `error` or `panic` |
 | `combine_upstream_event_polls_total{source,status}` | Every source poll by outcome |
 | `combine_hive_sync_last_success_timestamp_seconds` | Last successful Hive team sync |
+| `combine_web_bundle_storage_used_bytes` | Web bundles stored, plus the space that uploads in progress reserve |
+| `combine_web_bundle_storage_budget_bytes` | Space that web bundles may use (`web_bundle_budget`) |
+
+[`docs/prometheus/combine.rules.yml`](docs/prometheus/combine.rules.yml) has an
+alert rule for web bundle storage that is at least 80% full.
 
 ## Development
 

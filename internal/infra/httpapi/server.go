@@ -35,6 +35,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 		RegisterPolicyRoutes(api)
 		RegisterSettingRoutes(api)
 		RegisterNetworkRoutes(api)
+		RegisterBundleRoutes(api)
 		RegisterUserRoutes(api)
 		RegisterIssueRoutes(api)
 		RegisterPullRequestRoutes(api)

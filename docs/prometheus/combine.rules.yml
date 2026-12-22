@@ -1,0 +1,17 @@
+# Alert rules for Combine's own metrics. Load the file with rule_files in
+# Prometheus.
+groups:
+  - name: combine-storage
+    rules:
+      - alert: CombineWebBundleStorageAlmostFull
+        expr: combine_web_bundle_storage_used_bytes >= 0.8 * combine_web_bundle_storage_budget_bytes
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Combine's web bundle storage is at least 80% full
+          description: >-
+            {{ $value | humanize1024 }}B of web bundles are stored or reserved.
+            Once the budget is used up, Combine refuses new uploads with
+            over_budget and deletes nothing. Raise the web_bundle_budget setting
+            if the disk has room, or remove old bundles.

@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -21,14 +22,18 @@ type StatsServer struct { //nolint:revive
 
 // NewStatsServer returns a new StatsServer. Besides the collectors registered
 // across Combine it serves combine_build_info and combine_database_up, which
-// pings the context's store on every scrape.
+// pings the context's store on every scrape, and the space of web bundles.
 //
 // It listens on stats.listen_addr, localhost:23233 by default: set it to a
 // reachable address (for example 0.0.0.0:23233 on an internal network) before
 // Prometheus can scrape /metrics.
 func NewStatsServer(ctx context.Context) (*StatsServer, error) {
 	cfg := config.FromContext(ctx)
-	if err := register(prometheus.DefaultRegisterer, livenessCollectors(domain.StoreFromContext(ctx))); err != nil {
+	collectors := livenessCollectors(domain.StoreFromContext(ctx))
+	if be := backend.FromContext(ctx); be != nil {
+		collectors = append(collectors, bundleCollector{be.Bundles()})
+	}
+	if err := register(prometheus.DefaultRegisterer, collectors); err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()

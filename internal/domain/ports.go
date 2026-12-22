@@ -214,6 +214,7 @@ type Store interface {
 	TeamDirectoryStore
 	ForgeDesiredStore
 	ForgeCIRerunStore
+	WebBundleStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.

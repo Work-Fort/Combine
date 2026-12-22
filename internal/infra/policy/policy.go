@@ -22,6 +22,7 @@ var KnownCapabilities = map[string]struct{}{
 	"repo:write":      {},
 	"repo:admin":      {},
 	CapRepoForgeAdmin: {},
+	CapBundleUpload:   {},
 	"pr:read":         {},
 	"pr:write":        {},
 	"pr:merge":        {},
@@ -54,6 +55,22 @@ const (
 // in a rule for every repository and branch, so per-repository grants, such as
 // those of Leads, must name it.
 const CapRepoForgeAdmin = "repo:forge_admin"
+
+// CapBundleUpload uploads web bundles and gets receipts for them, which vouch
+// for the job and commit of a build. It is for the trusted service that collects
+// builds, so like repo:forge_admin it must be named outside rules for everything.
+// Its target is BundleTarget, not a repository.
+const CapBundleUpload = "bundle:upload"
+
+// BundleTarget is what the repo pattern of a rule matches for the web bundles of
+// a game, such as "bundle:prj_1/*". Repository names have no colon.
+func BundleTarget(projectID, gameID string) string {
+	return "bundle:" + projectID + "/" + gameID
+}
+
+// namedCapabilities are those that "*" grants only in rules for every
+// repository and branch.
+var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload}
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.
@@ -396,10 +413,10 @@ func matchBranch(rule *Rule, branch string) bool {
 	return false
 }
 
-// ruleGrants reports whether rule names capability. "*" stands for
-// repo:forge_admin only in rules for every repository and branch.
+// ruleGrants reports whether rule names capability. "*" stands for one of
+// namedCapabilities only in rules for every repository and branch.
 func ruleGrants(rule *Rule, capability string) bool {
-	if capability == CapRepoForgeAdmin && (rule.Repo != "*" || len(rule.Branches) > 0) {
+	if slices.Contains(namedCapabilities, capability) && (rule.Repo != "*" || len(rule.Branches) > 0) {
 		return slices.Contains(rule.Capabilities, capability)
 	}
 	return matchCapability(rule.Capabilities, capability)
