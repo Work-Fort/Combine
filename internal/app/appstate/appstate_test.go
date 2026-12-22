@@ -45,6 +45,7 @@ type env struct {
 	rights rights
 	limits Limits
 	dir    string
+	dsn    string
 	log    *bytes.Buffer
 }
 
@@ -77,14 +78,14 @@ func resetPostgres(t *testing.T, dsn string) {
 	}
 	defer db.Close()
 	if _, err := db.ExecContext(t.Context(), `DROP TABLE IF EXISTS app_state_write_files, app_state_writes,
-		app_state_snapshot_files, app_state_snapshots, app_state_objects, app_state_slots, `+versionTable); err != nil {
+		app_state_snapshot_files, app_state_snapshots, app_state_objects, app_state_slots, app_state_deletions, `+versionTable); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func open(t *testing.T, dsn, dir string) *env {
 	t.Helper()
-	e := &env{T: t, dir: dir, log: &bytes.Buffer{}, limits: Limits{
+	e := &env{T: t, dir: dir, dsn: dsn, log: &bytes.Buffer{}, limits: Limits{
 		SnapshotFiles: 256, SnapshotBytes: 32 << 20, UserBytes: 512 << 20, TotalBytes: 20 << 30, SlotWritesPerMinute: 30, KeepSnapshots: 10,
 	}, rights: rights{
 		"ann": {"prj_1": true, "prj_2": true},
@@ -350,7 +351,7 @@ func TestInvalidRequests(t *testing.T) {
 		} {
 			e.refused("ann", "GET", "slots?"+q, "", http.StatusBadRequest, "invalid_request")
 		}
-		e.refused("ann", "POST", "delete-all", "{}", http.StatusNotFound, "not_found")
+		e.refused("ann", "POST", "delete-everything", "{}", http.StatusNotFound, "not_found")
 	})
 }
 

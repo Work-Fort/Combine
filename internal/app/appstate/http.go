@@ -25,11 +25,18 @@ func (m *Module) Handler() http.Handler {
 	mux.HandleFunc("POST "+slots, m.asUser(m.handleCreateSlot))
 	mux.HandleFunc("PATCH "+slots+"/{slot}", m.asUser(m.handleRenameSlot))
 	mux.HandleFunc("DELETE "+slots+"/{slot}", m.asUser(m.handleDeleteSlot))
+	mux.HandleFunc("POST "+PathPrefix+"user/delete-all", m.asUser(m.handleDeleteAll))
 	m.runtimeRoutes(mux)
 	mux.HandleFunc(PathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		m.write(w, r, nil, errNotFound)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := m.prepare(r.Context()); err != nil {
+			m.write(w, r, nil, err)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // asUser runs handle for the person who signed in. Nothing in a request can
@@ -108,6 +115,16 @@ func (m *Module) handleDeleteSlot(r *http.Request, userID string) (proto.Message
 		return nil, err
 	}
 	return &combinev1.DeleteAppStateSlotResponse{}, nil
+}
+
+func (m *Module) handleDeleteAll(r *http.Request, userID string) (proto.Message, error) {
+	if err := readBody(r, &combinev1.DeleteAllAppStateRequest{}); err != nil {
+		return nil, err
+	}
+	if err := m.deleteAll(r.Context(), userID); err != nil {
+		return nil, err
+	}
+	return &combinev1.DeleteAllAppStateResponse{}, nil
 }
 
 // readBody requires the JSON media type, which a plain HTML form cannot send.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -283,9 +284,54 @@ func TestAppStateSlotOfStoredBuild(t *testing.T) {
 		t.Errorf("over the budget = %v", got)
 	}
 
+	// The commands need the module for themselves; Combine can go on without it.
+	archive := filepath.Join(t.TempDir(), "app-state.tar")
+	offline := func(ok bool, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(combineBin, append([]string{"app-state"}, args...)...)
+		cmd.Env = append(scrubbedEnviron(), d.DataEnv()...)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("app-state %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	if out := offline(false, "export", archive); !strings.Contains(out, "in use") {
+		t.Errorf("export while the server runs = %s", out)
+	}
+	d.Restart(t, "COMBINE_APP_STATE_ENABLED=false")
+	if out := offline(true, "export", archive); !strings.Contains(out, "and 1 files") {
+		t.Errorf("export = %s", out)
+	}
+	offline(false, "import", archive)
+	if out := offline(true, "cleanup"); !strings.Contains(out, "found 0 files") {
+		t.Errorf("cleanup = %s", out)
+	}
+	d.Restart(t, "COMBINE_APP_STATE_ENABLED=true")
+
 	send(http.StatusOK, token, "DELETE", slotPath, nil)
 	send(http.StatusNotFound, gateway, "POST", runtime+"load", map[string]any{"grant": grant})
 	if got := send(http.StatusOK, token, "GET", appStateSlots, nil); got["slots"] != nil {
 		t.Errorf("slots after delete = %v", got)
+	}
+
+	const deleteAll = "/combine/v1/app-state/user/delete-all"
+	send(http.StatusOK, token, "POST", appStateSlots, create("app1", digest))
+	send(http.StatusForbidden, gateway, "POST", deleteAll, map[string]any{})
+	send(http.StatusOK, other, "POST", deleteAll, map[string]any{})
+	if got := send(http.StatusOK, token, "GET", appStateSlots, nil); got["slots"] == nil {
+		t.Error("someone else deleted the slot")
+	}
+	send(http.StatusOK, token, "POST", deleteAll, map[string]any{})
+	if got := send(http.StatusOK, token, "GET", appStateSlots, nil); got["slots"] != nil {
+		t.Errorf("slots after deleting all = %v", got)
+	}
+
+	// The export has the slot from before, and it stays deleted.
+	d.Restart(t, "COMBINE_APP_STATE_ENABLED=false")
+	offline(true, "import", archive)
+	d.Restart(t, "COMBINE_APP_STATE_ENABLED=true")
+	if got := send(http.StatusOK, token, "GET", appStateSlots, nil); got["slots"] != nil {
+		t.Errorf("slots after importing a deleted one = %v", got)
 	}
 }

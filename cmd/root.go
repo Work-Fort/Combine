@@ -75,6 +75,7 @@ func init() {
 	rootCmd.AddCommand(
 		NewDaemonCmd(),
 		NewServeCmd(), // alias for daemon, for backward compat with E2E tests
+		NewAppStateCmd(),
 	)
 	// admin and hook commands are added in main.go
 

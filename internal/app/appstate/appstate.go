@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,11 @@ type Module struct {
 
 	mu        sync.Mutex
 	receiving map[string]chan struct{} // files being received, closed when done
+
+	recordsMu     sync.Mutex
+	prepared      bool     // see prepare
+	recordsBehind bool     // the file of deletions lacks some
+	folder        *os.File // the storage folder, locked
 }
 
 // Open migrates the module's tables. An unusable storage folder is not an
@@ -139,13 +145,25 @@ func Open(ctx context.Context, opts Options) (*Module, error) {
 		return nil, fmt.Errorf("appstate: %w", err)
 	}
 	m.storage.problem()
+	if err := m.prepare(ctx); errors.Is(err, errStorage) {
+		opts.Logger.Error("no app state is served until its folder can be read, because it says what was deleted", "err", err)
+	} else if err != nil {
+		return nil, errors.Join(fmt.Errorf("appstate: %w", err), m.Close())
+	}
 	return m, nil
 }
 
 // Close stops cleaning up and closes the module's database connections.
 func (m *Module) Close() error {
 	m.stop()
-	return m.store.close()
+	err := m.store.close()
+	m.recordsMu.Lock()
+	defer m.recordsMu.Unlock()
+	if m.folder != nil {
+		err = errors.Join(err, m.folder.Close())
+		m.folder = nil
+	}
+	return err
 }
 
 // StorageProblem says in plain words why new state is refused, or returns "". The
