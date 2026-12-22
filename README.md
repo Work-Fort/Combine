@@ -497,6 +497,12 @@ app gateway loads and writes them. The bodies are the Proto types in
 | `PATCH /combine/v1/app-state/user/slots/{slot_id}` | `RenameAppStateSlotRequest` | The slot |
 | `DELETE /combine/v1/app-state/user/slots/{slot_id}` | None | `DeleteAppStateSlotResponse` |
 | `POST /combine/v1/app-state/user/delete-all` | `DeleteAllAppStateRequest` (`{}`) | `DeleteAllAppStateResponse` |
+| `POST /combine/v1/app-state/user/snapshots/{snapshot_id}/fork` | `ForkAppStateSnapshotRequest` | The new slot |
+| `POST /combine/v1/app-state/user/snapshots/{snapshot_id}/share` | `ShareAppStateSnapshotRequest`, at most 50 people | An invitation for each person |
+| `GET /combine/v1/app-state/user/invitations` | `direction` (`received` or `sent`, required), `state`, `snapshot_id` (only with `sent`), `page_size`, `page_token` | Invitations, newest first |
+| `POST /combine/v1/app-state/user/invitations/{invitation_id}/withdraw` | None | The invitation; for the sender |
+| `POST /combine/v1/app-state/user/invitations/{invitation_id}/accept` | `AcceptAppStateInvitationRequest` | The new slot; for the recipient |
+| `POST /combine/v1/app-state/user/invitations/{invitation_id}/decline` | None | The invitation; for the recipient |
 
 - The user is always the person who signed in through OIDC. API keys and client
   certificates get `403 forbidden`. Policy rules and admin roles give no access,
@@ -509,6 +515,31 @@ app gateway loads and writes them. The bodies are the Proto types in
   `http.cors.allowed_origins`. Never list an origin that serves hosted apps there.
 - Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
   415), `forbidden` (403) and `storage_unavailable` (503).
+
+### Fork and share a snapshot
+
+A fork copies one snapshot into a new slot, for the same or another build of the
+same app that the user may open. It is also how a conflict becomes a slot of its
+own. The original stays as it is, and the copy uses the same stored files.
+
+To share a snapshot, its owner invites people by user ID:
+
+- An invitation is for one person and one fixed snapshot, never for later ones.
+  Everyone named, and the sender, must already be allowed to open the build it is
+  for. If one is not, nobody is invited and the answer is `404 not_found`.
+- The recipient sees who sent it and must accept. That copies the files into a new
+  slot of their own, and `shared_by` names the sender there and in its forks.
+  App state may contain code, so clients must show the sender before an accept.
+- **Withdrawing an invitation, or deleting the snapshot, only stops it from being
+  accepted. Whoever accepted already keeps their copy.** Tell users before they
+  share.
+- Accepting checks the invitation, the sender's ownership, the recipient's access
+  and their space in one transaction with the copy. If it fails, the invitation
+  stays pending. A retry with the same `idempotency_key` gets the same slot.
+- An invitation expires after `web_app_state_invitation_days`, or earlier if the
+  sender asks for it. Sharing the same snapshot for the same build again renews a
+  pending invitation instead of adding another.
+- A snapshot with a pending invitation is not removed to make room for new ones.
 
 ### Load and write a slot
 
@@ -556,12 +587,15 @@ a restart, and a lower limit deletes nothing by itself:
 | `web_app_state_budget` | `20GiB` for all users together (`5GiB` in local mode) | `507 over_quota`, with a message that says the server is out of space |
 | `web_app_state_writes_per_minute` | `30` new writes for each slot | `429 too_many_requests` with `Retry-After` |
 | `web_app_state_keep_snapshots` | `10` for each slot | The oldest are removed when a write completes |
+| `web_app_state_invitation_days` | `14` | New invitations expire after that many days (at most 365) |
 
 - The user limit and the budget count every snapshot in full, conflicts included,
   also where files are stored once. Writes in progress reserve their size.
 - A refused write changes nothing. If there was room when the write began but not
   when it completes, it stays open, and `complete` works once there is room.
-- The current snapshot is always kept. Conflicts do not count as one of the 10,
+- Forks and accepted copies count in full for the user who gets them.
+- The current snapshot is always kept, and so is one with a pending invitation.
+  Conflicts do not count as one of the 10,
   and are never removed to make room. Until a user can discard them one by one,
   they go with their slot.
 - The metrics `combine_app_state_storage_used_bytes` and
@@ -576,6 +610,8 @@ the signed-in user only; the app gateway cannot call them.
 - The slots go in one step, with their history, conflicts and writes in progress.
   From then on the gateway gets `404 not_found` for them, also for an upload that
   is still running.
+- Pending invitations to its snapshots are withdrawn. They stay in the lists of both
+  people, with the slot's label, but can no longer be accepted.
 - Files that no other slot of the user has are deleted right after. If Combine
   stops in between, it deletes them on its next start. What other users have is
   theirs and stays.

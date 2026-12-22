@@ -30,6 +30,7 @@ var tables = []string{
 	"app_state_snapshot_files",
 	"app_state_writes",
 	"app_state_write_files",
+	"app_state_invitations",
 	"app_state_deletions",
 }
 

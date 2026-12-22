@@ -176,6 +176,31 @@ func TestDeleteBreaksOff(t *testing.T) {
 	})
 }
 
+// Deleting everything withdraws what is still open. Accepted copies are not the
+// sender's any more.
+func TestDeleteAllAfterSharing(t *testing.T) {
+	onStores(t, func(e *env) {
+		g := e.slotOf("ann", "one")
+		snap := e.save(g, 0, "k", "a", "shared")
+		sent := e.share("ann", snap.GetId(), "bob", "cat")
+		copied := e.accept("bob", sent[0].GetId(), "key")
+		e.deleteAll("bob")
+		// Bob deleted his copy, which is not Ann's.
+		e.content(g, "shared")
+		e.refused("bob", "POST", "invitations/"+sent[0].GetId()+"/accept", acceptBody("other", ""), http.StatusConflict, "invitation_closed")
+		e.loadRefused(grantFor("bob", copied))
+
+		copied = e.accept("bob", e.share("ann", snap.GetId(), "bob")[0].GetId(), "again")
+		e.deleteAll("ann")
+		e.stored(1)
+		e.content(grantFor("bob", copied), "shared")
+		e.refused("cat", "POST", "invitations/"+sent[1].GetId()+"/accept", acceptBody("key", ""), http.StatusConflict, "invitation_closed")
+		if got := e.state("cat", "received"); !strings.Contains(got, "withdrawn") {
+			e.Errorf("cat's invitation is %q", got)
+		}
+	})
+}
+
 // The database comes from a backup, which has a slot that was deleted since.
 func TestRestoredBackup(t *testing.T) {
 	onStores(t, func(e *env) {
@@ -184,7 +209,7 @@ func TestRestoredBackup(t *testing.T) {
 		restore := func(e *env) {
 			e.sql(`DELETE FROM app_state_deletions`)
 			b := gone.GetBuild()
-			if err := e.m.store.insertSlot(e.Context(), slot{id: gone.GetSlotId(), userID: "ann", projectID: b.GetProjectId(), appID: b.GetAppId(), digest: b.GetBundleDigest(), label: "gone"}); err != nil {
+			if err := e.m.store.insertSlot(e.Context(), e.m.store.db, slot{id: gone.GetSlotId(), userID: "ann", projectID: b.GetProjectId(), appID: b.GetAppId(), digest: b.GetBundleDigest(), label: "gone"}); err != nil {
 				e.Fatal(err)
 			}
 		}

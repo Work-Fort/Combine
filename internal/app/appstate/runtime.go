@@ -50,6 +50,12 @@ const (
 
 var errStorage = &apiError{http.StatusServiceUnavailable, codeStorageUnavailable, "app state cannot be stored right now"}
 
+var errInvalidKey = invalid("idempotency_key must have 1 to %d printable ASCII characters", maxKeyLength)
+
+func validKey(key string) bool {
+	return key != "" && len(key) <= maxKeyLength && !strings.ContainsFunc(key, func(r rune) bool { return r < ' ' || r > '~' })
+}
+
 func tooLarge(format string, args ...any) error {
 	return &apiError{http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf(format, args...)}
 }
@@ -80,15 +86,11 @@ func (m *Module) checkGrant(ctx context.Context, g *combinev1.AppStateGrant) (*s
 		return nil, err
 	}
 	b := g.GetBuild()
-	if s.projectID != b.GetProjectId() || s.appID != b.GetAppId() || s.digest != b.GetBundleDigest() || m.access == nil {
+	if s.projectID != b.GetProjectId() || s.appID != b.GetAppId() || s.digest != b.GetBundleDigest() {
 		return nil, errNotFound
 	}
-	ok, err := m.access.MayUse(ctx, s.userID, s.projectID, s.appID, s.digest)
-	if err != nil {
-		return nil, fmt.Errorf("check access to a build: %w", err)
-	}
-	if !ok {
-		return nil, errNotFound
+	if err := m.mayUse(ctx, s.userID, s.projectID, s.appID, s.digest); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -131,8 +133,8 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 		return nil, invalid("expected_revision is required and must not be negative")
 	}
 	key := req.GetIdempotencyKey()
-	if key == "" || len(key) > maxKeyLength || strings.ContainsFunc(key, func(r rune) bool { return r < ' ' || r > '~' }) {
-		return nil, invalid("idempotency_key must have 1 to %d printable ASCII characters", maxKeyLength)
+	if !validKey(key) {
+		return nil, errInvalidKey
 	}
 	limits, err := m.limits(ctx)
 	if err != nil {
@@ -177,7 +179,7 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 			}
 			var freed int64
 			if current.revision == next.expectedRevision {
-				if _, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1); err != nil {
+				if _, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1, now.UnixMicro()); err != nil {
 					return err
 				}
 			}
@@ -366,7 +368,7 @@ func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*c
 		var freed int64
 		if !stale {
 			next.revision = current.revision + 1
-			if old, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1); err != nil {
+			if old, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1, now.UnixMicro()); err != nil {
 				return err
 			}
 		}

@@ -99,7 +99,7 @@ func TestExportAndImport(t *testing.T) {
 		stale := e.begin(g, 0, "stale", index("a", "conflict"))
 		e.put(g, stale.GetWriteId(), "conflict")
 		e.conflict(e.complete(g, stale.GetWriteId()))
-		e.save(bobs, 0, "k1", "a", "first")
+		e.share("bob", e.save(bobs, 0, "k1", "a", "first").GetId(), "ann")
 		pending := e.begin(g, 2, "pending", index("a", "sent", "b", "not sent"))
 		e.put(g, pending.GetWriteId(), "sent")
 		e.ok("ann", "DELETE", "slots/"+deleted.GetSlotId(), "", &combinev1.DeleteAppStateSlotResponse{})
@@ -151,6 +151,9 @@ func TestExportAndImport(t *testing.T) {
 			e.Errorf("file = %d %s", w.Code, w.Body)
 		}
 		to.hasConflicts(g, 1)
+		if got := to.state("ann", "received"); !strings.Contains(got, "pending") {
+			e.Errorf("the invitation is %q", got)
+		}
 		to.put(g, pending.GetWriteId(), "not sent")
 		to.want(to.complete(g, pending.GetWriteId()), 200, "", &combinev1.CompleteAppStateWriteResponse{})
 		if got, _, err := to.m.storage.readRecords(); err != nil || got[deleted.GetSlotId()] == 0 {

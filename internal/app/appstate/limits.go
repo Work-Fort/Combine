@@ -30,6 +30,9 @@ type Limits struct {
 	// KeepSnapshots is how many snapshots a slot keeps, conflicts not counted.
 	// It must be at least 1, for the current one.
 	KeepSnapshots int
+	// InvitationTTL is how long an invitation can be accepted, unless its sender
+	// asks for less.
+	InvitationTTL time.Duration
 }
 
 // MaxFileBytes is the most that a file can have, whatever the limits are.

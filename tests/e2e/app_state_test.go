@@ -274,6 +274,26 @@ func TestAppStateSlotOfStoredBuild(t *testing.T) {
 		t.Errorf("slots with a conflict = %v", slots)
 	}
 
+	// The user takes the conflict into a slot of its own. The gateway cannot.
+	forkPath := "/combine/v1/app-state/user/snapshots/" + conflict["snapshot_id"].(string) + "/fork"
+	fork := map[string]any{"label": "Fork", "destination": grant["build"]}
+	send(http.StatusForbidden, gateway, "POST", forkPath, fork)
+	forked, _ := send(http.StatusOK, token, "POST", forkPath, fork)["slot"].(map[string]any)
+	if from, _ := forked["forked_from"].(map[string]any); from["slot_id"] != slot["id"] || forked["current_revision"] != "1" {
+		t.Errorf("fork = %v", forked)
+	}
+	send(http.StatusOK, token, "DELETE", appStateSlots+"/"+forked["id"].(string), nil)
+
+	// Nobody can be invited who may not use the build.
+	const invitations = "/combine/v1/app-state/user/invitations"
+	share := map[string]any{"recipient_user_ids": []string{"uuid-other"}}
+	send(http.StatusNotFound, token, "POST", "/combine/v1/app-state/user/snapshots/"+snapshot["id"].(string)+"/share", share)
+	for query, want := range map[string]int{"?direction=sent": http.StatusOK, "": http.StatusBadRequest} {
+		if got := send(want, token, "GET", invitations+query, nil); got["invitations"] != nil {
+			t.Errorf("invitations = %v", got)
+		}
+	}
+
 	// The limits are settings that apply at once.
 	send(http.StatusOK, token, "PUT", "/api/v1/settings/web_app_state_budget", map[string]any{"value": "1"})
 	full := map[string]any{

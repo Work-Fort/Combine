@@ -77,7 +77,7 @@ func resetPostgres(t *testing.T, dsn string) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(t.Context(), `DROP TABLE IF EXISTS app_state_write_files, app_state_writes,
+	if _, err := db.ExecContext(t.Context(), `DROP TABLE IF EXISTS app_state_invitations, app_state_write_files, app_state_writes,
 		app_state_snapshot_files, app_state_snapshots, app_state_objects, app_state_slots, app_state_deletions, `+versionTable); err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +87,11 @@ func open(t *testing.T, dsn, dir string) *env {
 	t.Helper()
 	e := &env{T: t, dir: dir, dsn: dsn, log: &bytes.Buffer{}, limits: Limits{
 		SnapshotFiles: 256, SnapshotBytes: 32 << 20, UserBytes: 512 << 20, TotalBytes: 20 << 30, SlotWritesPerMinute: 30, KeepSnapshots: 10,
+		InvitationTTL: 24 * time.Hour,
 	}, rights: rights{
 		"ann": {"prj_1": true, "prj_2": true},
 		"bob": {"prj_1": true},
+		"cat": {"prj_1": true},
 	}}
 	m, err := Open(t.Context(), Options{
 		DSN: dsn, Dir: dir, Access: e.rights, Logger: log.New(e.log),
@@ -97,6 +99,9 @@ func open(t *testing.T, dsn, dir string) *env {
 		User: func(r *http.Request) (string, bool) {
 			p := r.Header.Get("Test-User")
 			return p, p != ""
+		},
+		Name: func(_ context.Context, id string) (string, error) {
+			return map[string]string{"ann": "Ann A.", "bob": "Bob B."}[id], nil
 		},
 		Limits:  func(context.Context) (Limits, error) { return e.limits, nil },
 		Gateway: func(r *http.Request) bool { return r.Header.Get("Test-Service") == "gateway" },

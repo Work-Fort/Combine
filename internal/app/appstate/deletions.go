@@ -77,9 +77,6 @@ func (t tx) deleteSlots(ctx context.Context, userID, slotID string, now int64) (
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	if err := t.withdrawInvitations(ctx, ids); err != nil {
-		return nil, err
-	}
 	for _, id := range ids {
 		if err := t.insertDeletion(ctx, id, now); err != nil {
 			return nil, err
@@ -88,13 +85,8 @@ func (t tx) deleteSlots(ctx context.Context, userID, slotID string, now int64) (
 	if _, err := t.exec(ctx, `DELETE FROM app_state_slots`+where, args...); err != nil {
 		return nil, fmt.Errorf("delete slots: %w", err)
 	}
-	return ids, nil
+	return ids, t.withdrawDeleted(ctx, userID, now)
 }
-
-// withdrawInvitations must end the pending invitations to snapshots of slots
-// that are about to be deleted. Every deletion of a slot comes through here. There
-// are no invitations yet; sharing (ShareAppStateSnapshot) has to fill this in.
-func (t tx) withdrawInvitations(_ context.Context, _ []string) error { return nil }
 
 func (t tx) insertDeletion(ctx context.Context, slotID string, at int64) error {
 	if _, err := t.exec(ctx, `INSERT INTO app_state_deletions (slot_id, deleted_at) VALUES (?, ?) ON CONFLICT DO NOTHING`, slotID, at); err != nil {
@@ -205,7 +197,7 @@ func (m *Module) syncRecords(ctx context.Context) error {
 		if err := m.store.locked(ctx, userID, func(tx tx) error {
 			ids, err := m.store.strings(ctx, tx, `SELECT id FROM app_state_slots WHERE user_id = ? AND id IN (SELECT slot_id FROM app_state_deletions)`, userID)
 			for _, id := range ids {
-				if _, err := tx.deleteSlots(ctx, userID, id, 0); err != nil {
+				if _, err := tx.deleteSlots(ctx, userID, id, m.now().UnixMicro()); err != nil {
 					return err
 				}
 			}
