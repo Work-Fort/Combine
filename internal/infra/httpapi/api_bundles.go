@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"charm.land/log/v2"
@@ -97,8 +98,10 @@ func mayBundle(ctx context.Context, capability, projectID, appID string) bool {
 }
 
 // mayReadPromotion reports whether the caller may see what is live on the
-// channels of an app: people who may open the app, and whoever promotes it.
-func mayReadPromotion(ctx context.Context, projectID, appID string) bool {
+// channels of an app: whoever promotes it, people who may open the app, and a
+// service with bundle:read that reads for such a person (onBehalfOf, from the
+// user header; it then also needs bundle:act-for-user).
+func mayReadPromotion(ctx context.Context, projectID, appID, onBehalfOf string) bool {
 	if mayBundle(ctx, policy.CapBundlePromote, projectID, appID) {
 		return true
 	}
@@ -106,8 +109,11 @@ func mayReadPromotion(ctx context.Context, projectID, appID string) bool {
 	if !ok {
 		return false
 	}
+	if onBehalfOf != "" && !mayBundle(ctx, policy.CapBundleRead, projectID, appID) {
+		return false
+	}
 	access := arcade.FromContext(ctx)
-	user, err := access.Player(ctx, caller, "")
+	user, err := access.Player(ctx, caller, onBehalfOf)
 	return err == nil && access.MayOpen(ctx, user, domain.GameBuild{ProjectID: projectID, GameID: appID})
 }
 
@@ -289,9 +295,14 @@ func handleGetBundlePromotion(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
+	subject := r.Header.Values(userSubjectHeader)
+	if len(subject) > 1 {
+		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: userSubjectHeader + " must name the user once"})
+		return
+	}
 	// Refused before looking, so that "not promoted" is only ever told to those
 	// who may know it.
-	if !mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID) {
+	if !mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID, strings.Join(subject, "")) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
