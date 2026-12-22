@@ -128,6 +128,28 @@ type WebBundlePromotion struct {
 	PromotedAt time.Time
 }
 
+// Who may open the builds that are or were promoted on a channel. Read any other
+// value as VisibilityTeam.
+const (
+	// VisibilityTeam means the members of the team that owns the project.
+	VisibilityTeam = "team"
+	// VisibilitySignedIn means every signed-in user.
+	VisibilitySignedIn = "signed_in"
+)
+
+// WebBundleVisibility is one change of who may open the builds of a channel. The
+// highest revision applies; the others are its history.
+type WebBundleVisibility struct {
+	WebBundleChannel
+	// Revision starts at 1 and goes up by 1.
+	Revision   int64
+	Visibility string
+	// ChangedBy is the OIDC subject of the person, and ChangedByName their
+	// username at the time, for display only.
+	ChangedBy, ChangedByName string
+	ChangedAt                time.Time
+}
+
 // WebBundleBuild is a bundle as a build of one app. Apps of a project that
 // uploaded the same content share the bundle.
 type WebBundleBuild struct {
@@ -166,6 +188,15 @@ type WebBundleStore interface {
 	// channel and those to roll back to: per channel the last one promoted that
 	// differs from the live one.
 	ListPromotedWebBundles(ctx context.Context) ([]WebBundle, error)
+
+	// GetWebBundleVisibility returns the setting that applies to a channel.
+	GetWebBundleVisibility(ctx context.Context, c WebBundleChannel) (*WebBundleVisibility, error)
+	// CreateWebBundleVisibility adds a revision. It returns ErrAlreadyExists if
+	// the channel has that revision.
+	CreateWebBundleVisibility(ctx context.Context, v *WebBundleVisibility) error
+	// IsWebBundleOpen reports whether a build is or was promoted on a channel of
+	// its app that now has VisibilitySignedIn.
+	IsWebBundleOpen(ctx context.Context, projectID, appID, digest string) (bool, error)
 
 	// ListRemovableWebBundles returns the builds, oldest first, that were never
 	// promoted on any channel of their app and are not among the keep newest

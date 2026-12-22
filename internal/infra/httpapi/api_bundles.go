@@ -38,6 +38,8 @@ func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/uploads/{upload}/complete", handleCompleteBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/promotions", handlePromoteBundle).Methods("POST")
 	r.HandleFunc("/bundles/promotions/{project}/{app}/{channel}", handleGetBundlePromotion).Methods("GET")
+	r.HandleFunc("/bundles/visibility", handleSetBundleVisibility).Methods("POST")
+	r.HandleFunc("/bundles/visibility/{project}/{app}/{channel}", handleGetBundleVisibility).Methods("GET")
 	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/covers/{project}/{app}/{digest}", handleGetBundleCover).Methods("GET", "HEAD")
@@ -99,33 +101,57 @@ func mayBundle(ctx context.Context, capability, projectID, appID string) bool {
 	return policy.ActiveFromContext(ctx) != nil && authorize(ctx, capability, policy.BundleTarget(projectID, appID), "")
 }
 
-// mayReadPromotion reports whether the caller may see what is live on the
-// channels of an app: whoever promotes it, people who may open the app, and a
-// service with bundle:read that reads for such a person (onBehalfOf, from the
-// user header; it then also needs bundle:act-for-user). hidden is set when only
-// that person may not open the app: the answer is then the same 404 as for an
-// unknown build, as on the file routes, and 403 stays for a service that lacks
-// a right.
-func mayReadPromotion(ctx context.Context, projectID, appID, onBehalfOf string) (ok, hidden bool) {
-	if mayBundle(ctx, policy.CapBundlePromote, projectID, appID) {
-		return true, false
+// authorizeChannelRead checks the channel in the URL and that the caller may see
+// it and what is live on it: whoever promotes the app, people who may see the
+// channel, and a service with bundle:read that reads for such a person (named
+// in the user header; it then also needs bundle:act-for-user). If only that
+// person may not see it, the answer is the same 404 as for an unknown build, as
+// on the file routes; 403 stays for a service that lacks a right. member is set
+// if the person is in the team that owns the project.
+func authorizeChannelRead(w http.ResponseWriter, r *http.Request) (channel domain.WebBundleChannel, member, ok bool) {
+	ctx, vars := r.Context(), mux.Vars(r)
+	channel = domain.WebBundleChannel{ProjectID: vars["project"], AppID: vars["app"], Channel: vars["channel"]}
+	if err := bundles.CheckChannel(channel); err != nil {
+		writeBundleError(w, r, err)
+		return channel, false, false
 	}
+	subject := r.Header.Values(userSubjectHeader)
+	if len(subject) > 1 {
+		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: userSubjectHeader + " must name the user once"})
+		return channel, false, false
+	}
+	onBehalfOf := strings.Join(subject, "")
+
+	// Refused before looking, so that "not promoted" is only ever told to those
+	// who may know it.
+	promoter := mayBundle(ctx, policy.CapBundlePromote, channel.ProjectID, channel.AppID)
 	caller, signedIn := auth.IdentityFromContext(ctx)
-	if !signedIn {
-		return false, false
-	}
-	if onBehalfOf != "" && !mayBundle(ctx, policy.CapBundleRead, projectID, appID) {
-		return false, false
-	}
 	access := arcade.FromContext(ctx)
-	user, err := access.Player(ctx, caller, onBehalfOf)
+	var user domain.Player
+	err := domain.ErrNoPlayer
+	if signedIn && (onBehalfOf == "" || mayBundle(ctx, policy.CapBundleRead, channel.ProjectID, channel.AppID)) {
+		user, err = access.Player(ctx, caller, onBehalfOf)
+	}
 	if err != nil {
-		return false, false
+		if !promoter {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		}
+		return channel, false, promoter
 	}
-	if access.MayOpen(ctx, user, domain.GameBuild{ProjectID: projectID, GameID: appID}) {
-		return true, false
+	member = access.Projects(ctx, user).Has(channel.ProjectID)
+	if promoter {
+		return channel, member, true
 	}
-	return false, onBehalfOf != ""
+	ok, err = access.MaySee(ctx, user, channel)
+	switch {
+	case err != nil:
+		writeBundleError(w, r, err)
+	case !ok && onBehalfOf != "":
+		writeBundleError(w, r, bundles.ErrNotFound)
+	case !ok:
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+	}
+	return channel, member, ok && err == nil
 }
 
 func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
@@ -300,24 +326,8 @@ func handlePromoteBundle(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGetBundlePromotion(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	channel := domain.WebBundleChannel{ProjectID: vars["project"], AppID: vars["app"], Channel: vars["channel"]}
-	if err := bundles.CheckChannel(channel); err != nil {
-		writeBundleError(w, r, err)
-		return
-	}
-	subject := r.Header.Values(userSubjectHeader)
-	if len(subject) > 1 {
-		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: userSubjectHeader + " must name the user once"})
-		return
-	}
-	// Refused before looking, so that "not promoted" is only ever told to those
-	// who may know it.
-	if ok, hidden := mayReadPromotion(r.Context(), channel.ProjectID, channel.AppID, strings.Join(subject, "")); hidden {
-		writeBundleError(w, r, bundles.ErrNotFound)
-		return
-	} else if !ok {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+	channel, _, ok := authorizeChannelRead(w, r)
+	if !ok {
 		return
 	}
 	promotion, err := backend.FromContext(r.Context()).Bundles().Promotion(r.Context(), channel)

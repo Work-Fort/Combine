@@ -157,6 +157,15 @@ func (t *Teams) OwnsProject(who domain.Principal, projectID string) bool {
 	return ok && t.grants(slug, who)
 }
 
+// HasProject reports whether a team currently owns the project with this ID.
+func (t *Teams) HasProject(projectID string) bool {
+	if t == nil {
+		return false
+	}
+	_, ok := t.owners[projectID]
+	return ok && t.State() == TeamsActive
+}
+
 // ProjectsOf returns the sorted IDs of all projects for which OwnsProject is
 // true.
 func (t *Teams) ProjectsOf(who domain.Principal) []string {

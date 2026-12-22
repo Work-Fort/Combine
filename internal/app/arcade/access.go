@@ -3,6 +3,7 @@ package arcade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -10,21 +11,30 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
-// Access decides who may open a game: the members of the Hive team that owns its
-// project. A nil *Access lets nobody open anything.
+// Channels says which channels their team opened to every signed-in user.
+type Channels interface {
+	GetWebBundleVisibility(ctx context.Context, c domain.WebBundleChannel) (*domain.WebBundleVisibility, error)
+	IsWebBundleOpen(ctx context.Context, projectID, appID, digest string) (bool, error)
+}
+
+// Access decides who may open an app: the members of the Hive team that owns its
+// project, and every signed-in user for the builds that are or were promoted on
+// a channel that the team opened. A nil *Access lets nobody open anything.
 type Access struct {
 	policies *policy.Provider
+	channels Channels
 	owner    string
 }
 
 var _ domain.GameAccess = (*Access)(nil)
 
-// NewAccess returns an Access that reads teams and permissions from policies.
+// NewAccess returns an Access that reads teams and permissions from policies,
+// and what teams opened from channels, anew for every question.
 // localOwner is the OIDC subject of the owner of a local server without a Hive,
-// who may then open every game, and nobody else any. Leave it empty anywhere
-// else.
-func NewAccess(policies *policy.Provider, localOwner string) *Access {
-	return &Access{policies: policies, owner: localOwner}
+// who then counts as a member of the team of every project, and nobody else of
+// any. Leave it empty anywhere else.
+func NewAccess(policies *policy.Provider, channels Channels, localOwner string) *Access {
+	return &Access{policies: policies, channels: channels, owner: localOwner}
 }
 
 // Player returns the player that caller acts as. That is the caller, who must
@@ -46,13 +56,44 @@ func (a *Access) Player(ctx context.Context, caller auth.Identity, onBehalfOf st
 	return domain.Player{Subject: onBehalfOf}, nil
 }
 
-// MayOpen implements domain.GameAccess. Only the project counts so far.
-func (a *Access) MayOpen(ctx context.Context, player domain.Player, build domain.GameBuild) bool {
-	return a.Projects(ctx, player).Has(build.ProjectID)
+// MayOpen implements domain.GameAccess. A build that was never promoted is only
+// for the team.
+func (a *Access) MayOpen(ctx context.Context, user domain.Player, build domain.GameBuild) (bool, error) {
+	return a.allows(ctx, user, build.ProjectID, func() (bool, error) {
+		return a.channels.IsWebBundleOpen(ctx, build.ProjectID, build.GameID, build.Digest)
+	})
 }
 
-// Projects returns the projects whose games player may open. Use it to filter a
-// list before paging.
+// MaySee reports whether user may see a channel and what is live on it. Like
+// MayOpen, it is false with every error.
+func (a *Access) MaySee(ctx context.Context, user domain.Player, c domain.WebBundleChannel) (bool, error) {
+	return a.allows(ctx, user, c.ProjectID, func() (bool, error) {
+		v, err := a.channels.GetWebBundleVisibility(ctx, c)
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && v.Visibility == domain.VisibilitySignedIn, err
+	})
+}
+
+// allows is the rule behind MayOpen and MaySee: opened tells whether the team
+// opened the thing in question to every signed-in user. That only counts while
+// the project has a team, which could close it again.
+func (a *Access) allows(ctx context.Context, user domain.Player, projectID string, opened func() (bool, error)) (bool, error) {
+	switch {
+	case a == nil || user.Subject == "" || projectID == "":
+		return false, nil
+	case a.Projects(ctx, user).Has(projectID):
+		return true, nil
+	case a.channels == nil || a.owner == "" && !a.policies.Snapshot(ctx).Teams.HasProject(projectID):
+		return false, nil
+	}
+	return opened()
+}
+
+// Projects returns the projects of the teams that player is a member of: they
+// may open every build of these and change who else may. It leaves out what
+// other teams opened, so a list of what a user may see needs that too.
 func (a *Access) Projects(ctx context.Context, player domain.Player) Projects {
 	switch {
 	case a == nil || player.Subject == "":

@@ -64,8 +64,12 @@ func authorizeBundleRead(w http.ResponseWriter, r *http.Request) (domain.GameBui
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return build, false
 	}
-	if !access.MayOpen(r.Context(), user, build) {
-		writeBundleError(w, r, bundles.ErrNotFound)
+	ok, err := access.MayOpen(r.Context(), user, build)
+	if err == nil && !ok {
+		err = bundles.ErrNotFound
+	}
+	if err != nil {
+		writeBundleError(w, r, err)
 		return build, false
 	}
 	return build, true
@@ -108,8 +112,16 @@ func handleGetBundleCover(w http.ResponseWriter, r *http.Request) {
 	caller, _ := auth.IdentityFromContext(r.Context())
 	access := arcade.FromContext(r.Context())
 	user, err := access.Player(r.Context(), caller, "")
-	if err != nil || !access.MayOpen(r.Context(), user, build) {
+	if err != nil {
 		writeBundleError(w, r, bundles.ErrNotFound)
+		return
+	}
+	ok, err := access.MayOpen(r.Context(), user, build)
+	if err == nil && !ok {
+		err = bundles.ErrNotFound
+	}
+	if err != nil {
+		writeBundleError(w, r, err)
 		return
 	}
 	f, err := backend.FromContext(r.Context()).Bundles().OpenCover(r.Context(), build.ProjectID, build.GameID, build.Digest)
