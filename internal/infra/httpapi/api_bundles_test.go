@@ -142,10 +142,14 @@ func TestBundlePromotionAPI(t *testing.T) {
 	st := openTestStore(t)
 	// adm is in the team that owns prj_1, boss in another.
 	if err := st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{
-		{ID: "t1", Slug: "red", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-adm"}, Username: "adm"}},
-			Projects: []domain.TeamProject{{ID: "prj_1", Name: "Pong"}}},
-		{ID: "t2", Slug: "blue", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-boss"}, Username: "boss"}},
-			Projects: []domain.TeamProject{{ID: "prj_2", Name: "Snake"}}},
+		{
+			ID: "t1", Slug: "red", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-adm"}, Username: "adm"}},
+			Projects: []domain.TeamProject{{ID: "prj_1", Name: "Pong"}},
+		},
+		{
+			ID: "t2", Slug: "blue", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-boss"}, Username: "boss"}},
+			Projects: []domain.TeamProject{{ID: "prj_2", Name: "Snake"}},
+		},
 	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
