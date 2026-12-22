@@ -131,7 +131,7 @@ func TestPrecedenceAndAudit(t *testing.T) {
 		}
 
 		list, err := s.List(ctx)
-		if err != nil || len(list) != 20 {
+		if err != nil || len(list) != 21 {
 			t.Fatalf("list = %v, %v", list, err)
 		}
 		for _, key := range []string{"allow_keyless", "anon_access", "nope"} {
