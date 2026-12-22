@@ -98,7 +98,8 @@ combine daemon --local-mode --seed-file /seed/seed.json
 
 - **First start:** while the database has no policy, the seed is imported in one
   transaction. If it is missing or invalid, nothing is saved and the daemon exits.
-- **Later starts** ignore the seed file, which may be deleted. The issuer, key URL
+- **Later starts** ignore the seed file, which may be deleted, unless it is an
+  [update](#adding-an-app-gateway-later). The issuer, key URL
   and audience are saved in the database. The `--oidc-*` flags win over them, and
   without `--local-mode` they are not used.
 - The file must not be accessible to the group or others, and holds plaintext
@@ -112,7 +113,41 @@ The seed creates:
 |---|---|
 | The person | Super admin when signed in through OIDC. Their SSH and `cbk_` keys get every repository capability, but none over the policy or agents' keys |
 | Services with the role `admin` (Flow) | Create, list and revoke agents' keys (`agent-key:manage`), read repositories, and read and write pull requests and issues, but not push or merge. Servers seeded by an older version keep their saved policy and key scopes |
+| The service with the role `app-gateway` (Pylon) | Read web bundles (`bundle:read`) and act for the users it names (`bundle:act-for-user`), which includes loading and saving their app state. Nothing on repositories, the policy or keys. `arcade-gateway` is a deprecated name for the same role |
 | Agents named `<principal_prefix>*` | Read and write repositories, pull requests and issues |
+
+### Adding an app gateway later
+
+A server that is already set up gets an app gateway, or a new key for it, from a
+seed file marked as an update. Restart Combine with this file in place:
+
+```json
+{
+  "schema": "workfort.local-seed/v1",
+  "service": "combine",
+  "update": true,
+  "identities": [
+    {"username": "pylon", "type": "service", "role": "app-gateway", "keys": ["cbk_..."]}
+  ]
+}
+```
+
+- It must hold exactly one identity with one key. No other role is accepted, and
+  all other fields are ignored.
+- Combine adds the identity, its key and a policy rule for its two rights. A new
+  key replaces the one that a seed gave the identity before.
+- Each key counts once, whatever else changes in the file. A restart or the same
+  key in a newer file does nothing, so a key that you revoked stays revoked.
+  Only a new key brings the gateway back.
+- An update that cannot be applied changes nothing. Combine logs why and starts
+  as before. A server that is not set up yet refuses an update and exits.
+
+### Storage
+
+Local mode has smaller defaults: 20 GiB for web bundles (change it with
+`combine settings set web_bundle_budget <size>`), and [app state](#app-state) is
+on, in `<data>/app-state`, which Combine creates. Turn it off with
+`--app-state-enabled=false`.
 
 ### Git LFS from containers
 
@@ -305,7 +340,7 @@ total size, counting the space that uploads in progress reserve. An upload that
 does not fit gets `507 over_budget`; nothing is deleted to make room.
 
 ```bash
-combine settings set web_bundle_budget 100GiB   # the default
+combine settings set web_bundle_budget 100GiB   # the default, 20GiB in local mode
 ```
 
 ### Who may open an app
@@ -412,7 +447,8 @@ a person, an unknown build, no cover or one of another type.
 ## App state
 
 Combine can keep what hosted web apps store for each user. The module is off by
-default, and it is built to move to a service of its own later. To turn it on,
+default, except in [local mode](#storage), and it is built to move to a service
+of its own later. To turn it on,
 create its storage folder and start Combine with `--app-state-enabled`
 (`COMBINE_APP_STATE_ENABLED=true`):
 
@@ -422,7 +458,8 @@ combine serve --app-state-enabled
 ```
 
 The folder can be a volume of its own, to back it up and snapshot it separately.
-Combine never creates it, because a missing folder can mean a missing mount.
+Combine creates it only in local mode, because a missing folder can mean a missing
+mount.
 Uploads in progress stay inside it, in `incomplete`. If the folder is missing or
 not writable, Combine logs an error, `GET /v1/health` warns in the check
 `app-state`, and new slots and writes get `503 storage_unavailable`.

@@ -71,9 +71,9 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("policy-file", "", "Deprecated: HuJSON permission policy file, used only while the database has no policy")
 	cmd.Flags().StringSlice("bootstrap-admin", nil, "Deprecated: principals (subject or username) that always hold every capability, including policy:admin. Use --bootstrap-super-admin for human operators and policy rules for everyone else")
 	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "OIDC subjects of people who are always super admins; usernames do not count. Ignored for agents, services, API keys and SSH credentials")
-	cmd.Flags().Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, and refuse to run without a policy")
+	cmd.Flags().Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, apply updates from it later, and refuse to run without a policy")
 	cmd.Flags().String("seed-file", "", "Seed file that --local-mode imports on the first start (default "+localseed.DefaultPath+")")
-	cmd.Flags().Bool("app-state-enabled", false, "Keep what hosted web apps store for each user, served at /combine/v1/app-state. The folder app-state in the data path must exist")
+	cmd.Flags().Bool("app-state-enabled", false, "Keep what hosted web apps store for each user, served at /combine/v1/app-state. The folder app-state in the data path must exist. In local mode this is on by default and the folder is created")
 	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
@@ -290,6 +290,11 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	ctx = health.WithContext(ctx, healthChecks)
 
 	if cfg.AppStateEnabled {
+		if cfg.LocalMode {
+			if err := os.Mkdir(cfg.AppStateDir(), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("create the app state folder: %w", err)
+			}
+		}
 		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), healthChecks, logger.WithPrefix("app-state"))
 		if err != nil {
 			return fmt.Errorf("start app state: %w", err)
@@ -598,6 +603,9 @@ func localGameOwner(ctx context.Context, cfg *config.Config, store domain.Policy
 func warnStaticSettings(ctx context.Context, cfg *config.Config, s *settings.Service, logger *log.Logger) error {
 	for _, key := range slices.Sorted(maps.Keys(cfg.StaticSettings)) {
 		static := cfg.StaticSettings[key]
+		if static.Source == domain.SettingFromDefault {
+			continue
+		}
 		set, err := s.Get(ctx, key)
 		if err != nil {
 			return err

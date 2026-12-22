@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 
 	"charm.land/log/v2"
@@ -18,6 +17,8 @@ import (
 const (
 	importedBy = "local-seed"
 	ignoredMsg = "seed ignored: already initialized"
+	// updateNote is the note of a policy revision that an update created.
+	updateNote = "app gateway from a seed update"
 )
 
 var errInitialized = errors.New("already initialized")
@@ -34,6 +35,10 @@ const adminGroup = "admin"
 // checks their branches, and manages pull requests and linked issues.
 var adminCapabilities = []string{policy.CapAgentKeyManage, "repo:read", "pr:read", "pr:write", "issue:read", "issue:write"}
 
+// appGatewayCapabilities let a service read web bundles and act for the users it
+// names, which includes loading and saving their app state.
+var appGatewayCapabilities = []string{policy.CapBundleRead, policy.CapActForUser}
+
 // personCapabilities returns every capability that is not global.
 func personCapabilities() []string {
 	var out []string
@@ -48,22 +53,28 @@ func personCapabilities() []string {
 
 // Apply imports the seed at path if the database has no policy yet. Afterwards
 // the database always has one; without a valid seed it returns an error and
-// saves nothing.
+// saves nothing. If the database has a policy, only a seed marked as an update
+// counts. One that cannot be applied is logged and saves nothing, so that it
+// never keeps a working server from starting.
 func Apply(ctx context.Context, store domain.Store, path string, logger *log.Logger) error {
 	latest, err := store.GetLatestPolicyRevisionNumber(ctx)
 	if err != nil {
 		return fmt.Errorf("read policy revision: %w", err)
 	}
 	if latest > 0 {
-		if _, err := os.Lstat(path); err == nil {
-			logger.Info(ignoredMsg)
-		}
+		applyUpdate(ctx, store, path, logger)
 		return nil
 	}
 
 	s, err := load(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the database has no policy and there is no seed file at %s", path)
+	}
+	if err == nil && s.Update {
+		return fmt.Errorf("the seed file %s is an update, but this server is not set up yet: start it with a full seed file first", path)
+	}
+	if err == nil {
+		err = s.validate()
 	}
 	if err != nil {
 		return fmt.Errorf("the database has no policy and the seed file %s cannot be used: %w", path, err)
@@ -78,6 +89,112 @@ func Apply(ctx context.Context, store domain.Store, path string, logger *log.Log
 	}
 	logger.Info("seed imported", "identities", len(s.Identities)+1)
 	return nil
+}
+
+// applyUpdate applies the seed at path to a server that is set up, if it is an
+// update.
+func applyUpdate(ctx context.Context, store domain.Store, path string, logger *log.Logger) {
+	s, err := load(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return
+	case err != nil:
+		logger.Info(ignoredMsg, "unreadable", err)
+		return
+	case !s.Update:
+		logger.Info(ignoredMsg)
+		return
+	}
+	applied := false
+	if err = s.validateUpdate(); err == nil {
+		err = store.Transaction(ctx, func(tx domain.Store) error {
+			var err error
+			applied, err = s.Identities[0].update(ctx, tx)
+			return err
+		})
+	}
+	switch {
+	case err != nil:
+		logger.Error("seed update refused, nothing was changed", "err", err)
+	case applied:
+		logger.Info("seed update applied")
+	default:
+		logger.Info("seed update ignored: its key was applied before")
+	}
+}
+
+// update adds the app gateway ident, or replaces the key that a seed gave it. It
+// reports false if the key was applied before. Revoked keys keep their row, so
+// that also holds for a key that the owner removed.
+func (ident seedIdentity) update(ctx context.Context, tx domain.Store) (bool, error) {
+	hash := auth.HashAPIKey(ident.Keys[0])
+	switch key, _, err := tx.GetAPIKeyByHash(ctx, hash); {
+	case err == nil && key.IdentityID != ident.Username:
+		return false, errors.New("the key belongs to another identity")
+	case err == nil:
+		return false, nil
+	case !errors.Is(err, domain.ErrAPIKeyNotFound):
+		return false, err
+	}
+
+	switch old, err := tx.GetIdentityByID(ctx, ident.Username); {
+	case err == nil && old.Type == domain.IdentityTypeUser:
+		return false, errors.New("the identity is a person")
+	case err != nil && !errors.Is(err, domain.ErrIdentityNotFound):
+		return false, err
+	}
+	if err := upsertIdentity(ctx, tx, ident.Username, ident.Username, ident.DisplayName, ident.Type); err != nil {
+		return false, err
+	}
+	keys, err := tx.ListAPIKeysByIdentity(ctx, ident.Username)
+	if err != nil {
+		return false, err
+	}
+	for _, key := range keys {
+		if key.Name != importedBy || key.RevokedAt != nil {
+			continue
+		}
+		if err := tx.RevokeAPIKey(ctx, key.IdentityID, key.ID); err != nil {
+			return false, fmt.Errorf("revoke the previous key: %w", err)
+		}
+	}
+	if err := ident.createKey(ctx, tx, hash); err != nil {
+		return false, err
+	}
+	return true, ident.allow(ctx, tx)
+}
+
+// allow adds the rule for ident to the current policy unless it is there.
+func (ident seedIdentity) allow(ctx context.Context, tx domain.Store) error {
+	rev, err := tx.GetLatestPolicyRevision(ctx)
+	if err != nil {
+		return fmt.Errorf("read the policy: %w", err)
+	}
+	pol, err := policy.Parse([]byte(rev.PolicyJSON))
+	if err != nil {
+		return fmt.Errorf("parse the policy: %w", err)
+	}
+	want := capabilitiesOf(ident.Role)
+	for _, r := range pol.Combine {
+		lacks := func(c string) bool { return !slices.Contains(r.Capabilities, c) }
+		if r.Repo == "*" && len(r.Branches) == 0 && slices.Contains(r.Principals, ident.Username) && !slices.ContainsFunc(want, lacks) {
+			return nil
+		}
+	}
+	pol.Combine = append(pol.Combine, policy.Rule{Repo: "*", Principals: []string{ident.Username}, Capabilities: want})
+	_, err = policy.Save(ctx, tx, pol, rev.Revision, importedBy, updateNote)
+	return err
+}
+
+func (ident seedIdentity) createKey(ctx context.Context, tx domain.Store, hash string) error {
+	_, err := tx.CreateAPIKey(ctx, &domain.APIKey{
+		IdentityID: ident.Username,
+		Name:       importedBy,
+		KeyPrefix:  auth.APIKeyPrefix, // no part of the key is kept
+		KeyHash:    hash,
+		Scopes:     capabilitiesOf(ident.Role),
+	})
+	return err
 }
 
 func (s *seed) save(ctx context.Context, tx domain.Store) error {
@@ -109,13 +226,7 @@ func (s *seed) save(ctx context.Context, tx domain.Store) error {
 			return fmt.Errorf("identities[%d]: %w", i, err)
 		}
 		for j, key := range ident.Keys {
-			if _, err := tx.CreateAPIKey(ctx, &domain.APIKey{
-				IdentityID: ident.Username,
-				Name:       importedBy,
-				KeyPrefix:  auth.APIKeyPrefix, // no part of the key is kept
-				KeyHash:    auth.HashAPIKey(key),
-				Scopes:     capabilitiesOf(ident.Role),
-			}); err != nil {
+			if err := ident.createKey(ctx, tx, auth.HashAPIKey(key)); err != nil {
 				return fmt.Errorf("identities[%d].keys[%d]: %w", i, j, err)
 			}
 		}
@@ -174,8 +285,11 @@ func upsertIdentity(ctx context.Context, tx domain.Store, id, username, displayN
 
 // capabilitiesOf maps the role of a seeded identity.
 func capabilitiesOf(role string) []string {
-	if role == roleAdmin {
+	switch {
+	case role == roleAdmin:
 		return adminCapabilities
+	case isAppGateway(role):
+		return appGatewayCapabilities
 	}
 	return workerCapabilities
 }

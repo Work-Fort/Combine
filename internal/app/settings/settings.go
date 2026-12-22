@@ -55,6 +55,9 @@ func (s *Service) Get(ctx context.Context, key string) (Setting, error) {
 	if err != nil {
 		return Setting{}, err
 	}
+	if static, ok := s.static[key]; ok && static.Source == domain.SettingFromDefault {
+		def.Default = static.Value
+	}
 	raw, err := s.store.GetSetting(ctx, key)
 	if errors.Is(err, domain.ErrNotFound) {
 		return s.fallback(def), nil

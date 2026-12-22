@@ -33,6 +33,10 @@ const (
 	roleSuperAdmin  = "super_admin"
 	roleAdmin       = "admin"
 	roleLocalWorker = "local-worker"
+	// roleAppGateway is for the service that serves hosted web apps to users.
+	roleAppGateway = "app-gateway"
+	// roleAppGatewayOld is the deprecated name of roleAppGateway.
+	roleAppGatewayOld = "arcade-gateway"
 )
 
 var keyPattern = regexp.MustCompile(`^cbk_[A-Za-z0-9_-]{43,}$`)
@@ -41,7 +45,10 @@ var keyPattern = regexp.MustCompile(`^cbk_[A-Za-z0-9_-]{43,}$`)
 type seed struct {
 	Schema  string `json:"schema"`
 	Service string `json:"service"`
-	OIDC    struct {
+	// Update marks a file that adds one app gateway to a server that is already
+	// set up. It needs no fields but schema, service and identities.
+	Update bool `json:"update"`
+	OIDC   struct {
 		Issuer   string `json:"issuer"`
 		JWKSURL  string `json:"jwks_url"`
 		Audience string `json:"audience"`
@@ -67,8 +74,8 @@ type seedIdentity struct {
 	Keys        []string `json:"keys"`
 }
 
-// load reads and checks the seed at path. The error wraps fs.ErrNotExist if
-// there is none.
+// load reads the seed at path without checking its fields. The error wraps
+// fs.ErrNotExist if there is none.
 func load(path string) (*seed, error) {
 	// O_NONBLOCK keeps a named pipe from blocking the start.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -104,18 +111,49 @@ func load(path string) (*seed, error) {
 		}
 		return nil, errors.New("not valid JSON")
 	}
-	if err := s.validate(); err != nil {
-		return nil, err
-	}
 	return &s, nil
 }
 
-func (s *seed) validate() error {
+func isAppGateway(role string) bool { return role == roleAppGateway || role == roleAppGatewayOld }
+
+func (s *seed) validateHeader() error {
 	if s.Schema != Schema {
 		return fmt.Errorf("schema must be %q", Schema)
 	}
 	if s.Service != service {
 		return fmt.Errorf("service must be %q", service)
+	}
+	return nil
+}
+
+// validateUpdate checks the fields that an update uses.
+func (s *seed) validateUpdate() error {
+	if err := s.validateHeader(); err != nil {
+		return err
+	}
+	if len(s.Identities) != 1 {
+		return errors.New("an update must have exactly one identity")
+	}
+	ident := s.Identities[0]
+	switch {
+	case utils.ValidateUsername(ident.Username) != nil:
+		return errors.New("identities[0].username is missing or invalid")
+	case ident.Type != domain.IdentityTypeService:
+		return fmt.Errorf("identities[0].type must be %q", domain.IdentityTypeService)
+	case !isAppGateway(ident.Role):
+		return fmt.Errorf("identities[0].role must be %q in an update", roleAppGateway)
+	case len(ident.Keys) != 1:
+		return errors.New("identities[0] must have exactly one key in an update")
+	case !keyPattern.MatchString(ident.Keys[0]):
+		return errors.New("identities[0].keys[0] is not a valid cbk_ key")
+	}
+	return nil
+}
+
+// validate checks a seed for the first start.
+func (s *seed) validate() error {
+	if err := s.validateHeader(); err != nil {
+		return err
 	}
 	if err := checkOIDC(domain.LocalOIDC{Issuer: s.OIDC.Issuer, JWKSURL: s.OIDC.JWKSURL, Audience: s.OIDC.Audience}); err != nil {
 		return err
@@ -165,9 +203,16 @@ func (s *seed) validate() error {
 			if strings.HasPrefix(ident.Username, prefix) {
 				return fmt.Errorf("%s.username must not start with worker_policy.principal_prefix", field)
 			}
+		case roleAppGateway, roleAppGatewayOld:
+			if ident.Type != domain.IdentityTypeService {
+				return fmt.Errorf("%s.type must be %q for this role", field, domain.IdentityTypeService)
+			}
+			if strings.HasPrefix(ident.Username, prefix) {
+				return fmt.Errorf("%s.username must not start with worker_policy.principal_prefix", field)
+			}
 		case roleLocalWorker:
 		default:
-			return fmt.Errorf("%s.role must be %q or %q", field, roleAdmin, roleLocalWorker)
+			return fmt.Errorf("%s.role must be %q, %q or %q", field, roleAdmin, roleLocalWorker, roleAppGateway)
 		}
 		for j, key := range ident.Keys {
 			if !keyPattern.MatchString(key) {
