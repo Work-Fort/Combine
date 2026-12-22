@@ -30,8 +30,8 @@ const (
 	bundleReadTimeout = time.Minute
 )
 
-// RegisterBundleRoutes registers the API for uploading, reading and promoting web
-// bundles.
+// RegisterBundleRoutes registers the API for uploading, reading, promoting and
+// cleaning up web bundles.
 func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/uploads", handleBeginBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/uploads/{upload}/files/{sha256}", handleUploadBundleFile).Methods("PUT")
@@ -41,6 +41,7 @@ func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/covers/{project}/{app}/{digest}", handleGetBundleCover).Methods("GET", "HEAD")
+	r.HandleFunc("/bundles/cleanup", handleBundleCleanup).Methods("GET", "POST")
 }
 
 var bundleErrorStatus = map[string]int{

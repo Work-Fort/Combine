@@ -13,5 +13,5 @@ groups:
           description: >-
             {{ $value | humanize1024 }}B of web bundles are stored or reserved.
             Once the budget is used up, Combine refuses new uploads with
-            over_budget and deletes nothing. Raise the web_bundle_budget setting
-            if the disk has room, or remove old bundles.
+            over_budget. Raise the web_bundle_budget setting if the disk has room,
+            or lower web_bundle_keep_unpromoted to remove more old bundles.

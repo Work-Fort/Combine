@@ -244,6 +244,8 @@ defines the digest, the path rules and the error codes.
 | `POST /api/v1/bundles/promotions` | `PromoteWebBundleRequest` | `PromoteWebBundleResponse`: the build that is now live |
 | `GET /api/v1/bundles/promotions/{project_id}/{app_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
 | `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
+| `GET /api/v1/bundles/cleanup` | None | Dry run: the old builds that a cleanup would remove and the bytes it frees (JSON, `policy:admin`) |
+| `POST /api/v1/bundles/cleanup` | None | The same after removing them |
 
 - Files are stored once per project. A bundle has at most 256 files and 2 GiB.
 - A job has one receipt per app; retries return it. Different content for the
@@ -289,6 +291,21 @@ does not fit gets `507 over_budget`; nothing is deleted to make room.
 
 ```bash
 combine settings set web_bundle_budget 100GiB   # the default
+```
+
+### Removing old builds
+
+Every hour Combine removes the builds that nobody needs any more. It keeps every
+build that is or was live on any channel, so that rolling back always works, and
+the newest 20 others of each app. Files that a kept build or an upload in
+progress uses stay. Each removal is logged with the project, app, digest and
+freed bytes. A removed build can't be promoted unless it is uploaded again.
+
+```bash
+combine bundles cleanup --dry-run                        # what would go, and the space it frees
+combine bundles cleanup                                  # remove it now
+combine settings set web_bundle_keep_unpromoted 20       # the default, per app
+combine settings set web_bundle_cleanup_schedule "@every 1h"   # the default, or disabled
 ```
 
 ### Reading a build
