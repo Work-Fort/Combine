@@ -91,7 +91,7 @@ const CapBundlePromote = "bundle:promote"
 // BundleTarget is what the repo pattern of a rule matches for the web bundles of
 // an app, such as "bundle:prj_1/*". Repository names have no colon.
 func BundleTarget(projectID, appID string) string {
-	return "bundle:" + projectID + "/" + appID
+	return bundleTargetPrefix + projectID + "/" + appID
 }
 
 // namedCapabilities are those that "*" grants only in rules for every
