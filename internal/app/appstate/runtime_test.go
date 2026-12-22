@@ -275,8 +275,13 @@ func TestGrant(t *testing.T) {
 func TestRuntimeCallers(t *testing.T) {
 	onStores(t, func(e *env) {
 		g := grantFor("ann", e.create("ann", "prj_1", "app1", buildA, "one"))
-		for _, c := range [][2]string{{"POST", "load"}, {"GET", "snapshots/x/files/" + buildA}, {"POST", "writes"},
-			{"PUT", "writes/x/files/" + buildA}, {"POST", "writes/x/complete"}} {
+		for _, c := range [][2]string{
+			{"POST", "load"},
+			{"GET", "snapshots/x/files/" + buildA},
+			{"POST", "writes"},
+			{"PUT", "writes/x/files/" + buildA},
+			{"POST", "writes/x/complete"},
+		} {
 			e.want(e.runtime(c[0], c[1], g, strings.NewReader("{}"), header{"Test-Service": "", "Test-User": "ann"}), http.StatusForbidden, "forbidden", nil)
 		}
 		for origin, want := range map[string]int{

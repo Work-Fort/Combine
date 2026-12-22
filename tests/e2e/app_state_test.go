@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -203,7 +204,65 @@ func TestAppStateSlotOfStoredBuild(t *testing.T) {
 	if len(slots) != 1 || slots[0].(map[string]any)["label"] != "Renamed" {
 		t.Errorf("slots after a restart = %v", slots)
 	}
+
+	// The app gateway writes and loads the slot, once a rule lets it act for users.
+	const runtime = "/combine/v1/app-state/runtime/"
+	grant := map[string]any{
+		"user_id": "uuid-localuser", "slot_id": slot["id"], "host": "app.example",
+		"build": map[string]any{"project_id": "prj_1", "app_id": "app1", "bundle_digest": digest},
+	}
+	gateway, _ := send(http.StatusCreated, token, "POST", "/api/v1/api-keys", map[string]any{
+		"name": "gateway", "principal": "gateway", "scopes": []string{"bundle:act-for-user"},
+	})["key"].(string)
+	send(http.StatusForbidden, gateway, "POST", runtime+"load", map[string]any{"grant": grant})
+	send(http.StatusCreated, token, "POST", "/api/v1/policy/rules", map[string]any{
+		"repo": "*", "principals": []string{"gateway"}, "capabilities": []string{"bundle:act-for-user"},
+	})
+	send(http.StatusForbidden, token, "POST", runtime+"load", map[string]any{"grant": grant})
+	content := []byte(strings.Repeat("state ", 1000))
+	sum = sha256.Sum256(content)
+	sha = hex.EncodeToString(sum[:])
+	write, _ := send(http.StatusOK, gateway, "POST", runtime+"writes", map[string]any{
+		"grant": grant, "expected_revision": "0", "idempotency_key": "key-1",
+		"files": []any{map[string]any{"path": "a/state.bin", "sha256": sha, "size": len(content)}},
+	})["write_id"].(string)
+	header, err := json.Marshal(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := func(method, path string, body []byte) []byte {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://"+d.HTTPAddr+runtime+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+gateway)
+		req.Header.Set("Combine-App-State-Grant", base64.RawURLEncoding.EncodeToString(header))
+		req.Header.Set("Accept-Encoding", "gzip")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
+			t.Fatalf("%s %s = %d %v (%v)", method, path, resp.StatusCode, resp.Header, err)
+		}
+		return got
+	}
+	raw("PUT", "writes/"+write+"/files/"+sha, content)
+	send(http.StatusOK, gateway, "POST", runtime+"writes/"+write+"/complete", map[string]any{"grant": grant})
+	d.Restart(t)
+	snapshot, _ := send(http.StatusOK, gateway, "POST", runtime+"load", map[string]any{"grant": grant})["snapshot"].(map[string]any)
+	if snapshot["revision"] != "1" {
+		t.Fatalf("snapshot = %v", snapshot)
+	}
+	if got := raw("GET", "snapshots/"+snapshot["id"].(string)+"/files/"+sha, nil); !bytes.Equal(got, content) {
+		t.Errorf("the file has %d bytes, want %d", len(got), len(content))
+	}
+
 	send(http.StatusOK, token, "DELETE", slotPath, nil)
+	send(http.StatusNotFound, gateway, "POST", runtime+"load", map[string]any{"grant": grant})
 	if got := send(http.StatusOK, token, "GET", appStateSlots, nil); got["slots"] != nil {
 		t.Errorf("slots after delete = %v", got)
 	}
