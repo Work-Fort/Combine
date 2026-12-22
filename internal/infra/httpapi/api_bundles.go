@@ -114,7 +114,7 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller, _ := auth.IdentityFromContext(r.Context())
-	fields := []any{"caller", caller.Subject, "project", req.GetProjectId(), "app", req.GetGameId(), "job_id", req.GetJobId()}
+	fields := []any{"principal", caller.Subject, "project", req.GetProjectId(), "app", req.GetGameId(), "job_id", req.GetJobId()}
 	if o := req.GetOwner(); o != nil {
 		fields = append(fields, "owner", o.GetKind()+":"+o.GetId())
 	}

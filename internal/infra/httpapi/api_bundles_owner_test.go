@@ -33,7 +33,7 @@ func TestBeginBundleUploadForOwner(t *testing.T) {
 		if code, body := begin("bot", job, owner[0], owner[1]); code != 200 || !strings.Contains(body, `"upload_id"`) {
 			t.Errorf("%v = %d: %s", owner, code, body)
 		}
-		for _, want := range []string{`"caller":"sub-bot"`, `"owner":"` + owner[0] + ":" + owner[1] + `"`, `"job_id":"` + job + `"`} {
+		for _, want := range []string{`"principal":"sub-bot"`, `"owner":"` + owner[0] + ":" + owner[1] + `"`, `"job_id":"` + job + `"`} {
 			if !strings.Contains(logged.String(), want) {
 				t.Errorf("log lacks %s: %s", want, &logged)
 			}
@@ -70,7 +70,7 @@ func TestBeginBundleUploadForOwner(t *testing.T) {
 	if code, body := call("ops", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "app_1", "job-self", "page"))); code != 200 {
 		t.Errorf("own upload = %d: %s", code, body)
 	}
-	if !strings.Contains(logged.String(), `"caller":"sub-ops"`) || strings.Contains(logged.String(), `"owner"`) {
+	if !strings.Contains(logged.String(), `"principal":"sub-ops"`) || strings.Contains(logged.String(), `"owner"`) {
 		t.Errorf("log = %s", &logged)
 	}
 }
