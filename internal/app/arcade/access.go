@@ -29,7 +29,7 @@ func NewAccess(policies *policy.Provider, localOwner string) *Access {
 
 // Player returns the player that caller acts as. That is the caller, who must
 // have signed in as a person, unless onBehalfOf names the OIDC subject of
-// someone else: only a service with the capability arcade:act-for-player may do
+// someone else: only a service with the capability bundle:act-for-user may do
 // that. Errors wrap domain.ErrNoPlayer.
 func (a *Access) Player(ctx context.Context, caller auth.Identity, onBehalfOf string) (domain.Player, error) {
 	person := caller.IsHuman() || caller.Principal.Kind == domain.PrincipalUser
@@ -40,8 +40,8 @@ func (a *Access) Player(ctx context.Context, caller auth.Identity, onBehalfOf st
 		return domain.Player{Subject: caller.Subject}, nil
 	}
 	if a == nil || person ||
-		!a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForPlayer, "", "") {
-		return domain.Player{}, fmt.Errorf("%w: naming a player requires a service with %s", domain.ErrNoPlayer, policy.CapActForPlayer)
+		!a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForUser, "", "") {
+		return domain.Player{}, fmt.Errorf("%w: naming a user requires a service with %s", domain.ErrNoPlayer, policy.CapActForUser)
 	}
 	return domain.Player{Subject: onBehalfOf}, nil
 }

@@ -27,11 +27,14 @@ const (
 	bundleReadTimeout = time.Minute
 )
 
-// RegisterBundleRoutes registers the upload API for private web bundles.
+// RegisterBundleRoutes registers the API for uploading and reading private web
+// bundles.
 func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/uploads", handleBeginBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/uploads/{upload}/files/{sha256}", handleUploadBundleFile).Methods("PUT")
 	r.HandleFunc("/bundles/uploads/{upload}/complete", handleCompleteBundleUpload).Methods("POST")
+	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
+	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
 }
 
 var bundleErrorStatus = map[string]int{
@@ -45,6 +48,7 @@ var bundleErrorStatus = map[string]int{
 	bundles.CodeJobConflict:    http.StatusConflict,
 	bundles.CodeUploadNotFound: http.StatusNotFound,
 	bundles.CodeUnknownFile:    http.StatusNotFound,
+	bundles.CodeNotFound:       http.StatusNotFound,
 }
 
 func writeProto(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {
@@ -69,14 +73,14 @@ func writeBundleError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProto(w, r, http.StatusInternalServerError, &combinev1.WebBundleError{Code: "internal", Message: "internal error"})
 }
 
-// checkBundlePolicy requires capability for a game. Unlike checkPolicy, it
+// checkBundlePolicy requires capability for an app. Unlike checkPolicy, it
 // denies when no policy is active.
-func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, gameID string) bool {
+func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, appID string) bool {
 	if policy.ActiveFromContext(r.Context()) == nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return false
 	}
-	return checkPolicy(w, r, capability, policy.BundleTarget(projectID, gameID), "")
+	return checkPolicy(w, r, capability, policy.BundleTarget(projectID, appID), "")
 }
 
 func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
@@ -94,15 +98,16 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: "the body must be a BeginWebBundleUploadRequest"})
 		return
 	}
-	if err := bundles.CheckTarget(&req); err != nil {
+	projectID, appID, err := bundles.CheckTarget(&req)
+	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
 	if req.GetOwner() == nil {
-		if !checkBundlePolicy(w, r, policy.CapBundleUpload, req.GetProjectId(), req.GetGameId()) {
+		if !checkBundlePolicy(w, r, policy.CapBundleUpload, projectID, appID) {
 			return
 		}
-	} else if !mayUploadForOwner(r.Context(), &req) {
+	} else if !mayUploadForOwner(r.Context(), req.GetOwner(), projectID, appID) {
 		// One answer for every reason, so that it doesn't tell which owners
 		// exist or may upload.
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
@@ -114,7 +119,7 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller, _ := auth.IdentityFromContext(r.Context())
-	fields := []any{"principal", caller.Subject, "project", req.GetProjectId(), "app", req.GetGameId(), "job_id", req.GetJobId()}
+	fields := []any{"principal", caller.Subject, "project", projectID, "app", appID, "job_id", req.GetJobId()}
 	if o := req.GetOwner(); o != nil {
 		fields = append(fields, "owner", o.GetKind()+":"+o.GetId())
 	}
@@ -122,15 +127,15 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, r, http.StatusOK, resp)
 }
 
-// mayUploadForOwner reports whether the caller may name an owner, and the owner
-// of req may upload to its app.
-func mayUploadForOwner(ctx context.Context, req *combinev1.BeginWebBundleUploadRequest) bool {
+// mayUploadForOwner reports whether the caller may name an owner, and owner may
+// upload to the app.
+func mayUploadForOwner(ctx context.Context, o *combinev1.UploadOwner, projectID, appID string) bool {
 	pol := policy.ActiveFromContext(ctx)
 	if pol == nil || !authorize(ctx, policy.CapBundleUploadForOwner, "", "") {
 		return false
 	}
-	owner := domain.Principal{Kind: req.GetOwner().GetKind(), ID: req.GetOwner().GetId()}
-	return pol.AllowsOwner(owner, policy.CapBundleUpload, policy.BundleTarget(req.GetProjectId(), req.GetGameId()))
+	owner := domain.Principal{Kind: o.GetKind(), ID: o.GetId()}
+	return pol.AllowsOwner(owner, policy.CapBundleUpload, policy.BundleTarget(projectID, appID))
 }
 
 // authorizeBundleUpload requires bundle:upload for the game of an upload.

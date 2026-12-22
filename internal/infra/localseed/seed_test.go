@@ -179,7 +179,7 @@ func TestApply(t *testing.T) {
 			caller  policy.Caller
 			allowed func(capability string) bool
 		}{
-			"signed-in person": {signedIn, func(c string) bool { return c != policy.CapActForPlayer && c != policy.CapBundleUploadForOwner }},
+			"signed-in person": {signedIn, func(c string) bool { return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner }},
 			"person's key":     {person, func(c string) bool { return !policy.IsGlobalCapability(c) }},
 			"renamed person":   {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, func(c string) bool { return !policy.IsGlobalCapability(c) }},
 			"same username":    {policy.Caller{Subject: "other", Username: "localuser", Human: true}, func(string) bool { return false }},

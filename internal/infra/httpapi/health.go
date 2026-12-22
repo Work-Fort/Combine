@@ -84,6 +84,9 @@ func registerUIRoutes(router *mux.Router, fsys fs.FS, ver string) {
 		Display: uiDisplay,
 		Version: &ver,
 		Status:  &status,
+
+		Capabilities:        []string{bundleContract},
+		CapabilityBasePaths: map[string]string{bundleContract: bundleBasePath},
 	}
 	if hasRemoteEntry {
 		status, code = "ok", http.StatusOK

@@ -10,6 +10,7 @@ import (
 
 	"charm.land/log/v2"
 
+	"github.com/Work-Fort/Combine/internal/app/arcade"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -72,7 +73,9 @@ func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, 
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)
-	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, bootstrap))
+	provider := policy.NewProvider(st, nil, bootstrap)
+	ctx = policy.WithProviderContext(ctx, provider)
+	ctx = arcade.WithContext(ctx, arcade.NewAccess(provider, ""))
 	return NewRouter(ctx, ha)
 }
 

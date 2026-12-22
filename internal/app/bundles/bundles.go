@@ -47,6 +47,7 @@ const (
 	CodeJobConflict    = "job_conflict"
 	CodeUploadNotFound = "upload_not_found"
 	CodeUnknownFile    = "unknown_file"
+	CodeNotFound       = "not_found"
 )
 
 // Error is a refused request.
@@ -134,7 +135,7 @@ func (s *Service) Begin(ctx context.Context, req *combinev1.BeginWebBundleUpload
 	}
 
 	now := s.now()
-	job := domain.WebBundleJob{ProjectID: req.GetProjectId(), GameID: req.GetGameId(), JobID: req.GetJobId()}
+	job := domain.WebBundleJob{ProjectID: req.GetProjectId(), GameID: appID(req), JobID: req.GetJobId()}
 	next := &domain.WebBundleUpload{
 		ID: "upl_" + rand.Text(), WebBundleJob: job, SourceSHA: req.GetSourceSha(), Digest: Digest(req.GetManifest()),
 		Manifest: string(manifest), CreatedAt: now, ExpiresAt: now.Add(UploadTTL), Files: contents,
@@ -510,7 +511,7 @@ func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) e
 
 func toProto(r *domain.WebBundleReceipt) *combinev1.WebBundleReceipt {
 	return &combinev1.WebBundleReceipt{
-		ProjectId: r.ProjectID, GameId: r.GameID, JobId: r.JobID, SourceSha: r.SourceSHA,
+		ProjectId: r.ProjectID, AppId: r.GameID, GameId: r.GameID, JobId: r.JobID, SourceSha: r.SourceSHA,
 		Digest: r.Digest, UploadedAt: timestamppb.New(r.UploadedAt),
 	}
 }

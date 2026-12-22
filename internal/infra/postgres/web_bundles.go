@@ -76,6 +76,24 @@ func createWebBundle(ctx context.Context, q querier, b *domain.WebBundle, conten
 	return nil
 }
 
+func getWebBundleOfApp(ctx context.Context, q querier, projectID, appID, digest string) (*domain.WebBundle, error) {
+	var b domain.WebBundle
+	var created int64
+	err := q.QueryRowContext(ctx,
+		`SELECT b.project_id, b.digest, b.manifest, b.created_at FROM web_bundles b
+		 WHERE b.project_id = $1 AND b.digest = $2 AND EXISTS (SELECT 1 FROM web_bundle_receipts r
+		   WHERE r.project_id = b.project_id AND r.digest = b.digest AND r.game_id = $3)`,
+		projectID, digest, appID).Scan(&b.ProjectID, &b.Digest, &b.Manifest, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get web bundle: %w", err)
+	}
+	b.CreatedAt = time.Unix(created, 0).UTC()
+	return &b, nil
+}
+
 const selectWebBundleUpload = `SELECT id, project_id, game_id, job_id, source_sha, digest, manifest, created_at, expires_at FROM web_bundle_uploads `
 
 func scanWebBundleUpload(ctx context.Context, q querier, row *sql.Row) (*domain.WebBundleUpload, error) {
@@ -242,6 +260,10 @@ func (s *Store) CreateWebBundleReceipt(ctx context.Context, r *domain.WebBundleR
 	return createWebBundleReceipt(ctx, s.q(), r)
 }
 
+func (s *Store) GetWebBundleOfApp(ctx context.Context, projectID, appID, digest string) (*domain.WebBundle, error) {
+	return getWebBundleOfApp(ctx, s.q(), projectID, appID, digest)
+}
+
 func (s *Store) CreateWebBundle(ctx context.Context, b *domain.WebBundle, contents []domain.WebBundleContent) error {
 	return createWebBundle(ctx, s.q(), b, contents)
 }
@@ -306,6 +328,10 @@ func (ts *txStore) GetWebBundleReceiptByUpload(ctx context.Context, uploadID str
 
 func (ts *txStore) CreateWebBundleReceipt(ctx context.Context, r *domain.WebBundleReceipt) error {
 	return createWebBundleReceipt(ctx, ts.q(), r)
+}
+
+func (ts *txStore) GetWebBundleOfApp(ctx context.Context, projectID, appID, digest string) (*domain.WebBundle, error) {
+	return getWebBundleOfApp(ctx, ts.q(), projectID, appID, digest)
 }
 
 func (ts *txStore) CreateWebBundle(ctx context.Context, b *domain.WebBundle, contents []domain.WebBundleContent) error {

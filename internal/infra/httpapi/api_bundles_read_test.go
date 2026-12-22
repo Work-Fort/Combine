@@ -1,0 +1,207 @@
+package web
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	"github.com/Work-Fort/Proto/wire"
+	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
+)
+
+func TestBundleReadAPI(t *testing.T) {
+	st := openTestStore(t)
+	syncTeams := func(members ...string) {
+		t.Helper()
+		team := domain.Team{ID: "t1", Slug: "red", Projects: []domain.TeamProject{{ID: "prj_1", Name: "One"}}}
+		for _, m := range members {
+			team.Members = append(team.Members, domain.TeamMember{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: m}, Username: m})
+		}
+		other := domain.Team{ID: "t2", Slug: "blue", Projects: []domain.TeamProject{{ID: "prj_2", Name: "Two"}}, Members: []domain.TeamMember{
+			{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-bob"}, Username: "bob"},
+		}}
+		if err := st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{team, other}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	syncTeams("sub-alice")
+	router := newPolicyRouter(t, st, policy.Bootstrap{Admins: []string{"root"}, HiveTeams: true}, backend.BackendConfig{}, log.New(io.Discard))
+	do := func(caller, method, path, body string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+caller)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Add(headers[i], headers[i+1])
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	if w := do("root", "PUT", "/policy", `{"combine": [
+		{"repo": "bundle:*", "principals": ["root"], "capabilities": ["bundle:upload"]},
+		{"repo": "bundle:*", "principals": ["bot", "kazw", "adm"], "capabilities": ["bundle:read"]},
+		{"repo": "*", "principals": ["bot", "ops", "adm"], "capabilities": ["bundle:act-for-user"]}
+	]}`); w.Code != 200 {
+		t.Fatalf("policy = %d: %s", w.Code, w.Body)
+	}
+
+	page := strings.Repeat("0123456789", 500)
+	upload := func(project, app string, contents ...string) (string, *combinev1.WebBundleManifest) {
+		t.Helper()
+		req := bundleRequest(project, "", "job-"+app, contents...)
+		req.AppId = app
+		req.Manifest.Files[1].Path = "dir/a%2e ü.wasm"
+		req.Manifest.Files[1].MediaType = "application/wasm"
+		var up combinev1.BeginWebBundleUploadResponse
+		if w := do("root", "POST", "/bundles/uploads", mustWire(t, req)); w.Code != 200 || wire.Unmarshal(w.Body.Bytes(), &up) != nil {
+			t.Fatalf("begin = %d: %s", w.Code, w.Body)
+		}
+		for _, c := range contents {
+			if w := do("root", "PUT", "/bundles/uploads/"+up.GetUploadId()+"/files/"+bundleSum(c), c); w.Code != 200 {
+				t.Fatalf("put = %d: %s", w.Code, w.Body)
+			}
+		}
+		var done combinev1.CompleteWebBundleUploadResponse
+		if w := do("root", "POST", "/bundles/uploads/"+up.GetUploadId()+"/complete", ""); w.Code != 200 || wire.Unmarshal(w.Body.Bytes(), &done) != nil {
+			t.Fatalf("complete = %d: %s", w.Code, w.Body)
+		}
+		return done.GetReceipt().GetDigest(), req.GetManifest()
+	}
+	digest, manifest := upload("prj_1", "app_1", page, "wasm")
+	foreign, _ := upload("prj_2", "app_1", page, "secret")
+
+	const alice = "sub-alice"
+	build := "/prj_1/app_1/" + digest
+	file := "/bundles/files" + build
+	get := func(method, path string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		return do("bot", method, path, "", append([]string{userSubjectHeader, alice}, headers...)...)
+	}
+
+	var got combinev1.WebBundleManifest
+	w := get("GET", "/bundles/manifests"+build)
+	if w.Code != 200 || wire.Unmarshal(w.Body.Bytes(), &got) != nil || !proto.Equal(&got, manifest) {
+		t.Errorf("manifest = %d: %s", w.Code, w.Body)
+	}
+
+	// Files come as stored, never compressed, whatever the client accepts.
+	etag := `"` + bundleSum(page) + `"`
+	for _, method := range []string{"GET", "HEAD"} {
+		w := get(method, file+"/f0", "Accept-Encoding", "gzip")
+		body := page
+		if method == "HEAD" {
+			body = ""
+		}
+		h := w.Header()
+		if w.Code != 200 || w.Body.String() != body || h.Get("Content-Length") != "5000" || h.Get("Content-Type") != "text/html" ||
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("ETag") != etag || h.Get("Accept-Ranges") != "bytes" || h.Get("Content-Encoding") != "" {
+			t.Errorf("%s = %d, %v, %d bytes", method, w.Code, h, w.Body.Len())
+		}
+	}
+	w = get("GET", file+"/f0", "Range", "bytes=8-11", "Accept-Encoding", "gzip")
+	if w.Code != 206 || w.Body.String() != "8901" || w.Header().Get("Content-Range") != "bytes 8-11/5000" {
+		t.Errorf("range = %d, %q, %v", w.Code, w.Body, w.Header())
+	}
+	if w := get("GET", file+"/f0", "Range", "bytes=0-3", "If-Range", `"old"`); w.Code != 200 {
+		t.Errorf("range of another version = %d", w.Code)
+	}
+	if w := get("GET", file+"/f0", "Range", "bytes=5000-"); w.Code != 416 {
+		t.Errorf("range past the end = %d", w.Code)
+	}
+	if w := get("GET", file+"/f0", "If-None-Match", etag); w.Code != 304 || w.Body.Len() != 0 {
+		t.Errorf("same ETag = %d", w.Code)
+	}
+	if w := get("GET", file+"/dir/a%252e%20%C3%BC.wasm"); w.Code != 200 || w.Body.String() != "wasm" || w.Header().Get("Content-Type") != "application/wasm" {
+		t.Errorf("escaped path = %d: %s", w.Code, w.Body)
+	}
+
+	// Everything unknown or out of reach looks the same.
+	unknown := do("bot", "GET", file+"/f0", "", userSubjectHeader, "sub-bob").Body.String()
+	if !strings.Contains(unknown, "not_found") {
+		t.Errorf("no access = %s", unknown)
+	}
+	for _, path := range []string{
+		file + "/f1", file + "/", file + "/f0/", file + "/dir", file + "//f0", file + "/./f0", file + "/dir/../f0", file + "/dir/%2e%2e/f0", file + "/dir%2F..%2Ff0",
+		file + "/../../../../prj_2/app_1/" + foreign + "/f0", file + "/../../../../../uploads", file + "/%2Fetc%2Fpasswd", file + "/..%5Cf0",
+		"/bundles/files/prj_1/app_1/" + bundleSum("x") + "/f0", "/bundles/files/prj_1/app_2/" + digest + "/f0",
+		"/bundles/files/prj_1/app_1/" + foreign + "/f0", "/bundles/files/prj_2/app_1/" + foreign + "/f0", "/bundles/files/prj_9/app_1/" + digest + "/f0",
+		"/bundles/manifests/prj_1/app_1/" + bundleSum("x"), "/bundles/manifests/prj_1/app_1/" + foreign, "/bundles/manifests/prj_2/app_1/" + foreign,
+	} {
+		if w := get("GET", path); w.Code != 404 || w.Body.String() != unknown {
+			t.Errorf("%s = %d: %s", path, w.Code, w.Body)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		caller  string
+		headers []string
+		want    int
+	}{
+		"nobody":                 {"nobody", []string{userSubjectHeader, alice}, 401},
+		"only acts for users":    {"ops", []string{userSubjectHeader, alice}, 403},
+		"only reads":             {"kazw", []string{userSubjectHeader, alice}, 403},
+		"a person":               {"adm", []string{userSubjectHeader, alice}, 403},
+		"no user":                {"bot", nil, 400},
+		"empty user":             {"bot", []string{userSubjectHeader, ""}, 400},
+		"two users":              {"bot", []string{userSubjectHeader, alice, userSubjectHeader, "sub-bob"}, 400},
+		"another team's user":    {"bot", []string{userSubjectHeader, "sub-bob"}, 404},
+		"a username, no subject": {"bot", []string{userSubjectHeader, "alice"}, 404},
+	} {
+		for _, path := range []string{file + "/f0", "/bundles/manifests" + build} {
+			if w := do(c.caller, "GET", path, "", c.headers...); w.Code != c.want {
+				t.Errorf("%s: %s = %d, want %d: %s", name, path, w.Code, c.want, w.Body)
+			}
+		}
+	}
+
+	// Checked every time: a removed member is out after the next team sync, which
+	// the policy provider notices within a second.
+	syncTeams("sub-carol")
+	for end := time.Now().Add(5 * time.Second); get("GET", file+"/f0").Code == 200 && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, path := range []string{file + "/f0", "/bundles/manifests" + build} {
+		if w := get("GET", path, "If-None-Match", etag); w.Code != 404 {
+			t.Errorf("removed member: %s = %d", path, w.Code)
+		}
+	}
+}
+
+func TestBundleUploadAPI_AppID(t *testing.T) {
+	call := newPolicyAPI(t, []string{"root"})
+	req := bundleRequest("prj_1", "game_1", "job", "page")
+	req.AppId = "app_1"
+	// Refused before authorization, so also for those without permission.
+	for _, user := range []string{"root", "kazw"} {
+		if code, body := call(user, "POST", "/bundles/uploads", mustWire(t, req)); code != 400 || !strings.Contains(body, "invalid_request") {
+			t.Errorf("%s: two different IDs = %d: %s", user, code, body)
+		}
+	}
+}
+
+func TestUIHealthNamesBundleAPI(t *testing.T) {
+	r := mux.NewRouter()
+	registerUIRoutes(r, fstest.MapFS{}, "v1")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ui/health", nil))
+	var m commonv1.ServiceManifest
+	if err := wire.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	const name = "workfort.combine.v1.web-bundle"
+	if len(m.GetCapabilities()) != 1 || m.GetCapabilities()[0] != name || m.GetCapabilityBasePaths()[name] != "/api/v1/bundles" {
+		t.Errorf("manifest = %v", &m)
+	}
+}
