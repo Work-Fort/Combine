@@ -1,0 +1,119 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/dustin/go-humanize"
+)
+
+// SettingWebBundleBudget is the space that all web bundles together may use,
+// counting uploads in progress.
+const SettingWebBundleBudget = "web_bundle_budget"
+
+// DefaultWebBundleBudget applies until an administrator sets the budget.
+const DefaultWebBundleBudget = "100GiB"
+
+// ParseWebBundleBudget returns the bytes of a budget such as 100GiB, or of a
+// plain number of bytes. 0 refuses every upload that needs space.
+func ParseWebBundleBudget(v string) (int64, error) {
+	n, err := humanize.ParseBytes(v)
+	if err != nil || n > 1<<60 {
+		return 0, fmt.Errorf("must be a size from 0 to 1EiB, such as 100GiB")
+	}
+	return int64(n), nil
+}
+
+// FormatWebBundleBudget returns the shortest exact form of a budget.
+func FormatWebBundleBudget(n int64) string {
+	for _, u := range []struct {
+		name string
+		size int64
+	}{{"TiB", 1 << 40}, {"GiB", 1 << 30}, {"MiB", 1 << 20}, {"KiB", 1 << 10}} {
+		if n > 0 && n%u.size == 0 {
+			return strconv.FormatInt(n/u.size, 10) + u.name
+		}
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+// WebBundleJob names the upload of a trusted build job. A job uploads at most
+// one bundle per game.
+type WebBundleJob struct {
+	ProjectID, GameID, JobID string
+}
+
+// WebBundleUpload is an upload in progress. It reserves the space of its files
+// that are not stored yet.
+type WebBundleUpload struct {
+	ID string
+	WebBundleJob
+	SourceSHA string
+	Digest    string
+	// Manifest is the ProtoJSON of the WebBundleManifest.
+	Manifest  string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	// Files lists each distinct content once, sorted by SHA-256.
+	Files []WebBundleContent
+}
+
+// WebBundleContent is one distinct file content of an upload.
+type WebBundleContent struct {
+	SHA256 string
+	Size   int64
+	// Stored is set if the project has the content. It is only read.
+	Stored bool
+}
+
+// WebBundle is a complete, immutable bundle of a project.
+type WebBundle struct {
+	ProjectID string
+	Digest    string
+	Manifest  string
+	CreatedAt time.Time
+}
+
+// WebBundleReceipt proves that the bundle of a job was checked and stored.
+type WebBundleReceipt struct {
+	WebBundleJob
+	UploadID   string
+	SourceSHA  string
+	Digest     string
+	UploadedAt time.Time
+}
+
+// WebBundleStore persists private web bundles. File contents are objects,
+// shared by the bundles of one project. Getters return ErrNotFound.
+type WebBundleStore interface {
+	// LockWebBundles makes other transactions that call it wait until this one
+	// ends. Everything that changes bundles or their files on disk holds it.
+	LockWebBundles(ctx context.Context) error
+
+	GetWebBundleReceipt(ctx context.Context, job WebBundleJob) (*WebBundleReceipt, error)
+	GetWebBundleReceiptByUpload(ctx context.Context, uploadID string) (*WebBundleReceipt, error)
+	CreateWebBundleReceipt(ctx context.Context, r *WebBundleReceipt) error
+	// CreateWebBundle records a bundle and the contents it uses. It does
+	// nothing if the project already has the bundle.
+	CreateWebBundle(ctx context.Context, b *WebBundle, contents []WebBundleContent) error
+
+	GetWebBundleUpload(ctx context.Context, id string) (*WebBundleUpload, error)
+	GetWebBundleUploadByJob(ctx context.Context, job WebBundleJob) (*WebBundleUpload, error)
+	CreateWebBundleUpload(ctx context.Context, u *WebBundleUpload) error
+	ExtendWebBundleUpload(ctx context.Context, id string, expiresAt time.Time) error
+	DeleteWebBundleUpload(ctx context.Context, id string) error
+	// ListExpiredWebBundleUploads returns the IDs of uploads that expired at now.
+	ListExpiredWebBundleUploads(ctx context.Context, now time.Time) ([]string, error)
+
+	HasWebBundleObject(ctx context.Context, projectID, sha256 string) (bool, error)
+	// CreateWebBundleObject does nothing if the object exists.
+	CreateWebBundleObject(ctx context.Context, projectID, sha256 string, size int64, at time.Time) error
+	DeleteWebBundleObject(ctx context.Context, projectID, sha256 string) error
+	// DeleteUnusedWebBundleObject deletes an object that no bundle and no upload
+	// uses.
+	DeleteUnusedWebBundleObject(ctx context.Context, projectID, sha256 string) error
+	// WebBundleUsage returns the bytes stored plus those that uploads reserve.
+	WebBundleUsage(ctx context.Context) (int64, error)
+}

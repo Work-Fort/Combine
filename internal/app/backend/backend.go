@@ -2,11 +2,13 @@ package backend
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 
 	"charm.land/log/v2"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -55,6 +57,7 @@ type Backend struct {
 	cache     *cache
 	manager   *task.Manager
 	network   *network.Service
+	bundles   *bundles.Service
 	syncMu    sync.Mutex
 	repoLocks map[string]*sync.Mutex
 
@@ -97,6 +100,7 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 			DataDir:     cfg.DataDir,
 			ServiceURLs: cfg.ServiceURLs,
 		}, logger),
+		bundles:   bundles.New(store, cfg.Settings, filepath.Join(cfg.DataDir, "bundles"), logger.WithPrefix("bundles")),
 		repoLocks: make(map[string]*sync.Mutex),
 	}
 
@@ -120,6 +124,11 @@ func (d *Backend) Settings() *settings.Service {
 // Network returns the settings for connections to upstreams.
 func (d *Backend) Network() *network.Service {
 	return d.network
+}
+
+// Bundles returns the store of private web bundles.
+func (d *Backend) Bundles() *bundles.Service {
+	return d.bundles
 }
 
 // gitRefFormat returns the ref storage for a new repository.

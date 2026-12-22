@@ -401,6 +401,19 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		}()
 	}
 
+	// Drops abandoned web bundle uploads.
+	bundlesCtx, stopBundles := context.WithCancel(ctx)
+	bundlesDone := make(chan struct{})
+	go func() {
+		defer close(bundlesDone)
+		be.Bundles().Run(bundlesCtx)
+	}()
+	// Runs before the store closes.
+	defer func() {
+		stopBundles()
+		<-bundlesDone
+	}()
+
 	// Changes through the API apply at once; this catches those made by other
 	// processes.
 	watchCtx, stopWatch := context.WithCancel(ctx)
