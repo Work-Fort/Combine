@@ -1,0 +1,111 @@
+# Uploading web bundles on behalf of a job's owner
+
+Status: draft for review by WorkFort (#nexus#1159). Owner: Combine.
+
+## Problem
+
+Nexus runs jobs for many people and agents and uploads their output to Combine as web
+bundles (Nexus `wi_bab208b8`). Today Combine checks only the caller: whoever holds
+`bundle:upload` on `bundle:<project ID>/<game ID>` may upload. If Nexus held that
+capability, anyone who can submit a Nexus job could get output uploaded to any game the
+rule covers. Nexus would be a confused deputy. Who may upload to a game is Combine's
+policy, so Combine must check the job's owner.
+
+## Design
+
+### 1. Delegation capability `bundle:upload-for-owner`
+
+A new capability, following `arcade:act-for-player`:
+
+- Global: only rules for repo `"*"` without branches may grant it.
+- Explicit only: `"*"`, super admins and bootstrap admins don't have it. Only a rule that
+  names it grants it.
+- Protected like `agent-key:manage`: delegated policy editors can't grant it, keys and
+  tokens carry it only with `policy:admin`, and principals holding it can't get keys
+  minted by delegated admins.
+- It grants nothing by itself. It only lets the caller name an owner.
+
+Nexus gets this capability and **not** `bundle:upload`.
+
+### 2. Typed owner in `BeginWebBundleUploadRequest` (Proto)
+
+```proto
+// The principal the upload is made for, such as the owner of a Nexus job. Set
+// only by a service with bundle:upload-for-owner; the owner must hold
+// bundle:upload on the game. Empty means the caller uploads for itself.
+optional UploadOwner owner = N;
+
+message UploadOwner {
+  // "user" or "agent", as in Hive's team directory.
+  string kind = 1;
+  // The OIDC subject of a person, or the principal ID of an agent.
+  string id = 2;
+}
+```
+
+The `X-Nexus-Job-Owner` header stays audit-only and never counts for authorization.
+
+### 3. Authorization at Begin
+
+| owner set | caller holds | result |
+|---|---|---|
+| no | `bundle:upload` on the game | allowed, as today |
+| yes | `bundle:upload-for-owner` **and** the owner holds `bundle:upload` on the game | allowed |
+| yes | anything else | 403 `forbidden`, the same answer as today |
+
+How the owner is checked: Combine has no credential of the owner, so it builds a policy
+caller from the subject alone:
+
+- Rules that name the owner's subject count, and so do Hive teams the owner is an
+  effective member of (by principal, as team rules work today).
+- Usernames, wildcards and OIDC groups don't count, because without a token Combine can't
+  confirm them. Super admin and bootstrap status don't count either, because they need a
+  person's credential.
+- Projects and games are granted to owners through subject or team rules, the normal way
+  under Hive.
+
+### 4. The upload session is bound
+
+Begin stores the caller's principal and the owner in `web_bundle_uploads` (migration:
+two nullable columns `caller`, `owner_kind`/`owner_id`; existing rows keep NULL and
+expire on their own).
+
+Every file upload and Complete:
+
+1. must come from the same caller that began the session (new; today any holder of
+   `bundle:upload` could continue it), and
+2. checks the stored owner (or, without an owner, the caller) again against the current
+   policy, so a revoked grant stops an upload that's in progress. The check reads only the
+   in-memory policy and team snapshot, so it costs nothing per file.
+
+The owner can't be changed after Begin.
+
+### 5. Audit
+
+Begin, Complete and promotion log `caller`, `owner` and `job_id`. A bundle's record
+keeps the owner, so a later promotion shows whose output it was.
+
+## Rollout
+
+1. Proto: `UploadOwner` and the field (comments as above). No field changes elsewhere.
+2. Combine: capability, Begin check, session binding, migration, docs and skill text.
+   `feat` commit; nothing breaking, since today's behaviour without an owner is unchanged.
+3. Nexus sends `owner` from the job (it may keep the header for its own logs).
+4. Infrastructure adds the rule granting Nexus `bundle:upload-for-owner` (a security
+   change: approved by WorkFort first). **Until then Nexus has no upload rule at all**, so
+   nothing is open meanwhile.
+
+## Choices made
+
+- **One capability per feature, not a general "act for anyone".** A Nexus key that leaks
+  then can only upload bundles for owners who could upload themselves, not open games or
+  change repositories as them.
+- **Re-check on every request and bind the session**, rather than one or the other:
+  binding stops a session being taken over, and the re-check honours revocation.
+- **Groups don't count for owners.** If teams turn out to be too narrow, a later design
+  could trust groups that Hive reports, but not ones Nexus sends.
+
+## Out of scope
+
+- Who may submit jobs to Nexus (Nexus's own policy).
+- Promoting or rolling back builds (`wi_8da1f3a6`).
