@@ -53,7 +53,8 @@ func TestSpaceMetrics(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.server.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"\ncombine_web_bundle_storage_used_bytes 1024\n", "\ncombine_web_bundle_storage_budget_bytes 1.048576e+06\n",
+	for _, want := range []string{
+		"\ncombine_web_bundle_storage_used_bytes 1024\n", "\ncombine_web_bundle_storage_budget_bytes 1.048576e+06\n",
 		"\ncombine_app_state_storage_used_bytes 8\n", "\ncombine_app_state_storage_budget_bytes 10\n",
 	} {
 		if !strings.Contains(body, want) {
