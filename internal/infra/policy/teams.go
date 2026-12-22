@@ -56,13 +56,23 @@ type Teams struct {
 	dir      domain.TeamDirectory
 	settings domain.TeamSyncSettings
 	members  map[string]map[domain.Principal]bool
-	// owners maps project IDs to the slug of the owning team.
-	owners map[string]string
+	// owners maps project IDs to the owning team.
+	owners map[string]projectOwner
+}
+
+type projectOwner struct {
+	slug string
+	ProjectOwner
+}
+
+// ProjectOwner names a project and the team that owns it, for display.
+type ProjectOwner struct {
+	ProjectName, TeamID, TeamDisplayName string
 }
 
 // NewTeams indexes dir. enabled is false when no Hive is configured.
 func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSettings) *Teams {
-	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams)), owners: map[string]string{}}
+	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams)), owners: map[string]projectOwner{}}
 	for _, team := range dir.Teams {
 		set := make(map[domain.Principal]bool, len(team.Members))
 		for _, m := range team.Members {
@@ -70,7 +80,7 @@ func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSe
 		}
 		t.members[team.Slug] = set
 		for _, p := range team.Projects {
-			t.owners[p.ID] = team.Slug
+			t.owners[p.ID] = projectOwner{team.Slug, ProjectOwner{ProjectName: p.Name, TeamID: team.ID, TeamDisplayName: team.DisplayName}}
 		}
 	}
 	return t
@@ -153,8 +163,8 @@ func (t *Teams) OwnsProject(who domain.Principal, projectID string) bool {
 	if t == nil {
 		return false
 	}
-	slug, ok := t.owners[projectID]
-	return ok && t.grants(slug, who)
+	owner, ok := t.owners[projectID]
+	return ok && t.grants(owner.slug, who)
 }
 
 // HasProject reports whether a team currently owns the project with this ID.
@@ -164,6 +174,14 @@ func (t *Teams) HasProject(projectID string) bool {
 	}
 	_, ok := t.owners[projectID]
 	return ok && t.State() == TeamsActive
+}
+
+// Owner returns who owns a project. It is zero unless HasProject is true.
+func (t *Teams) Owner(projectID string) ProjectOwner {
+	if !t.HasProject(projectID) {
+		return ProjectOwner{}
+	}
+	return t.owners[projectID].ProjectOwner
 }
 
 // ProjectsOf returns the sorted IDs of all projects for which OwnsProject is

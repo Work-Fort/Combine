@@ -220,6 +220,14 @@ A person who signed in through OIDC may open a game if they are a member of the 
 - `404 not_found`: the project is unknown or hidden from the caller, or the app has no builds. `403`: the caller may see the project but holds neither right on the app.
 - The cleanup removes old builds that were never promoted. Treat a build that is not listed as gone; do not retry.
 
+## Listing Promoted Apps
+
+`POST /api/v1/bundles/promoted` with a `ListPromotedWebBundlesRequest` returns what is live, one entry per app and channel, sorted by title. Page size: 50 by default, at most 500.
+
+- Only for a person who signed in, by their own access, or a service with `bundle:act-for-user` that sets `X-WorkFort-User-Subject`. The service sees only apps for which it has `bundle:read`. Others get `403`.
+- Set `all_projects` or `project_ids`, not both (`400`). With neither the list is empty.
+- `team_ids`, `channel` and `title_query` (title or team display name) narrow the list before paging.
+
 ## Uploading Web Bundles for an Owner
 
 A service with `bundle:upload-for-owner` may set `owner` when it begins a web bundle upload: `kind` is `user` (`id` is the OIDC subject) or `agent` (`id` is the principal ID). The owner must hold `bundle:upload` on `bundle:<project ID>/<app ID>`.

@@ -247,6 +247,7 @@ defines the digest, the path rules and the error codes.
 | `POST /api/v1/bundles/visibility` | `SetWebBundleVisibilityRequest` | `SetWebBundleVisibilityResponse`: the setting after the change |
 | `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
 | `GET /api/v1/bundles/builds/{project_id}/{app_id}?page_size=&page_token=` | None | `ListWebBundleBuildsResponse`: every stored build of the app with its receipt and the channels it is live on |
+| `POST /api/v1/bundles/promoted` | `ListPromotedWebBundlesRequest` | `ListPromotedWebBundlesResponse`: what is live and the caller may see, with launch metadata and the names of the project and its team |
 | `GET /api/v1/bundles/cleanup` | None | Dry run: the old builds that a cleanup would remove and the bytes it frees (JSON, `policy:admin`) |
 | `POST /api/v1/bundles/cleanup` | None | The same after removing them |
 
@@ -331,6 +332,24 @@ For everyone else, each channel of an app has a visibility:
 - A change applies from the next request, also back to `team`.
 - Nothing is open to people who are not signed in, nor while Combine has no
   current copy of the Hive teams or the project has no team.
+
+### Listing promoted apps
+
+`POST /api/v1/bundles/promoted` lists what is live, one entry per app and
+channel, for the signed-in user by the rule above. A service with
+`bundle:act-for-user` can name a user in `X-WorkFort-User-Subject`; it gets the
+apps that the user may see and for which it has `bundle:read`. Anyone else gets
+`403 forbidden`.
+
+- `project_ids` selects Hive projects, and `all_projects` every project. With
+  neither the list is empty; both together get `400 invalid_request`. Projects
+  that the user may not see are left out without an error.
+- `team_ids` (Hive team IDs), `channel` and `title_query` narrow that. The search
+  text matches the title or the display name of the owning team, in any case.
+- All of this applies before paging. A page has 50 entries unless `page_size` says
+  otherwise, at most 500; pass `next_page_token` as `page_token` for the next one.
+- The order is by title without regard to case, then project, app and channel.
+- Names come from the synced Hive teams. Members are never listed.
 
 ### Backing up and restoring builds
 
