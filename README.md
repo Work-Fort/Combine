@@ -311,7 +311,9 @@ For everyone else, each channel of an app has a visibility:
 - Builds that were live before stay open, so a new promotion cuts nobody off.
   Reading what is live only ever names the current build.
 - Any member of the team can change it, signed in as themselves; no capability,
-  API key or service can. Requests from other web origins are refused.
+  API key or service can. Requests from other web origins are refused, except
+  those in `http.cors.allowed_origins`, so that list must never include an origin
+  that serves hosted apps (Pylon's app host names).
 - Each change is logged and kept with who made it and when. Only the team sees
   that (`updated_by`, `updated_at`).
 - A change applies from the next request, also back to `team`.
@@ -433,7 +435,7 @@ managed, and stay empty. The bodies are the Proto types in
   the owner from the seed). Otherwise create is `404 not_found`. Listing,
   renaming and deleting do not depend on it.
 - Browsers can change app state only from Combine's own origin or one in
-  `http.cors.allowed_origins`.
+  `http.cors.allowed_origins`. Never list an origin that serves hosted apps there.
 - Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
   415), `forbidden` (403) and `storage_unavailable` (503).
 
