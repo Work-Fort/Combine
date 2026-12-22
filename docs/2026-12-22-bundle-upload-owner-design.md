@@ -1,6 +1,6 @@
 # Uploading web bundles on behalf of a job's owner
 
-Status: draft for review by WorkFort (#nexus#1159). Owner: Combine.
+Status: approved by WorkFort (#nexus#1164), with the additions folded in below. Owner: Combine.
 
 ## Problem
 
@@ -36,7 +36,8 @@ Nexus gets this capability and **not** `bundle:upload`.
 optional UploadOwner owner = N;
 
 message UploadOwner {
-  // "user" or "agent", as in Hive's team directory.
+  // "user" or "agent", as in Hive's team directory. Any other value is
+  // refused.
   string kind = 1;
   // The OIDC subject of a person, or the principal ID of an agent.
   string id = 2;
@@ -53,6 +54,11 @@ The `X-Nexus-Job-Owner` header stays audit-only and never counts for authorizati
 | yes | `bundle:upload-for-owner` **and** the owner holds `bundle:upload` on the game | allowed |
 | yes | anything else | 403 `forbidden`, the same answer as today |
 
+An unknown, malformed or unauthorized owner, and a `kind` other than `user` or `agent`,
+all get that same 403 `forbidden` with the same message. The answer never tells a caller
+which subjects exist or hold `bundle:upload`. (A caller without the delegation capability
+gets it too, before the owner is looked at.)
+
 How the owner is checked: Combine has no credential of the owner, so it builds a policy
 caller from the subject alone:
 
@@ -67,8 +73,9 @@ caller from the subject alone:
 ### 4. The upload session is bound
 
 Begin stores the caller's principal and the owner in `web_bundle_uploads` (migration:
-two nullable columns `caller`, `owner_kind`/`owner_id`; existing rows keep NULL and
-expire on their own).
+nullable columns `caller`, `owner_kind` and `owner_id`). A session with a NULL `caller`,
+which began before the migration, can't be continued: file uploads and Complete refuse it
+with 403 `forbidden`. Nothing is lost, since Nexus has no upload rule yet.
 
 Every file upload and Complete:
 
@@ -78,6 +85,16 @@ Every file upload and Complete:
    policy, so a revoked grant stops an upload that's in progress. The check reads only the
    in-memory policy and team snapshot, so it costs nothing per file.
 
+**How soon a revocation takes effect.** The re-check is only as fresh as the snapshot:
+
+| what changes | longest delay |
+|---|---|
+| a Combine policy rule (subject or team rule removed) | 1 second (the policy revision is checked once a second) |
+| Hive team membership, Hive reachable | the Hive sync interval (setting `hive_sync_interval`, default 30 s) plus 1 second |
+| Hive team membership, Hive unreachable | until the last good copy goes stale (setting `hive_team_stale_after`, default 24 h, at least 1 h); then every team grant stops |
+
+To cut someone off at once during a Hive outage, remove or narrow the Combine rule.
+
 The owner can't be changed after Begin.
 
 ### 5. Audit
@@ -85,14 +102,22 @@ The owner can't be changed after Begin.
 Begin, Complete and promotion log `caller`, `owner` and `job_id`. A bundle's record
 keeps the owner, so a later promotion shows whose output it was.
 
+## Trust rule for Nexus
+
+Nexus sets `owner` only from the authenticated identity of whoever submitted the job,
+never from a field that the job or its spec supplies. With the delegation capability,
+Nexus can name any owner who qualifies, so the whole design depends on this rule (Nexus
+`wi_77fb1840`).
+
 ## Rollout
 
 1. Proto: `UploadOwner` and the field (comments as above). No field changes elsewhere.
 2. Combine: capability, Begin check, session binding, migration, docs and skill text.
    `feat` commit; nothing breaking, since today's behaviour without an owner is unchanged.
 3. Nexus sends `owner` from the job (it may keep the header for its own logs).
-4. Infrastructure adds the rule granting Nexus `bundle:upload-for-owner` (a security
-   change: approved by WorkFort first). **Until then Nexus has no upload rule at all**, so
+4. Infrastructure adds the rule granting Nexus `bundle:upload-for-owner`, and only that
+   capability (approved by WorkFort in #nexus#1164), once steps 1–3 are live. Combine
+   confirms in #nexus when they are. **Until then Nexus has no upload rule at all**, so
    nothing is open meanwhile.
 
 ## Choices made
