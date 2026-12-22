@@ -22,7 +22,10 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/health"
@@ -172,6 +175,12 @@ func TestSync(t *testing.T) {
 		"empty object":      text("{}"),
 		"no teams":          text(`{"etag":"e-10"}`),
 		"null teams":        text(`{"etag":"e-10","teams":null}`),
+		"count, no teams":   text(`{"etag":"e-10","team_count":1}`),
+		"count too low":     text(strings.Replace(valid, `"teams"`, `"team_count":0,"teams"`, 1)),
+		"count too high":    text(strings.Replace(valid, `"teams"`, `"team_count":2,"teams"`, 1)),
+		"negative count":    text(`{"etag":"e-10","team_count":-1,"teams":[]}`),
+		"null count":        text(`{"etag":"e-10","team_count":null}`),
+		"count wrong type":  text(`{"etag":"e-10","team_count":"none","teams":[]}`),
 		"no etag":           text(`{"teams":[]}`),
 		"etag with a quote": text(`{"etag":"a\"b","teams":[]}`),
 		"members no list":   text(`{"etag":"e","teams":[{"id":"t1","slug":"eng","members":{}}]}`),
@@ -281,20 +290,65 @@ func TestSyncWithoutUsableCertificate(t *testing.T) {
 	}
 }
 
-// testdata/directory.json was captured from Hive's own REST handler.
-func TestParseRealHiveResponse(t *testing.T) {
-	data, err := os.ReadFile("testdata/directory.json")
+// testdata/directory.json was captured from Hive's own REST handler. The other
+// samples are what Hive sends once it uses the Proto type, which leaves out the
+// empty team's members.
+func TestParseDirectorySamples(t *testing.T) {
+	captured, err := os.ReadFile("testdata/directory.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := parseDirectory(data)
+	const etag = "05d78b00149f1c8fd466d535d55beb50-6-5b6d74f7373b7d1d"
+	msg := &hivev1.TeamDirectory{Etag: etag, Teams: []*hivev1.DirectoryTeam{
+		{Id: "tm_4afa36a4cc47c09e", Slug: "empty-team", DisplayName: "Empty Team"},
+		{Id: "tm_349d36979dffad9e", Slug: "team-a", DisplayName: "team-a", Members: []*hivev1.DirectoryTeamMember{
+			{Kind: "agent", Principal: "agent-alpha", Username: "agent-alpha"},
+			{Kind: "agent", Principal: "agent-infra", Username: "agent-infra"},
+			{Kind: "user", Principal: "sub-alice", Username: "alice", CanHoldHandle: true},
+		}},
+	}}
+	withoutCount := marshal(t, msg)
+	msg.TeamCount = proto.Int32(2)
+	withCount := marshal(t, msg)
+	if strings.Count(withCount, `"members"`) != 1 || !strings.Contains(withCount, `"team_count":2`) || strings.Contains(withoutCount, "team_count") {
+		t.Fatalf("unexpected samples: %s, %s", withCount, withoutCount)
+	}
+
+	member := func(kind, id, username string) domain.TeamMember {
+		return domain.TeamMember{Principal: domain.Principal{Kind: kind, ID: id}, Username: username}
+	}
+	want := &directory{etag: etag, teams: []domain.Team{
+		{ID: "tm_4afa36a4cc47c09e", Slug: "empty-team", DisplayName: "Empty Team", Members: []domain.TeamMember{}},
+		{ID: "tm_349d36979dffad9e", Slug: "team-a", DisplayName: "team-a", Members: []domain.TeamMember{
+			member("agent", "agent-alpha", "agent-alpha"), member("agent", "agent-infra", "agent-infra"), member("user", "sub-alice", "alice"),
+		}},
+	}}
+	for name, body := range map[string]string{"captured": string(captured), "proto": withCount, "proto without count": withoutCount} {
+		if got, err := parseDirectory([]byte(body)); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+func marshal(t *testing.T, m proto.Message) string {
+	t.Helper()
+	b, err := wire.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.etag != "05d78b00149f1c8fd466d535d55beb50-6-5b6d74f7373b7d1d" || len(d.teams) != 2 ||
-		len(d.teams[0].Members) != 0 || len(d.teams[1].Members) != 3 ||
-		d.teams[1].Members[2] != (domain.TeamMember{Principal: domain.Principal{Kind: "user", ID: "sub-alice"}, Username: "alice"}) {
-		t.Errorf("directory = %+v", d)
+	return string(b)
+}
+
+// With a count of 0, the teams list may be left out.
+func TestParseEmptyDirectory(t *testing.T) {
+	sample := marshal(t, &hivev1.TeamDirectory{Etag: "e", TeamCount: proto.Int32(0)})
+	if strings.Contains(sample, `"teams"`) {
+		t.Fatalf("sample has a teams list: %s", sample)
+	}
+	for _, body := range []string{sample, `{"etag":"e","team_count":0,"teams":[]}`, `{"etag":"e","teams":[]}`} {
+		if d, err := parseDirectory([]byte(body)); err != nil || d.etag != "e" || len(d.teams) != 0 {
+			t.Errorf("%s: %+v, %v", body, d, err)
+		}
 	}
 }
 
