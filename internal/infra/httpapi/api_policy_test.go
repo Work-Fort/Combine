@@ -62,6 +62,11 @@ func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, 
 		id.Type = domain.IdentityTypeUser
 		users[u] = id
 	}
+	// An agent with a certificate, which can be in a team.
+	users["robot"] = auth.Identity{
+		Subject: "robot", Username: "robot", Name: "robot", AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
+		Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "robot"},
+	}
 	users["scoped"] = auth.Identity{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 

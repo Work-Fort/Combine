@@ -246,6 +246,7 @@ defines the digest, the path rules and the error codes.
 | `GET /api/v1/bundles/visibility/{project_id}/{app_id}/{channel}` | None | `GetWebBundleVisibilityResponse`: who may open what is promoted on the channel |
 | `POST /api/v1/bundles/visibility` | `SetWebBundleVisibilityRequest` | `SetWebBundleVisibilityResponse`: the setting after the change |
 | `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
+| `GET /api/v1/bundles/builds/{project_id}/{app_id}?page_size=&page_token=` | None | `ListWebBundleBuildsResponse`: every stored build of the app with its receipt and the channels it is live on |
 | `GET /api/v1/bundles/cleanup` | None | Dry run: the old builds that a cleanup would remove and the bytes it frees (JSON, `policy:admin`) |
 | `POST /api/v1/bundles/cleanup` | None | The same after removing them |
 
@@ -287,6 +288,17 @@ Anyone else gets `403 forbidden`, whether or not something is live.
 A service that uploads for others gets `bundle:upload-for-owner` instead and
 names the `owner` when it begins an upload; the owner then needs `bundle:upload`
 on the app. See `combine skills show combine-auth`.
+
+The builds of an app are listed one per receipt, the newest upload first. A page
+has 50 unless `page_size` says otherwise, at most 500; pass `next_page_token` as
+`page_token` for the next one. Holders of `bundle:read` or `bundle:promote` on
+the app and signed-in members of the team that owns the project can read the
+list. A service with `bundle:read` and `bundle:act-for-user` can name a user in
+`X-WorkFort-User-Subject` to read it with that user's access. A project that the
+caller may not see, an unknown one and an app without builds all get the same
+`404 not_found`. Callers that may see the project but hold neither right on the
+app, such as an agent of the team that owns it, get `403 forbidden`. Builds that
+the cleanup removed are no longer listed.
 
 The files are in `<data>/bundles`. The `web_bundle_budget` setting limits their
 total size, counting the space that uploads in progress reserve. An upload that

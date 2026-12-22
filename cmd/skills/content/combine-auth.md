@@ -185,6 +185,15 @@ A person who signed in through OIDC may open a game if they are a member of the 
 {"repo": "*", "principals": ["pylon"], "capabilities": ["bundle:act-for-user"]}
 ```
 
+## Listing the Builds of an App
+
+`GET /api/v1/bundles/builds/{project_id}/{app_id}?page_size=&page_token=` returns every stored build of an app, newest upload first, each with its receipt (source SHA, job ID, digest, upload time) and `live_channels`. Page size: 50 by default, at most 500.
+
+- `bundle:read` or `bundle:promote` on `bundle:<project ID>/<app ID>` is enough. So is being signed in as a member of the team that owns the project.
+- A service with `bundle:read` and `bundle:act-for-user` can set `X-WorkFort-User-Subject` to read with that user's access.
+- `404 not_found`: the project is unknown or hidden from the caller, or the app has no builds. `403`: the caller may see the project but holds neither right on the app.
+- The cleanup removes old builds that were never promoted. Treat a build that is not listed as gone; do not retry.
+
 ## Uploading Web Bundles for an Owner
 
 A service with `bundle:upload-for-owner` may set `owner` when it begins a web bundle upload: `kind` is `user` (`id` is the OIDC subject) or `agent` (`id` is the principal ID). The owner must hold `bundle:upload` on `bundle:<project ID>/<app ID>`.

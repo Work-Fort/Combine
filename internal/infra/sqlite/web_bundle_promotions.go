@@ -40,6 +40,29 @@ func getWebBundlePromotion(ctx context.Context, q querier, c domain.WebBundleCha
 	return &p, nil
 }
 
+func listLiveWebBundles(ctx context.Context, q querier, projectID, appID string) ([]domain.WebBundlePromotion, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT `+webBundlePromotionColumns+` FROM web_bundle_promotions p
+		 WHERE p.project_id = ? AND p.app_id = ? AND p.revision = (SELECT MAX(m.revision) FROM web_bundle_promotions m
+		   WHERE m.project_id = p.project_id AND m.app_id = p.app_id AND m.channel = p.channel)
+		 ORDER BY p.channel`, projectID, appID)
+	if err != nil {
+		return nil, fmt.Errorf("list live web bundles: %w", err)
+	}
+	defer rows.Close()
+	var live []domain.WebBundlePromotion
+	for rows.Next() {
+		var p domain.WebBundlePromotion
+		var at int64
+		if err := rows.Scan(&p.ProjectID, &p.AppID, &p.Channel, &p.Revision, &p.SourceSHA, &p.Digest, &p.PromotedBy, &at); err != nil {
+			return nil, fmt.Errorf("scan live web bundle: %w", err)
+		}
+		p.PromotedAt = time.Unix(at, 0).UTC()
+		live = append(live, p)
+	}
+	return live, rows.Err()
+}
+
 func createWebBundlePromotion(ctx context.Context, q querier, p *domain.WebBundlePromotion) error {
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO web_bundle_promotions (`+webBundlePromotionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -96,6 +119,10 @@ func (s *Store) GetWebBundlePromotion(ctx context.Context, c domain.WebBundleCha
 	return getWebBundlePromotion(ctx, s.q(), c)
 }
 
+func (s *Store) ListLiveWebBundles(ctx context.Context, projectID, appID string) ([]domain.WebBundlePromotion, error) {
+	return listLiveWebBundles(ctx, s.q(), projectID, appID)
+}
+
 func (s *Store) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundlePromotion) error {
 	return createWebBundlePromotion(ctx, s.q(), p)
 }
@@ -112,6 +139,10 @@ func (ts *txStore) HasWebBundleReceipt(ctx context.Context, projectID, appID, so
 
 func (ts *txStore) GetWebBundlePromotion(ctx context.Context, c domain.WebBundleChannel) (*domain.WebBundlePromotion, error) {
 	return getWebBundlePromotion(ctx, ts.q(), c)
+}
+
+func (ts *txStore) ListLiveWebBundles(ctx context.Context, projectID, appID string) ([]domain.WebBundlePromotion, error) {
+	return listLiveWebBundles(ctx, ts.q(), projectID, appID)
 }
 
 func (ts *txStore) CreateWebBundlePromotion(ctx context.Context, p *domain.WebBundlePromotion) error {

@@ -129,6 +129,18 @@ func (p Projects) IDs() (ids []string, all bool) {
 	return p.teams.ProjectsOf(p.who), false
 }
 
+// OwnsProject reports whether who, a person or an agent, is in the team that owns
+// a project and so may know that it exists.
+func (a *Access) OwnsProject(ctx context.Context, who domain.Principal, projectID string) bool {
+	switch {
+	case a == nil:
+		return false
+	case who.Kind == domain.PrincipalUser:
+		return a.Projects(ctx, domain.Player{Subject: who.ID}).Has(projectID)
+	}
+	return a.policies.Snapshot(ctx).Teams.OwnsProject(who, projectID)
+}
+
 type contextKey struct{}
 
 // WithContext returns a copy of ctx with a attached.

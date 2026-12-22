@@ -20,7 +20,7 @@ func scanWebBundleUploader(u *domain.WebBundleUploader, caller, kind, id sql.Nul
 	u.Caller, u.Owner = caller.String, domain.Principal{Kind: kind.String, ID: id.String}
 }
 
-func scanWebBundleReceipt(row *sql.Row) (*domain.WebBundleReceipt, error) {
+func scanWebBundleReceipt(row interface{ Scan(...any) error }) (*domain.WebBundleReceipt, error) {
 	var r domain.WebBundleReceipt
 	var at int64
 	var caller, kind, id sql.NullString
@@ -45,6 +45,30 @@ func getWebBundleReceipt(ctx context.Context, q querier, job domain.WebBundleJob
 func getWebBundleReceiptByUpload(ctx context.Context, q querier, uploadID string) (*domain.WebBundleReceipt, error) {
 	return scanWebBundleReceipt(q.QueryRowContext(ctx,
 		`SELECT `+webBundleReceiptColumns+` FROM web_bundle_receipts WHERE upload_id = ?`, uploadID))
+}
+
+func listWebBundleReceipts(ctx context.Context, q querier, projectID, appID string, after *domain.WebBundleReceiptPosition, limit int) ([]domain.WebBundleReceipt, error) {
+	query := `SELECT ` + webBundleReceiptColumns + ` FROM web_bundle_receipts WHERE project_id = ? AND game_id = ?`
+	args := []any{projectID, appID}
+	if after != nil {
+		query += ` AND (uploaded_at < ? OR uploaded_at = ? AND (digest > ? OR digest = ? AND job_id > ?))`
+		at := after.UploadedAt.Unix()
+		args = append(args, at, at, after.Digest, after.Digest, after.JobID)
+	}
+	rows, err := q.QueryContext(ctx, query+` ORDER BY uploaded_at DESC, digest, job_id LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list web bundle receipts: %w", err)
+	}
+	defer rows.Close()
+	var receipts []domain.WebBundleReceipt
+	for rows.Next() {
+		r, err := scanWebBundleReceipt(rows)
+		if err != nil {
+			return nil, err
+		}
+		receipts = append(receipts, *r)
+	}
+	return receipts, rows.Err()
 }
 
 func createWebBundleReceipt(ctx context.Context, q querier, r *domain.WebBundleReceipt) error {
@@ -261,6 +285,10 @@ func (s *Store) GetWebBundleReceiptByUpload(ctx context.Context, uploadID string
 	return getWebBundleReceiptByUpload(ctx, s.q(), uploadID)
 }
 
+func (s *Store) ListWebBundleReceipts(ctx context.Context, projectID, appID string, after *domain.WebBundleReceiptPosition, limit int) ([]domain.WebBundleReceipt, error) {
+	return listWebBundleReceipts(ctx, s.q(), projectID, appID, after, limit)
+}
+
 func (s *Store) CreateWebBundleReceipt(ctx context.Context, r *domain.WebBundleReceipt) error {
 	return createWebBundleReceipt(ctx, s.q(), r)
 }
@@ -329,6 +357,10 @@ func (ts *txStore) GetWebBundleReceipt(ctx context.Context, job domain.WebBundle
 
 func (ts *txStore) GetWebBundleReceiptByUpload(ctx context.Context, uploadID string) (*domain.WebBundleReceipt, error) {
 	return getWebBundleReceiptByUpload(ctx, ts.q(), uploadID)
+}
+
+func (ts *txStore) ListWebBundleReceipts(ctx context.Context, projectID, appID string, after *domain.WebBundleReceiptPosition, limit int) ([]domain.WebBundleReceipt, error) {
+	return listWebBundleReceipts(ctx, ts.q(), projectID, appID, after, limit)
 }
 
 func (ts *txStore) CreateWebBundleReceipt(ctx context.Context, r *domain.WebBundleReceipt) error {

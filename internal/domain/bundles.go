@@ -158,6 +158,12 @@ type WebBundleBuild struct {
 	UploadedAt time.Time
 }
 
+// WebBundleReceiptPosition is the place of a receipt in the list of an app.
+type WebBundleReceiptPosition struct {
+	UploadedAt    time.Time
+	Digest, JobID string
+}
+
 // WebBundleStore persists private web bundles. File contents are objects,
 // shared by the bundles of one project. Getters return ErrNotFound.
 type WebBundleStore interface {
@@ -178,6 +184,14 @@ type WebBundleStore interface {
 	// HasWebBundleReceipt reports whether any job has a receipt for this build of
 	// an app.
 	HasWebBundleReceipt(ctx context.Context, projectID, appID, sourceSHA, digest string) (bool, error)
+
+	// ListWebBundleReceipts returns up to limit receipts of an app, newest upload
+	// first, then by digest and job. after is the last one of the previous page,
+	// or nil.
+	ListWebBundleReceipts(ctx context.Context, projectID, appID string, after *WebBundleReceiptPosition, limit int) ([]WebBundleReceipt, error)
+	// ListLiveWebBundles returns the live build of each channel of an app, sorted
+	// by channel.
+	ListLiveWebBundles(ctx context.Context, projectID, appID string) ([]WebBundlePromotion, error)
 
 	// GetWebBundlePromotion returns the live build of a channel.
 	GetWebBundlePromotion(ctx context.Context, c WebBundleChannel) (*WebBundlePromotion, error)
