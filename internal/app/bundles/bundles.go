@@ -117,7 +117,7 @@ func (s *Service) locked(ctx context.Context, fn func(tx domain.Store) error) er
 // Begin declares a bundle and reserves space for the files that its project
 // does not store yet. CheckTarget must have accepted req, and caller must be
 // allowed to upload for the owner that req names. Only caller may continue the
-// upload.
+// upload; while it is in progress, nobody else may begin one for the same job.
 func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.BeginWebBundleUploadRequest) (*combinev1.BeginWebBundleUploadResponse, error) {
 	contents, err := checkManifest(req.GetManifest())
 	if err != nil {
@@ -171,7 +171,13 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 			if err := tx.ExtendWebBundleUpload(ctx, id, next.ExpiresAt); err != nil {
 				return err
 			}
+		case err == nil && current.Caller != "" && current.WebBundleUploader != next.WebBundleUploader:
+			// The session is bound: another caller, or the same caller for another
+			// owner, must not take over or end it.
+			return refuse(CodeJobConflict, "job %s has an upload in progress by another caller or for another owner", job.JobID)
 		case err == nil:
+			// New content from the same uploader, or a session from before
+			// uploads were bound to their caller.
 			replaced = current
 			if err := tx.DeleteWebBundleUpload(ctx, current.ID); err != nil {
 				return err
