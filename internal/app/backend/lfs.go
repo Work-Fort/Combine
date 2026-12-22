@@ -41,14 +41,7 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 			}
 
 			defer content.Close() //nolint: errcheck
-			return d.store.Transaction(ctx, func(tx domain.Store) error {
-				if err := tx.CreateLFSObject(ctx, repo.ID, p.Oid, p.Size); err != nil {
-					return err
-				}
-
-				_, err := strg.Put(path.Join("objects", p.RelativePath()), content)
-				return err
-			})
+			return lfs.StoreObject(ctx, d.store, strg, repo.ID, p, content)
 		})
 	}
 
@@ -68,7 +61,7 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 			if err := d.store.CreateLFSObject(ctx, repo.ID, pointer.Oid, pointer.Size); err != nil {
 				return err
 			}
-		} else {
+		} else if !exist {
 			batch = append(batch, pointer.Pointer)
 			// Limit batch requests to 20 objects
 			if len(batch) >= 20 {

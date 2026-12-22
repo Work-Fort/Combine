@@ -2,7 +2,6 @@ package git
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -125,48 +124,17 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 		return fmt.Errorf("no reader: %w", transfer.ErrMissingData)
 	}
 
-	tempDir := "incomplete"
-	randBytes := make([]byte, 12)
-	if _, err := rand.Read(randBytes); err != nil {
-		return err
+	err := lfs.StoreObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
+	if err == nil {
+		return nil
 	}
-
-	tempName := fmt.Sprintf("%s%x", oid, randBytes)
-	tempName = path.Join(tempDir, tempName)
-
-	written, err := t.storage.Put(tempName, r)
-	if err != nil {
-		t.logger.Errorf("error putting object: %v", err)
-		return err
+	t.logger.Errorf("error storing object: %v", err)
+	// Read what is left of the content, so that the next command can follow.
+	_, _ = io.Copy(io.Discard, r)
+	if errors.Is(err, lfs.ErrContentMismatch) {
+		return fmt.Errorf("%w: %w", transfer.ErrCorruptData, err)
 	}
-
-	obj, err := t.storage.Open(tempName)
-	if err != nil {
-		t.logger.Errorf("error opening object: %v", err)
-		return err
-	}
-
-	pointer := transfer.Pointer{
-		Oid: oid,
-	}
-	if size > 0 {
-		pointer.Size = size
-	} else {
-		pointer.Size = written
-	}
-
-	if err := t.store.CreateLFSObject(t.ctx, t.repo.ID, pointer.Oid, pointer.Size); err != nil {
-		return err
-	}
-
-	expectedPath := path.Join("objects", pointer.RelativePath())
-	if err := t.storage.Rename(obj.Name(), expectedPath); err != nil {
-		t.logger.Errorf("error renaming object: %v", err)
-		_ = t.store.DeleteLFSObjectByOid(t.ctx, t.repo.ID, pointer.Oid)
-		return err
-	}
-
-	return nil
+	return err
 }
 
 // Verify implements transfer.Backend.

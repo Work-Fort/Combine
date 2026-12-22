@@ -316,26 +316,23 @@ func serviceLfsBasicUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pointer := lfs.Pointer{Oid: oid}
-	if _, err := strg.Put(path.Join("objects", pointer.RelativePath()), r.Body); err != nil {
-		logger.Error("error writing object", "oid", oid, "err", err)
-		renderJSON(w, http.StatusInternalServerError, lfs.ErrorResponse{
-			Message: "internal server error",
-		})
-		return
-	}
-
-	size, err := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64)
-	if err != nil {
-		logger.Error("error parsing content length", "err", err)
+	if r.ContentLength < 0 {
+		logger.Error("upload without content length", "oid", oid)
 		renderJSON(w, http.StatusBadRequest, lfs.ErrorResponse{
 			Message: "invalid content length",
 		})
 		return
 	}
 
-	if err := datastore.CreateLFSObject(ctx, repo.ID, oid, size); err != nil {
-		logger.Error("error creating object", "oid", oid, "err", err)
+	pointer := lfs.Pointer{Oid: oid, Size: r.ContentLength}
+	if err := lfs.StoreObject(ctx, datastore, strg, repo.ID, pointer, r.Body); errors.Is(err, lfs.ErrContentMismatch) {
+		logger.Error("rejected object", "oid", oid, "err", err)
+		renderJSON(w, http.StatusUnprocessableEntity, lfs.ErrorResponse{
+			Message: err.Error(),
+		})
+		return
+	} else if err != nil {
+		logger.Error("error storing object", "oid", oid, "err", err)
 		renderJSON(w, http.StatusInternalServerError, lfs.ErrorResponse{
 			Message: "internal server error",
 		})
