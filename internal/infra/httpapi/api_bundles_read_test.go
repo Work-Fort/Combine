@@ -52,7 +52,7 @@ func TestBundleReadAPI(t *testing.T) {
 	if w := do("root", "PUT", "/policy", `{"combine": [
 		{"repo": "bundle:*", "principals": ["root"], "capabilities": ["bundle:upload"]},
 		{"repo": "bundle:*", "principals": ["bot", "kazw", "adm"], "capabilities": ["bundle:read"]},
-		{"repo": "*", "principals": ["bot", "ops", "adm"], "capabilities": ["arcade:act-for-player"]}
+		{"repo": "*", "principals": ["bot", "ops", "adm"], "capabilities": ["bundle:act-for-user"]}
 	]}`); w.Code != 200 {
 		t.Fatalf("policy = %d: %s", w.Code, w.Body)
 	}

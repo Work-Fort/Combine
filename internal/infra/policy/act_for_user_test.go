@@ -6,7 +6,7 @@ func TestActForPlayerMustBeNamed(t *testing.T) {
 	pol, err := Parse([]byte(`{
 		"groups": {"super_admin": ["sub-super"]},
 		"combine": [
-			{"repo": "*", "principals": ["pylon"], "capabilities": ["arcade:act-for-player"]},
+			{"repo": "*", "principals": ["pylon"], "capabilities": ["bundle:act-for-user"]},
 			{"repo": "*", "principals": ["admin"], "capabilities": ["*"]},
 		]}`))
 	if err != nil {
@@ -23,11 +23,11 @@ func TestActForPlayerMustBeNamed(t *testing.T) {
 		{Caller{Username: "root"}, false},
 		{Caller{Subject: "sub-super", Human: true}, false},
 	} {
-		if got := pol.Allows(c.caller, CapActForPlayer, "", ""); got != c.want {
+		if got := pol.Allows(c.caller, CapActForUser, "", ""); got != c.want {
 			t.Errorf("%+v = %t, want %t", c.caller, got, c.want)
 		}
 	}
-	if _, err := Parse([]byte(`{"combine": [{"repo": "prj_1/*", "principals": ["pylon"], "capabilities": ["arcade:act-for-player"]}]}`)); err == nil {
+	if _, err := Parse([]byte(`{"combine": [{"repo": "prj_1/*", "principals": ["pylon"], "capabilities": ["bundle:act-for-user"]}]}`)); err == nil {
 		t.Error("accepted for some repositories only")
 	}
 }

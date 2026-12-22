@@ -243,7 +243,7 @@ func TestCheckDelegated(t *testing.T) {
 // Holders of agent-key:manage, repo:forge_admin and bundle:upload are as protected as those
 // of policy:admin.
 func TestCheckDelegated_AgentKeyManage(t *testing.T) {
-	for _, capability := range []string{policy.CapPolicyAdmin, policy.CapAgentKeyManage, policy.CapActForPlayer, policy.CapRepoForgeAdmin, policy.CapBundleUpload, policy.CapBundleRead} {
+	for _, capability := range []string{policy.CapPolicyAdmin, policy.CapAgentKeyManage, policy.CapActForUser, policy.CapRepoForgeAdmin, policy.CapBundleUpload, policy.CapBundleRead} {
 		old := mustParse(t, `{"groups": {"minters": ["flow"], "other": []}, "combine": [
 			{"repo": "*", "principals": ["ops"], "capabilities": ["policy:onboard"]},
 			{"repo": "*", "principals": ["group:minters", "team:core"], "capabilities": ["`+capability+`"]}]}`).

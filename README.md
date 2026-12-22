@@ -276,11 +276,11 @@ combine settings set web_bundle_budget 100GiB   # the default
 The manifest and file routes are for the service that serves the apps, Pylon,
 never for browsers. Both also answer `HEAD`; files support `Range` and `ETag`.
 The service needs `bundle:read`, which works like `bundle:upload`, and
-`arcade:act-for-player`:
+`bundle:act-for-user`:
 
 ```json
 {"repo": "bundle:*", "principals": ["pylon"], "capabilities": ["bundle:read"]},
-{"repo": "*", "principals": ["pylon"], "capabilities": ["arcade:act-for-player"]}
+{"repo": "*", "principals": ["pylon"], "capabilities": ["bundle:act-for-user"]}
 ```
 
 Each request names the signed-in user by OIDC subject in the header

@@ -18,7 +18,7 @@ policy, so Combine must check the job's owner.
 
 ### 1. Delegation capability `bundle:upload-for-owner`
 
-A new capability, following `arcade:act-for-player`:
+A new capability, following `bundle:act-for-user`:
 
 - Global: only rules for repo `"*"` without branches may grant it.
 - Explicit only: `"*"`, super admins and bootstrap admins don't have it. Only a rule that
