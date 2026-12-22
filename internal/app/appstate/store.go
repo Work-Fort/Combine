@@ -179,19 +179,6 @@ func (s *store) renameSlot(ctx context.Context, userID, slotID, label string, no
 	return &sl, nil
 }
 
-func (s *store) deleteSlot(ctx context.Context, userID, slotID string) error {
-	res, err := s.db.ExecContext(ctx, s.bind(`DELETE FROM app_state_slots WHERE id = ? AND user_id = ?`), slotID, userID)
-	if err != nil {
-		return fmt.Errorf("delete slot: %w", err)
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
 // pagePosition is the last slot of a page.
 type pagePosition struct {
 	updatedAt int64

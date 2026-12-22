@@ -25,6 +25,7 @@ func (m *Module) Handler() http.Handler {
 	mux.HandleFunc("POST "+slots, m.asUser(m.handleCreateSlot))
 	mux.HandleFunc("PATCH "+slots+"/{slot}", m.asUser(m.handleRenameSlot))
 	mux.HandleFunc("DELETE "+slots+"/{slot}", m.asUser(m.handleDeleteSlot))
+	m.runtimeRoutes(mux)
 	mux.HandleFunc(PathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		m.write(w, r, nil, errNotFound)
 	})
@@ -103,7 +104,7 @@ func (m *Module) handleRenameSlot(r *http.Request, userID string) (proto.Message
 }
 
 func (m *Module) handleDeleteSlot(r *http.Request, userID string) (proto.Message, error) {
-	if err := m.store.deleteSlot(r.Context(), userID, r.PathValue("slot")); err != nil {
+	if err := m.deleteSlot(r.Context(), userID, r.PathValue("slot")); err != nil {
 		return nil, err
 	}
 	return &combinev1.DeleteAppStateSlotResponse{}, nil
