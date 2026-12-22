@@ -214,6 +214,70 @@ func TestLocalMode(t *testing.T) {
 	}
 }
 
+const seededGatewayKey = "cbk_e2eGatewayKey-0123456789_abcdefghijklmnopqrst"
+
+// An install without an app gateway gets one from an update, once.
+func TestLocalModeUpdate(t *testing.T) {
+	t.Parallel()
+	idp, stopIdP, sign := harness.StartJWKSStub()
+	defer stopIdP()
+	d := harness.StartDaemonWithEnv(t, combineBin, []string{
+		"COMBINE_OIDC_ISSUER=", "COMBINE_OIDC_CLIENT_ID=", // only the seed says
+		"COMBINE_LOCAL_MODE=true", "COMBINE_SEED_FILE=" + writeLocalSeed(t, "http://"+idp, "http://"+idp+"/jwks", nil),
+	})
+	update := func(generatedAt string) string {
+		return "COMBINE_SEED_FILE=" + writeLocalSeed(t, "", "", func(doc map[string]any) {
+			clear(doc)
+			doc["schema"], doc["service"], doc["update"], doc["generated_at"] = "workfort.local-seed/v1", "combine", true, generatedAt
+			doc["identities"] = []any{map[string]any{"username": "gateway", "type": "service", "role": "app-gateway", "keys": []string{seededGatewayKey}}}
+		})
+	}
+	person := harness.NewAPIClient(d.HTTPAddr, sign("uuid-localuser", "localuser", "Local User", "user"))
+	gateway := harness.NewAPIClient(d.HTTPAddr, seededGatewayKey)
+	// Loading for a user needs the right to act for them: 403 without it, 401
+	// without a valid key. The empty request itself is invalid.
+	load := func(step string, allowed bool) {
+		t.Helper()
+		got := status(t, gateway, "POST", "/combine/v1/app-state/runtime/load", map[string]any{})
+		if refused := got == http.StatusUnauthorized || got == http.StatusForbidden; refused == allowed {
+			t.Errorf("%s: load = %d", step, got)
+		}
+	}
+	load("before", false)
+	d.Restart(t, update("2026-12-22T00:00:00Z"))
+	load("updated", true)
+	for path, want := range map[string]int{"/repos": 200, "/policy": 403, "/api-keys?principal=flow": 403} {
+		if got := status(t, gateway, "GET", "/api/v1"+path, nil); got != want {
+			t.Errorf("gateway: GET %s = %d, want %d", path, got, want)
+		}
+	}
+	if got := status(t, gateway, "POST", "/api/v1/repos", map[string]any{"name": "x"}); got != 403 {
+		t.Errorf("gateway: create repository = %d, want 403", got)
+	}
+	d.Restart(t)
+	load("restarted", true)
+
+	var keys []struct{ ID string }
+	getJSON(t, person, "/api/v1/api-keys?principal=gateway", &keys)
+	if len(keys) != 1 {
+		t.Fatalf("keys = %v, want 1", keys)
+	}
+	if got := status(t, person, "DELETE", "/api/v1/api-keys/"+keys[0].ID, nil); got != 204 {
+		t.Fatalf("revoke = %d", got)
+	}
+	d.Restart(t, update("2026-12-23T00:00:00Z"))
+	load("removed", false)
+
+	var budget struct{ Value, Source string }
+	getJSON(t, person, "/api/v1/settings/web_bundle_budget", &budget)
+	if budget.Value != "20GiB" || budget.Source != "default" {
+		t.Errorf("budget = %+v", budget)
+	}
+	if strings.Contains(d.Log(t), seededGatewayKey) {
+		t.Error("the daemon logged the key")
+	}
+}
+
 func TestLocalModeRefusesToStart(t *testing.T) {
 	t.Parallel()
 	good := writeLocalSeed(t, "http://127.0.0.1:1", "http://127.0.0.1:1/jwks", nil)
@@ -224,6 +288,7 @@ func TestLocalModeRefusesToStart(t *testing.T) {
 	if err := os.Chmod(readable, 0o444); err != nil {
 		t.Fatal(err)
 	}
+	update := writeLocalSeed(t, "http://127.0.0.1:1", "http://127.0.0.1:1/jwks", func(d map[string]any) { d["update"] = true })
 	for _, tc := range []struct {
 		name, want string
 		args       []string
@@ -234,6 +299,7 @@ func TestLocalModeRefusesToStart(t *testing.T) {
 		{"bootstrap super admin", "cannot be combined with --bootstrap-super-admin", []string{"--local-mode", "--seed-file", good, "--bootstrap-super-admin", "x"}},
 		{"no seed", "there is no seed file", []string{"--local-mode", "--seed-file", good + ".gone"}},
 		{"invalid seed", "identities[0].role", []string{"--local-mode", "--seed-file", badRole}},
+		{"update of a new server", "is an update, but this server is not set up yet", []string{"--local-mode", "--seed-file", update}},
 		{"readable seed", "must have no access", []string{"--local-mode", "--seed-file", readable}},
 		{"key URL without issuer", "--oidc-jwks-url requires --oidc-issuer", []string{"--oidc-jwks-url", "http://127.0.0.1:1/jwks"}},
 	} {

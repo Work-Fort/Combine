@@ -20,10 +20,12 @@ const (
 
 // These apply until an administrator sets others.
 const (
-	DefaultAppStateSnapshotFiles   = 256
-	DefaultAppStateSnapshotSize    = "32MiB"
-	DefaultAppStateUserLimit       = "512MiB"
-	DefaultAppStateBudget          = "20GiB"
+	DefaultAppStateSnapshotFiles = 256
+	DefaultAppStateSnapshotSize  = "32MiB"
+	DefaultAppStateUserLimit     = "512MiB"
+	DefaultAppStateBudget        = "20GiB"
+	// LocalAppStateBudget is the default in local mode, on a personal computer.
+	LocalAppStateBudget            = "5GiB"
 	DefaultAppStateWritesPerMinute = 30
 	DefaultAppStateKeepSnapshots   = 10
 )

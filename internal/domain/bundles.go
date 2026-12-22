@@ -16,6 +16,10 @@ const SettingWebBundleBudget = "web_bundle_budget"
 // DefaultWebBundleBudget applies until an administrator sets the budget.
 const DefaultWebBundleBudget = "100GiB"
 
+// LocalWebBundleBudget is the default in local mode, which runs on a personal
+// computer.
+const LocalWebBundleBudget = "20GiB"
+
 const (
 	// SettingWebBundleCleanupSchedule says when unneeded web bundles are removed.
 	SettingWebBundleCleanupSchedule = "web_bundle_cleanup_schedule"

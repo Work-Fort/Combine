@@ -131,10 +131,10 @@ func TestAppStateSlotOfStoredBuild(t *testing.T) {
 		"COMBINE_OIDC_ISSUER=", "COMBINE_OIDC_CLIENT_ID=", // from the seed
 		"COMBINE_LOCAL_MODE=true", "COMBINE_SEED_FILE=" + writeLocalSeed(t, "http://"+idp, "http://"+idp+"/jwks", nil),
 	})
-	if err := os.Mkdir(filepath.Join(d.DataDir, "app-state"), 0o700); err != nil {
-		t.Fatal(err)
+	// Local mode turns app state on and creates its folder.
+	if code, severity, msg := appStateCheck(t, d); code != http.StatusOK || severity != "ok" {
+		t.Errorf("health = %d %s %s", code, severity, msg)
 	}
-	d.Restart(t, "COMBINE_APP_STATE_ENABLED=true")
 
 	token := sign("uuid-localuser", "localuser", "Local User", "user")
 	call := func(want int, token, method, path, contentType string, body []byte) map[string]any {

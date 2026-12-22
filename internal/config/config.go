@@ -217,7 +217,7 @@ func LoadConfig() error {
 var changedFlags map[string]string
 
 // staticSettings returns the explicitly configured values of settings that
-// live in the database.
+// live in the database, and the defaults that differ in local mode.
 func staticSettings(cfg *Config) map[string]domain.StaticSetting {
 	out := make(map[string]domain.StaticSetting)
 	for _, s := range []struct{ setting, viperKey, value string }{
@@ -235,6 +235,10 @@ func staticSettings(cfg *Config) map[string]domain.StaticSetting {
 			continue
 		}
 		out[s.setting] = domain.StaticSetting{Value: s.value, Source: source, Name: name}
+	}
+	if cfg.LocalMode {
+		out[domain.SettingWebBundleBudget] = domain.StaticSetting{Value: domain.LocalWebBundleBudget, Source: domain.SettingFromDefault}
+		out[domain.SettingAppStateBudget] = domain.StaticSetting{Value: domain.LocalAppStateBudget, Source: domain.SettingFromDefault}
 	}
 	return out
 }
@@ -298,10 +302,10 @@ func parseTrueFalse(s string) (bool, error) {
 	return s == "true", nil
 }
 
-// parseSwitch reads a setting that is off by default. It refuses unusable
+// parseSwitch reads a setting that is byDefault unless given. It refuses unusable
 // values: a server that silently ignores local mode, for example, would start
 // without the policy that it guarantees.
-func parseSwitch(viperKey string) (bool, error) {
+func parseSwitch(viperKey string, byDefault bool) (bool, error) {
 	v, err := startupValue(viperKey, func(s string) (bool, error) {
 		b, err := strconv.ParseBool(s)
 		if err != nil {
@@ -310,7 +314,7 @@ func parseSwitch(viperKey string) (bool, error) {
 		return b, nil
 	})
 	if err != nil || v == nil {
-		return false, err
+		return byDefault, err
 	}
 	return v.Value, nil
 }
@@ -626,14 +630,14 @@ type Config struct {
 	SeedFile  string
 
 	// AppStateEnabled turns on the module that keeps what hosted web apps store
-	// for each user.
+	// for each user. It is on by default in local mode.
 	AppStateEnabled bool
 
 	TestRun bool
 }
 
 // AppStateDir is the storage folder of app state. It can be a volume of
-// its own, so the server never creates it.
+// its own, so the server creates it only in local mode.
 func (c *Config) AppStateDir() string {
 	return filepath.Join(c.DataPath, "app-state")
 }
@@ -723,11 +727,11 @@ func FromViper() (*Config, error) {
 	if jwksCacheFile != "" && !filepath.IsAbs(jwksCacheFile) {
 		jwksCacheFile = filepath.Join(dataPath, jwksCacheFile)
 	}
-	localMode, err := parseSwitch("local_mode")
+	localMode, err := parseSwitch("local_mode", false)
 	if err != nil {
 		return nil, err
 	}
-	appStateEnabled, err := parseSwitch("app_state.enabled")
+	appStateEnabled, err := parseSwitch("app_state.enabled", localMode)
 	if err != nil {
 		return nil, err
 	}

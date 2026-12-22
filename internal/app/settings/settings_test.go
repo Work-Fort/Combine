@@ -60,6 +60,23 @@ func newService(st domain.Store, static map[string]domain.StaticSetting) *settin
 	return settings.New(st, static, log.New(io.Discard))
 }
 
+// A default given at startup, as in local mode, is still only a default.
+func TestStartupDefault(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		const key = domain.SettingGitMaintenanceWorkers
+		s := newService(st, map[string]domain.StaticSetting{key: {Value: "3", Source: domain.SettingFromDefault}})
+		if got, err := s.Get(t.Context(), key); err != nil || got.Value != "3" || got.Default != "3" || got.Source != domain.SettingFromDefault {
+			t.Errorf("unset = %+v, %v", got, err)
+		}
+		if err := s.Set(t.Context(), domain.SettingActor{}, map[string]string{key: "5"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Get(t.Context(), key); err != nil || got.Value != "5" || got.Default != "3" || got.Source != domain.SettingFromDatabase {
+			t.Errorf("set = %+v, %v", got, err)
+		}
+	})
+}
+
 func TestPrecedenceAndAudit(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		ctx := t.Context()

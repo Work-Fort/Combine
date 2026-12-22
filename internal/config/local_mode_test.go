@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestLocalMode(t *testing.T) {
@@ -68,6 +70,38 @@ func TestLocalMode(t *testing.T) {
 				t.Errorf("config = %q, %+v", cfg.SeedFile, cfg.OIDC)
 			}
 		})
+	}
+
+	// App state and the space for web bundles have their own defaults.
+	for _, c := range []struct {
+		args   []string
+		env    string
+		state  bool
+		budget string
+	}{
+		{nil, "", false, ""},
+		{[]string{"--local-mode"}, "", true, "20GiB"},
+		{[]string{"--local-mode"}, "false", false, "20GiB"},
+		{nil, "true", true, ""},
+	} {
+		env := map[string]string{}
+		if c.env != "" {
+			env["COMBINE_APP_STATE_ENABLED"] = c.env
+		}
+		cfg, err := load(t, env, c.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.StaticSettings[domain.SettingWebBundleBudget]; cfg.AppStateEnabled != c.state || got.Value != c.budget {
+			t.Errorf("%v, app state %q: on = %t, budget = %+v", c.args, c.env, cfg.AppStateEnabled, got)
+		}
+		wantState := ""
+		if c.budget != "" {
+			wantState = domain.LocalAppStateBudget
+		}
+		if got := cfg.StaticSettings[domain.SettingAppStateBudget]; got.Value != wantState {
+			t.Errorf("%v, app state %q: app state budget = %+v, want %q", c.args, c.env, got, wantState)
+		}
 	}
 
 	// A typo must not start the server without the policy.

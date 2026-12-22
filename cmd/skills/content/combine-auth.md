@@ -52,11 +52,14 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 
 ## Local WorkFort Mode
 
-`--local-mode` / `COMBINE_LOCAL_MODE` imports the seed at `--seed-file` / `COMBINE_SEED_FILE` (default `/seed/seed.json`, schema `workfort.local-seed/v1`) while the database has no policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file and log `seed ignored: already initialized` if it is still there. To start over, use an empty database.
+`--local-mode` / `COMBINE_LOCAL_MODE` imports the seed at `--seed-file` / `COMBINE_SEED_FILE` (default `/seed/seed.json`, schema `workfort.local-seed/v1`) while the database has no policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file, unless it is an update (below), and log `seed ignored: already initialized` if it is still there. To start over, use an empty database.
 
 - The seed's issuer, key URL and audience are saved in the database, but are not part of `combine settings`. The `--oidc-*` flags win over them. They only count with `--local-mode`.
 - `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*`, `agent-key:manage`, `bundle:act-for-user` and `bundle:upload-for-owner`.
 - Services with the role `admin`, such as Flow, get `agent-key:manage`, `repo:read`, `pr:read`, `pr:write`, `issue:read` and `issue:write`, so they cannot push or merge. Servers seeded by an older version, which gave only `agent-key:manage`, keep their saved policy and key scopes.
+- The service with the role `app-gateway` (deprecated name: `arcade-gateway`), such as Pylon, gets exactly `bundle:read` and `bundle:act-for-user`.
+- A file with `"update": true` adds an app gateway to a server that is already set up. Besides `schema` and `service` it needs exactly one identity with the role `app-gateway` and one key; the rest is ignored. A new key replaces the one a seed gave before. Each key is applied once, so a revoked key stays revoked until the file has a new one. A bad update is logged and changes nothing. A server without a policy refuses an update and exits.
+- Web bundles get 20GiB by default (`web_bundle_budget`), and app state is on (`--app-state-enabled=false` turns it off) with 5GiB for all users together (`web_app_state_budget`).
 - `<principal_prefix>*`, such as `local-worker-*`, gets `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read` and `issue:write`.
 - `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused.
 
