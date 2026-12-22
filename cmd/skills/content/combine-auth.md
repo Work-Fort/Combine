@@ -178,7 +178,7 @@ A person who signed in through OIDC may open a game if they are a member of the 
 - The team can open a channel of an app to every signed-in user: `POST /api/v1/bundles/visibility` with `visibility` set to `signed_in`, or `team` (the default) to close it. That covers the builds that are or were promoted on that channel, never other builds or channels. Any member can change it, only with their own sign-in.
 - Projects are matched by Hive project ID, never by name. A project that Hive does not list looks the same as one the player has no access to.
 - Access follows the team sync above: a removed member loses it at the next sync, and a copy older than `hive_team_stale_after` gives none. Without `--hive-url` nobody may open a game.
-- With `--local-mode` and no `--hive-url`, `human.sub` from the seed may open every game and channel, and nobody else may open any that `human.sub` did not open to them.
+- With `--local-mode` and no `--hive-url`, `human.sub` from the seed counts as a member of every team, and nobody else as a member of any.
 - `bundle:act-for-user` lets a service name the user it acts for, by OIDC subject. Give it to Pylon alone. Only a rule that names it grants it: `*`, super admins and bootstrap admins do not have it, and people cannot use it.
 
 ```json
