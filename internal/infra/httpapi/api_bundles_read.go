@@ -27,14 +27,14 @@ const (
 	userSubjectHeader = "X-WorkFort-User-Subject"
 )
 
-// bundleFileHandler passes requests for bundle files to plain and all others to
+// bundleFileHandler passes requests for bundle files and covers to plain and all others to
 // compressed. Compressing would break ranges, lengths and ETags. The router
 // would redirect a path with "." or ".." segments; for a file it is unknown.
 func bundleFileHandler(plain, compressed http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
-		case !strings.HasPrefix(p, bundleBasePath+"/files/"):
+		case !strings.HasPrefix(p, bundleBasePath+"/files/") && !strings.HasPrefix(p, bundleBasePath+"/covers/"):
 			compressed.ServeHTTP(w, r)
 		case path.Clean(p) != strings.TrimSuffix(p, "/"):
 			writeBundleError(w, r, bundles.ErrNotFound)
@@ -96,6 +96,32 @@ func handleGetBundleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	serveBundleFile(w, r, f)
+}
+
+// handleGetBundleCover serves the cover of a build to the signed-in user, by
+// their own access. It is the only bundle route for browsers. Whatever the
+// reason, there is no cover for those who may not see it.
+func handleGetBundleCover(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	build := domain.GameBuild{ProjectID: vars["project"], GameID: vars["app"], Digest: vars["digest"]}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	access := arcade.FromContext(r.Context())
+	user, err := access.Player(r.Context(), caller, "")
+	if err != nil || !access.MayOpen(r.Context(), user, build) {
+		writeBundleError(w, r, bundles.ErrNotFound)
+		return
+	}
+	f, err := backend.FromContext(r.Context()).Bundles().OpenCover(r.Context(), build.ProjectID, build.GameID, build.Digest)
+	if err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
+	defer f.Close()
+	serveBundleFile(w, r, f)
+}
+
+func serveBundleFile(w http.ResponseWriter, r *http.Request, f *bundles.File) {
 	h := w.Header()
 	h.Set("Content-Type", f.MediaType)
 	h.Set("X-Content-Type-Options", "nosniff")

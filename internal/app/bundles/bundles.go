@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -521,13 +520,11 @@ func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) e
 			return err
 		}
 		defer file.Close()
-		head, err := io.ReadAll(io.LimitReader(file, 512))
+		mediaType, err := coverType(file)
 		if err != nil {
 			return err
 		}
-		switch http.DetectContentType(head) {
-		case "image/png", "image/jpeg", "image/webp":
-		default:
+		if mediaType == "" {
 			return refuse(CodeInvalidCover, "the cover %q is not a PNG, JPEG or WebP image", f.GetPath())
 		}
 	}

@@ -40,6 +40,7 @@ func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/promotions/{project}/{app}/{channel}", handleGetBundlePromotion).Methods("GET")
 	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
 	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
+	r.HandleFunc("/bundles/covers/{project}/{app}/{digest}", handleGetBundleCover).Methods("GET", "HEAD")
 }
 
 var bundleErrorStatus = map[string]int{
