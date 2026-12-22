@@ -45,7 +45,7 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 - `scopes` must name at least one known capability. `*` is refused.
 - A new `principal` becomes an agent. Names of people, services, super admins and bootstrap principals get `409`.
 - The key can do what its scopes and the rules for its principal both allow, so add a rule for it, for example for `local-worker-*`. It never gets team grants or super admin rights.
-- Callers with `agent-key:manage` but not `policy:admin` only reach the keys of agents. Anyone else's look like they don't exist (`[]` or `404`). They get `403` for a `policy:*` or `agent-key:manage` scope, and `409` for an agent that the policy gives `*`, `policy:*` or `agent-key:manage`.
+- Callers with `agent-key:manage` but not `policy:admin` only reach the keys of agents. Anyone else's look like they don't exist (`[]` or `404`). They get `403` for a `policy:*`, `agent-key:manage` or `arcade:act-for-player` scope, and `409` for an agent that the policy gives `*` or one of those.
 - The daemon logs who created or revoked each key, with the principal and the key ID.
 
 `POST /api/v1/user/tokens` needs `key:manage` and only makes keys for the caller. If the caller's credential has scopes without a `policy:*` capability or `agent-key:manage`, the new token cannot have it either: name explicit scopes, since a token without scopes has no limit.
@@ -55,7 +55,7 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 `--local-mode` / `COMBINE_LOCAL_MODE` imports the seed at `--seed-file` / `COMBINE_SEED_FILE` (default `/seed/seed.json`, schema `workfort.local-seed/v1`) while the database has no policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file and log `seed ignored: already initialized` if it is still there. To start over, use an empty database.
 
 - The seed's issuer, key URL and audience are saved in the database, but are not part of `combine settings`. The `--oidc-*` flags win over them. They only count with `--local-mode`.
-- `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*` and `agent-key:manage`.
+- `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*`, `agent-key:manage` and `arcade:act-for-player`.
 - Services with the role `admin`, such as Flow, get `agent-key:manage`, `repo:read`, `pr:read`, `pr:write`, `issue:read` and `issue:write`, so they cannot push or merge. Servers seeded by an older version, which gave only `agent-key:manage`, keep their saved policy and key scopes.
 - `<principal_prefix>*`, such as `local-worker-*`, gets `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read` and `issue:write`.
 - `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused.
@@ -171,6 +171,19 @@ combine settings set hive_sync_interval 30s         # policy:admin; 5s to 15m
 combine settings set hive_team_stale_after 24h      # 1h to 168h
 ```
 
+## Arcade Games
+
+A person who signed in through OIDC may open a game if they are a member of the Hive team that owns the game's project. Policy rules, super admin rights and API keys do not count.
+
+- Projects are matched by Hive project ID, never by name. A project that Hive does not list looks the same as one the player has no access to.
+- Access follows the team sync above: a removed member loses it at the next sync, and a copy older than `hive_team_stale_after` gives none. Without `--hive-url` nobody may open a game.
+- With `--local-mode` and no `--hive-url`, `human.sub` from the seed may open every game, and nobody else may.
+- `arcade:act-for-player` lets a service name the player it asks for, by OIDC subject. Give it to Pylon alone. Only a rule that names it grants it: `*`, super admins and bootstrap admins do not have it, and people cannot use it.
+
+```json
+{"repo": "*", "principals": ["pylon"], "capabilities": ["arcade:act-for-player"]}
+```
+
 ## Admin Tiers
 
 | Capability | May do |
@@ -179,10 +192,11 @@ combine settings set hive_team_stale_after 24h      # 1h to 168h
 | `policy:onboard` | Edit ordinary groups and non-privileged rules |
 | `policy:admin` | Everything except super admins, including import and rollback; server settings (`combine settings`) |
 | `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
+| `arcade:act-for-player` | Open games on behalf of a player (see Arcade Games); for Pylon alone |
 
-`policy:*` and `agent-key:manage` only work in rules with `"repo": "*"` and no `branches`.
+`policy:*`, `agent-key:manage` and `arcade:act-for-player` only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, or `agent-key:manage`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*`, `policy:*` or `agent-key:manage`, names one of those principals or groups, names `"*"`, or names a group the caller is in. They cannot add, change or remove a wildcard either. Teams are protected the same way, including their members.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, `agent-key:manage`, or `arcade:act-for-player`. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal or a protected group's member, or any rule that grants `*`, `policy:*`, `agent-key:manage` or `arcade:act-for-player`, names one of those principals or groups, names `"*"`, or names a group the caller is in. They cannot add, change or remove a wildcard either. Teams are protected the same way, including their members.
 
 ## Managing Policy
 

@@ -23,7 +23,7 @@ func isPrivileged(caps []string) bool {
 }
 
 // NamesPrivileged reports whether a rule gives c "*", policy:*,
-// agent-key:manage, repo:forge_admin or bundle:upload, if only for some
+// agent-key:manage, arcade:act-for-player, repo:forge_admin or bundle:upload, if only for some
 // repositories. It ignores scopes, and counts teams by the names of their members, whether or not their grants are in force.
 func (p *Policy) NamesPrivileged(c Caller) bool {
 	if p == nil {
@@ -45,7 +45,8 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 
 // protectedPrincipals returns the groups "admin" and "super_admin" plus every
 // group and team referenced by a rule that grants "*", policy:admin,
-// policy:onboard, agent-key:manage, repo:forge_admin or bundle:upload.
+// policy:onboard, agent-key:manage, arcade:act-for-player, repo:forge_admin or
+// bundle:upload.
 func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
 	teams = map[string]bool{}
 	groups = map[string]bool{adminGroup: true, SuperAdminGroup: true}
@@ -55,6 +56,7 @@ func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
 				!slices.Contains(r.Capabilities, CapPolicyAdmin) &&
 				!slices.Contains(r.Capabilities, CapPolicyOnboard) &&
 				!slices.Contains(r.Capabilities, CapAgentKeyManage) &&
+				!slices.Contains(r.Capabilities, CapActForPlayer) &&
 				!slices.Contains(r.Capabilities, CapRepoForgeAdmin) &&
 				!slices.Contains(r.Capabilities, CapBundleUpload) {
 				continue
@@ -137,7 +139,7 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 	}
 	for _, r := range changedRules {
 		if isPrivileged(r.Capabilities) {
-			return deny("rules granting \"*\", policy:*, agent-key:manage, repo:forge_admin or bundle:upload are protected")
+			return deny("rules granting \"*\", policy:*, agent-key:manage, arcade:act-for-player, repo:forge_admin or bundle:upload are protected")
 		}
 		for _, pr := range r.Principals {
 			pr = strings.TrimSpace(pr)

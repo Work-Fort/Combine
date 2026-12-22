@@ -318,10 +318,10 @@ func TestParseDirectorySamples(t *testing.T) {
 		return domain.TeamMember{Principal: domain.Principal{Kind: kind, ID: id}, Username: username}
 	}
 	want := &directory{etag: etag, teams: []domain.Team{
-		{ID: "tm_4afa36a4cc47c09e", Slug: "empty-team", DisplayName: "Empty Team", Members: []domain.TeamMember{}},
+		{ID: "tm_4afa36a4cc47c09e", Slug: "empty-team", DisplayName: "Empty Team", Members: []domain.TeamMember{}, Projects: []domain.TeamProject{}},
 		{ID: "tm_349d36979dffad9e", Slug: "team-a", DisplayName: "team-a", Members: []domain.TeamMember{
 			member("agent", "agent-alpha", "agent-alpha"), member("agent", "agent-infra", "agent-infra"), member("user", "sub-alice", "alice"),
-		}},
+		}, Projects: []domain.TeamProject{}},
 	}}
 	for name, body := range map[string]string{"captured": string(captured), "proto": withCount, "proto without count": withoutCount} {
 		if got, err := parseDirectory([]byte(body)); err != nil || !reflect.DeepEqual(got, want) {

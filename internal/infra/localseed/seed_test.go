@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -178,7 +179,7 @@ func TestApply(t *testing.T) {
 			caller  policy.Caller
 			allowed func(capability string) bool
 		}{
-			"signed-in person": {signedIn, func(string) bool { return true }},
+			"signed-in person": {signedIn, func(c string) bool { return c != policy.CapActForPlayer }},
 			"person's key":     {person, func(c string) bool { return !policy.IsGlobalCapability(c) }},
 			"renamed person":   {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, func(c string) bool { return !policy.IsGlobalCapability(c) }},
 			"same username":    {policy.Caller{Subject: "other", Username: "localuser", Human: true}, func(string) bool { return false }},
@@ -345,5 +346,40 @@ func TestApply_Concurrent(t *testing.T) {
 		if n, err := st.GetLatestPolicyRevisionNumber(ctx); err != nil || n != 1 {
 			t.Errorf("policy revision = %d, %v", n, err)
 		}
+	})
+}
+
+// The owner stays known once the seed file is gone and the policy has changed.
+func TestOwner(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store, db *sql.DB) {
+		ctx := t.Context()
+		expect := func(step, want string) {
+			t.Helper()
+			if got, err := Owner(ctx, st); err != nil || got != want {
+				t.Errorf("%s: owner = %q, %v; want %q", step, got, err, want)
+			}
+		}
+		save := func(prior int64) {
+			t.Helper()
+			pol, err := policy.Parse([]byte(`{"groups": {"super_admin": ["someone-else"]}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := policy.Save(ctx, st, pol, prior, "admin", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		expect("empty database", "")
+		if err := Apply(ctx, st, writeSeed(t, goodSeed()), log.New(io.Discard)); err != nil {
+			t.Fatal(err)
+		}
+		expect("seeded", "6f1c-uuid")
+		save(1)
+		expect("policy changed", "6f1c-uuid")
+		if _, err := db.ExecContext(ctx, "DELETE FROM policy_revisions"); err != nil {
+			t.Fatal(err)
+		}
+		save(0)
+		expect("policy without a seed", "")
 	})
 }
