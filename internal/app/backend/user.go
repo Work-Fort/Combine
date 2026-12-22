@@ -58,7 +58,8 @@ func (d *Backend) AccessLevelForIdentity(ctx context.Context, repo string, ident
 		}
 		collabAccess, isCollab, _ := d.IsCollaborator(ctx, repo, identityID)
 		if isCollab {
-			if anon > collabAccess {
+			// Everyone's access doesn't reach into a private repository.
+			if anon > collabAccess && !r.Private {
 				return anon
 			}
 			return collabAccess

@@ -279,6 +279,13 @@ func TestValidateIPBeforeDial(t *testing.T) {
 		{"private IP", "192.168.1.1", true},
 		{"loopback", "127.0.0.1", true},
 		{"link-local", "169.254.169.254", true},
+		{"public IPv6", "2606:4700:4700::1111", false},
+		{"NAT64 of link-local", "64:ff9b::a9fe:a9fe", true},
+		{"NAT64 of public", "64:ff9b::808:808", false},
+		{"local NAT64", "64:ff9b:1::808:808", true},
+		{"6to4 of private", "2002:c0a8:101::1", true},
+		{"IPv4-compatible loopback", "::7f00:1", true},
+		{"Teredo", "2001::1", true},
 	}
 
 	for _, tt := range tests {

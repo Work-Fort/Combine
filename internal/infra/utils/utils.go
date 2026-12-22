@@ -59,5 +59,12 @@ func ValidateRepo(repo string) error {
 		}
 	}
 
+	// Repositories are stored in "<name>.git", so this would be inside another one.
+	for part := range strings.SplitSeq(repo, "/") {
+		if strings.HasSuffix(strings.ToLower(part), ".git") {
+			return fmt.Errorf("no part of a repo name can end in .git")
+		}
+	}
+
 	return nil
 }

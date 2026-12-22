@@ -271,6 +271,13 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		Dir:    repoPath,
 	}
 
+	// Without a policy, a missing repository gets this answer too, so that private
+	// names don't show. A policy already refuses both the same way.
+	errUnreadable := git.ErrInvalidRepo
+	if pol != nil {
+		errUnreadable = git.ErrNotAuthed
+	}
+
 	switch service {
 	case git.ReceivePackService:
 		receivePackCounter.WithLabelValues(name).Inc()
@@ -314,7 +321,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		return nil
 	case git.UploadPackService, git.UploadArchiveService:
 		if accessLevel < domain.ReadOnlyAccess {
-			return git.ErrNotAuthed
+			return errUnreadable
 		}
 
 		if repo == nil {
@@ -344,12 +351,12 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 
 		return nil
 	case git.LFSTransferService, git.LFSAuthenticateService:
+		if accessLevel < domain.ReadOnlyAccess {
+			return errUnreadable
+		}
 		operation := args[1]
 		switch operation {
 		case lfs.OperationDownload:
-			if accessLevel < domain.ReadOnlyAccess {
-				return git.ErrNotAuthed
-			}
 		case lfs.OperationUpload:
 			if accessLevel < domain.ReadWriteAccess {
 				return git.ErrNotAuthed
