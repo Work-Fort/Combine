@@ -85,6 +85,10 @@ var definitions = []Definition{
 		strconv.Itoa(domain.DefaultAppStateKeepSnapshots), intParser(1, domain.MaxAppStateKeepSnapshots),
 	},
 	{
+		domain.SettingAppStateInvitationDays, fmt.Sprintf("Days that an invitation to a shared snapshot of app state can be accepted (1 to %d). It applies to new invitations", domain.MaxAppStateInvitationDays),
+		strconv.Itoa(domain.DefaultAppStateInvitationDays), intParser(1, domain.MaxAppStateInvitationDays),
+	},
+	{
 		domain.SettingHiveSyncInterval, fmt.Sprintf("How often to sync teams from Hive (%s to %s)", domain.MinHiveSyncInterval, domain.MaxHiveSyncInterval), domain.DefaultHiveSyncInterval.String(),
 		durationParser(func(d time.Duration) error {
 			return domain.TeamSyncSettings{Interval: d, StaleAfter: domain.DefaultHiveTeamStaleAfter}.Validate()

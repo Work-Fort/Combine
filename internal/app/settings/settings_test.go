@@ -131,7 +131,7 @@ func TestPrecedenceAndAudit(t *testing.T) {
 		}
 
 		list, err := s.List(ctx)
-		if err != nil || len(list) != 20 {
+		if err != nil || len(list) != 21 {
 			t.Fatalf("list = %v, %v", list, err)
 		}
 		for _, key := range []string{"allow_keyless", "anon_access", "nope"} {
@@ -171,6 +171,7 @@ func TestValidation(t *testing.T) {
 		domain.SettingAppStateBudget:          {"20GiB": "20GiB", "0": "0", "2EiB": "", "x": ""},
 		domain.SettingAppStateWritesPerMinute: {"1": "1", "0": "", "1001": ""},
 		domain.SettingAppStateKeepSnapshots:   {"1": "1", "0": "", "1001": ""},
+		domain.SettingAppStateInvitationDays:  {"1": "1", "365": "365", "0": "", "366": ""},
 		domain.SettingHiveSyncInterval:        {"5s": "5s", "15m": "15m0s", "4s": "", "16m": "", "0": ""},
 		domain.SettingHiveTeamStaleAfter:      {"1h": "1h0m0s", "168h": "168h0m0s", "59m": "", "169h": ""},
 	}

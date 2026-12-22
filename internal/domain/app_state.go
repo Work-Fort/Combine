@@ -16,6 +16,9 @@ const (
 	// SettingAppStateKeepSnapshots is how many snapshots a slot keeps, besides
 	// conflicts.
 	SettingAppStateKeepSnapshots = "web_app_state_keep_snapshots"
+	// SettingAppStateInvitationDays is how long an invitation to a snapshot can
+	// be accepted.
+	SettingAppStateInvitationDays = "web_app_state_invitation_days"
 )
 
 // These apply until an administrator sets others.
@@ -28,6 +31,7 @@ const (
 	LocalAppStateBudget            = "5GiB"
 	DefaultAppStateWritesPerMinute = 30
 	DefaultAppStateKeepSnapshots   = 10
+	DefaultAppStateInvitationDays  = 14
 )
 
 // The most that may be set.
@@ -36,4 +40,5 @@ const (
 	MaxAppStateSnapshotSize    = 1 << 30
 	MaxAppStateWritesPerMinute = 1000
 	MaxAppStateKeepSnapshots   = 1000
+	MaxAppStateInvitationDays  = 365
 )

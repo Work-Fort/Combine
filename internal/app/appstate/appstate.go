@@ -85,6 +85,9 @@ type Options struct {
 	Gateway func(*http.Request) bool
 	// Access may be nil: then nobody may use any build.
 	Access Access
+	// Name returns the name of a user to show to other users, or "" if it is not
+	// known. It may be nil.
+	Name func(ctx context.Context, userID string) (string, error)
 	// Limits returns the limits that apply now.
 	Limits func(context.Context) (Limits, error)
 	// TrustedOrigins are web origins, besides the API's own, whose pages may
@@ -100,6 +103,7 @@ type Module struct {
 	access  Access
 	user    func(*http.Request) (string, bool)
 	gateway func(*http.Request) bool
+	name    func(ctx context.Context, userID string) (string, error)
 	limits  func(context.Context) (Limits, error)
 	csrf    *http.CrossOriginProtection
 	logger  *log.Logger
@@ -121,6 +125,7 @@ func Open(ctx context.Context, opts Options) (*Module, error) {
 		access:  opts.Access,
 		user:    opts.User,
 		gateway: opts.Gateway,
+		name:    opts.Name,
 		limits:  opts.Limits,
 		csrf:    http.NewCrossOriginProtection(),
 		logger:  opts.Logger,
@@ -169,18 +174,9 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 			return nil, invalid("%s is not valid", f.name)
 		}
 	}
-	size := int(req.GetPageSize())
-	switch {
-	case size < 0:
-		return nil, invalid("page_size must not be negative")
-	case size == 0:
-		size = defaultPageSize
-	case size > maxPageSize:
-		size = maxPageSize
-	}
-	after, err := parsePageToken(req.GetPageToken())
+	size, after, err := page(req.GetPageSize(), req.GetPageToken())
 	if err != nil {
-		return nil, invalid("page_token is not valid")
+		return nil, err
 	}
 
 	// One more than the page tells whether there is another.
@@ -209,32 +205,50 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 	return resp, nil
 }
 
-func (m *Module) createSlot(ctx context.Context, userID string, req *combinev1.CreateAppStateSlotRequest) (*combinev1.AppStateSlot, error) {
-	build := req.GetBuild()
+// page checks the paging fields of a request.
+func page(pageSize int32, token string) (size int, after *pagePosition, err error) {
+	size = int(pageSize)
+	switch {
+	case size < 0:
+		return 0, nil, invalid("page_size must not be negative")
+	case size == 0:
+		size = defaultPageSize
+	case size > maxPageSize:
+		size = maxPageSize
+	}
+	if after, err = parsePageToken(token); err != nil {
+		return 0, nil, invalid("page_token is not valid")
+	}
+	return size, after, nil
+}
+
+// checkBuild checks the form of a build in the given field.
+func checkBuild(field string, build *combinev1.AppStateBuild) error {
 	for _, f := range []struct{ name, value string }{
-		{"build.project_id", build.GetProjectId()},
-		{"build.app_id", build.GetAppId()},
+		{"project_id", build.GetProjectId()},
+		{"app_id", build.GetAppId()},
 	} {
 		if f.value == "" || len(f.value) > maxIDLength || !plainText(f.value) {
-			return nil, invalid("%s is missing or not valid", f.name)
+			return invalid("%s.%s is missing or not valid", field, f.name)
 		}
 	}
 	if !isSHA256(build.GetBundleDigest()) {
-		return nil, invalid("build.bundle_digest must be 64 lowercase hex characters")
+		return invalid("%s.bundle_digest must be 64 lowercase hex characters", field)
+	}
+	return nil
+}
+
+func (m *Module) createSlot(ctx context.Context, userID string, req *combinev1.CreateAppStateSlotRequest) (*combinev1.AppStateSlot, error) {
+	build := req.GetBuild()
+	if err := checkBuild("build", build); err != nil {
+		return nil, err
 	}
 	label, err := checkLabel(req.GetLabel())
 	if err != nil {
 		return nil, err
 	}
-	if m.access == nil {
-		return nil, errNotFound
-	}
-	ok, err := m.access.MayUse(ctx, userID, build.GetProjectId(), build.GetAppId(), build.GetBundleDigest())
-	if err != nil {
-		return nil, fmt.Errorf("check access to a build: %w", err)
-	}
-	if !ok {
-		return nil, errNotFound
+	if err := m.mayUse(ctx, userID, build.GetProjectId(), build.GetAppId(), build.GetBundleDigest()); err != nil {
+		return nil, err
 	}
 	if m.storage.problem() != "" {
 		return nil, errStorage
@@ -252,7 +266,7 @@ func (m *Module) createSlot(ctx context.Context, userID string, req *combinev1.C
 		createdAt: now,
 		updatedAt: now,
 	}
-	if err := m.store.insertSlot(ctx, s); err != nil {
+	if err := m.store.insertSlot(ctx, m.store.db, s); err != nil {
 		return nil, err
 	}
 	return s.proto(), nil
@@ -271,7 +285,7 @@ func (m *Module) renameSlot(ctx context.Context, userID, slotID, label string) (
 }
 
 func (s slot) proto() *combinev1.AppStateSlot {
-	return &combinev1.AppStateSlot{
+	out := &combinev1.AppStateSlot{
 		Id:              s.id,
 		Build:           &combinev1.AppStateBuild{ProjectId: s.projectID, AppId: s.appID, BundleDigest: s.digest},
 		Label:           s.label,
@@ -280,6 +294,16 @@ func (s slot) proto() *combinev1.AppStateSlot {
 		CurrentRevision: s.revision,
 		ConflictCount:   s.conflicts,
 	}
+	if s.originDigest != "" {
+		out.ForkedFrom = &combinev1.AppStateOrigin{
+			SlotId: s.originSlotID,
+			Build:  &combinev1.AppStateBuild{ProjectId: s.projectID, AppId: s.appID, BundleDigest: s.originDigest},
+		}
+	}
+	if s.sharedByID != "" {
+		out.SharedBy = &combinev1.AppStateUser{UserId: s.sharedByID, DisplayName: s.sharedByName}
+	}
+	return out
 }
 
 func checkLabel(label string) (string, error) {

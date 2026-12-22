@@ -57,14 +57,22 @@ type tx struct {
 // locked runs fn in a transaction that no other change to the user's contents
 // overlaps, so that files on disk can change with it.
 func (s *store) locked(ctx context.Context, userID string, fn func(tx tx) error) error {
+	return s.lockedBoth(ctx, userID, userID, fn)
+}
+
+// lockedBoth is locked for the contents of two users.
+func (s *store) lockedBoth(ctx context.Context, a, b string, fn func(tx tx) error) error {
 	sqlTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer sqlTx.Rollback() //nolint: errcheck // no effect after the commit
 	t := tx{sqlTx, s}
-	if err := t.lock(ctx, "app_state:"+userID); err != nil {
-		return err
+	// In order, so that two cannot wait for each other.
+	for _, userID := range slices.Compact([]string{min(a, b), max(a, b)}) {
+		if err := t.lock(ctx, "app_state:"+userID); err != nil {
+			return err
+		}
 	}
 	if err := fn(t); err != nil {
 		return err
@@ -199,8 +207,8 @@ func (t tx) insertWrite(ctx context.Context, w write, files []file) error {
 		return fmt.Errorf("insert write: %w", err)
 	}
 	for _, f := range files {
-		if _, err := t.exec(ctx, `INSERT INTO app_state_objects (user_id, sha256) VALUES (?, ?) ON CONFLICT DO NOTHING`, w.userID, f.sha256); err != nil {
-			return fmt.Errorf("insert object: %w", err)
+		if err := t.insertObjects(ctx, w.userID, []string{f.sha256}); err != nil {
+			return err
 		}
 		if _, err := t.exec(ctx, `INSERT INTO app_state_write_files (write_id, path, user_id, sha256, size, present) VALUES (?, ?, ?, ?, ?, 0)`,
 			w.id, f.path, w.userID, f.sha256, f.size); err != nil {
@@ -277,13 +285,20 @@ func (t tx) finishWrite(ctx context.Context, writeID, state, snapshotID string, 
 
 // insertSnapshot keeps the files of a write as a snapshot.
 func (t tx) insertSnapshot(ctx context.Context, writeID string, snap snapshot) error {
-	if _, err := t.exec(ctx, `INSERT INTO app_state_snapshots (id, slot_id, revision, base_revision, created_at, size) VALUES (?, ?, ?, ?, ?, ?)`,
-		snap.id, snap.slotID, snap.revision, snap.baseRevision, snap.createdAt, snap.size); err != nil {
-		return fmt.Errorf("insert snapshot: %w", err)
+	if err := t.insertSnapshotRow(ctx, snap); err != nil {
+		return err
 	}
 	if _, err := t.exec(ctx, `INSERT INTO app_state_snapshot_files (snapshot_id, path, user_id, sha256, size)
 		SELECT ?, path, user_id, sha256, size FROM app_state_write_files WHERE write_id = ?`, snap.id, writeID); err != nil {
 		return fmt.Errorf("insert files of a snapshot: %w", err)
+	}
+	return nil
+}
+
+func (t tx) insertSnapshotRow(ctx context.Context, snap snapshot) error {
+	if _, err := t.exec(ctx, `INSERT INTO app_state_snapshots (id, slot_id, revision, base_revision, created_at, size) VALUES (?, ?, ?, ?, ?, ?)`,
+		snap.id, snap.slotID, snap.revision, snap.baseRevision, snap.createdAt, snap.size); err != nil {
+		return fmt.Errorf("insert snapshot: %w", err)
 	}
 	return nil
 }
@@ -303,10 +318,12 @@ func (t tx) switchSlot(ctx context.Context, snap snapshot) error {
 
 // oldSnapshots returns what rotation removes from a slot if it keeps the given
 // number of its newest snapshots, and the size of that. It never returns a
-// conflict: only the user discards those. Whatever else must stay, such as a
-// snapshot that another user was promised, has to be left out here.
-func (s *store) oldSnapshots(ctx context.Context, q rowQuerier, slotID string, keep int) (ids []string, size int64, err error) {
-	rows, err := q.QueryContext(ctx, s.bind(`SELECT id, size FROM app_state_snapshots WHERE slot_id = ? AND revision > 0 ORDER BY revision DESC`), slotID)
+// conflict, which only the user discards, nor a snapshot with a pending
+// invitation. Whatever else must stay has to be left out here.
+func (s *store) oldSnapshots(ctx context.Context, q rowQuerier, slotID string, keep int, now int64) (ids []string, size int64, err error) {
+	rows, err := q.QueryContext(ctx, s.bind(`SELECT id, size, EXISTS (SELECT 1 FROM app_state_invitations i
+			WHERE i.snapshot_id = app_state_snapshots.id AND i.state = 'pending' AND i.expires_at > ?)
+		FROM app_state_snapshots WHERE slot_id = ? AND revision > 0 ORDER BY revision DESC`), now, slotID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list old snapshots: %w", err)
 	}
@@ -314,10 +331,11 @@ func (s *store) oldSnapshots(ctx context.Context, q rowQuerier, slotID string, k
 	for n := 1; rows.Next(); n++ {
 		var id string
 		var bytes int64
-		if err := rows.Scan(&id, &bytes); err != nil {
+		var promised bool
+		if err := rows.Scan(&id, &bytes, &promised); err != nil {
 			return nil, 0, fmt.Errorf("list old snapshots: %w", err)
 		}
-		if n > keep {
+		if n > keep && !promised {
 			ids = append(ids, id)
 			size += bytes
 		}

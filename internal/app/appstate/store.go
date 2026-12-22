@@ -107,21 +107,33 @@ type slot struct {
 	revision                 int64
 	conflicts                int32
 	createdAt, updatedAt     int64 // Unix microseconds
+
+	// Of a copy; empty otherwise.
+	originSlotID, originDigest string
+	sharedByID, sharedByName   string
 }
 
 // slotColumns are what scan reads. A conflict is a snapshot without a revision.
 const slotColumns = `id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at,
+	origin_slot_id, origin_digest, shared_by_id, shared_by_name,
 	(SELECT COUNT(*) FROM app_state_snapshots c WHERE c.slot_id = app_state_slots.id AND c.revision = 0)`
 
 func (s *slot) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&s.id, &s.userID, &s.projectID, &s.appID, &s.digest, &s.label, &s.revision, &s.createdAt, &s.updatedAt, &s.conflicts)
+	return row.Scan(&s.id, &s.userID, &s.projectID, &s.appID, &s.digest, &s.label, &s.revision, &s.createdAt, &s.updatedAt,
+		&s.originSlotID, &s.originDigest, &s.sharedByID, &s.sharedByName, &s.conflicts)
 }
 
-func (s *store) insertSlot(ctx context.Context, sl slot) error {
-	_, err := s.db.ExecContext(ctx, s.bind(`INSERT INTO app_state_slots
-		(id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at, label_fold)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		sl.id, sl.userID, sl.projectID, sl.appID, sl.digest, sl.label, sl.revision, sl.createdAt, sl.updatedAt, strings.ToLower(sl.label))
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (s *store) insertSlot(ctx context.Context, db execer, sl slot) error {
+	_, err := db.ExecContext(ctx, s.bind(`INSERT INTO app_state_slots
+		(id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at, label_fold,
+		origin_slot_id, origin_digest, shared_by_id, shared_by_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		sl.id, sl.userID, sl.projectID, sl.appID, sl.digest, sl.label, sl.revision, sl.createdAt, sl.updatedAt, strings.ToLower(sl.label),
+		sl.originSlotID, sl.originDigest, sl.sharedByID, sl.sharedByName)
 	if err != nil {
 		return fmt.Errorf("insert slot: %w", err)
 	}
@@ -193,9 +205,9 @@ func (s *store) renameSlot(ctx context.Context, userID, slotID, label string, no
 	return &sl, nil
 }
 
-// pagePosition is the last slot of a page.
+// pagePosition is the last entry of a page.
 type pagePosition struct {
-	updatedAt int64
+	updatedAt int64 // or created, whichever the list is sorted by
 	id        string
 }
 
