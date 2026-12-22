@@ -4,8 +4,11 @@ import "testing"
 
 func TestBundleCapabilitiesMustBeNamed(t *testing.T) {
 	for _, c := range [][2]string{
-		{CapBundleUpload, CapBundleRead}, {CapBundleRead, CapBundlePromote}, {CapBundlePromote, CapBundleUpload},
-		{CapBundleUpload, CapBundlePromote}, {CapBundlePromote, CapBundleRead},
+		{CapBundleUpload, CapBundleRead},
+		{CapBundleRead, CapBundlePromote},
+		{CapBundlePromote, CapBundleUpload},
+		{CapBundleUpload, CapBundlePromote},
+		{CapBundlePromote, CapBundleRead},
 	} {
 		t.Run(c[0]+" without "+c[1], func(t *testing.T) { testBundleCapability(t, c[0], c[1]) })
 	}
