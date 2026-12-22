@@ -23,6 +23,7 @@ var KnownCapabilities = map[string]struct{}{
 	"repo:admin":      {},
 	CapRepoForgeAdmin: {},
 	CapBundleUpload:   {},
+	CapBundlePromote:  {},
 	"pr:read":         {},
 	"pr:write":        {},
 	"pr:merge":        {},
@@ -68,6 +69,11 @@ const CapRepoForgeAdmin = "repo:forge_admin"
 // Its target is BundleTarget, not a repository.
 const CapBundleUpload = "bundle:upload"
 
+// CapBundlePromote decides which build of a game is live on a channel, rollbacks
+// included. It is for the service that approves releases, and works like
+// CapBundleUpload. Neither includes the other.
+const CapBundlePromote = "bundle:promote"
+
 // BundleTarget is what the repo pattern of a rule matches for the web bundles of
 // a game, such as "bundle:prj_1/*". Repository names have no colon.
 func BundleTarget(projectID, gameID string) string {
@@ -76,7 +82,7 @@ func BundleTarget(projectID, gameID string) string {
 
 // namedCapabilities are those that "*" grants only in rules for every
 // repository and branch.
-var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload}
+var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundlePromote}
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.

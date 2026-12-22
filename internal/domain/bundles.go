@@ -85,6 +85,24 @@ type WebBundleReceipt struct {
 	UploadedAt time.Time
 }
 
+// WebBundleChannel names a channel of a game, on which one build is live.
+type WebBundleChannel struct {
+	ProjectID, GameID, Channel string
+}
+
+// WebBundlePromotion is one revision of a channel: the build that was made live.
+// The highest revision is the live one; the others are its history.
+type WebBundlePromotion struct {
+	WebBundleChannel
+	// Revision starts at 1 and goes up by 1.
+	Revision  int64
+	SourceSHA string
+	Digest    string
+	// PromotedBy is the subject of the caller.
+	PromotedBy string
+	PromotedAt time.Time
+}
+
 // WebBundleStore persists private web bundles. File contents are objects,
 // shared by the bundles of one project. Getters return ErrNotFound.
 type WebBundleStore interface {
@@ -98,6 +116,16 @@ type WebBundleStore interface {
 	// CreateWebBundle records a bundle and the contents it uses. It does
 	// nothing if the project already has the bundle.
 	CreateWebBundle(ctx context.Context, b *WebBundle, contents []WebBundleContent) error
+
+	// HasWebBundleReceipt reports whether any job has a receipt for this build of
+	// a game.
+	HasWebBundleReceipt(ctx context.Context, projectID, gameID, sourceSHA, digest string) (bool, error)
+
+	// GetWebBundlePromotion returns the live build of a channel.
+	GetWebBundlePromotion(ctx context.Context, c WebBundleChannel) (*WebBundlePromotion, error)
+	// CreateWebBundlePromotion adds a revision. It returns ErrAlreadyExists if
+	// the channel has that revision.
+	CreateWebBundlePromotion(ctx context.Context, p *WebBundlePromotion) error
 
 	GetWebBundleUpload(ctx context.Context, id string) (*WebBundleUpload, error)
 	GetWebBundleUploadByJob(ctx context.Context, job WebBundleJob) (*WebBundleUpload, error)

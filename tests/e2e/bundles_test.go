@@ -16,7 +16,7 @@ import (
 )
 
 // A build service uploads a web bundle with its client certificate and gets a
-// receipt, which a restart does not change.
+// receipt. Another service then makes the build live. A restart changes neither.
 func TestWebBundleUpload(t *testing.T) {
 	t.Parallel()
 	ca := harness.NewCA(t)
@@ -30,6 +30,7 @@ func TestWebBundleUpload(t *testing.T) {
 	root := d.APIClient(t, "root")
 	if got := status(t, root, "PUT", "/api/v1/policy", map[string]any{"combine": []any{
 		map[string]any{"repo": "bundle:prj_1/*", "principals": []string{"nexus"}, "capabilities": []string{"bundle:upload"}},
+		map[string]any{"repo": "bundle:prj_1/*", "principals": []string{"flow"}, "capabilities": []string{"bundle:promote"}},
 	}}); got != http.StatusOK {
 		t.Fatalf("PUT /policy = %d", got)
 	}
@@ -101,7 +102,23 @@ func TestWebBundleUpload(t *testing.T) {
 		t.Errorf("incomplete = %v, %v", left, err)
 	}
 
+	flow := d.APIClient(t, "flow")
+	const live = "/api/v1/bundles/promotions/prj_1/game_1/live"
+	if got := status(t, flow, "GET", live, nil); got != http.StatusNotFound {
+		t.Errorf("promotion before the first = %d", got)
+	}
+	promote := map[string]any{"target": map[string]any{
+		"project_id": "prj_1", "game_id": "game_1", "channel": "live", "expected_prior_revision": "0",
+		"source_sha": receipt["source_sha"], "digest": receipt["digest"],
+	}}
+	if got := status(t, flow, "POST", "/api/v1/bundles/promotions", promote); got != http.StatusOK {
+		t.Fatalf("promote = %d", got)
+	}
+
 	d.Restart(t)
+	if got := status(t, flow, "GET", live, nil); got != http.StatusOK {
+		t.Errorf("promotion after a restart = %d", got)
+	}
 	client.CloseIdleConnections()
 	again, _ := call(http.StatusOK, "POST", "", begin("prj_1", "job_1"))["receipt"].(map[string]any)
 	if again["uploaded_at"] != receipt["uploaded_at"] || again["digest"] != receipt["digest"] {

@@ -42,15 +42,24 @@ var (
 // CheckTarget verifies the IDs of a begin request, which name what the caller
 // needs permission for.
 func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) error {
+	if err := checkGame(req.GetProjectId(), req.GetGameId()); err != nil {
+		return err
+	}
 	switch {
-	case !idPattern.MatchString(req.GetProjectId()):
-		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
-	case !idPattern.MatchString(req.GetGameId()):
-		return refuse(CodeInvalidRequest, "game_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	case !jobPattern.MatchString(req.GetJobId()):
 		return refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
 	case !commitPattern.MatchString(req.GetSourceSha()):
 		return refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
+	}
+	return nil
+}
+
+func checkGame(projectID, gameID string) error {
+	switch {
+	case !idPattern.MatchString(projectID):
+		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case !idPattern.MatchString(gameID):
+		return refuse(CodeInvalidRequest, "game_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	}
 	return nil
 }

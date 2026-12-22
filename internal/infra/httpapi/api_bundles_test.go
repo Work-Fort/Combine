@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -115,7 +117,11 @@ func TestBundleUploadAPI(t *testing.T) {
 	// A receipt is no more public than its upload.
 	expect(403, "ops", "POST", path+"/complete", "", nil)
 
-	refused(409, "job_conflict", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job", "other")))
+	var conflict combinev1.WebBundleError
+	expect(409, "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job", "other")), &conflict)
+	if conflict.GetCode() != "job_conflict" || !proto.Equal(conflict.GetExistingReceipt(), done.GetReceipt()) {
+		t.Errorf("conflict = %v, want the receipt %v", &conflict, done.GetReceipt())
+	}
 	refused(422, "invalid_bundle", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job2")))
 	refused(413, "too_large", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job2", make([]string, 257)...)))
 	refused(413, "too_large", "bot", "POST", uploads, strings.Repeat(" ", maxBundleIndexBody+1))
@@ -132,11 +138,135 @@ func TestBundleUploadAPI(t *testing.T) {
 	refused(507, "over_budget", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job3", "more")))
 }
 
-// Without a policy nobody may upload, unlike to repositories.
+func TestBundlePromotionAPI(t *testing.T) {
+	st := openTestStore(t)
+	// adm is in the team that owns prj_1, boss in another.
+	if err := st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{
+		{ID: "t1", Slug: "red", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-adm"}, Username: "adm"}},
+			Projects: []domain.TeamProject{{ID: "prj_1", Name: "Pong"}}},
+		{ID: "t2", Slug: "blue", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-boss"}, Username: "boss"}},
+			Projects: []domain.TeamProject{{ID: "prj_2", Name: "Snake"}}},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	call := newPolicyAPIOn(t, st, policy.Bootstrap{Admins: []string{"root"}, HiveTeams: true}, log.New(io.Discard))
+	expect := func(want int, user, method, path, body string, into proto.Message) string {
+		t.Helper()
+		got, resp := call(user, method, path, body)
+		if got != want {
+			t.Fatalf("%s %s %s = %d, want %d: %s", user, method, path, got, want, resp)
+		}
+		if into != nil {
+			if err := wire.Unmarshal([]byte(resp), into); err != nil {
+				t.Fatalf("%s: %v", resp, err)
+			}
+		}
+		return resp
+	}
+	refused := func(want int, code, user, method, path, body string) *combinev1.WebBundleError {
+		t.Helper()
+		var e combinev1.WebBundleError
+		if expect(want, user, method, path, body, &e); e.GetCode() != code || e.GetMessage() == "" {
+			t.Errorf("%s %s = %v, want code %s", method, path, &e, code)
+		}
+		return &e
+	}
+	// No access is the usual permission error, never a WebBundleError.
+	forbidden := func(user, method, path, body string) {
+		t.Helper()
+		if resp := expect(403, user, method, path, body, nil); strings.TrimSpace(resp) != `{"error":"forbidden"}` {
+			t.Errorf("%s %s %s = %s", user, method, path, resp)
+		}
+	}
+	expect(200, "root", "PUT", "/policy", `{"combine": [
+		{"repo": "bundle:prj_1/*", "principals": ["bot"], "capabilities": ["bundle:upload"]},
+		{"repo": "bundle:prj_1/game_1", "principals": ["ops"], "capabilities": ["bundle:promote"]},
+		{"repo": "*", "principals": ["kazw"], "capabilities": ["repo:admin", "repo:write", "repo:read"]}
+	]}`, nil)
+
+	var up combinev1.BeginWebBundleUploadResponse
+	expect(200, "bot", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "game_1", "job", "page")), &up)
+	path := "/bundles/uploads/" + up.GetUploadId()
+	expect(200, "bot", "PUT", path+"/files/"+bundleSum("page"), "page", nil)
+	var done combinev1.CompleteWebBundleUploadResponse
+	expect(200, "bot", "POST", path+"/complete", "", &done)
+
+	const promotions, live = "/bundles/promotions", "/bundles/promotions/prj_1/game_1/live"
+	request := func(prior int64, change func(*combinev1.WebBundleReleaseTarget)) string {
+		target := &combinev1.WebBundleReleaseTarget{
+			ProjectId: "prj_1", GameId: "game_1", Channel: "live", ExpectedPriorRevision: &prior,
+			SourceSha: done.GetReceipt().GetSourceSha(), Digest: done.GetReceipt().GetDigest(),
+		}
+		if change != nil {
+			change(target)
+		}
+		return mustWire(t, &combinev1.PromoteWebBundleRequest{Target: target})
+	}
+
+	// Uploading gives no right to promote, nor does access to repositories or to
+	// the game; promoting gives none to upload.
+	for _, user := range []string{"bot", "kazw", "adm", "boss", "scoped"} {
+		forbidden(user, "POST", promotions, request(0, nil))
+	}
+	forbidden("ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.GameId = "game_2" }))
+	forbidden("ops", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "game_1", "job2", "page")))
+	expect(401, "nobody", "POST", promotions, request(0, nil), nil)
+
+	// Before and after a promotion, those without access get the same answer.
+	strangers := func() {
+		t.Helper()
+		for _, user := range []string{"bot", "kazw", "boss", "scoped"} {
+			forbidden(user, "GET", live, "")
+		}
+		forbidden("ops", "GET", promotions+"/prj_1/game_2/live", "")
+		forbidden("adm", "GET", promotions+"/prj_2/game_1/live", "")
+		expect(401, "nobody", "GET", live, "", nil)
+	}
+	strangers()
+	refused(404, "not_promoted", "ops", "GET", live, "")
+	refused(404, "not_promoted", "adm", "GET", live, "")
+	if e := refused(409, "stale_revision", "ops", "POST", promotions, request(3, nil)); e.GetCurrentPromotion() != nil {
+		t.Errorf("current promotion = %v", e.GetCurrentPromotion())
+	}
+	refused(422, "no_receipt", "ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.Digest = bundleSum("x") }))
+	refused(400, "invalid_request", "ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.ExpectedPriorRevision = nil }))
+	refused(400, "invalid_request", "ops", "POST", promotions, "nope")
+	refused(400, "invalid_request", "ops", "POST", promotions, strings.Repeat(" ", maxPromoteBody+1))
+	refused(400, "invalid_request", "ops", "GET", promotions+"/prj_1/game_1/Live", "")
+
+	var first, again combinev1.PromoteWebBundleResponse
+	expect(200, "ops", "POST", promotions, request(0, nil), &first)
+	expect(200, "ops", "POST", promotions, request(0, nil), &again)
+	if first.GetPromotion().GetRevision() != 1 || !proto.Equal(&first, &again) {
+		t.Errorf("promotions = %v, %v", &first, &again)
+	}
+	if e := refused(409, "stale_revision", "ops", "POST", promotions, request(5, nil)); !proto.Equal(e.GetCurrentPromotion(), first.GetPromotion()) {
+		t.Errorf("current promotion = %v", e.GetCurrentPromotion())
+	}
+	for _, user := range []string{"ops", "adm", "root"} {
+		var got combinev1.WebBundlePromotion
+		if expect(200, user, "GET", live, "", &got); !proto.Equal(&got, first.GetPromotion()) {
+			t.Errorf("%s reads %v, want %v", user, &got, first.GetPromotion())
+		}
+	}
+	strangers()
+}
+
+// Without a policy nobody may upload or promote, unlike to repositories.
 func TestBundleUploadAPI_LegacyMode(t *testing.T) {
 	call := newPolicyAPI(t, nil)
 	if code, body := call("kazw", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "game_1", "job", "page"))); code != 403 {
 		t.Errorf("begin = %d: %s", code, body)
+	}
+	prior := int64(0)
+	if code, body := call("kazw", "POST", "/bundles/promotions", mustWire(t, &combinev1.PromoteWebBundleRequest{Target: &combinev1.WebBundleReleaseTarget{
+		ProjectId: "prj_1", GameId: "game_1", Channel: "live", ExpectedPriorRevision: &prior,
+		SourceSha: "0123456789abcdef0123456789abcdef01234567", Digest: bundleSum("x"),
+	}})); code != 403 {
+		t.Errorf("promote = %d: %s", code, body)
+	}
+	if code, body := call("kazw", "GET", "/bundles/promotions/prj_1/game_1/live", ""); code != 403 {
+		t.Errorf("read = %d: %s", code, body)
 	}
 }
 
