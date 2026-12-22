@@ -2,18 +2,16 @@ package webhook
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
-	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -22,272 +20,7 @@ import (
 // workfort.combine.v1 Standard Webhooks payloads (github.com/Work-Fort/Proto
 // v0.2.0). Legacy webhook delivery is unchanged; these tests pin how every
 // legacy field maps onto the contract so delivery can later switch to
-// wire.MarshalStandardWebhook without losing data.
-
-// standardWebhookType maps a legacy event (and, where the legacy event is
-// shared by several actions, its action) to the Standard Webhooks type.
-func standardWebhookType(t *testing.T, ev Event, action string) string {
-	t.Helper()
-	switch ev {
-	case EventPush:
-		return "repo.pushed"
-	case EventBranchTagCreate:
-		return "repo.ref.created"
-	case EventBranchTagDelete:
-		return "repo.ref.deleted"
-	case EventCollaborator:
-		return "repo.collaborator." + action
-	case EventRepository, EventRepositoryVisibilityChange:
-		return "repo." + action
-	case EventIssueOpened:
-		return "issue.opened"
-	case EventIssueStatusChanged:
-		return "issue.status_changed"
-	case EventIssueClosed:
-		return "issue.closed"
-	case EventIssueComment:
-		return "issue.commented"
-	case EventPullRequestOpened:
-		return "pull_request.opened"
-	case EventPullRequestClosed:
-		return "pull_request.closed"
-	case EventPullRequestMerged:
-		return "pull_request.merged"
-	case EventPullRequestReview:
-		return "pull_request.review.submitted"
-	}
-	t.Fatalf("no Standard Webhooks type for legacy event %q", ev)
-	return ""
-}
-
-func ts(tm time.Time) *timestamppb.Timestamp {
-	if tm.IsZero() {
-		return nil
-	}
-	return timestamppb.New(tm)
-}
-
-func tsPtr(tm *time.Time) *timestamppb.Timestamp {
-	if tm == nil {
-		return nil
-	}
-	return ts(*tm)
-}
-
-func idString(id int64) string {
-	if id == 0 {
-		return ""
-	}
-	return strconv.FormatInt(id, 10)
-}
-
-func userToProto(u User) *commonv1.ActorRef {
-	if u == (User{}) {
-		return nil
-	}
-	return &commonv1.ActorRef{Id: idString(u.ID), Username: u.Username}
-}
-
-func userPtrToProto(u *User) *commonv1.ActorRef {
-	if u == nil {
-		return nil
-	}
-	return userToProto(*u)
-}
-
-func identitySenderToProto(s IdentitySender) *commonv1.ActorRef {
-	if s == (IdentitySender{}) {
-		return nil
-	}
-	return &commonv1.ActorRef{Id: s.ID, Username: s.Username}
-}
-
-func repositoryToProto(r Repository) *combinev1.RepositoryInfo {
-	return &combinev1.RepositoryInfo{
-		Id:            idString(r.ID),
-		Name:          r.Name,
-		ProjectName:   r.ProjectName,
-		Description:   r.Description,
-		DefaultBranch: r.DefaultBranch,
-		Private:       r.Private,
-		Owner:         userToProto(r.Owner),
-		HttpUrl:       r.HTTPURL,
-		SshUrl:        r.SSHURL,
-		CreatedAt:     ts(r.CreatedAt),
-		UpdatedAt:     ts(r.UpdatedAt),
-	}
-}
-
-func authorToProto(a Author) *combinev1.CommitAuthor {
-	return &combinev1.CommitAuthor{Name: a.Name, Email: a.Email, Date: ts(a.Date)}
-}
-
-func meta(subject string) *commonv1.EventMeta {
-	return &commonv1.EventMeta{Source: "combine", Subject: subject}
-}
-
-func pushToProto(e PushEvent) *combinev1.RepoPushed {
-	p := &combinev1.RepoPushed{
-		Meta:       meta(e.Repository.Name),
-		Repository: repositoryToProto(e.Repository),
-		Sender:     userToProto(e.Sender),
-		Ref:        e.Ref,
-		BeforeSha:  e.Before,
-		AfterSha:   e.After,
-	}
-	for _, c := range e.Commits {
-		p.Commits = append(p.Commits, &combinev1.CommitInfo{
-			Sha:       c.ID,
-			Title:     c.Title,
-			Message:   c.Message,
-			Author:    authorToProto(c.Author),
-			Committer: authorToProto(c.Committer),
-			Timestamp: ts(c.Timestamp),
-		})
-	}
-	return p
-}
-
-func refChangedToProto(e BranchTagEvent) *combinev1.RefChanged {
-	action := "created"
-	if e.Deleted {
-		action = "deleted"
-	}
-	refType := "branch"
-	if strings.HasPrefix(e.Ref, "refs/tags/") {
-		refType = "tag"
-	}
-	return &combinev1.RefChanged{
-		Meta:       meta(e.Repository.Name),
-		Action:     action,
-		RefType:    refType,
-		Repository: repositoryToProto(e.Repository),
-		Sender:     userToProto(e.Sender),
-		Ref:        e.Ref,
-		BeforeSha:  e.Before,
-		AfterSha:   e.After,
-	}
-}
-
-func pullRequestInfoToProto(p PullRequestPayload) *combinev1.PullRequestInfo {
-	return &combinev1.PullRequestInfo{
-		Number:       uint32(p.Number),
-		Title:        p.Title,
-		Body:         p.Body,
-		SourceBranch: p.SourceBranch,
-		TargetBranch: p.TargetBranch,
-		Status:       p.Status,
-		MergeMethod:  p.MergeMethod,
-		Author:       userToProto(p.Author),
-		MergedBy:     userPtrToProto(p.MergedBy),
-		Assignee:     userPtrToProto(p.Assignee),
-		CreatedAt:    ts(p.CreatedAt),
-		UpdatedAt:    ts(p.UpdatedAt),
-		MergedAt:     tsPtr(p.MergedAt),
-		ClosedAt:     tsPtr(p.ClosedAt),
-	}
-}
-
-func pullRequestEventToProto(c Common, sender IdentitySender, pr PullRequestPayload, action string) *combinev1.PullRequestEvent {
-	return &combinev1.PullRequestEvent{
-		Meta:        meta(c.Repository.Name),
-		Action:      action,
-		Repository:  repositoryToProto(c.Repository),
-		Sender:      identitySenderToProto(sender),
-		PullRequest: pullRequestInfoToProto(pr),
-	}
-}
-
-func reviewEventToProto(e PullRequestReviewEvent) *combinev1.PullRequestReviewEvent {
-	return &combinev1.PullRequestReviewEvent{
-		Meta:        meta(e.Repository.Name),
-		Action:      "submitted",
-		Repository:  repositoryToProto(e.Repository),
-		Sender:      identitySenderToProto(e.Sender),
-		PullRequest: pullRequestInfoToProto(e.PullRequest),
-		Review: &combinev1.ReviewInfo{
-			Id:            idString(e.Review.ID),
-			Author:        userToProto(e.Review.Author),
-			State:         e.Review.State,
-			Body:          e.Review.Body,
-			CommentsCount: uint32(e.Review.Comments),
-		},
-	}
-}
-
-func issueInfoToProto(p IssuePayload) *combinev1.IssueInfo {
-	return &combinev1.IssueInfo{
-		Number:     uint32(p.Number),
-		Title:      p.Title,
-		Body:       p.Body,
-		Status:     p.Status,
-		Resolution: p.Resolution,
-		Author:     userToProto(p.Author),
-		Assignee:   userPtrToProto(p.Assignee),
-		Labels:     p.Labels,
-		CreatedAt:  ts(p.CreatedAt),
-		UpdatedAt:  ts(p.UpdatedAt),
-		ClosedAt:   tsPtr(p.ClosedAt),
-	}
-}
-
-func issueEventToProto(c Common, sender IdentitySender, issue IssuePayload, action string) *combinev1.IssueEvent {
-	return &combinev1.IssueEvent{
-		Meta:       meta(c.Repository.Name),
-		Action:     action,
-		Repository: repositoryToProto(c.Repository),
-		Sender:     identitySenderToProto(sender),
-		Issue:      issueInfoToProto(issue),
-	}
-}
-
-// repositoryActions maps legacy RepositoryEvent actions to the contract's
-// past-tense actions.
-var repositoryActions = map[RepositoryEventAction]string{
-	RepositoryEventActionDelete:              "deleted",
-	RepositoryEventActionRename:              "renamed",
-	RepositoryEventActionVisibilityChange:    "visibility_changed",
-	RepositoryEventActionDefaultBranchChange: "default_branch_changed",
-}
-
-func repositoryEventToProto(t *testing.T, e RepositoryEvent) *combinev1.RepositoryEvent {
-	t.Helper()
-	action, ok := repositoryActions[e.Action]
-	if !ok {
-		t.Fatalf("unmapped repository action %q", e.Action)
-	}
-	return &combinev1.RepositoryEvent{
-		Meta:       meta(e.Repository.Name),
-		Action:     action,
-		Repository: repositoryToProto(e.Repository),
-		Sender:     userToProto(e.Sender),
-	}
-}
-
-// accessLevels maps Combine access levels to the contract's open access-level
-// vocabulary.
-var accessLevels = map[domain.AccessLevel]string{
-	domain.NoAccess:        "none",
-	domain.ReadOnlyAccess:  "read",
-	domain.ReadWriteAccess: "write",
-	domain.AdminAccess:     "admin",
-}
-
-func collaboratorEventToProto(t *testing.T, e CollaboratorEvent) *combinev1.CollaboratorEvent {
-	t.Helper()
-	level, ok := accessLevels[e.AccessLevel]
-	if !ok {
-		t.Fatalf("unmapped access level %v", e.AccessLevel)
-	}
-	return &combinev1.CollaboratorEvent{
-		Meta:         meta(e.Repository.Name),
-		Action:       string(e.Action),
-		Repository:   repositoryToProto(e.Repository),
-		Sender:       userToProto(e.Sender),
-		Collaborator: userToProto(e.Collaborator),
-		AccessLevel:  level,
-	}
-}
+// MarshalStandardWebhook without losing data.
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -361,9 +94,9 @@ func fxIssue() IssuePayload {
 
 type contractCase struct {
 	name    string
-	legacy  any
+	legacy  EventPayload
 	event   Event
-	action  string
+	typ     string // expected Standard Webhooks type
 	payload proto.Message
 	newDst  func() proto.Message
 	// renames maps legacy JSON key paths to contract key paths. An empty
@@ -443,19 +176,6 @@ func contractCases(t *testing.T) []contractCase {
 		Collaborator: User{ID: 8, Username: "dave"},
 	}
 
-	issueStatusProto := issueEventToProto(issueStatus.Common, issueStatus.Sender, issueStatus.Issue, "status_changed")
-	issueStatusProto.OldStatus = issueStatus.OldStatus
-	issueStatusProto.NewStatus = issueStatus.NewStatus
-	issueClosedProto := issueEventToProto(issueClosed.Common, issueClosed.Sender, issueClosed.Issue, "closed")
-	issueClosedProto.Resolution = issueClosed.Resolution
-	issueCommentProto := issueEventToProto(issueComment.Common, issueComment.Sender, issueComment.Issue, "commented")
-	issueCommentProto.Comment = &combinev1.CommentInfo{
-		Id:        idString(issueComment.Comment.ID),
-		Body:      issueComment.Comment.Body,
-		Author:    userToProto(issueComment.Comment.Author),
-		CreatedAt: ts(issueComment.Comment.CreatedAt),
-	}
-
 	pushRenames := withRenames(map[string]string{"before": "before_sha", "after": "after_sha", "commits[].id": "commits[].sha"})
 	refRenames := withRenames(map[string]string{"before": "before_sha", "after": "after_sha", "created": "action", "deleted": "action"})
 	newRepoPushed := func() proto.Message { return &combinev1.RepoPushed{} }
@@ -464,21 +184,30 @@ func contractCases(t *testing.T) []contractCase {
 	newIssue := func() proto.Message { return &combinev1.IssueEvent{} }
 	newRepo := func() proto.Message { return &combinev1.RepositoryEvent{} }
 
+	toProto := func(p EventPayload) proto.Message {
+		t.Helper()
+		_, msg, err := eventToProto(p)
+		if err != nil {
+			t.Fatalf("eventToProto(%T): %v", p, err)
+		}
+		return msg
+	}
+
 	return []contractCase{
-		{"push", push, EventPush, "", pushToProto(push), newRepoPushed, pushRenames},
-		{"branch_tag_create", created, EventBranchTagCreate, "", refChangedToProto(created), newRefChanged, refRenames},
-		{"branch_tag_delete", deleted, EventBranchTagDelete, "", refChangedToProto(deleted), newRefChanged, refRenames},
-		{"pull_request_opened", prOpened, EventPullRequestOpened, "", pullRequestEventToProto(prOpened.Common, prOpened.Sender, prOpened.PullRequest, "opened"), newPR, commonRenames},
-		{"pull_request_closed", prClosed, EventPullRequestClosed, "", pullRequestEventToProto(prClosed.Common, prClosed.Sender, prClosed.PullRequest, "closed"), newPR, commonRenames},
-		{"pull_request_merged", prMerged, EventPullRequestMerged, "", pullRequestEventToProto(prMerged.Common, prMerged.Sender, prMerged.PullRequest, "merged"), newPR, commonRenames},
-		{"pull_request_review", review, EventPullRequestReview, "", reviewEventToProto(review), func() proto.Message { return &combinev1.PullRequestReviewEvent{} }, commonRenames},
-		{"issue_opened", issueOpened, EventIssueOpened, "", issueEventToProto(issueOpened.Common, issueOpened.Sender, issueOpened.Issue, "opened"), newIssue, commonRenames},
-		{"issue_status_changed", issueStatus, EventIssueStatusChanged, "", issueStatusProto, newIssue, commonRenames},
-		{"issue_closed", issueClosed, EventIssueClosed, "", issueClosedProto, newIssue, commonRenames},
-		{"issue_comment", issueComment, EventIssueComment, "", issueCommentProto, newIssue, commonRenames},
-		{"repository_renamed", repoRenamed, EventRepository, "renamed", repositoryEventToProto(t, repoRenamed), newRepo, commonRenames},
-		{"repository_visibility_change", repoVisibility, EventRepositoryVisibilityChange, "visibility_changed", repositoryEventToProto(t, repoVisibility), newRepo, commonRenames},
-		{"collaborator", collab, EventCollaborator, "added", collaboratorEventToProto(t, collab), func() proto.Message { return &combinev1.CollaboratorEvent{} }, commonRenames},
+		{"push", push, EventPush, "repo.pushed", toProto(push), newRepoPushed, pushRenames},
+		{"branch_tag_create", created, EventBranchTagCreate, "repo.ref.created", toProto(created), newRefChanged, refRenames},
+		{"branch_tag_delete", deleted, EventBranchTagDelete, "repo.ref.deleted", toProto(deleted), newRefChanged, refRenames},
+		{"pull_request_opened", prOpened, EventPullRequestOpened, "pull_request.opened", toProto(prOpened), newPR, commonRenames},
+		{"pull_request_closed", prClosed, EventPullRequestClosed, "pull_request.closed", toProto(prClosed), newPR, commonRenames},
+		{"pull_request_merged", prMerged, EventPullRequestMerged, "pull_request.merged", toProto(prMerged), newPR, commonRenames},
+		{"pull_request_review", review, EventPullRequestReview, "pull_request.review.submitted", toProto(review), func() proto.Message { return &combinev1.PullRequestReviewEvent{} }, commonRenames},
+		{"issue_opened", issueOpened, EventIssueOpened, "issue.opened", toProto(issueOpened), newIssue, commonRenames},
+		{"issue_status_changed", issueStatus, EventIssueStatusChanged, "issue.status_changed", toProto(issueStatus), newIssue, commonRenames},
+		{"issue_closed", issueClosed, EventIssueClosed, "issue.closed", toProto(issueClosed), newIssue, commonRenames},
+		{"issue_comment", issueComment, EventIssueComment, "issue.commented", toProto(issueComment), newIssue, commonRenames},
+		{"repository_renamed", repoRenamed, EventRepository, "repo.renamed", toProto(repoRenamed), newRepo, commonRenames},
+		{"repository_visibility_change", repoVisibility, EventRepositoryVisibilityChange, "repo.visibility_changed", toProto(repoVisibility), newRepo, commonRenames},
+		{"collaborator", collab, EventCollaborator, "repo.collaborator.added", toProto(collab), func() proto.Message { return &combinev1.CollaboratorEvent{} }, commonRenames},
 	}
 }
 
@@ -573,8 +302,8 @@ func TestWebhookProto_StandardWebhookRoundTrip(t *testing.T) {
 	at := time.Date(2026, 12, 17, 9, 8, 34, 0, time.UTC)
 	for _, tc := range contractCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
-			typ := standardWebhookType(t, tc.event, tc.action)
-			raw, err := wire.MarshalStandardWebhook(typ, at, tc.payload)
+			typ := tc.typ
+			raw, err := MarshalStandardWebhook(tc.legacy, at)
 			if err != nil {
 				t.Fatalf("MarshalStandardWebhook: %v", err)
 			}
@@ -646,5 +375,33 @@ func TestWebhookProto_LegacyWireUnchanged(t *testing.T) {
 		if _, ok := v.(float64); !ok {
 			t.Errorf("legacy %s = %#v, want a JSON number", name, v)
 		}
+	}
+}
+
+type unknownPayload struct{ Common }
+
+// Events outside the contract are refused, not sent half-converted.
+func TestWebhookProto_UnknownEventsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		payload      EventPayload
+		invalidEvent bool
+	}{
+		{"nil payload", nil, true},
+		{"unknown payload type", unknownPayload{fxCommon(EventPush)}, true},
+		{"unknown event", PushEvent{Common: fxCommon(Event(99))}, true},
+		{"unknown repository action", RepositoryEvent{Common: fxCommon(EventRepository), Action: "archive"}, false},
+		{"unknown collaborator action", CollaboratorEvent{Common: fxCommon(EventCollaborator), Action: "promoted"}, false},
+		{"unknown access level", CollaboratorEvent{Common: fxCommon(EventCollaborator), Action: CollaboratorEventAdded, AccessLevel: 99}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := MarshalStandardWebhook(tc.payload, fxUpdated)
+			if err == nil {
+				t.Fatalf("got body %s, want an error", raw)
+			}
+			if tc.invalidEvent && !errors.Is(err, ErrInvalidEvent) {
+				t.Errorf("err = %v, want ErrInvalidEvent", err)
+			}
+		})
 	}
 }
