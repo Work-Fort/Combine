@@ -1,6 +1,7 @@
 package bundles
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -39,20 +40,29 @@ var (
 	jobPattern = regexp.MustCompile(`^[!-~]{1,256}$`)
 )
 
-// CheckTarget verifies the IDs of a begin request, which name what the caller
-// needs permission for.
-func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) error {
+// appID returns the app that a request names, in the deprecated game_id if the
+// client does not know app_id yet.
+func appID(req *combinev1.BeginWebBundleUploadRequest) string {
+	return cmp.Or(req.GetAppId(), req.GetGameId())
+}
+
+// CheckTarget verifies the IDs of a begin request and returns the project and
+// app that the caller needs permission for.
+func CheckTarget(req *combinev1.BeginWebBundleUploadRequest) (projectID, app string, err error) {
+	projectID, app = req.GetProjectId(), appID(req)
 	switch {
-	case !idPattern.MatchString(req.GetProjectId()):
-		return refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
-	case !idPattern.MatchString(req.GetGameId()):
-		return refuse(CodeInvalidRequest, "game_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case req.GetGameId() != "" && req.GetGameId() != app:
+		err = refuse(CodeInvalidRequest, "app_id and the deprecated game_id differ")
+	case !idPattern.MatchString(projectID):
+		err = refuse(CodeInvalidRequest, "project_id must be 1 to 128 letters, digits, dots, dashes or underscores")
+	case !idPattern.MatchString(app):
+		err = refuse(CodeInvalidRequest, "app_id must be 1 to 128 letters, digits, dots, dashes or underscores")
 	case !jobPattern.MatchString(req.GetJobId()):
-		return refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
+		err = refuse(CodeInvalidRequest, "job_id must be 1 to 256 printable ASCII characters without spaces")
 	case !commitPattern.MatchString(req.GetSourceSha()):
-		return refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
+		err = refuse(CodeInvalidRequest, "source_sha must be a full lowercase commit SHA")
 	}
-	return nil
+	return projectID, app, err
 }
 
 // checkManifest verifies m against the rules in web_bundle.proto and returns

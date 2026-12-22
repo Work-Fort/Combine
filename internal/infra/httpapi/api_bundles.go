@@ -25,11 +25,14 @@ const (
 	bundleReadTimeout = time.Minute
 )
 
-// RegisterBundleRoutes registers the upload API for private web bundles.
+// RegisterBundleRoutes registers the API for uploading and reading private web
+// bundles.
 func RegisterBundleRoutes(r *mux.Router) {
 	r.HandleFunc("/bundles/uploads", handleBeginBundleUpload).Methods("POST")
 	r.HandleFunc("/bundles/uploads/{upload}/files/{sha256}", handleUploadBundleFile).Methods("PUT")
 	r.HandleFunc("/bundles/uploads/{upload}/complete", handleCompleteBundleUpload).Methods("POST")
+	r.HandleFunc("/bundles/manifests/{project}/{app}/{digest}", handleGetBundleManifest).Methods("GET", "HEAD")
+	r.HandleFunc("/bundles/files/{project}/{app}/{digest}/{path:.*}", handleGetBundleFile).Methods("GET", "HEAD")
 }
 
 var bundleErrorStatus = map[string]int{
@@ -43,6 +46,7 @@ var bundleErrorStatus = map[string]int{
 	bundles.CodeJobConflict:    http.StatusConflict,
 	bundles.CodeUploadNotFound: http.StatusNotFound,
 	bundles.CodeUnknownFile:    http.StatusNotFound,
+	bundles.CodeNotFound:       http.StatusNotFound,
 }
 
 func writeProto(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {
@@ -67,14 +71,14 @@ func writeBundleError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProto(w, r, http.StatusInternalServerError, &combinev1.WebBundleError{Code: "internal", Message: "internal error"})
 }
 
-// checkBundlePolicy requires capability for a game. Unlike checkPolicy, it
+// checkBundlePolicy requires capability for an app. Unlike checkPolicy, it
 // denies when no policy is active.
-func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, gameID string) bool {
+func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, projectID, appID string) bool {
 	if policy.ActiveFromContext(r.Context()) == nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return false
 	}
-	return checkPolicy(w, r, capability, policy.BundleTarget(projectID, gameID), "")
+	return checkPolicy(w, r, capability, policy.BundleTarget(projectID, appID), "")
 }
 
 func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
@@ -92,11 +96,12 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: "the body must be a BeginWebBundleUploadRequest"})
 		return
 	}
-	if err := bundles.CheckTarget(&req); err != nil {
+	projectID, appID, err := bundles.CheckTarget(&req)
+	if err != nil {
 		writeBundleError(w, r, err)
 		return
 	}
-	if !checkBundlePolicy(w, r, policy.CapBundleUpload, req.GetProjectId(), req.GetGameId()) {
+	if !checkBundlePolicy(w, r, policy.CapBundleUpload, projectID, appID) {
 		return
 	}
 	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), &req)

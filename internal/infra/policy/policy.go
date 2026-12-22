@@ -23,6 +23,7 @@ var KnownCapabilities = map[string]struct{}{
 	"repo:admin":      {},
 	CapRepoForgeAdmin: {},
 	CapBundleUpload:   {},
+	CapBundleRead:     {},
 	"pr:read":         {},
 	"pr:write":        {},
 	"pr:merge":        {},
@@ -68,15 +69,20 @@ const CapRepoForgeAdmin = "repo:forge_admin"
 // Its target is BundleTarget, not a repository.
 const CapBundleUpload = "bundle:upload"
 
+// CapBundleRead reads the files and manifests of web bundles for users who may
+// open the app, which is checked separately. It is for the service that serves
+// the apps, Pylon, and works like CapBundleUpload. Neither includes the other.
+const CapBundleRead = "bundle:read"
+
 // BundleTarget is what the repo pattern of a rule matches for the web bundles of
-// a game, such as "bundle:prj_1/*". Repository names have no colon.
-func BundleTarget(projectID, gameID string) string {
-	return "bundle:" + projectID + "/" + gameID
+// an app, such as "bundle:prj_1/*". Repository names have no colon.
+func BundleTarget(projectID, appID string) string {
+	return "bundle:" + projectID + "/" + appID
 }
 
 // namedCapabilities are those that "*" grants only in rules for every
 // repository and branch.
-var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload}
+var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundleRead}
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.

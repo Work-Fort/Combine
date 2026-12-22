@@ -580,7 +580,7 @@ func TestCheckManifest(t *testing.T) {
 
 func TestCheckTarget(t *testing.T) {
 	good := request("job:1/2", commitA, nil)
-	if err := CheckTarget(good); err != nil {
+	if _, _, err := CheckTarget(good); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []func(r *combinev1.BeginWebBundleUploadRequest){
@@ -594,7 +594,8 @@ func TestCheckTarget(t *testing.T) {
 	} {
 		bad := proto.CloneOf(good)
 		f(bad)
-		wantCode(t, CheckTarget(bad), CodeInvalidRequest)
+		_, _, err := CheckTarget(bad)
+		wantCode(t, err, CodeInvalidRequest)
 	}
 }
 

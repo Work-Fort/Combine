@@ -50,7 +50,7 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
       ],
     }
     ```
-  - Capabilities: `repo:read`, `repo:write`, `repo:admin`, `pr:read`, `pr:write`, `pr:merge`, `issue:read`, `issue:write`, `webhook:admin`, `key:manage`, `repo:forge_admin` (admin-only by default: `"*"` grants it only in rules for every repository and branch; see `2026-12-16-forge-port-design.md`), `bundle:upload` (web bundles; granted like `repo:forge_admin`, and `repo` matches `bundle:<project ID>/<game ID>`), `arcade:act-for-player` (opening games on behalf of a player; for Pylon alone, in rules for every repository, and never granted by `"*"`), and `"*"`.
+  - Capabilities: `repo:read`, `repo:write`, `repo:admin`, `pr:read`, `pr:write`, `pr:merge`, `issue:read`, `issue:write`, `webhook:admin`, `key:manage`, `repo:forge_admin` (admin-only by default: `"*"` grants it only in rules for every repository and branch; see `2026-12-16-forge-port-design.md`), `bundle:upload` (web bundles; granted like `repo:forge_admin`, and `repo` matches `bundle:<project ID>/<app ID>`), `bundle:read` (files and manifests of web bundles, for Pylon; granted like `bundle:upload`), `arcade:act-for-player` (opening games on behalf of a player; for Pylon alone, in rules for every repository, and never granted by `"*"`), and `"*"`.
   - Optional `branches` glob slice constrains write/merge refs (`refs/heads/<branch>`); omitted or empty matches all branches.
   - Default deny when `--policy-file` is set; enforced across REST `/api/v1/*`, Git HTTP, Git SSH, and MCP bridge.
   - Hot-reloaded via `fsnotify` on the parent directory (handling atomic renames with SHA-256 `lastHash` deduplication) and `SIGHUP`.

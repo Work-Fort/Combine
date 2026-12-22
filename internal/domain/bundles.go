@@ -98,6 +98,9 @@ type WebBundleStore interface {
 	// CreateWebBundle records a bundle and the contents it uses. It does
 	// nothing if the project already has the bundle.
 	CreateWebBundle(ctx context.Context, b *WebBundle, contents []WebBundleContent) error
+	// GetWebBundleOfApp returns a bundle only if a receipt binds the project, the
+	// app and the digest.
+	GetWebBundleOfApp(ctx context.Context, projectID, appID, digest string) (*WebBundle, error)
 
 	GetWebBundleUpload(ctx context.Context, id string) (*WebBundleUpload, error)
 	GetWebBundleUploadByJob(ctx context.Context, job WebBundleJob) (*WebBundleUpload, error)
