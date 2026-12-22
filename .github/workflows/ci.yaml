@@ -84,6 +84,10 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: sudo apt-get update && sudo apt-get install -y git-lfs
       - run: mise run build:dev
+      - name: Test the app state module on PostgreSQL
+        run: go test -race ./internal/app/appstate/...
+        env:
+          COMBINE_TEST_POSTGRES_DSN: postgres://combine:combine@localhost:5432/combine_test?sslmode=disable
       - run: mise run e2e
         env:
           COMBINE_DB_DRIVER: postgres

@@ -73,6 +73,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "OIDC subjects of people who are always super admins; usernames do not count. Ignored for agents, services, API keys and SSH credentials")
 	cmd.Flags().Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, and refuse to run without a policy")
 	cmd.Flags().String("seed-file", "", "Seed file that --local-mode imports on the first start (default "+localseed.DefaultPath+")")
+	cmd.Flags().Bool("app-state-enabled", false, "Keep what hosted web apps store for each user, served at /combine/v1/app-state. The folder app-state in the data path must exist")
 	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
@@ -287,6 +288,15 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	// GET /v1/health checks; the background tasks below register theirs.
 	healthChecks := health.NewRegistry()
 	ctx = health.WithContext(ctx, healthChecks)
+
+	if cfg.AppStateEnabled {
+		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), healthChecks, logger.WithPrefix("app-state"))
+		if err != nil {
+			return fmt.Errorf("start app state: %w", err)
+		}
+		defer state.Close() //nolint: errcheck
+		ctx = stateCtx
+	}
 
 	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
 		OIDCValidator: oidcValidator,

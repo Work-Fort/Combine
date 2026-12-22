@@ -213,7 +213,7 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 		jwksStop:    jwksStop,
 	}
 
-	d.waitReady(t)
+	d.waitReady(t, http.StatusOK)
 
 	t.Cleanup(func() { stopDaemon(t, d) })
 
@@ -236,9 +236,9 @@ func newCommand(binary string, env []string, stderrFile *os.File) *exec.Cmd {
 	return cmd
 }
 
-// waitReady polls until the daemon serves requests. If it doesn't, the daemon
+// waitReady polls until the daemon reports health status want. If it doesn't, the daemon
 // is killed and the test fails.
-func (d *Daemon) waitReady(t *testing.T) {
+func (d *Daemon) waitReady(t *testing.T, want int) {
 	t.Helper()
 	readyURL := fmt.Sprintf("http://%s/v1/health", d.HTTPAddr)
 	deadline := time.Now().Add(15 * time.Second)
@@ -246,7 +246,7 @@ func (d *Daemon) waitReady(t *testing.T) {
 		resp, err := http.Get(readyURL)
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if resp.StatusCode == want {
 				return
 			}
 		}
@@ -264,12 +264,24 @@ func (d *Daemon) waitReady(t *testing.T) {
 // with extra environment overrides. The log continues in the same file.
 func (d *Daemon) Restart(t *testing.T, extraEnv ...string) {
 	t.Helper()
+	d.restart(t, http.StatusOK, extraEnv)
+}
+
+// RestartDegraded is Restart for a daemon that is expected to come up with a
+// health warning.
+func (d *Daemon) RestartDegraded(t *testing.T, extraEnv ...string) {
+	t.Helper()
+	d.restart(t, 218, extraEnv)
+}
+
+func (d *Daemon) restart(t *testing.T, want int, extraEnv []string) {
+	t.Helper()
 	d.terminate()
 	d.cmd = newCommand(d.cmd.Path, append(d.cmd.Env, extraEnv...), d.stderrFile)
 	if err := d.cmd.Start(); err != nil {
 		t.Fatalf("restart daemon: %v", err)
 	}
-	d.waitReady(t)
+	d.waitReady(t, want)
 }
 
 // Log returns what the daemon has logged so far, across restarts.

@@ -1,0 +1,201 @@
+package policy
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
+)
+
+// This file maps the policy to workfort.policy.v1, the model that every
+// WorkFort service shares (docs/policy-v1.md in Proto).
+
+const (
+	sharedService = "combine"
+
+	scopeRepo   = "repo"
+	scopeBranch = "branch"
+	scopeBundle = "bundle"
+
+	bundleTargetPrefix = "bundle:"
+)
+
+// sharedCapability describes one of KnownCapabilities for people.
+type sharedCapability struct {
+	capability  string
+	category    string
+	label       string
+	description string
+	privileged  bool
+	// scopeKeys are the keys that narrow the capability in today's checks. Some
+	// privileged capabilities have one, because existing rules narrow them.
+	scopeKeys []string
+}
+
+var (
+	byRepo       = []string{scopeRepo}
+	byRepoBranch = []string{scopeRepo, scopeBranch}
+	byBundle     = []string{scopeBundle}
+)
+
+// sharedCapabilities describes every one of KnownCapabilities, in the order that
+// the editor shows them.
+var sharedCapabilities = []sharedCapability{
+	{"repo:read", "Repositories", "Read repositories", "Clone and fetch repositories, browse their files and history, and see their upstream and CI status.", false, byRepo},
+	{"repo:write", "Repositories", "Push to repositories", "Push commits, and create, update or delete branches and tags. Also re-run CI.", false, byRepoBranch},
+	{"repo:admin", "Repositories", "Administer repositories", "Create, change, rename and delete repositories, and manage how they sync with their upstream.", false, byRepo},
+	{CapRepoForgeAdmin, "Repositories", "Manage forge settings", "Change a repository's settings on its upstream forge (GitHub), and create repositories there.", true, byRepo},
+
+	{"pr:read", "Pull requests", "Read pull requests", "See pull requests with their changes, comments and reviews.", false, byRepo},
+	{"pr:write", "Pull requests", "Write pull requests", "Open, edit and review pull requests. A branch limits only reviewing and closing pull requests on the upstream forge, by their target branch.", false, byRepoBranch},
+	{"pr:merge", "Pull requests", "Merge pull requests", "Merge pull requests. A branch limits which target branches they may be merged into.", false, byRepoBranch},
+
+	{"issue:read", "Issues", "Read issues", "See issues and their comments.", false, byRepo},
+	{"issue:write", "Issues", "Write issues", "Open, edit, close and comment on issues.", false, byRepo},
+
+	{"webhook:admin", "Webhooks", "Manage webhooks", "See, create, change and delete the webhooks of repositories.", false, byRepo},
+
+	{"key:manage", "Keys", "Manage your own keys", "See, add and delete your own SSH keys and access tokens.", false, nil},
+	{CapAgentKeyManage, "Keys", "Manage agents' API keys", "Create, list and revoke the API keys of agents.", true, nil},
+
+	{CapBundleUpload, "Web apps", "Upload web app builds", "Upload builds of web apps and get receipts that vouch for them. For the service that collects builds.", true, byBundle},
+	{CapBundleRead, "Web apps", "Read web app builds", "Read the files and manifests of web app builds. For the service that serves the apps.", true, byBundle},
+	{CapBundlePromote, "Web apps", "Promote web app builds", "Choose which build of a web app is live, rollbacks included. For the service that approves releases.", true, byBundle},
+	{CapActForUser, "Web apps", "Act for a user", "Read web app builds on behalf of a user that the service names. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
+	{CapBundleUploadForOwner, "Web apps", "Upload builds for an owner", "Upload web app builds for an owner that the service names, who must be allowed to upload them. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
+
+	{CapPolicyRead, "Permissions", "Read permissions", "See the permission policy, its earlier revisions and its audit trail.", true, nil},
+	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission. Also see the permission policy.", true, nil},
+	{CapPolicyAdmin, "Permissions", "Administer permissions", "Replace the whole permission policy and roll it back. Also manage server settings.", true, nil},
+}
+
+var sharedScopeKeys = []*policyv1.ScopeKey{
+	{
+		Key: scopeRepo, Label: "Repository", ValueSyntax: "glob",
+		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\".",
+		Examples:    []string{"proto", "flow*", "*"},
+	},
+	{
+		Key: scopeBranch, Label: "Branch", ValueSyntax: "glob",
+		Description: "Branch name pattern. \"*\" stands for any text, also with a \"/\".",
+		Examples:    []string{"master", "release/*"},
+	},
+	{
+		Key: scopeBundle, Label: "Web app", ValueSyntax: "glob",
+		Description: "Web app pattern, written <project ID>/<app ID>. \"*\" stands for any text, also with a \"/\".",
+		Examples:    []string{"prj_1/app_1", "prj_1/*"},
+	},
+}
+
+func sharedCapabilityOf(capability string) sharedCapability {
+	i := slices.IndexFunc(sharedCapabilities, func(c sharedCapability) bool { return c.capability == capability })
+	if i < 0 {
+		return sharedCapability{capability: capability}
+	}
+	return sharedCapabilities[i]
+}
+
+// sharedName returns the canonical shared name of capability.
+func sharedName(capability string) string { return sharedService + ":" + capability }
+
+// SharedCapabilities describes every known capability and scope key.
+func SharedCapabilities() *policyv1.ListCapabilitiesResponse {
+	resp := &policyv1.ListCapabilitiesResponse{Service: sharedService, ScopeKeys: sharedScopeKeys}
+	for _, c := range sharedCapabilities {
+		resp.Capabilities = append(resp.Capabilities, &policyv1.Capability{
+			Name:        sharedName(c.capability),
+			Label:       c.label,
+			Description: c.description,
+			Aliases:     []string{c.capability},
+			Privileged:  c.privileged,
+			ScopeKeys:   c.scopeKeys,
+			Category:    c.category,
+		})
+	}
+	return resp
+}
+
+// Shared returns the document of p in the shared model: one rule per rule, in
+// order, and the groups by name.
+func (p *Policy) Shared() *policyv1.Policy {
+	out := &policyv1.Policy{}
+	for _, name := range slices.Sorted(maps.Keys(p.Groups)) {
+		out.Groups = append(out.Groups, &policyv1.Group{Name: name, Members: p.Groups[name]})
+	}
+	for i := range p.Combine {
+		r := &p.Combine[i]
+		out.Rules = append(out.Rules, &policyv1.Rule{Principals: r.Principals, Grants: r.sharedGrants()})
+	}
+	return out
+}
+
+// sharedGrants lists what r gives. "*" stays "*" only in a rule for every
+// repository and branch. In others it never includes a privileged capability,
+// so it becomes the ordinary ones that the rule can give.
+func (r *Rule) sharedGrants() []*policyv1.Grant {
+	scoped := r.Repo != "*" || len(r.Branches) > 0
+	var caps []string
+	add := func(c string) {
+		if !slices.Contains(caps, c) {
+			caps = append(caps, c)
+		}
+	}
+	for _, name := range r.Capabilities {
+		if name != "*" || !scoped {
+			add(name)
+			continue
+		}
+		for _, c := range sharedCapabilities {
+			// A capability without a repository is never given by a rule for some.
+			if !c.privileged && (r.Repo == "*" || slices.Contains(c.scopeKeys, scopeRepo)) {
+				add(c.capability)
+			}
+		}
+	}
+
+	var grants []*policyv1.Grant
+	for _, name := range caps {
+		if name == "*" {
+			grants = append(grants, &policyv1.Grant{Permission: "*"})
+			continue
+		}
+		for _, scope := range r.sharedScopes(sharedCapabilityOf(name)) {
+			grants = append(grants, &policyv1.Grant{Permission: sharedName(name), Scope: scope})
+		}
+	}
+	return grants
+}
+
+// sharedScopes returns the scope of each grant that r makes for c: one per
+// branch pattern if branches limit c, else one.
+//
+// The checks of other capabilities ignore the branches of a rule, so the scope
+// leaves them out: showing them would hide access that the rule gives.
+func (r *Rule) sharedScopes(c sharedCapability) []map[string]string {
+	target := map[string]string{}
+	if r.Repo != "*" {
+		key, pattern := scopeRepo, r.Repo
+		if slices.Contains(c.scopeKeys, scopeBundle) {
+			if app, ok := strings.CutPrefix(pattern, bundleTargetPrefix); ok {
+				key, pattern = scopeBundle, app
+			} else if strings.HasPrefix(pattern, "*") {
+				// "*/app_1" also matches the target "bundle:prj_1/app_1".
+				key = scopeBundle
+			}
+			// Any other pattern is for repositories, which these capabilities
+			// ignore: the grant keeps the key that it cannot use and never applies.
+		}
+		target[key] = pattern
+	}
+	if len(r.Branches) == 0 || !slices.Contains(c.scopeKeys, scopeBranch) {
+		return []map[string]string{target}
+	}
+	scopes := make([]map[string]string, 0, len(r.Branches))
+	for _, branch := range r.Branches {
+		scope := maps.Clone(target)
+		scope[scopeBranch] = branch
+		scopes = append(scopes, scope)
+	}
+	return scopes
+}

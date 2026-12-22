@@ -244,6 +244,8 @@ defines the digest, the path rules and the error codes.
 | `POST /api/v1/bundles/promotions` | `PromoteWebBundleRequest` | `PromoteWebBundleResponse`: the build that is now live |
 | `GET /api/v1/bundles/promotions/{project_id}/{app_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
 | `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
+| `GET /api/v1/bundles/cleanup` | None | Dry run: the old builds that a cleanup would remove and the bytes it frees (JSON, `policy:admin`) |
+| `POST /api/v1/bundles/cleanup` | None | The same after removing them |
 
 - Files are stored once per project. A bundle has at most 256 files and 2 GiB.
 - A job has one receipt per app; retries return it. Different content for the
@@ -296,7 +298,7 @@ combine settings set web_bundle_budget 100GiB   # the default
 `<data>/bundles-promoted` holds the builds that are live on any channel, and for
 each channel the last different build that was live before, to roll back to.
 Back up this folder and the database; `<data>/bundles` can stay out. Other builds
-are not in the backup and must be built again if they are lost.
+are not in the backup.
 
 - `objects` has the files as hard links to those in `<data>/bundles`, so they take
   no extra space. Both folders must be on the same volume. `index` has a copy of
@@ -315,9 +317,26 @@ To restore after losing the disk:
 3. Start Combine. It checks the SHA-256 of each file and links it back into
    `<data>/bundles`, logging `restored a web bundle file from the backup folder`.
    The live builds then open again and can be rolled back.
+4. The database still lists the other builds, but their files are gone. Upload one
+   again with a new job before promoting it.
 
 A log line `failed to update the backup folder of promoted web bundles` names the
 files that the backup lacks.
+
+### Removing old builds
+
+Every hour Combine removes the builds that nobody needs any more. It keeps every
+build that is or was live on any channel, so that rolling back always works, and
+the newest 20 others of each app. Files that a kept build or an upload in
+progress uses stay. Each removal is logged with the project, app, digest and
+freed bytes. A removed build can't be promoted unless it is uploaded again.
+
+```bash
+combine bundles cleanup --dry-run                        # what would go, and the space it frees
+combine bundles cleanup                                  # remove it now
+combine settings set web_bundle_keep_unpromoted 20       # the default, per app
+combine settings set web_bundle_cleanup_schedule "@every 1h"   # the default, or disabled
+```
 
 ### Reading a build
 
@@ -351,12 +370,82 @@ image of at most 5 MiB by its content, and its `media_type` in the file index
 must match. Everything else is `404 not_found`: no access, a caller that is not
 a person, an unknown build, no cover or one of another type.
 
+## App state
+
+Combine can keep what hosted web apps store for each user. The module is off by
+default, and it is built to move to a service of its own later. To turn it on,
+create its storage folder and start Combine with `--app-state-enabled`
+(`COMBINE_APP_STATE_ENABLED=true`):
+
+```bash
+mkdir <data>/app-state   # or mount a volume there
+combine serve --app-state-enabled
+```
+
+The folder can be a volume of its own, to back it up and snapshot it separately.
+Combine never creates it, because a missing folder can mean a missing mount.
+Uploads in progress stay inside it, in `incomplete`. If the folder is missing or
+not writable, Combine logs an error, `GET /v1/health` warns in the check
+`app-state`, and new slots get `503 storage_unavailable`.
+
+A slot belongs to one user and one build of an app. So far slots can only be
+managed, and stay empty. The bodies are the Proto types in
+`workfort/combine/v1/app_state_user.proto`; the error codes are in
+`app_state.proto`:
+
+| Call | Body or query | Answer |
+|------|---------------|--------|
+| `GET /combine/v1/app-state/user/slots` | `project_id`, `app_id`, `bundle_digest`, `label_query`, `conflicts_only`, `page_size` (default 50, at most 200), `page_token` | The user's slots, last updated first |
+| `POST /combine/v1/app-state/user/slots` | `CreateAppStateSlotRequest` | The new slot |
+| `PATCH /combine/v1/app-state/user/slots/{slot_id}` | `RenameAppStateSlotRequest` | The slot |
+| `DELETE /combine/v1/app-state/user/slots/{slot_id}` | None | `DeleteAppStateSlotResponse` |
+
+- The user is always the person who signed in through OIDC. API keys and client
+  certificates get `403 forbidden`. Policy rules and admin roles give no access,
+  and someone else's slot is `404 not_found`, like one that does not exist.
+- Creating a slot requires a stored build that the user may open: they must be a
+  member of the Hive team that owns its project (in local mode without a Hive,
+  the owner from the seed). Otherwise create is `404 not_found`. Listing,
+  renaming and deleting do not depend on it.
+- Browsers can change app state only from Combine's own origin or one in
+  `http.cors.allowed_origins`.
+- Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
+  415), `forbidden` (403) and `storage_unavailable` (503).
+
+The code is in `internal/app/appstate`. It has its own tables (`app_state_*`),
+migrations and database connections, imports no other package of Combine, and
+only `cmd` imports it. A test checks that.
+
 ## API keys for agents
 
 `/api/v1/api-keys` lets a `policy:admin` or `agent-key:manage` holder create, list and revoke `cbk_` keys for
 agents, as Flow does for each local worker. A policy rule for a wildcard name
 such as `local-worker-*` grants them access. See `combine skills show
 combine-auth`.
+
+## Shared policy API
+
+Combine serves the reading part of `workfort.policy.v1`, the policy API that all
+WorkFort services share, under `/api/v1/policy/shared`. `GET /ui/health` lists it.
+The routes under `/api/v1/policy` are unchanged. Reading needs what it needs
+there: `policy:read`, `policy:onboard` or `policy:admin`.
+
+| Route | Returns |
+| --- | --- |
+| `GET /api/v1/policy/shared` | The current policy, structured and as its source, and whether you may replace it |
+| `GET /api/v1/policy/shared/capabilities` | Every permission with a label, a description and the scope keys that narrow it |
+| `GET /api/v1/policy/shared/revisions?before=&limit=` | Revisions, newest first (50 by default, at most 200) |
+| `GET /api/v1/policy/shared/revisions/{revision}` | One revision. If it no longer validates, only its source |
+
+Permissions have three-part names there, such as `combine:repo:write` for
+`repo:write`. The structured policy shows what the rules give today:
+
+- `"*"` stays `"*"` in a rule for every repository and branch. In any other rule
+  it becomes one grant per ordinary permission, never a privileged one.
+- `branches` become one grant per pattern for `repo:write`, `pr:write` and
+  `pr:merge`. The checks of other permissions ignore branches, so their grants
+  have no `branch`.
+- Rules for `bundle:<project ID>/<app ID>` have the scope key `bundle`.
 
 ## GitHub upstream events
 
@@ -401,6 +490,7 @@ in the same shape as the other WorkFort services:
 |-------|---------|----------|
 | `db` | always | `error` when the database does not answer a ping |
 | `upstream-poller` | when the poller runs (`ok` while polling is off or no repository opts in) | `warning` when a repository with upstream events has had no poll in which every source succeeded for 3 poll intervals, at least 15 minutes |
+| `app-state` | with `--app-state-enabled` | `warning` when the app state folder is missing or not writable |
 | `hive-sync` | with `--hive-url` | `warning` when no team sync succeeded for 5 sync intervals, at least 5 minutes |
 
 `status` is `healthy` (`200`), `degraded` (`218`) when a check warns, or

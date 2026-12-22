@@ -55,8 +55,13 @@ var definitions = []Definition{
 		intParser(0, domain.MaxUpstreamEventsRetentionDays),
 	},
 	{
-		domain.SettingWebBundleBudget, "Space for all web bundles together, counting uploads in progress (e.g. 100GiB). Uploads over it are refused; nothing is deleted", domain.DefaultWebBundleBudget,
+		domain.SettingWebBundleBudget, "Space for all web bundles together, counting uploads in progress (e.g. 100GiB). Uploads over it are refused; nothing is deleted to make room", domain.DefaultWebBundleBudget,
 		parseWebBundleBudget,
+	},
+	{domain.SettingWebBundleCleanupSchedule, "Cron schedule of the removal of web bundles that are no longer needed, or disabled", "@every 1h", parseSchedule},
+	{
+		domain.SettingWebBundleKeepUnpromoted, fmt.Sprintf("Newest never promoted web bundles to keep per app (1 to %d). Those ever promoted are always kept", domain.MaxWebBundleKeepUnpromoted),
+		strconv.Itoa(domain.DefaultWebBundleKeepUnpromoted), intParser(1, domain.MaxWebBundleKeepUnpromoted),
 	},
 	{
 		domain.SettingHiveSyncInterval, fmt.Sprintf("How often to sync teams from Hive (%s to %s)", domain.MinHiveSyncInterval, domain.MaxHiveSyncInterval), domain.DefaultHiveSyncInterval.String(),
