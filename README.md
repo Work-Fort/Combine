@@ -241,28 +241,41 @@ defines the digest, the path rules and the error codes.
 | `POST /api/v1/bundles/uploads/{upload_id}/complete` | None | The receipt: project, app, commit, job and bundle digest |
 | `GET /api/v1/bundles/manifests/{project_id}/{app_id}/{digest}` | None | `WebBundleManifest`: the file index and launch metadata of one build |
 | `GET /api/v1/bundles/files/{project_id}/{app_id}/{digest}/{path}` | None | The raw bytes of one file, with its stored media type |
+| `POST /api/v1/bundles/promotions` | `PromoteWebBundleRequest` | `PromoteWebBundleResponse`: the build that is now live |
+| `GET /api/v1/bundles/promotions/{project_id}/{app_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
 
 - Files are stored once per project. A bundle has at most 256 files and 2 GiB.
 - A job has one receipt per app; retries return it. Different content for the
-  same job replaces its unfinished upload, and gets `409 job_conflict` once the
-  upload is complete.
+  same job replaces its unfinished upload, and gets `409 job_conflict` with
+  the `existing_receipt` once the upload is complete.
 - An upload that receives no file for an hour is dropped and its space released.
 - Only the caller that began an upload can send its files and complete it, and
   each call checks `bundle:upload` again. Others get `403 forbidden`.
 - Uploading never changes which build is live, and nothing is synced upstream.
+- Promoting makes a build with a receipt live on a channel of its app, such as
+  `live`. It names the revision it replaces, 0 for the first one, and gets
+  `409 stale_revision` if that is not the current one. Repeating the request that
+  made the live revision changes nothing. Rolling back is promoting an older
+  build. Every revision is kept.
 - `app_id` names the app. The deprecated `game_id` still works in its place;
-  if both are sent they must be equal. Receipts carry both.
+  if both are sent they must be equal. Receipts and promotions carry both.
 - Besides the codes in `web_bundle.proto` there are `invalid_request` (400),
   `upload_not_found` (404, also after an upload expired or was replaced: begin
-  again) and `unknown_file` (404).
+  again), `unknown_file` (404) and `not_promoted` (404: nothing was ever
+  promoted on the channel).
 
 Uploads need the capability `bundle:upload`. Its rules match
 `bundle:<project ID>/<app ID>` instead of a repository. Like `repo:forge_admin`,
 `"*"` grants it only in rules for every repository and branch, and only
 `policy:admin` can hand it out. Without an active policy nobody can upload.
+Promoting needs `bundle:promote`, which works the same way; neither includes the
+other. What is live can be read by holders of `bundle:promote` and by signed-in
+people who may open the app, the members of the team that owns the project.
+Anyone else gets `403 forbidden`, whether or not something is live.
 
 ```json
-{"repo": "bundle:prj_1/*", "principals": ["nexus"], "capabilities": ["bundle:upload"]}
+{"repo": "bundle:prj_1/*", "principals": ["nexus"], "capabilities": ["bundle:upload"]},
+{"repo": "bundle:prj_1/*", "principals": ["flow"], "capabilities": ["bundle:promote"]}
 ```
 
 A service that uploads for others gets `bundle:upload-for-owner` instead and

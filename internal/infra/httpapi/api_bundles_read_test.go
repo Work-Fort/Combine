@@ -51,7 +51,7 @@ func TestBundleReadAPI(t *testing.T) {
 		return w
 	}
 	if w := do("root", "PUT", "/policy", `{"combine": [
-		{"repo": "bundle:*", "principals": ["root"], "capabilities": ["bundle:upload"]},
+		{"repo": "bundle:*", "principals": ["root"], "capabilities": ["bundle:upload", "bundle:promote"]},
 		{"repo": "bundle:*", "principals": ["bot", "kazw", "adm"], "capabilities": ["bundle:read"]},
 		{"repo": "*", "principals": ["bot", "ops", "adm"], "capabilities": ["bundle:act-for-user"]}
 	]}`); w.Code != 200 {
@@ -176,6 +176,46 @@ func TestBundleReadAPI(t *testing.T) {
 	for _, path := range []string{file + "/f0", "/bundles/manifests" + build} {
 		if w := get("GET", path, "If-None-Match", etag); w.Code != 404 {
 			t.Errorf("removed member: %s = %d", path, w.Code)
+		}
+	}
+
+	// Pylon finds the live build for a user through the promotion read route,
+	// with the same rights and header as the file routes.
+	syncTeams("sub-alice")
+	for end := time.Now().Add(5 * time.Second); get("GET", file+"/f0").Code != 200 && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	prior := int64(0)
+	target := &combinev1.WebBundleReleaseTarget{
+		ProjectId: "prj_1", AppId: "app_1", Channel: "live", ExpectedPriorRevision: &prior,
+		SourceSha: bundleRequest("prj_1", "", "job-app_1", page, "wasm").GetSourceSha(), Digest: digest,
+	}
+	if w := do("root", "POST", "/bundles/promotions", mustWire(t, &combinev1.PromoteWebBundleRequest{Target: target})); w.Code != 200 {
+		t.Fatalf("promote = %d: %s", w.Code, w.Body)
+	}
+	const live = "/bundles/promotions/prj_1/app_1/live"
+	var promoted combinev1.WebBundlePromotion
+	if w := do("bot", "GET", live, "", userSubjectHeader, alice); w.Code != 200 || wire.Unmarshal(w.Body.Bytes(), &promoted) != nil || promoted.GetDigest() != digest {
+		t.Fatalf("live for alice = %d: %s", w.Code, w.Body)
+	}
+	// A user who may not open the app gets the same 404 as an unknown project.
+	hidden := do("bot", "GET", live, "", userSubjectHeader, "sub-bob")
+	unknownProject := do("bot", "GET", "/bundles/promotions/prj_9/app_1/live", "", userSubjectHeader, alice)
+	if hidden.Code != 404 || unknownProject.Code != 404 || hidden.Body.String() != unknownProject.Body.String() {
+		t.Errorf("hidden = %d %s, unknown project = %d %s", hidden.Code, hidden.Body, unknownProject.Code, unknownProject.Body)
+	}
+	for name, c := range map[string]struct {
+		caller  string
+		headers []string
+		want    int
+	}{
+		"only reads":          {"kazw", []string{userSubjectHeader, alice}, 403},
+		"only acts for users": {"ops", []string{userSubjectHeader, alice}, 403},
+		"no user":             {"bot", nil, 403},
+		"two users":           {"bot", []string{userSubjectHeader, alice, userSubjectHeader, alice}, 400},
+	} {
+		if w := do(c.caller, "GET", live, "", c.headers...); w.Code != c.want {
+			t.Errorf("%s = %d, want %d: %s", name, w.Code, c.want, w.Body)
 		}
 	}
 }
