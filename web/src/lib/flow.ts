@@ -90,9 +90,10 @@ export async function fetchAttention(base: string, limit: number, offset: number
   }
   const { items, total } = list;
   if (total === undefined) throw new FlowError('unavailable');
-  // ProtoJSON leaves out empty lists, so no items is fine when there are none.
-  // The decoded list is empty either way, so this looks at the JSON.
-  if (total !== 0 && (body as JsonObject).items == null) throw new FlowError('unavailable');
+  // ProtoJSON leaves out empty lists, so no items is fine when this page has
+  // none: an empty list, or a page past the end (the caller goes back to the
+  // last one). The decoded list is empty either way, so this looks at the JSON.
+  if (offset < total && (body as JsonObject).items == null) throw new FlowError('unavailable');
   // An older Flow ignores has_pr and returns items without a link.
   if (!items.every((i): i is FlowItem => !!i.pr)) throw new FlowError('outdated');
   return { items, total, offset };

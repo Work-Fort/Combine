@@ -151,6 +151,9 @@ describe('fetchAttention', () => {
   it('keeps the total of an empty page', async () => {
     answer(JSON.stringify({ items: [], total: 31 }));
     await expect(load()).resolves.toEqual({ items: [], total: 31, offset: 50 });
+    // ProtoJSON leaves the empty list out.
+    answer(toWireJsonString(SearchWorkItemsResponseSchema, create(SearchWorkItemsResponseSchema, { total: 31 })));
+    await expect(load()).resolves.toEqual({ items: [], total: 31, offset: 50 });
   });
 
   it.each([
@@ -175,7 +178,7 @@ describe('fetchAttention', () => {
   });
 
   it.each([
-    ['no items but a total', JSON.stringify({ total: 3 })],
+    ['no items on a page that has some', JSON.stringify({ total: 51 })],
     ['no total', JSON.stringify({ items: [] })],
     ['nothing', '{}'],
     ['a row of the wrong type', JSON.stringify({ items: [{ id: 5, title: 'A', pr: {} }], total: 1 })],
