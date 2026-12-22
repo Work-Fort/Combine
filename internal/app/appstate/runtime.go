@@ -31,12 +31,9 @@ const (
 	codeKeyReused     = "key_reused"
 )
 
-// Limits of one snapshot.
 const (
-	maxSnapshotFiles = 256
-	maxSnapshotSize  = 32 << 20
-	maxPathLength    = 1024 // bytes
-	maxKeyLength     = 128
+	maxPathLength = 1024 // bytes
+	maxKeyLength  = 128
 )
 
 const (
@@ -51,10 +48,7 @@ const (
 	deleteBatch = 200
 )
 
-var (
-	errStale   = &apiError{http.StatusConflict, codeStaleRevision, "the write did not start from the slot's current revision; nothing was changed"}
-	errStorage = &apiError{http.StatusServiceUnavailable, codeStorageUnavailable, "app state cannot be stored right now"}
-)
+var errStorage = &apiError{http.StatusServiceUnavailable, codeStorageUnavailable, "app state cannot be stored right now"}
 
 func tooLarge(format string, args ...any) error {
 	return &apiError{http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf(format, args...)}
@@ -140,7 +134,11 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 	if key == "" || len(key) > maxKeyLength || strings.ContainsFunc(key, func(r rune) bool { return r < ' ' || r > '~' }) {
 		return nil, invalid("idempotency_key must have 1 to %d printable ASCII characters", maxKeyLength)
 	}
-	files, err := checkFiles(req.GetFiles())
+	limits, err := m.limits(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read limits: %w", err)
+	}
+	files, size, err := checkFiles(req.GetFiles(), limits)
 	if err != nil {
 		return nil, err
 	}
@@ -152,11 +150,13 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 	next := write{
 		id: uuid.NewString(), userID: s.userID, slotID: s.id, key: key,
 		fingerprint:      fingerprint(s.id, req.GetExpectedRevision(), files),
-		expectedRevision: req.GetExpectedRevision(), state: writeOpen, expiresAt: now.Add(writeTTL).UnixMicro(),
+		expectedRevision: req.GetExpectedRevision(), state: writeOpen, size: size,
+		createdAt: now.UnixMicro(), expiresAt: now.Add(writeTTL).UnixMicro(),
 	}
 	resp := &combinev1.BeginAppStateWriteResponse{}
 	err = m.store.locked(ctx, s.userID, func(tx tx) error {
-		if _, err := m.store.slot(ctx, tx, s.userID, s.id); err != nil {
+		current, err := m.store.slot(ctx, tx, s.userID, s.id)
+		if err != nil {
 			return err // deleted meanwhile
 		}
 		w, err := m.store.write(ctx, tx, `user_id = ? AND idempotency_key = ?`, s.userID, key)
@@ -172,13 +172,25 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 		switch {
 		case w == nil:
 			w = &next
+			if err := m.checkRate(ctx, tx, limits, s.id, now); err != nil {
+				return err
+			}
+			var freed int64
+			if current.revision == next.expectedRevision {
+				if _, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1); err != nil {
+					return err
+				}
+			}
+			if err := m.checkSpace(ctx, tx, limits, s.userID, size, freed, true, now); err != nil {
+				return err
+			}
 			if err := tx.insertWrite(ctx, next, files); err != nil {
 				return err
 			}
 		case w.fingerprint != next.fingerprint:
 			return &apiError{http.StatusConflict, codeKeyReused, "the idempotency key was used for a different write"}
 		case w.state != writeOpen:
-			resp.Snapshot, err = m.result(ctx, tx, w)
+			resp.Snapshot, err = m.result(ctx, tx, w, files)
 			return err
 		default:
 			if err := tx.extendWrite(ctx, w.id, next.expiresAt); err != nil {
@@ -215,12 +227,19 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 	return resp, nil
 }
 
-// result is the answer to every retry of a finished write.
-func (m *Module) result(ctx context.Context, q rowQuerier, w *write) (*combinev1.AppStateSnapshot, error) {
+// result is the answer to every retry of a finished write, also after its
+// snapshot was removed. files are those of the write, if the retry has them.
+func (m *Module) result(ctx context.Context, q rowQuerier, w *write, files []file) (*combinev1.AppStateSnapshot, error) {
 	if w.state == writeStale {
-		return nil, errStale
+		return nil, staleError(w.snapshotID, w.resultRevision)
 	}
 	snap, err := m.store.snapshot(ctx, q, `s.id = ?`, w.snapshotID)
+	if errors.Is(err, errNotFound) {
+		snap, err = &snapshot{
+			id: w.snapshotID, slotID: w.slotID, revision: w.resultRevision,
+			baseRevision: w.expectedRevision, createdAt: w.finishedAt, files: files,
+		}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -290,8 +309,9 @@ func (m *Module) storeFile(ctx context.Context, s *slot, writeID, sha string, le
 	return &combinev1.UploadAppStateFileResponse{Sha256: sha, Size: c.size}, nil
 }
 
-// completeWrite makes a write the slot's current snapshot in one step. If the
-// slot moved on since the write's revision, it changes nothing.
+// completeWrite makes a write the slot's current snapshot in one step, and
+// removes old snapshots. If the slot moved on since the write's revision, it
+// keeps the write as a conflict instead, and leaves everything else as it is.
 func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*combinev1.AppStateSnapshot, error) {
 	if !plainText(writeID) {
 		return nil, errNotFound
@@ -299,16 +319,21 @@ func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*c
 	if m.storage.problem() != "" {
 		return nil, errStorage
 	}
+	limits, err := m.limits(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read limits: %w", err)
+	}
 	var snap *combinev1.AppStateSnapshot
-	stale := false
-	err := m.store.locked(ctx, s.userID, func(tx tx) error {
+	var conflict error
+	removed := false
+	err = m.store.locked(ctx, s.userID, func(tx tx) error {
 		now := m.now()
 		w, err := m.store.slotWrite(ctx, tx, s.id, writeID, now.UnixMicro())
 		if err != nil {
 			return err
 		}
 		if w.state != writeOpen {
-			snap, err = m.result(ctx, tx, w)
+			snap, err = m.result(ctx, tx, w, nil)
 			return err
 		}
 		contents, err := m.store.contents(ctx, tx, w.id)
@@ -335,32 +360,50 @@ func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*c
 		if err != nil {
 			return err
 		}
-		finished := now.Add(resultTTL).UnixMicro()
-		if current.revision != w.expectedRevision {
-			stale = true
-			return tx.finishWrite(ctx, w.id, writeStale, "", finished)
+		next := snapshot{id: uuid.NewString(), slotID: s.id, baseRevision: w.expectedRevision, createdAt: now.UnixMicro(), size: w.size}
+		stale := current.revision != w.expectedRevision
+		var old []string
+		var freed int64
+		if !stale {
+			next.revision = current.revision + 1
+			if old, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1); err != nil {
+				return err
+			}
 		}
-		if err := tx.publish(ctx, w, snapshot{
-			id: uuid.NewString(), slotID: s.id, revision: current.revision + 1,
-			baseRevision: current.revision, createdAt: now.UnixMicro(),
-		}); err != nil {
+		// Again, because a conflict takes more space than was expected at the
+		// start, and the limits may have changed. If it does not fit, the write
+		// stays open, so that it can still be completed once there is room.
+		if err := m.checkSpace(ctx, tx, limits, s.userID, w.size, freed, false, now); err != nil {
 			return err
 		}
-		stored, err := m.store.snapshot(ctx, tx, `s.slot_id = ? AND s.revision = ?`, s.id, current.revision+1)
+		if err := tx.insertSnapshot(ctx, w.id, next); err != nil {
+			return err
+		}
+		if stale {
+			conflict = staleError(next.id, current.revision)
+			return tx.finishWrite(ctx, w.id, writeStale, next.id, current.revision, now)
+		}
+		if err := tx.switchSlot(ctx, next); err != nil {
+			return err
+		}
+		if err := tx.deleteSnapshots(ctx, old); err != nil {
+			return err
+		}
+		removed = len(old) > 0
+		stored, err := m.store.snapshot(ctx, tx, `s.id = ?`, next.id)
 		if err != nil {
 			return err
 		}
 		snap = stored.proto()
-		return tx.finishWrite(ctx, w.id, writeComplete, stored.id, finished)
+		return tx.finishWrite(ctx, w.id, writeComplete, next.id, next.revision, now)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if stale {
+	if removed {
 		m.deleteUnused(ctx, s.userID)
-		return nil, errStale
 	}
-	return snap, nil
+	return snap, conflict
 }
 
 func (m *Module) deleteSlot(ctx context.Context, userID, slotID string) error {
@@ -460,10 +503,10 @@ func (m *Module) Start() {
 }
 
 // checkFiles applies the path rules of app_state.proto and the limits. It
-// returns the files sorted by path.
-func checkFiles(in []*combinev1.AppStateFile) ([]file, error) {
-	if len(in) > maxSnapshotFiles {
-		return nil, tooLarge("a snapshot can have at most %d files, not %d", maxSnapshotFiles, len(in))
+// returns the files sorted by path, and their total size.
+func checkFiles(in []*combinev1.AppStateFile, l Limits) ([]file, int64, error) {
+	if len(in) > l.SnapshotFiles {
+		return nil, 0, tooLarge("a snapshot can have at most %d files, not %d", l.SnapshotFiles, len(in))
 	}
 	files := make([]file, 0, len(in))
 	sizes := make(map[string]int64)
@@ -471,21 +514,21 @@ func checkFiles(in []*combinev1.AppStateFile) ([]file, error) {
 	for _, f := range in {
 		p, sha, size := f.GetPath(), f.GetSha256(), f.GetSize()
 		if problem := pathProblem(p); problem != "" {
-			return nil, invalidState("the path %q %s", p, problem)
+			return nil, 0, invalidState("the path %q %s", p, problem)
 		}
 		if !isSHA256(sha) {
-			return nil, invalidState("the sha256 of %q must be 64 lowercase hex characters", p)
+			return nil, 0, invalidState("the sha256 of %q must be 64 lowercase hex characters", p)
 		}
 		if size < 0 {
-			return nil, invalidState("the size of %q is negative", p)
+			return nil, 0, invalidState("the size of %q is negative", p)
 		}
 		if known, ok := sizes[sha]; ok && known != size {
-			return nil, invalidState("%q has the SHA-256 of a file with another size", p)
+			return nil, 0, invalidState("%q has the SHA-256 of a file with another size", p)
 		}
 		sizes[sha] = size
 		// Each size is checked first, so the sum cannot overflow.
-		if size > maxSnapshotSize || total+size > maxSnapshotSize {
-			return nil, tooLarge("a snapshot can have at most %d bytes", maxSnapshotSize)
+		if size > MaxFileBytes || size > l.SnapshotBytes || total+size > l.SnapshotBytes {
+			return nil, 0, tooLarge("a snapshot can have at most %d bytes", l.SnapshotBytes)
 		}
 		total += size
 		files = append(files, file{p, sha, size})
@@ -493,10 +536,10 @@ func checkFiles(in []*combinev1.AppStateFile) ([]file, error) {
 	slices.SortFunc(files, func(a, b file) int { return cmp.Compare(a.path, b.path) })
 	for i := 1; i < len(files); i++ {
 		if files[i].path == files[i-1].path {
-			return nil, invalidState("the path %q is there twice", files[i].path)
+			return nil, 0, invalidState("the path %q is there twice", files[i].path)
 		}
 	}
-	return files, nil
+	return files, total, nil
 }
 
 func pathProblem(p string) string {
@@ -527,7 +570,7 @@ func fingerprint(slotID string, revision int64, files []file) string {
 
 func (s *snapshot) proto() *combinev1.AppStateSnapshot {
 	out := &combinev1.AppStateSnapshot{
-		Id: s.id, SlotId: s.slotID, Revision: s.revision, BaseRevision: s.baseRevision,
+		Id: s.id, SlotId: s.slotID, Revision: s.revision, BaseRevision: s.baseRevision, Conflict: s.revision == 0,
 		CreatedAt: timestamppb.New(time.UnixMicro(s.createdAt)),
 	}
 	for _, f := range s.files {

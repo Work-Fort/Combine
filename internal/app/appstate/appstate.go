@@ -85,6 +85,8 @@ type Options struct {
 	Gateway func(*http.Request) bool
 	// Access may be nil: then nobody may use any build.
 	Access Access
+	// Limits returns the limits that apply now.
+	Limits func(context.Context) (Limits, error)
 	// TrustedOrigins are web origins, besides the API's own, whose pages may
 	// change app state.
 	TrustedOrigins []string
@@ -98,6 +100,7 @@ type Module struct {
 	access  Access
 	user    func(*http.Request) (string, bool)
 	gateway func(*http.Request) bool
+	limits  func(context.Context) (Limits, error)
 	csrf    *http.CrossOriginProtection
 	logger  *log.Logger
 	now     func() time.Time
@@ -110,14 +113,15 @@ type Module struct {
 // Open migrates the module's tables. An unusable storage folder is not an
 // error: it is logged, StorageProblem reports it, and new state is refused.
 func Open(ctx context.Context, opts Options) (*Module, error) {
-	if opts.User == nil || opts.Logger == nil {
-		return nil, errors.New("appstate: User and Logger are required")
+	if opts.User == nil || opts.Limits == nil || opts.Logger == nil {
+		return nil, errors.New("appstate: User, Limits and Logger are required")
 	}
 	m := &Module{
 		storage: &storage{dir: opts.Dir, recheck: storageRecheck, logger: opts.Logger},
 		access:  opts.Access,
 		user:    opts.User,
 		gateway: opts.Gateway,
+		limits:  opts.Limits,
 		csrf:    http.NewCrossOriginProtection(),
 		logger:  opts.Logger,
 		now:     time.Now,
@@ -178,10 +182,6 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 	if err != nil {
 		return nil, invalid("page_token is not valid")
 	}
-	if req.GetConflictsOnly() {
-		// Stale writes are refused and not kept yet, so no slot has a conflict.
-		return &combinev1.ListAppStateSlotsResponse{}, nil
-	}
 
 	// One more than the page tells whether there is another.
 	slots, err := m.store.listSlots(ctx, slotFilter{
@@ -190,6 +190,7 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 		appID:      req.GetAppId(),
 		digest:     req.GetBundleDigest(),
 		labelQuery: strings.ToLower(req.GetLabelQuery()),
+		conflicts:  req.GetConflictsOnly(),
 		after:      after,
 		limit:      size + 1,
 	})
@@ -277,6 +278,7 @@ func (s slot) proto() *combinev1.AppStateSlot {
 		CreatedAt:       timestamppb.New(time.UnixMicro(s.createdAt)),
 		UpdatedAt:       timestamppb.New(time.UnixMicro(s.updatedAt)),
 		CurrentRevision: s.revision,
+		ConflictCount:   s.conflicts,
 	}
 }
 

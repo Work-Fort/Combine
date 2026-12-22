@@ -43,6 +43,7 @@ type env struct {
 	m      *Module
 	h      http.Handler
 	rights rights
+	limits Limits
 	dir    string
 	log    *bytes.Buffer
 }
@@ -83,7 +84,9 @@ func resetPostgres(t *testing.T, dsn string) {
 
 func open(t *testing.T, dsn, dir string) *env {
 	t.Helper()
-	e := &env{T: t, dir: dir, log: &bytes.Buffer{}, rights: rights{
+	e := &env{T: t, dir: dir, log: &bytes.Buffer{}, limits: Limits{
+		SnapshotFiles: 256, SnapshotBytes: 32 << 20, UserBytes: 512 << 20, TotalBytes: 20 << 30, SlotWritesPerMinute: 30, KeepSnapshots: 10,
+	}, rights: rights{
 		"ann": {"prj_1": true, "prj_2": true},
 		"bob": {"prj_1": true},
 	}}
@@ -94,6 +97,7 @@ func open(t *testing.T, dsn, dir string) *env {
 			p := r.Header.Get("Test-User")
 			return p, p != ""
 		},
+		Limits:  func(context.Context) (Limits, error) { return e.limits, nil },
 		Gateway: func(r *http.Request) bool { return r.Header.Get("Test-Service") == "gateway" },
 	})
 	if err != nil {

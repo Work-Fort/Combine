@@ -261,6 +261,28 @@ func TestAppStateSlotOfStoredBuild(t *testing.T) {
 		t.Errorf("the file has %d bytes, want %d", len(got), len(content))
 	}
 
+	// A second device that also started from the empty slot does not get lost.
+	stale := map[string]any{"grant": grant, "expected_revision": "0", "idempotency_key": "key-2"}
+	write, _ = send(http.StatusOK, gateway, "POST", runtime+"writes", stale)["write_id"].(string)
+	conflict, _ := send(http.StatusConflict, gateway, "POST", runtime+"writes/"+write+"/complete", map[string]any{"grant": grant})["conflict"].(map[string]any)
+	if conflict["current_revision"] != "1" || conflict["snapshot_id"] == nil {
+		t.Errorf("conflict = %v", conflict)
+	}
+	slots, _ = send(http.StatusOK, token, "GET", appStateSlots+"?conflicts_only=true", nil)["slots"].([]any)
+	if len(slots) != 1 || slots[0].(map[string]any)["conflict_count"] != float64(1) {
+		t.Errorf("slots with a conflict = %v", slots)
+	}
+
+	// The limits are settings that apply at once.
+	send(http.StatusOK, token, "PUT", "/api/v1/settings/web_app_state_budget", map[string]any{"value": "1"})
+	full := map[string]any{
+		"grant": grant, "expected_revision": "1", "idempotency_key": "key-3",
+		"files": []any{map[string]any{"path": "a/state.bin", "sha256": sha, "size": len(content)}},
+	}
+	if got := send(http.StatusInsufficientStorage, gateway, "POST", runtime+"writes", full); got["code"] != "over_quota" {
+		t.Errorf("over the budget = %v", got)
+	}
+
 	send(http.StatusOK, token, "DELETE", slotPath, nil)
 	send(http.StatusNotFound, gateway, "POST", runtime+"load", map[string]any{"grant": grant})
 	if got := send(http.StatusOK, token, "GET", appStateSlots, nil); got["slots"] != nil {

@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,12 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
-func TestBundleMetrics(t *testing.T) {
+type fixedSpace struct{}
+
+func (fixedSpace) Usage(context.Context) (int64, error)  { return 8, nil }
+func (fixedSpace) Budget(context.Context) (int64, error) { return 10, nil }
+
+func TestSpaceMetrics(t *testing.T) {
 	st, err := sqlite.Open("")
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +44,8 @@ func TestBundleMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := backend.WithContext(domain.WithStoreContext(config.WithContext(t.Context(), config.DefaultConfig()), st), be)
+	ctx := WithAppState(t.Context(), fixedSpace{})
+	ctx = backend.WithContext(domain.WithStoreContext(config.WithContext(ctx, config.DefaultConfig()), st), be)
 	s, err := NewStatsServer(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +53,9 @@ func TestBundleMetrics(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.server.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"\ncombine_web_bundle_storage_used_bytes 1024\n", "\ncombine_web_bundle_storage_budget_bytes 1.048576e+06\n"} {
+	for _, want := range []string{"\ncombine_web_bundle_storage_used_bytes 1024\n", "\ncombine_web_bundle_storage_budget_bytes 1.048576e+06\n",
+		"\ncombine_app_state_storage_used_bytes 8\n", "\ncombine_app_state_storage_budget_bytes 10\n",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics lack %q", want)
 		}

@@ -3,7 +3,9 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -11,22 +13,25 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appstate"
 	"github.com/Work-Fort/Combine/internal/app/arcade"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
+	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/health"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
+	"github.com/Work-Fort/Combine/internal/infra/stats"
 )
 
-// startAppState opens the module for app state and adds its API and health check
-// to the returned context. This file is all that connects it to Combine.
-func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
+// startAppState opens the module for app state and adds its API, health check and
+// metrics to the returned context. This file is all that connects it to Combine.
+func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, set *settings.Service, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
 	m, err := appstate.Open(ctx, appstate.Options{
 		DSN:            cfg.DB.DataSource,
 		Dir:            cfg.AppStateDir(),
 		User:           signedInUser,
 		Gateway:        appGateway(arcade.FromContext(ctx)),
 		Access:         buildAccess{arcade.FromContext(ctx), builds},
+		Limits:         appStateLimits(set),
 		TrustedOrigins: cfg.HTTP.CORS.AllowedOrigins,
 		Logger:         logger,
 	})
@@ -41,7 +46,42 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 		return health.Result{Severity: health.SeverityOK}
 	})
 	m.Start()
+	ctx = stats.WithAppState(ctx, m)
 	return web.WithModule(ctx, appstate.PathPrefix, m.Handler()), m, nil
+}
+
+// appStateLimits reads the limits from Combine's settings, in the database.
+func appStateLimits(set *settings.Service) func(context.Context) (appstate.Limits, error) {
+	return func(ctx context.Context) (appstate.Limits, error) {
+		var l appstate.Limits
+		for key, into := range map[string]*int{
+			domain.SettingAppStateSnapshotFiles:   &l.SnapshotFiles,
+			domain.SettingAppStateWritesPerMinute: &l.SlotWritesPerMinute,
+			domain.SettingAppStateKeepSnapshots:   &l.KeepSnapshots,
+		} {
+			v, err := set.Usable(ctx, key)
+			if err != nil {
+				return l, err
+			}
+			if *into, err = strconv.Atoi(v); err != nil {
+				return l, fmt.Errorf("setting %s: %w", key, err)
+			}
+		}
+		for key, into := range map[string]*int64{
+			domain.SettingAppStateSnapshotSize: &l.SnapshotBytes,
+			domain.SettingAppStateUserLimit:    &l.UserBytes,
+			domain.SettingAppStateBudget:       &l.TotalBytes,
+		} {
+			v, err := set.Usable(ctx, key)
+			if err != nil {
+				return l, err
+			}
+			if *into, err = domain.ParseWebBundleBudget(v); err != nil {
+				return l, fmt.Errorf("setting %s: %w", key, err)
+			}
+		}
+		return l, nil
+	}
 }
 
 // signedInUser accepts only the sign-in of a person, not an API key or a client

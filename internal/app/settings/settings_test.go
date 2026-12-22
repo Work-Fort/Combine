@@ -148,8 +148,14 @@ func TestValidation(t *testing.T) {
 			"100GiB": "100GiB", "102400 MiB": "100GiB", "1024": "1024", "1000": "1000", "100GB": "100000000000", "0": "0", "0.5TiB": "512GiB",
 			"": "", "-1": "", "lots": "", "2EiB": "",
 		},
-		domain.SettingHiveSyncInterval:   {"5s": "5s", "15m": "15m0s", "4s": "", "16m": "", "0": ""},
-		domain.SettingHiveTeamStaleAfter: {"1h": "1h0m0s", "168h": "168h0m0s", "59m": "", "169h": ""},
+		domain.SettingAppStateSnapshotFiles:   {"1": "1", "1000": "1000", "0": "", "1001": ""},
+		domain.SettingAppStateSnapshotSize:    {"32MiB": "32MiB", "1GiB": "1GiB", "0": "", "1025MiB": "", "x": ""},
+		domain.SettingAppStateUserLimit:       {"512 MiB": "512MiB", "0": "0", "-1": "", "x": ""},
+		domain.SettingAppStateBudget:          {"20GiB": "20GiB", "0": "0", "2EiB": "", "x": ""},
+		domain.SettingAppStateWritesPerMinute: {"1": "1", "0": "", "1001": ""},
+		domain.SettingAppStateKeepSnapshots:   {"1": "1", "0": "", "1001": ""},
+		domain.SettingHiveSyncInterval:        {"5s": "5s", "15m": "15m0s", "4s": "", "16m": "", "0": ""},
+		domain.SettingHiveTeamStaleAfter:      {"1h": "1h0m0s", "168h": "168h0m0s", "59m": "", "169h": ""},
 	}
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		ctx := t.Context()

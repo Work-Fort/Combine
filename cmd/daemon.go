@@ -290,7 +290,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	ctx = health.WithContext(ctx, healthChecks)
 
 	if cfg.AppStateEnabled {
-		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), healthChecks, logger.WithPrefix("app-state"))
+		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), be.Settings(), healthChecks, logger.WithPrefix("app-state"))
 		if err != nil {
 			return fmt.Errorf("start app state: %w", err)
 		}

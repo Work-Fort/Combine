@@ -472,14 +472,43 @@ types are in `workfort/combine/v1/app_state_runtime.proto`, under
   user must still be allowed to open the build. Otherwise the answer is `404
   not_found`, like for a slot that does not exist.
 - If the gateway passes on the `Origin` of a write, it must be the grant's host.
-- A snapshot has at most 256 files and 32 MiB, otherwise `413 too_large`.
-- The slot switches to the new snapshot in one step when the write completes. A
-  write that did not start from the current revision gets `409 stale_revision`
-  then, and changes nothing.
+- The slot switches to the new snapshot in one step when the write completes.
+- A write that did not start from the current revision, because another device was
+  faster, is kept as a conflict: a snapshot of the same slot beside its history.
+  The answer is `409 stale_revision`, and `conflict` has the ID of the kept
+  snapshot and the current revision, which does not change. Only the user can get
+  at a conflict; the app cannot load it.
 - A retry with the same `idempotency_key` resumes the write, or gets its result
   for 30 days. An unfinished write is dropped after an hour without a new file.
+  If the snapshot was removed since, a repeated `complete` gets it without its
+  files.
 - Files are stored by SHA-256 for each user, in `objects`. Deleting a slot also
   deletes the files that only it had.
+
+### Limits of app state
+
+The limits are settings in the database. Changes apply to the next write, without
+a restart, and a lower limit deletes nothing by itself:
+
+| Setting | Default | Over it |
+|---------|---------|---------|
+| `web_app_state_snapshot_files` | `256` | `413 too_large` |
+| `web_app_state_snapshot_size` | `32MiB` | `413 too_large` |
+| `web_app_state_user_limit` | `512MiB` for each user | `507 over_quota` |
+| `web_app_state_budget` | `20GiB` for all users together | `507 over_quota`, with a message that says the server is out of space |
+| `web_app_state_writes_per_minute` | `30` new writes for each slot | `429 too_many_requests` with `Retry-After` |
+| `web_app_state_keep_snapshots` | `10` for each slot | The oldest are removed when a write completes |
+
+- The user limit and the budget count every snapshot in full, conflicts included,
+  also where files are stored once. Writes in progress reserve their size.
+- A refused write changes nothing. If there was room when the write began but not
+  when it completes, it stays open, and `complete` works once there is room.
+- The current snapshot is always kept. Conflicts do not count as one of the 10,
+  and are never removed to make room. Until a user can discard them one by one,
+  they go with their slot.
+- The metrics `combine_app_state_storage_used_bytes` and
+  `combine_app_state_storage_budget_bytes` show the space, and
+  [an alert rule](docs/prometheus/combine.rules.yml) fires at 80%.
 
 The code is in `internal/app/appstate`. It has its own tables (`app_state_*`),
 migrations and database connections, imports no other package of Combine, and
@@ -585,9 +614,11 @@ on an internal network. The liveness metrics are:
 | `combine_hive_bundles_last_success_timestamp_seconds` | Last successful fetch of Hive's permission bundles; `time()` minus this is the age of the cached copy |
 | `combine_web_bundle_storage_used_bytes` | Web bundles stored, plus the space that uploads in progress reserve |
 | `combine_web_bundle_storage_budget_bytes` | Space that web bundles may use (`web_bundle_budget`) |
+| `combine_app_state_storage_used_bytes` | With `--app-state-enabled`: app state of all users, each snapshot in full, plus the space that writes in progress reserve |
+| `combine_app_state_storage_budget_bytes` | With `--app-state-enabled`: space that app state may use (`web_app_state_budget`) |
 
 [`docs/prometheus/combine.rules.yml`](docs/prometheus/combine.rules.yml) has an
-alert rule for web bundle storage that is at least 80% full.
+alert rules for web bundle storage and app state that are at least 80% full.
 
 ## Development
 
