@@ -199,6 +199,17 @@ curl -sS -X PUT "$COMBINE_URL/api/v1/network" -H @admin-auth-header -H 'Content-
 
 Without `--local-mode` the API answers `404` and saved settings are ignored.
 
+## Checking stored Git LFS objects
+
+On the server host, `combine admin lfs verify` reads every stored object and
+compares it with its object ID and recorded size. `--repo <name>` limits it to one
+repository. It only reports, and fails if it finds a problem.
+
+With `--repair`, bad files move to `lfs/<repository ID>/corrupt` in the data
+directory and their rows are deleted, so that the next push uploads them again.
+Rows without a file are deleted too. If only the recorded size is wrong, it is
+corrected and the file stays. Combine never deletes the files in `corrupt`.
+
 ## Runtime settings
 
 Job schedules, maintenance workers, the default Git ref format and other
