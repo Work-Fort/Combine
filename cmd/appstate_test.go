@@ -26,7 +26,7 @@ func (b storedBuilds) Manifest(_ context.Context, _, _, digest string) (*combine
 
 // The app state module gets Combine's answer to who may open a build.
 func TestBuildAccess(t *testing.T) {
-	rule := arcade.NewAccess(nil, "owner")
+	rule := arcade.NewAccess(nil, nil, "owner")
 	for _, c := range []struct {
 		name         string
 		rule         *arcade.Access

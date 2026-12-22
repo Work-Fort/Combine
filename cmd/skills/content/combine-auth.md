@@ -175,14 +175,24 @@ combine settings set hive_team_stale_after 24h      # 1h to 168h
 
 A person who signed in through OIDC may open a game if they are a member of the Hive team that owns the game's project. Policy rules, super admin rights and API keys do not count.
 
+- The team can open a channel of an app to every signed-in user: `POST /api/v1/bundles/visibility` with `visibility` set to `signed_in`, or `team` (the default) to close it. That covers the builds that are or were promoted on that channel, never other builds or channels. Any member can change it, only with their own sign-in.
 - Projects are matched by Hive project ID, never by name. A project that Hive does not list looks the same as one the player has no access to.
 - Access follows the team sync above: a removed member loses it at the next sync, and a copy older than `hive_team_stale_after` gives none. Without `--hive-url` nobody may open a game.
-- With `--local-mode` and no `--hive-url`, `human.sub` from the seed may open every game, and nobody else may.
+- With `--local-mode` and no `--hive-url`, `human.sub` from the seed counts as a member of every team, and nobody else as a member of any.
 - `bundle:act-for-user` lets a service name the user it acts for, by OIDC subject. Give it to Pylon alone. Only a rule that names it grants it: `*`, super admins and bootstrap admins do not have it, and people cannot use it.
 
 ```json
 {"repo": "*", "principals": ["pylon"], "capabilities": ["bundle:act-for-user"]}
 ```
+
+## Listing the Builds of an App
+
+`GET /api/v1/bundles/builds/{project_id}/{app_id}?page_size=&page_token=` returns every stored build of an app, newest upload first, each with its receipt (source SHA, job ID, digest, upload time) and `live_channels`. Page size: 50 by default, at most 500.
+
+- `bundle:read` or `bundle:promote` on `bundle:<project ID>/<app ID>` is enough. So is being signed in as a member of the team that owns the project.
+- A service with `bundle:read` and `bundle:act-for-user` can set `X-WorkFort-User-Subject` to read with that user's access.
+- `404 not_found`: the project is unknown or hidden from the caller, or the app has no builds. `403`: the caller may see the project but holds neither right on the app.
+- The cleanup removes old builds that were never promoted. Treat a build that is not listed as gone; do not retry.
 
 ## Uploading Web Bundles for an Owner
 

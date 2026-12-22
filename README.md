@@ -243,7 +243,10 @@ defines the digest, the path rules and the error codes.
 | `GET /api/v1/bundles/files/{project_id}/{app_id}/{digest}/{path}` | None | The raw bytes of one file, with its stored media type |
 | `POST /api/v1/bundles/promotions` | `PromoteWebBundleRequest` | `PromoteWebBundleResponse`: the build that is now live |
 | `GET /api/v1/bundles/promotions/{project_id}/{app_id}/{channel}` | None | `WebBundlePromotion`: the live build and its revision |
+| `GET /api/v1/bundles/visibility/{project_id}/{app_id}/{channel}` | None | `GetWebBundleVisibilityResponse`: who may open what is promoted on the channel |
+| `POST /api/v1/bundles/visibility` | `SetWebBundleVisibilityRequest` | `SetWebBundleVisibilityResponse`: the setting after the change |
 | `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
+| `GET /api/v1/bundles/builds/{project_id}/{app_id}?page_size=&page_token=` | None | `ListWebBundleBuildsResponse`: every stored build of the app with its receipt and the channels it is live on |
 | `GET /api/v1/bundles/cleanup` | None | Dry run: the old builds that a cleanup would remove and the bytes it frees (JSON, `policy:admin`) |
 | `POST /api/v1/bundles/cleanup` | None | The same after removing them |
 
@@ -273,7 +276,8 @@ Uploads need the capability `bundle:upload`. Its rules match
 `policy:admin` can hand it out. Without an active policy nobody can upload.
 Promoting needs `bundle:promote`, which works the same way; neither includes the
 other. What is live can be read by holders of `bundle:promote` and by signed-in
-people who may open the app, the members of the team that owns the project.
+people who may see the channel: the members of the team that owns the project,
+and everyone signed in if the team [opened the channel](#who-may-open-an-app).
 Anyone else gets `403 forbidden`, whether or not something is live.
 
 ```json
@@ -285,6 +289,17 @@ A service that uploads for others gets `bundle:upload-for-owner` instead and
 names the `owner` when it begins an upload; the owner then needs `bundle:upload`
 on the app. See `combine skills show combine-auth`.
 
+The builds of an app are listed one per receipt, the newest upload first. A page
+has 50 unless `page_size` says otherwise, at most 500; pass `next_page_token` as
+`page_token` for the next one. Holders of `bundle:read` or `bundle:promote` on
+the app and signed-in members of the team that owns the project can read the
+list. A service with `bundle:read` and `bundle:act-for-user` can name a user in
+`X-WorkFort-User-Subject` to read it with that user's access. A project that the
+caller may not see, an unknown one and an app without builds all get the same
+`404 not_found`. Callers that may see the project but hold neither right on the
+app, such as an agent of the team that owns it, get `403 forbidden`. Builds that
+the cleanup removed are no longer listed.
+
 The files are in `<data>/bundles`. The `web_bundle_budget` setting limits their
 total size, counting the space that uploads in progress reserve. An upload that
 does not fit gets `507 over_budget`; nothing is deleted to make room.
@@ -292,6 +307,30 @@ does not fit gets `507 over_budget`; nothing is deleted to make room.
 ```bash
 combine settings set web_bundle_budget 100GiB   # the default
 ```
+
+### Who may open an app
+
+Members of the Hive team that owns the project may open every build of its apps.
+For everyone else, each channel of an app has a visibility:
+
+| Visibility | Who may open the builds that are or were promoted on the channel |
+|------------|------------------------------------------------------------------|
+| `team` (default) | Only the team |
+| `signed_in` | Every signed-in user |
+
+- Each channel counts by itself, so opening `live` leaves a test channel closed.
+  A build that was never promoted on an open channel stays with the team.
+- Builds that were live before stay open, so a new promotion cuts nobody off.
+  Reading what is live only ever names the current build.
+- Any member of the team can change it, signed in as themselves; no capability,
+  API key or service can. Requests from other web origins are refused, except
+  those in `http.cors.allowed_origins`, so that list must never include an origin
+  that serves hosted apps (Pylon's app host names).
+- Each change is logged and kept with who made it and when. Only the team sees
+  that (`updated_by`, `updated_at`).
+- A change applies from the next request, also back to `team`.
+- Nothing is open to people who are not signed in, nor while Combine has no
+  current copy of the Hive teams or the project has no team.
 
 ### Backing up and restoring builds
 
@@ -352,7 +391,7 @@ The service needs `bundle:read`, which works like `bundle:upload`, and
 
 Each request names the signed-in user by OIDC subject in the header
 `X-WorkFort-User-Subject`. Combine checks every time that the user may open the
-app, which the members of the team that owns the project may.
+build: see [Who may open an app](#who-may-open-an-app).
 
 - `404 not_found` covers no access, an unknown build (no receipt for this
   project, app and digest) and a path that is not in the file index.
@@ -408,7 +447,7 @@ app gateway loads and writes them. The bodies are the Proto types in
   the owner from the seed). Otherwise create is `404 not_found`. Listing,
   renaming and deleting do not depend on it.
 - Browsers can change app state only from Combine's own origin or one in
-  `http.cors.allowed_origins`.
+  `http.cors.allowed_origins`. Never list an origin that serves hosted apps there.
 - Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
   415), `forbidden` (403) and `storage_unavailable` (503).
 

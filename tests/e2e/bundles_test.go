@@ -119,6 +119,9 @@ func TestWebBundleUpload(t *testing.T) {
 	if got := status(t, flow, "GET", live, nil); got != http.StatusOK {
 		t.Errorf("promotion after a restart = %d", got)
 	}
+	if got := status(t, flow, "GET", "/api/v1/bundles/builds/prj_1/app_1", nil); got != http.StatusOK {
+		t.Errorf("builds = %d", got)
+	}
 	client.CloseIdleConnections()
 	again, _ := call(http.StatusOK, "POST", "", begin("prj_1", "job_1"))["receipt"].(map[string]any)
 	if again["uploaded_at"] != receipt["uploaded_at"] || again["digest"] != receipt["digest"] {

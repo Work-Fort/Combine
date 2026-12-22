@@ -25,6 +25,6 @@ type GameBuild struct {
 // about teams and permissions, so that the module can move out of Combine.
 type GameAccess interface {
 	// MayOpen reports whether player may open build. It is also false if the
-	// project is unknown; answer 404 either way.
-	MayOpen(ctx context.Context, player Player, build GameBuild) bool
+	// project is unknown; answer 404 either way. It is false with every error.
+	MayOpen(ctx context.Context, player Player, build GameBuild) (bool, error)
 }
