@@ -1,4 +1,5 @@
-// Package hive keeps a local copy of the team directory owned by Hive.
+// Package hive keeps local copies of the team directory and the shared permission
+// bundles owned by Hive.
 package hive
 
 import (
@@ -22,6 +23,7 @@ import (
 
 const (
 	directoryPath  = "/v1/directory/teams"
+	bundlesPath    = "/v1/policy/shared/bundles"
 	requestTimeout = 10 * time.Second
 	maxBody        = 16 << 20
 )
@@ -38,9 +40,10 @@ type Config struct {
 	CACertFile string
 }
 
-// Client fetches the team directory over mTLS.
+// Client fetches the team directory and permission bundles over mTLS.
 type Client struct {
 	cfg Config
+	// url is the base URL without a slash at the end.
 	url string
 }
 
@@ -54,7 +57,7 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.CertFile == "" || cfg.KeyFile == "" {
 		return nil, errors.New("hive client certificate and key are required")
 	}
-	return &Client{cfg: cfg, url: strings.TrimRight(cfg.URL, "/") + directoryPath}, nil
+	return &Client{cfg: cfg, url: strings.TrimRight(cfg.URL, "/")}, nil
 }
 
 // directory is a validated response.
@@ -66,6 +69,16 @@ type directory struct {
 // fetch returns the current directory, or nil if it still has the given ETag.
 // An empty etag always fetches it.
 func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
+	body, err := c.get(ctx, directoryPath, etag, "teams")
+	if err != nil || body == nil {
+		return nil, err
+	}
+	return parseDirectory(body)
+}
+
+// get returns the body at path, or nil if it still has the given ETag. what
+// names it in errors.
+func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, error) {
 	hc, err := auth.NewMTLSHTTPClient(c.cfg.CertFile, c.cfg.KeyFile, c.cfg.CACertFile, requestTimeout)
 	if err != nil {
 		return nil, err
@@ -73,7 +86,7 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 	defer hc.CloseIdleConnections()
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+path, nil)
 	if err != nil {
 		return nil, errors.New("build hive request")
 	}
@@ -88,7 +101,7 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("request hive teams: %w", err)
+		return nil, fmt.Errorf("request hive %s: %w", what, err)
 	}
 	defer resp.Body.Close()
 
@@ -102,12 +115,12 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("read hive teams: %w", err)
+		return nil, fmt.Errorf("read hive %s: %w", what, err)
 	}
 	if len(body) > maxBody {
 		return nil, fmt.Errorf("hive response exceeds %d bytes", maxBody)
 	}
-	return parseDirectory(body)
+	return body, nil
 }
 
 // parseDirectory validates a whole response. Unknown fields are ignored. Proto's

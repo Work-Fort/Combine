@@ -86,11 +86,15 @@ func wildcardProblem(entry string) string {
 	return "\"*\" is only allowed once, at the end of a name"
 }
 
-// principals returns the distinct principals of all rules, in order.
+// principals returns the distinct principals of all rules and of the policy's own
+// bundle assignments, in order.
 func (p *Policy) principals() []string {
 	var out []string
 	for _, r := range p.Combine {
 		out = append(out, missingFrom(out, r.Principals)...)
+	}
+	for _, a := range p.BundleAssignments {
+		out = append(out, missingFrom(out, a.Principals)...)
 	}
 	return out
 }
@@ -100,7 +104,7 @@ func (p *Policy) Warnings() []string {
 	if p == nil {
 		return nil
 	}
-	return append(p.TeamWarnings(), p.WildcardWarnings()...)
+	return slices.Concat(p.TeamWarnings(), p.BundleWarnings(), p.WildcardWarnings())
 }
 
 // WildcardWarnings lists the malformed wildcards in p.

@@ -36,7 +36,7 @@ type Bootstrap struct {
 	Admins []string
 	// SuperAdmins are the OIDC subjects of people who are super admins.
 	SuperAdmins []string
-	// HiveTeams enables team grants. It is set when a Hive URL is configured.
+	// HiveTeams enables team grants and shared permission bundles. It is set when a Hive URL is configured.
 	HiveTeams bool
 }
 
@@ -200,11 +200,20 @@ func CheckSuperAdmins(ctx context.Context, store domain.IdentityStore, old, prop
 		if err != nil {
 			return err
 		}
+		assignments, err := ruleDiff(old.BundleAssignments, proposed.BundleAssignments)
+		if err != nil {
+			return err
+		}
+		var principals []string
 		for _, r := range rules {
-			for _, pr := range r.Principals {
-				if strings.TrimSpace(pr) == "group:"+SuperAdminGroup {
-					return fmt.Errorf("%w: rules for group %q are protected", ErrSuperAdminRequired, SuperAdminGroup)
-				}
+			principals = append(principals, r.Principals...)
+		}
+		for _, a := range assignments {
+			principals = append(principals, a.Principals...)
+		}
+		for _, pr := range principals {
+			if strings.TrimSpace(pr) == "group:"+SuperAdminGroup {
+				return fmt.Errorf("%w: rules for group %q are protected", ErrSuperAdminRequired, SuperAdminGroup)
 			}
 		}
 	}

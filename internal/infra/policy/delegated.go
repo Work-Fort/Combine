@@ -25,35 +25,47 @@ func isPrivileged(caps []string) bool {
 // NamesPrivileged reports whether a rule gives c "*", policy:*,
 // agent-key:manage, bundle:act-for-user, bundle:upload-for-owner,
 // repo:forge_admin, bundle:upload, bundle:read or bundle:promote, if only for
-// some repositories. It ignores scopes, and counts teams by the names of their
-// members, whether or not their grants are in force.
+// some repositories, or a bundle that may give any of these. It ignores scopes,
+// and counts teams by the names of their members, whether or not their grants
+// are in force.
 func (p *Policy) NamesPrivileged(c Caller) bool {
 	if p == nil {
 		return false
 	}
 	c = p.settle(c)
-	groups := map[string]struct{}{}
-	for _, g := range p.EffectiveGroups(c) {
-		groups[g] = struct{}{}
-	}
-	return slices.ContainsFunc(p.Combine, func(r Rule) bool {
-		return isPrivileged(r.Capabilities) && (p.matchesPrincipal(r.Principals, c, groups) ||
-			slices.ContainsFunc(r.Principals, func(pr string) bool {
+	groups := p.groupSet(c)
+	names := func(principals []string) bool {
+		return p.matchesPrincipal(principals, c, groups) ||
+			slices.ContainsFunc(principals, func(pr string) bool {
 				slug, ok := teamSlug(pr)
 				return ok && (p.teams.names(slug, c.Subject) || p.teams.names(slug, c.Username))
-			}))
-	})
+			})
+	}
+	return slices.ContainsFunc(p.Combine, func(r Rule) bool { return isPrivileged(r.Capabilities) && names(r.Principals) }) ||
+		slices.ContainsFunc(p.privilegedAssignments(), func(a BundleAssignment) bool { return names(a.Principals) })
 }
 
 // protectedPrincipals returns the groups "admin" and "super_admin" plus every
 // group and team referenced by a rule that grants "*", policy:admin,
 // policy:onboard, agent-key:manage, bundle:act-for-user,
 // bundle:upload-for-owner, repo:forge_admin, bundle:upload, bundle:read or
-// bundle:promote.
+// bundle:promote, or by an assignment of a bundle that may give any of these.
 func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
 	teams = map[string]bool{}
 	groups = map[string]bool{adminGroup: true, SuperAdminGroup: true}
+	protect := func(principals []string) {
+		for _, pr := range principals {
+			if g, ok := strings.CutPrefix(strings.TrimSpace(pr), "group:"); ok {
+				groups[g] = true
+			} else if slug, ok := teamSlug(pr); ok {
+				teams[slug] = true
+			}
+		}
+	}
 	for _, p := range policies {
+		for _, a := range p.privilegedAssignments() {
+			protect(a.Principals)
+		}
 		for _, r := range p.Combine {
 			if !slices.Contains(r.Capabilities, "*") &&
 				!slices.Contains(r.Capabilities, CapPolicyAdmin) &&
@@ -67,21 +79,15 @@ func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
 				!slices.Contains(r.Capabilities, CapBundlePromote) {
 				continue
 			}
-			for _, pr := range r.Principals {
-				if g, ok := strings.CutPrefix(strings.TrimSpace(pr), "group:"); ok {
-					groups[g] = true
-				} else if slug, ok := teamSlug(pr); ok {
-					teams[slug] = true
-				}
-			}
+			protect(r.Principals)
 		}
 	}
 	return groups, teams
 }
 
 // CheckDelegated verifies that every difference between old and proposed is one
-// a policy:onboard caller may make. old must carry the bootstrap principals and
-// teams.
+// a policy:onboard caller may make. old must carry the bootstrap principals,
+// teams and bundles, and proposed the bundles.
 // Every error wraps ErrProtected.
 func CheckDelegated(old, proposed *Policy, caller Caller) error {
 	deny := func(format string, args ...any) error {
@@ -143,6 +149,17 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 	if err != nil {
 		return err
 	}
+	changedAssignments, err := ruleDiff(old.BundleAssignments, proposed.BundleAssignments)
+	if err != nil {
+		return err
+	}
+	for _, a := range changedAssignments {
+		if old.bundles.isPrivileged(a.Bundle) {
+			return deny("assignments of bundle %q are protected: it is privileged or unknown", a.Bundle)
+		}
+		// Otherwise the same limits apply as to a rule for these principals.
+		changedRules = append(changedRules, Rule{Principals: a.Principals})
+	}
 	for _, r := range changedRules {
 		if isPrivileged(r.Capabilities) {
 			return deny("rules granting \"*\", policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner, repo:forge_admin, bundle:upload, bundle:read or bundle:promote are protected")
@@ -196,12 +213,12 @@ func symmetricDiff(a, b []string) []string {
 	return out
 }
 
-// ruleDiff returns the rules added or removed between a and b. Rules are
-// allow-only, so reordering them never changes a decision.
-func ruleDiff(a, b []Rule) ([]Rule, error) {
+// ruleDiff returns the rules, or bundle assignments, added or removed between a
+// and b. They are allow-only, so reordering them never changes a decision.
+func ruleDiff[T any](a, b []T) ([]T, error) {
 	count := map[string]int{}
-	byKey := map[string]Rule{}
-	for sign, rules := range map[int][]Rule{-1: a, 1: b} {
+	byKey := map[string]T{}
+	for sign, rules := range map[int][]T{-1: a, 1: b} {
 		for _, r := range rules {
 			key, err := json.Marshal(r)
 			if err != nil {
@@ -211,7 +228,7 @@ func ruleDiff(a, b []Rule) ([]Rule, error) {
 			byKey[string(key)] = r
 		}
 	}
-	var out []Rule
+	var out []T
 	for key, n := range count {
 		if n != 0 {
 			out = append(out, byKey[key])

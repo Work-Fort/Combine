@@ -171,6 +171,32 @@ combine settings set hive_sync_interval 30s         # policy:admin; 5s to 15m
 combine settings set hive_team_stale_after 24h      # 1h to 168h
 ```
 
+## Shared Bundles
+
+Hive owns named sets of permissions, called bundles, that every WorkFort service applies. With `--hive-url` set, Combine fetches them together with the teams and adds what they grant to its own rules. Nothing in a bundle takes access away.
+
+A bundle reaches people and agents in two ways:
+
+- **Central assignments** are made in Hive and need nothing in Combine's policy.
+- **Combine's own assignments** are in the policy, beside `groups` and `combine`:
+
+```json
+"bundle_assignments": [
+  {"id": "flow-writers", "bundle": "writer", "principals": ["team:flow", "group:bots"], "scope": {"repo": "flow*"}}
+]
+```
+
+- `principals` work as in rules. `id` and `description` are optional.
+- `scope` may have `repo`, `branch` and `bundle` patterns. It narrows the scope that a grant has in the bundle and never replaces it. A permission that a key cannot narrow is not granted: with a `repo` scope, `key:manage` is left out.
+- A central assignment to a `group:` or `role:` name matches nobody. Hive sends the holders of a role by name.
+- Privileged permissions (`policy:*`, `agent-key:manage`, `repo:forge_admin`, `bundle:upload`, `bundle:read`, `bundle:promote`) count only without any scope, and only if the bundle names them: `*:*:read` does not include `policy:read`.
+- `bundle:act-for-user` and `bundle:upload-for-owner` never come from a bundle. Name them in a rule.
+- Adding an assignment of a bundle that Hive does not have is refused, as is adding any before the first fetch, or a scope for a privileged bundle. Only `policy:admin` may assign a privileged bundle.
+- If Hive cannot be reached for longer than the bundles' `max_age` (15 minutes by default), their privileged grants stop until the next fetch. Ordinary ones keep working. Keep a super admin or a rule for recovery.
+- The last copy survives a restart, with its age. Before the first fetch, only Combine's own rules apply.
+
+The `hive-bundles` check of `GET /v1/health` shows the age of the copy. The log names every entry of a bundle that Combine refuses.
+
 ## Arcade Games
 
 A person who signed in through OIDC may open a game if they are a member of the Hive team that owns the game's project. Policy rules, super admin rights and API keys do not count.

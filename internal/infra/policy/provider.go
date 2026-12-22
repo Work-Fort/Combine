@@ -33,10 +33,12 @@ type Snapshot struct {
 	Policy   *Policy
 	// Teams is what Policy evaluates team principals against.
 	Teams *Teams
+	// Bundles is what Policy evaluates bundle assignments against.
+	Bundles *Bundles
 }
 
-func (s Snapshot) withTeams(t *Teams) Snapshot {
-	s.Policy, s.Teams = s.Policy.WithTeams(t), t
+func (s Snapshot) with(t *Teams, b *Bundles) Snapshot {
+	s.Policy, s.Teams, s.Bundles = s.Policy.WithTeams(t).WithBundles(b), t, b
 	return s
 }
 
@@ -45,6 +47,7 @@ type Store interface {
 	domain.PolicyStore
 	domain.SettingStore
 	domain.TeamDirectoryStore
+	domain.PolicyBundleStore
 }
 
 // Resolve loads the active policy: the latest database revision, else the
@@ -59,7 +62,11 @@ func Resolve(ctx context.Context, store Store, file func() (*Policy, error), boo
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return snap.withTeams(teams), nil
+	bundles, err := LoadBundles(ctx, store, bootstrap.HiveTeams, nil)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return snap.with(teams, bundles), nil
 }
 
 func resolvePolicy(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
@@ -109,6 +116,9 @@ type Provider struct {
 
 	teams        *Teams
 	teamsChecked time.Time
+
+	bundles        *Bundles
+	bundlesChecked time.Time
 }
 
 // NewProvider returns a Provider. file may be nil.
@@ -124,7 +134,7 @@ func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.policySnapshot(ctx).withTeams(p.currentTeams(ctx))
+	return p.policySnapshot(ctx).with(p.currentTeams(ctx), p.currentBundles(ctx))
 }
 
 // currentTeams keeps the last copy if the database cannot be read; the copy
@@ -140,6 +150,20 @@ func (p *Provider) currentTeams(ctx context.Context) *Teams {
 	}
 	p.teams, p.teamsChecked = teams, time.Now()
 	return teams
+}
+
+// currentBundles is currentTeams for the bundles.
+func (p *Provider) currentBundles(ctx context.Context) *Bundles {
+	if time.Since(p.bundlesChecked) < revisionCheckInterval {
+		return p.bundles
+	}
+	bundles, err := LoadBundles(ctx, p.store, p.bootstrap.HiveTeams, p.bundles)
+	if err != nil {
+		log.Error("failed to load permission bundles", "err", err)
+		return p.bundles
+	}
+	p.bundles, p.bundlesChecked = bundles, time.Now()
+	return bundles
 }
 
 func (p *Provider) policySnapshot(ctx context.Context) Snapshot {
@@ -192,7 +216,7 @@ func (p *Provider) followFile() {
 func (p *Provider) Invalidate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.checked, p.teamsChecked = time.Time{}, time.Time{}
+	p.checked, p.teamsChecked, p.bundlesChecked = time.Time{}, time.Time{}, time.Time{}
 }
 
 // Reload re-reads the fallback file (if any) and the database.
