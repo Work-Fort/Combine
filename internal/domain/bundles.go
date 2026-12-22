@@ -45,11 +45,22 @@ type WebBundleJob struct {
 	ProjectID, GameID, JobID string
 }
 
+// WebBundleUploader says who uploads a bundle. It never changes after an upload
+// began.
+type WebBundleUploader struct {
+	// Caller is the subject of the caller that began the upload, the only one
+	// that may continue it. It is empty for uploads from before it was recorded.
+	Caller string
+	// Owner is whom the caller uploads for. It is zero if that is the caller.
+	Owner Principal
+}
+
 // WebBundleUpload is an upload in progress. It reserves the space of its files
 // that are not stored yet.
 type WebBundleUpload struct {
 	ID string
 	WebBundleJob
+	WebBundleUploader
 	SourceSHA string
 	Digest    string
 	// Manifest is the ProtoJSON of the WebBundleManifest.
@@ -79,6 +90,7 @@ type WebBundle struct {
 // WebBundleReceipt proves that the bundle of a job was checked and stored.
 type WebBundleReceipt struct {
 	WebBundleJob
+	WebBundleUploader
 	UploadID   string
 	SourceSHA  string
 	Digest     string
