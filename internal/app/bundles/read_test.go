@@ -2,12 +2,17 @@ package bundles
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func (e *env) upload(project, app, job string, m *combinev1.WebBundleManifest, contents ...string) string {
@@ -91,4 +96,106 @@ func TestCheckTargetAppID(t *testing.T) {
 			t.Errorf("app_id %q, game_id %q = %q, %q, %v", c.app, c.game, project, app, err)
 		}
 	}
+}
+
+func TestOpenCover(t *testing.T) {
+	const (
+		jpeg = "\xff\xd8\xff\xe0-cover"
+		webp = "RIFF\x10\x00\x00\x00WEBPVP8 -cover"
+		svg  = `<svg xmlns="http://www.w3.org/2000/svg"/>`
+	)
+	onStores(t, func(e *env) {
+		job := 0
+		// upload stores a build whose file f1 has the name, content and type.
+		upload := func(app, name, content, mediaType, cover string) string {
+			t.Helper()
+			job++
+			m := bundle("page", content)
+			m.Files[1].Path, m.Files[1].MediaType, m.Launch.Cover = name, mediaType, cover
+			return e.upload("prj_1", app, fmt.Sprintf("cover%d", job), m, "page", content)
+		}
+		for _, c := range []struct{ name, content, mediaType string }{
+			{"cover.png", png, "image/png"},
+			{"cover.svg", jpeg, "image/jpeg"}, // The name does not count.
+			{"cover", webp, "image/webp"},
+		} {
+			digest := upload("app_1", c.name, c.content, c.mediaType, c.name)
+			f, err := e.svc.OpenCover(t.Context(), "prj_1", "app_1", digest)
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+				continue
+			}
+			if b, err := io.ReadAll(f); err != nil || string(b) != c.content || f.MediaType != c.mediaType || f.SHA256 != sum(c.content) {
+				t.Errorf("%s = %q, %v, %s, %s", c.name, b, err, f.MediaType, f.SHA256)
+			}
+			_ = f.Close()
+		}
+
+		missing := func(project, app, digest string) {
+			t.Helper()
+			_, err := e.svc.OpenCover(t.Context(), project, app, digest)
+			wantCode(t, err, CodeNotFound)
+		}
+		digest := upload("app_1", "c.png", png, "image/png", "c.png")
+		other := upload("app_2", "d.png", png, "image/png", "d.png")
+		missing("prj_1", "app_1", other)
+		missing("prj_1", "app_2", digest)
+		missing("prj_2", "app_1", digest)
+		missing("prj_1", "app_1", sum("x"))
+		// An image that is not named as the cover is none.
+		missing("prj_1", "app_1", upload("app_1", "cover.png", png, "image/png", ""))
+		// An image that claims to be something that a browser would run.
+		for _, mediaType := range []string{"image/svg+xml", "text/html", "image/jpeg"} {
+			missing("prj_1", "app_1", upload("app_1", "cover.png", png, mediaType, "cover.png"))
+		}
+
+		// Upload refuses other content already, but reading does not rely on it.
+		replaced := png + strings.Repeat(" ", len(svg)-len(png))
+		digest = upload("app_1", "cover.png", replaced, "image/png", "cover.png")
+		if err := os.WriteFile(e.svc.objectPath("prj_1", sum(replaced)), []byte(svg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		missing("prj_1", "app_1", digest)
+	})
+}
+
+func TestOpenCoverSizeLimit(t *testing.T) {
+	onStores(t, func(e *env) {
+		for _, c := range []struct {
+			size int
+			ok   bool
+		}{{MaxCoverSize, true}, {MaxCoverSize + 1, false}} {
+			content := png + strings.Repeat("x", c.size-len(png))
+			m := bundle("page", content)
+			m.Files[1].MediaType = "image/png"
+			app := fmt.Sprintf("app_%d", c.size)
+			// Begin refuses larger covers, so store the build without that check.
+			e.upload("prj_1", app, "files", m, "page", content)
+			m.Launch.Cover = "f1"
+			b, err := wire.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := Digest(m)
+			if err := e.store.CreateWebBundle(t.Context(), &domain.WebBundle{ProjectID: "prj_1", Digest: digest, Manifest: string(b), CreatedAt: e.clock}, []domain.WebBundleContent{
+				{SHA256: sum("page"), Size: 4}, {SHA256: sum(content), Size: int64(c.size)},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.store.CreateWebBundleReceipt(t.Context(), &domain.WebBundleReceipt{
+				WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", GameID: app, JobID: "cover"},
+				UploadID:     "upload-" + app, SourceSHA: commitA, Digest: digest, UploadedAt: e.clock,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f, err := e.svc.OpenCover(t.Context(), "prj_1", app, digest)
+			if !c.ok {
+				wantCode(t, err, CodeNotFound)
+			} else if err != nil {
+				t.Errorf("cover of %d bytes: %v", c.size, err)
+			} else {
+				_ = f.Close()
+			}
+		}
+	})
 }

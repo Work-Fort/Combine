@@ -241,6 +241,7 @@ defines the digest, the path rules and the error codes.
 | `POST /api/v1/bundles/uploads/{upload_id}/complete` | None | The receipt: project, app, commit, job and bundle digest |
 | `GET /api/v1/bundles/manifests/{project_id}/{app_id}/{digest}` | None | `WebBundleManifest`: the file index and launch metadata of one build |
 | `GET /api/v1/bundles/files/{project_id}/{app_id}/{digest}/{path}` | None | The raw bytes of one file, with its stored media type |
+| `GET /api/v1/bundles/covers/{project_id}/{app_id}/{digest}` | None | The cover image of one build, for the signed-in user |
 
 - Files are stored once per project. A bundle has at most 256 files and 2 GiB.
 - A job has one receipt per app; retries return it. Different content for the
@@ -299,6 +300,15 @@ app, which the members of the team that owns the project may.
   `403 forbidden` that the service lacks a capability.
 - `/ui/health` lists the API as `workfort.combine.v1.web-bundle` with its base
   path in `capability_base_paths`.
+
+### Covers
+
+The cover route is the only one for browsers. It takes the user's own sign-in
+instead of a service's capabilities, and serves the file that the launch
+metadata names as `cover`, with an `ETag`. The cover must be a PNG, JPEG or WebP
+image of at most 5 MiB by its content, and its `media_type` in the file index
+must match. Everything else is `404 not_found`: no access, a caller that is not
+a person, an unknown build, no cover or one of another type.
 
 ## API keys for agents
 
