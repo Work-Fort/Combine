@@ -15,3 +15,15 @@ groups:
             Once the budget is used up, Combine refuses new uploads with
             over_budget. Raise the web_bundle_budget setting if the disk has room,
             or lower web_bundle_keep_unpromoted to remove more old bundles.
+      - alert: CombineAppStateStorageAlmostFull
+        expr: combine_app_state_storage_used_bytes >= 0.8 * combine_app_state_storage_budget_bytes
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Combine's app state storage is at least 80% full
+          description: >-
+            {{ $value | humanize1024 }}B of app state are stored or reserved.
+            Once the budget is used up, Combine refuses new app state of every
+            user with over_quota. Raise the web_app_state_budget setting if the
+            disk has room.
