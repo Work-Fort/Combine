@@ -3,8 +3,10 @@ package web
 import (
 	"bytes"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -294,7 +296,7 @@ func TestBundleUploadAPI_AppIDFields(t *testing.T) {
 	expect(403, "POST", "/bundles/uploads", request("other", "app_2", ""), nil)
 }
 
-func TestUIHealthNamesBundleAPI(t *testing.T) {
+func TestUIHealthNamesContracts(t *testing.T) {
 	r := mux.NewRouter()
 	registerUIRoutes(r, fstest.MapFS{}, "v1")
 	w := httptest.NewRecorder()
@@ -303,8 +305,11 @@ func TestUIHealthNamesBundleAPI(t *testing.T) {
 	if err := wire.Unmarshal(w.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	const name = "workfort.combine.v1.web-bundle"
-	if len(m.GetCapabilities()) != 1 || m.GetCapabilities()[0] != name || m.GetCapabilityBasePaths()[name] != "/api/v1/bundles" {
+	want := map[string]string{
+		"workfort.combine.v1.web-bundle": "/api/v1/bundles",
+		"workfort.policy.v1":             "/api/v1/policy/shared",
+	}
+	if !maps.Equal(m.GetCapabilityBasePaths(), want) || !slices.Equal(slices.Sorted(slices.Values(m.GetCapabilities())), slices.Sorted(maps.Keys(want))) {
 		t.Errorf("manifest = %v", &m)
 	}
 }

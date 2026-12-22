@@ -376,6 +376,30 @@ agents, as Flow does for each local worker. A policy rule for a wildcard name
 such as `local-worker-*` grants them access. See `combine skills show
 combine-auth`.
 
+## Shared policy API
+
+Combine serves the reading part of `workfort.policy.v1`, the policy API that all
+WorkFort services share, under `/api/v1/policy/shared`. `GET /ui/health` lists it.
+The routes under `/api/v1/policy` are unchanged. Reading needs what it needs
+there: `policy:read`, `policy:onboard` or `policy:admin`.
+
+| Route | Returns |
+| --- | --- |
+| `GET /api/v1/policy/shared` | The current policy, structured and as its source, and whether you may replace it |
+| `GET /api/v1/policy/shared/capabilities` | Every permission with a label, a description and the scope keys that narrow it |
+| `GET /api/v1/policy/shared/revisions?before=&limit=` | Revisions, newest first (50 by default, at most 200) |
+| `GET /api/v1/policy/shared/revisions/{revision}` | One revision. If it no longer validates, only its source |
+
+Permissions have three-part names there, such as `combine:repo:write` for
+`repo:write`. The structured policy shows what the rules give today:
+
+- `"*"` stays `"*"` in a rule for every repository and branch. In any other rule
+  it becomes one grant per ordinary permission, never a privileged one.
+- `branches` become one grant per pattern for `repo:write`, `pr:write` and
+  `pr:merge`. The checks of other permissions ignore branches, so their grants
+  have no `branch`.
+- Rules for `bundle:<project ID>/<app ID>` have the scope key `bundle`.
+
 ## GitHub upstream events
 
 Combine can poll a repository's GitHub upstream and record what happens there
