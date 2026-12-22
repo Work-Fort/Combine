@@ -147,7 +147,7 @@ func (m keyManager) agentForKey(ctx context.Context, store domain.Store, princip
 	if pol := m.snap.Policy; pol.IsBootstrap(who) || pol.NamesSuperAdmin(who) {
 		return nil, fmt.Errorf("%w: %q is a super admin or bootstrap principal", errKeyPrincipal, principal)
 	} else if m.delegated && pol.NamesPrivileged(who) {
-		return nil, fmt.Errorf("%w: the policy gives %q \"*\", policy:*, agent-key:manage or bundle:act-for-user; creating its keys requires policy:admin", errKeyPrincipal, principal)
+		return nil, fmt.Errorf("%w: the policy gives %q \"*\", policy:*, agent-key:manage, bundle:act-for-user or bundle:upload-for-owner; creating its keys requires policy:admin", errKeyPrincipal, principal)
 	}
 	if ident == nil {
 		return store.UpsertIdentity(ctx, principal, principal, principal, domain.IdentityTypeAgent)
@@ -191,7 +191,7 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if caller.delegated && slices.ContainsFunc(scopes, policy.IsGlobalCapability) {
-		writeAPIKeyError(w, http.StatusForbidden, "policy:*, agent-key:manage and bundle:act-for-user scopes require policy:admin")
+		writeAPIKeyError(w, http.StatusForbidden, "policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner scopes require policy:admin")
 		return
 	}
 	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {

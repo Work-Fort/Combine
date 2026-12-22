@@ -56,6 +56,8 @@ type Caller struct {
 	Principal domain.Principal
 	// Human is set only when the credential proves that a person is calling.
 	Human bool
+	// exact is set if only entries that name the caller count, not wildcards.
+	exact bool
 }
 
 // CallerOf returns the policy view of an authenticated identity.
@@ -115,7 +117,20 @@ func (p *Policy) Allows(c Caller, capability, repo, branch string) bool {
 	if _, known := KnownCapabilities[capability]; !known || !ScopeAllows(c.Scopes, capability) {
 		return false
 	}
-	return capability != CapActForUser && p.IsSuperAdmin(c) || p.Can(c, capability, repo, branch)
+	return !explicitOnly(capability) && p.IsSuperAdmin(c) || p.Can(c, capability, repo, branch)
+}
+
+// AllowsOwner reports whether the policy lets owner, whom a trusted service
+// names without a credential, exercise capability on repo. Only rules for the
+// owner's ID, for policy groups that list it and for Hive teams count. Usernames,
+// wildcards, OIDC groups, and super and bootstrap admin status do not, because
+// nothing here proves them.
+func (p *Policy) AllowsOwner(owner domain.Principal, capability, repo string) bool {
+	if !owner.Valid() || strings.TrimSpace(owner.ID) != owner.ID {
+		return false
+	}
+	c := Caller{Subject: owner.ID, Principal: owner, exact: true}
+	return p.WithoutBootstrapAdmins().Can(c, capability, repo, "")
 }
 
 // salvageSuperAdmins extracts the super admin group from a stored policy that

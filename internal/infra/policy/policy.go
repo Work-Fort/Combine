@@ -37,10 +37,12 @@ var KnownCapabilities = map[string]struct{}{
 
 	CapAgentKeyManage: {},
 	CapActForUser:     {},
+
+	CapBundleUploadForOwner: {},
 }
 
 // Capabilities over the authorization policy itself, over agents' API keys and
-// over players. They are global, so only rules with repo "*" and no branch restriction can
+// to act for someone else. They are global, so only rules with repo "*" and no branch restriction can
 // grant them.
 const (
 	CapPolicyRead    = "policy:read"
@@ -54,6 +56,11 @@ const (
 	// It is for Pylon alone, so only a rule that names it grants it: "*" does
 	// not, and neither does being a super admin or bootstrap admin.
 	CapActForUser = "bundle:act-for-user"
+
+	// CapBundleUploadForOwner lets a service name the owner that it uploads a web
+	// bundle for, who must hold CapBundleUpload. It allows no upload by itself.
+	// Like CapActForUser, only a rule that names it grants it.
+	CapBundleUploadForOwner = "bundle:upload-for-owner"
 
 	policyCapPrefix = "policy:"
 )
@@ -193,7 +200,7 @@ func Parse(data []byte) (*Policy, error) {
 			}
 		}
 		if (rule.Repo != "*" || len(rule.Branches) > 0) && slices.ContainsFunc(rule.Capabilities, IsGlobalCapability) {
-			return nil, fmt.Errorf("combine[%d]: policy:*, agent-key:manage and bundle:act-for-user capabilities require repo \"*\" and no branches", i)
+			return nil, fmt.Errorf("combine[%d]: policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner capabilities require repo \"*\" and no branches", i)
 		}
 		if len(rule.Branches) > 0 {
 			rule.branchGlobs = make([]glob.Glob, 0, len(rule.Branches))
@@ -317,7 +324,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 	}
 
 	c = p.settle(c)
-	if capability != CapActForUser && p.IsBootstrap(c) {
+	if !explicitOnly(capability) && p.IsBootstrap(c) {
 		return true
 	}
 
@@ -379,10 +386,16 @@ func (p *Policy) IsBootstrap(c Caller) bool {
 }
 
 // IsGlobalCapability reports whether capability is one that only rules for
-// every repository can grant: policy:*, agent-key:manage or
-// bundle:act-for-user.
+// every repository can grant: policy:*, agent-key:manage,
+// bundle:act-for-user or bundle:upload-for-owner.
 func IsGlobalCapability(capability string) bool {
-	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage || capability == CapActForUser
+	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage || explicitOnly(capability)
+}
+
+// explicitOnly reports whether only a rule that names capability grants it: "*"
+// does not, and neither does being a super admin or bootstrap admin.
+func explicitOnly(capability string) bool {
+	return capability == CapActForUser || capability == CapBundleUploadForOwner
 }
 
 // ScopesExceed reports whether a credential with the wanted scopes could use a
@@ -429,9 +442,9 @@ func matchBranch(rule *Rule, branch string) bool {
 
 // ruleGrants reports whether rule names capability. "*" stands for one of
 // namedCapabilities only in rules for every repository and branch, and never for
-// CapActForUser.
+// capabilities that are explicitOnly.
 func ruleGrants(rule *Rule, capability string) bool {
-	if capability == CapActForUser {
+	if explicitOnly(capability) {
 		return slices.Contains(rule.Capabilities, capability)
 	}
 	if slices.Contains(namedCapabilities, capability) && (rule.Repo != "*" || len(rule.Branches) > 0) {
@@ -452,6 +465,9 @@ func matchCapability(caps []string, want string) bool {
 func (p *Policy) matchesPrincipal(principals []string, c Caller, groupSet map[string]struct{}) bool {
 	for _, entry := range principals {
 		if entry == "*" {
+			if c.exact {
+				continue
+			}
 			return true
 		}
 		if slug, ok := teamSlug(entry); ok {

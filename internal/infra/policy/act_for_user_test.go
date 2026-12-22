@@ -2,7 +2,7 @@ package policy
 
 import "testing"
 
-func TestActForPlayerMustBeNamed(t *testing.T) {
+func TestActForUserMustBeNamed(t *testing.T) {
 	pol, err := Parse([]byte(`{
 		"groups": {"super_admin": ["sub-super"]},
 		"combine": [

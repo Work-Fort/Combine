@@ -263,6 +263,10 @@ Uploads need the capability `bundle:upload`. Its rules match
 {"repo": "bundle:prj_1/*", "principals": ["nexus"], "capabilities": ["bundle:upload"]}
 ```
 
+A service that uploads for others gets `bundle:upload-for-owner` instead and
+names the `owner` when it begins an upload; the owner then needs `bundle:upload`
+on the app. See `combine skills show combine-auth`.
+
 The files are in `<data>/bundles`. The `web_bundle_budget` setting limits their
 total size, counting the space that uploads in progress reserve. An upload that
 does not fit gets `507 over_budget`; nothing is deleted to make room.
