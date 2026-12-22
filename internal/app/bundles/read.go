@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -45,6 +47,57 @@ func (s *Service) OpenFile(ctx context.Context, projectID, appID, digest, path s
 	if err != nil {
 		return nil, err
 	}
+	return s.openFile(projectID, m, path)
+}
+
+// OpenCover opens the cover that the launch metadata of a build names. It is
+// ErrNotFound unless the content is a PNG, JPEG or WebP image of at most
+// MaxCoverSize and the stored media type says so too: browsers load covers from
+// Combine's own origin, so they must never get HTML or SVG.
+func (s *Service) OpenCover(ctx context.Context, projectID, appID, digest string) (*File, error) {
+	m, err := s.Manifest(ctx, projectID, appID, digest)
+	if err != nil {
+		return nil, err
+	}
+	// Without a cover the path is empty, which no index lists.
+	f, err := s.openFile(projectID, m, m.GetLaunch().GetCover())
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	var mediaType string
+	if err == nil {
+		mediaType, err = coverType(f)
+	}
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err == nil && (info.Size() > MaxCoverSize || mediaType == "" || mediaType != f.MediaType) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// coverType returns the media type of an image that may be a cover, going by its
+// content, or "" for anything else.
+func coverType(r io.Reader) (string, error) {
+	head, err := io.ReadAll(io.LimitReader(r, 512))
+	if err != nil {
+		return "", err
+	}
+	switch t := http.DetectContentType(head); t {
+	case "image/png", "image/jpeg", "image/webp":
+		return t, nil
+	}
+	return "", nil
+}
+
+// openFile opens the file that the index of m lists under exactly path.
+func (s *Service) openFile(projectID string, m *combinev1.WebBundleManifest, path string) (*File, error) {
 	for _, f := range m.GetFiles() {
 		if f.GetPath() != path {
 			continue
