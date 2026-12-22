@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
+	"github.com/Work-Fort/Proto/wire"
+
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
@@ -107,54 +110,57 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 	return parseDirectory(body)
 }
 
-// parseDirectory validates a whole response. Unknown fields are ignored. A
-// missing teams list is an error, because it must not read as "no teams". A
-// team's missing or null members mean an empty team: Proto's JSON leaves out
-// empty lists.
+// parseDirectory validates a whole response. Unknown fields are ignored. Proto's
+// JSON leaves out empty lists, so a team's missing or null members mean an empty
+// team. A missing teams list is only an empty directory if team_count is 0:
+// without a count it must not read as "no teams".
 func parseDirectory(body []byte) (*directory, error) {
-	var doc struct {
-		ETag  string `json:"etag"`
-		Teams *[]struct {
-			ID          string `json:"id"`
-			Slug        string `json:"slug"`
-			DisplayName string `json:"display_name"`
-			Members     []struct {
-				Kind      string `json:"kind"`
-				Principal string `json:"principal"`
-				Username  string `json:"username"`
-			} `json:"members"`
-		} `json:"teams"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
+	var doc hivev1.TeamDirectory
+	if err := wire.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("malformed hive response: %w", err)
 	}
-	if doc.ETag == "" || strings.ContainsFunc(doc.ETag, func(r rune) bool { return r <= ' ' || r == '"' || r >= 0x7f }) {
+	if doc.GetEtag() == "" || strings.ContainsFunc(doc.GetEtag(), func(r rune) bool { return r <= ' ' || r == '"' || r >= 0x7f }) {
 		return nil, errors.New("malformed hive response: missing or invalid etag")
 	}
-	if doc.Teams == nil {
+	if doc.TeamCount != nil {
+		if int(doc.GetTeamCount()) != len(doc.GetTeams()) {
+			return nil, fmt.Errorf("malformed hive response: team_count is %d, but it has %d teams", doc.GetTeamCount(), len(doc.GetTeams()))
+		}
+	} else if len(doc.GetTeams()) == 0 && !hasTeams(body) {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
-	out := &directory{etag: doc.ETag, teams: make([]domain.Team, 0, len(*doc.Teams))}
+	out := &directory{etag: doc.GetEtag(), teams: make([]domain.Team, 0, len(doc.GetTeams()))}
 	slugs, ids := map[string]bool{}, map[string]bool{}
-	for i, t := range *doc.Teams {
+	for i, t := range doc.GetTeams() {
 		switch {
-		case t.ID == "":
+		case t.GetId() == "":
 			return nil, fmt.Errorf("malformed hive response: teams[%d]: missing id", i)
-		case !slugRe.MatchString(t.Slug):
-			return nil, fmt.Errorf("malformed hive response: teams[%d]: invalid slug %q", i, t.Slug)
-		case slugs[t.Slug] || ids[t.ID]:
-			return nil, fmt.Errorf("malformed hive response: teams[%d]: duplicate team %q", i, t.Slug)
+		case !slugRe.MatchString(t.GetSlug()):
+			return nil, fmt.Errorf("malformed hive response: teams[%d]: invalid slug %q", i, t.GetSlug())
+		case slugs[t.GetSlug()] || ids[t.GetId()]:
+			return nil, fmt.Errorf("malformed hive response: teams[%d]: duplicate team %q", i, t.GetSlug())
 		}
-		slugs[t.Slug], ids[t.ID] = true, true
-		team := domain.Team{ID: t.ID, Slug: t.Slug, DisplayName: t.DisplayName, Members: make([]domain.TeamMember, 0, len(t.Members))}
-		for j, m := range t.Members {
-			p := domain.Principal{Kind: m.Kind, ID: m.Principal}
+		slugs[t.GetSlug()], ids[t.GetId()] = true, true
+		team := domain.Team{ID: t.GetId(), Slug: t.GetSlug(), DisplayName: t.GetDisplayName(), Members: make([]domain.TeamMember, 0, len(t.GetMembers()))}
+		for j, m := range t.GetMembers() {
+			p := domain.Principal{Kind: m.GetKind(), ID: m.GetPrincipal()}
 			if !p.Valid() || strings.TrimSpace(p.ID) != p.ID {
-				return nil, fmt.Errorf("malformed hive response: team %q: members[%d]: invalid kind or principal", t.Slug, j)
+				return nil, fmt.Errorf("malformed hive response: team %q: members[%d]: invalid kind or principal", t.GetSlug(), j)
 			}
-			team.Members = append(team.Members, domain.TeamMember{Principal: p, Username: m.Username})
+			team.Members = append(team.Members, domain.TeamMember{Principal: p, Username: m.GetUsername()})
 		}
 		out.teams = append(out.teams, team)
 	}
 	return out, nil
+}
+
+// hasTeams reports whether body has a teams list. The decoded type can't tell
+// an empty list from a missing or null one.
+func hasTeams(body []byte) bool {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return false
+	}
+	raw, ok := doc["teams"]
+	return ok && string(raw) != "null"
 }
