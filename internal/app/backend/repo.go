@@ -215,10 +215,7 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 		return err
 	}
 
-	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
-		// Delete repo from cache
-		defer d.cache.Delete(name)
-
+	err = d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, dberr := tx.GetRepoByName(ctx, name)
 		_, ferr := os.Stat(rp)
 		if dberr != nil && ferr != nil {
@@ -256,7 +253,9 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 		}
 
 		return os.RemoveAll(rp)
-	}); err != nil {
+	})
+	d.cache.Delete(name)
+	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return domain.ErrRepoNotFound
 		}
@@ -309,10 +308,7 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 		return domain.ErrRepoExist
 	}
 
-	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
-		// Delete cache
-		defer d.cache.Delete(oldName)
-
+	err := d.store.Transaction(ctx, func(tx domain.Store) error {
 		// Get old repo, update name
 		repo, err := tx.GetRepoByName(ctx, oldName)
 		if err != nil {
@@ -329,7 +325,9 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 		}
 
 		return os.Rename(op, np)
-	}); err != nil {
+	})
+	d.cache.Delete(oldName)
+	if err != nil {
 		return err
 	}
 
@@ -349,13 +347,14 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 
 // Repositories returns a list of all repositories.
 func (d *Backend) Repositories(ctx context.Context) ([]*domain.Repo, error) {
+	version := d.cache.Version()
 	ms, err := d.store.ListRepos(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, m := range ms {
-		d.cache.Set(m.Name, m)
+		d.cache.Set(version, m.Name, m)
 	}
 
 	return ms, nil
@@ -377,6 +376,7 @@ func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, er
 		return nil, domain.ErrRepoNotFound
 	}
 
+	version := d.cache.Version()
 	m, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -389,7 +389,7 @@ func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, er
 	m.UpdatedAt = d.computeUpdatedAt(name, m.UpdatedAt)
 
 	// Add to cache
-	d.cache.Set(name, m)
+	d.cache.Set(version, name, m)
 
 	return m, nil
 }
@@ -452,7 +452,7 @@ func (d *Backend) ProjectName(ctx context.Context, name string) (string, error) 
 // SetHidden sets the hidden flag of a repository.
 func (d *Backend) SetHidden(ctx context.Context, name string, hidden bool) error {
 	name = utils.SanitizeRepo(name)
-	d.cache.Delete(name)
+	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, err := tx.GetRepoByName(ctx, name)
@@ -469,7 +469,7 @@ func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
 	name = utils.SanitizeRepo(name)
 	desc = utils.Sanitize(desc)
 	rp := d.repoPath(name)
-	d.cache.Delete(name)
+	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
 		if err := os.WriteFile(filepath.Join(rp, "description"), []byte(desc), fs.ModePerm); err != nil {
@@ -489,7 +489,6 @@ func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
 // SetPrivate sets the private flag of a repository.
 func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) error {
 	name = utils.SanitizeRepo(name)
-	d.cache.Delete(name)
 
 	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, err := tx.GetRepoByName(ctx, name)
@@ -501,6 +500,7 @@ func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) err
 	}); err != nil {
 		return err
 	}
+	d.cache.Delete(name)
 
 	identity := domain.IdentityFromContext(ctx)
 	repo, err := d.Repository(ctx, name)
@@ -526,7 +526,7 @@ func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) err
 func (d *Backend) SetProjectName(ctx context.Context, repoName, name string) error {
 	repoName = utils.SanitizeRepo(repoName)
 	name = utils.Sanitize(name)
-	d.cache.Delete(repoName)
+	defer d.cache.Delete(repoName)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, err := tx.GetRepoByName(ctx, repoName)
@@ -611,7 +611,7 @@ func (u MergePolicyUpdate) IsZero() bool {
 // SetMergePolicy updates which pull request merge methods a repository allows.
 func (d *Backend) SetMergePolicy(ctx context.Context, name string, upd MergePolicyUpdate) error {
 	name = utils.SanitizeRepo(name)
-	d.cache.Delete(name)
+	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, err := tx.GetRepoByName(ctx, name)

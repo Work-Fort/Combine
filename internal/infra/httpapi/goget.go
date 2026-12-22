@@ -13,6 +13,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -62,8 +63,11 @@ func GoGetHandler(w http.ResponseWriter, r *http.Request) {
 
 		// find the repo
 		for {
-			if _, err := be.Repository(ctx, repo); err == nil {
-				break
+			if found, err := be.Repository(ctx, repo); err == nil {
+				rctx := domain.WithRepoContext(ctx, found)
+				if accessLevelFor(rctx, repo, domain.IdentityFromContext(ctx)) >= domain.ReadOnlyAccess {
+					break
+				}
 			}
 
 			if repo == "" || repo == "." || repo == "/" {

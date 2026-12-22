@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"sync"
+
 	lru "github.com/hashicorp/golang-lru/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -10,6 +12,9 @@ import (
 type cache struct {
 	b     *Backend
 	repos *lru.Cache[string, *domain.Repo]
+
+	mu      sync.Mutex
+	version uint64 // counts deletions
 }
 
 func newCache(b *Backend, size int) *cache {
@@ -26,11 +31,28 @@ func (c *cache) Get(repo string) (*domain.Repo, bool) {
 	return c.repos.Get(repo)
 }
 
-func (c *cache) Set(repo string, r *domain.Repo) {
-	c.repos.Add(repo, r)
+// Version is taken before reading from the database and passed to Set.
+func (c *cache) Version() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.version
 }
 
+// Set stores what was read since version, unless something was deleted in the
+// meantime: the record may then be from before that change.
+func (c *cache) Set(version uint64, repo string, r *domain.Repo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.version == version {
+		c.repos.Add(repo, r)
+	}
+}
+
+// Delete must run after the change it belongs to was saved.
 func (c *cache) Delete(repo string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.version++
 	c.repos.Remove(repo)
 }
 

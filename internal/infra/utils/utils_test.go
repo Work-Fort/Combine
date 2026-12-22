@@ -25,6 +25,9 @@ func TestValidateRepo(t *testing.T) {
 			"with$",
 			"with@",
 			"with!",
+			"app.git",
+			"app.git/refs/heads/x",
+			"app.GIT/x",
 		} {
 			t.Run(repo, func(t *testing.T) {
 				if err := ValidateRepo(repo); err == nil {
