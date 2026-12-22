@@ -30,6 +30,11 @@ func (v viewer) Names(projectID string) ProjectNames { return v.names[projectID]
 // release stores a build with a title and makes it live, without its files.
 func (e *env) release(project, app, channel, title string, revision int64) {
 	e.Helper()
+	e.releaseIn(e.store, project, app, channel, title, revision)
+}
+
+func (e *env) releaseIn(st domain.WebBundleStore, project, app, channel, title string, revision int64) {
+	e.Helper()
 	m := bundle("page")
 	m.Launch.Title = title
 	manifest, err := wire.Marshal(m)
@@ -37,10 +42,10 @@ func (e *env) release(project, app, channel, title string, revision int64) {
 		e.Fatal(err)
 	}
 	digest := Digest(m)
-	if err := e.store.CreateWebBundle(e.Context(), &domain.WebBundle{ProjectID: project, Digest: digest, Manifest: string(manifest), CreatedAt: time.Now()}, nil); err != nil {
+	if err := st.CreateWebBundle(e.Context(), &domain.WebBundle{ProjectID: project, Digest: digest, Manifest: string(manifest), CreatedAt: time.Now()}, nil); err != nil {
 		e.Fatal(err)
 	}
-	if err := e.store.CreateWebBundlePromotion(e.Context(), &domain.WebBundlePromotion{
+	if err := st.CreateWebBundlePromotion(e.Context(), &domain.WebBundlePromotion{
 		WebBundleChannel: domain.WebBundleChannel{ProjectID: project, AppID: app, Channel: channel},
 		Revision:         revision, SourceSHA: commitA, Digest: digest, PromotedBy: "flow", PromotedAt: time.Unix(1000+revision, 0),
 	}); err != nil {
@@ -182,18 +187,24 @@ func TestPromotedManyEntries(t *testing.T) {
 	onStores(t, func(e *env) {
 		v := viewer{own: map[string]bool{}, names: map[string]ProjectNames{}}
 		var want []string
-		for i := range projects {
-			project := fmt.Sprintf("prj_%d", i)
-			v.names[project] = ProjectNames{"P", fmt.Sprintf("t_%d", i%10), fmt.Sprintf("Team %d", i%10)}
-			v.own[project] = i%3 != 0
-			for j := range apps {
-				// Many share a title.
-				title, app := fmt.Sprintf("Title %d", i%7), fmt.Sprintf("app_%d", j)
-				e.release(project, app, "live", title, 1)
-				if v.own[project] {
-					want = append(want, title+" "+project+"/"+app+"/live")
+		// One transaction, because a commit for each entry takes a minute.
+		if err := e.store.Transaction(e.Context(), func(tx domain.Store) error {
+			for i := range projects {
+				project := fmt.Sprintf("prj_%d", i)
+				v.names[project] = ProjectNames{"P", fmt.Sprintf("t_%d", i%10), fmt.Sprintf("Team %d", i%10)}
+				v.own[project] = i%3 != 0
+				for j := range apps {
+					// Many share a title.
+					title, app := fmt.Sprintf("Title %d", i%7), fmt.Sprintf("app_%d", j)
+					e.releaseIn(tx, project, app, "live", title, 1)
+					if v.own[project] {
+						want = append(want, title+" "+project+"/"+app+"/live")
+					}
 				}
 			}
+			return nil
+		}); err != nil {
+			e.Fatal(err)
 		}
 		slices.SortFunc(want, func(a, b string) int {
 			return slices.Compare(strings.FieldsFunc(a, func(r rune) bool { return r == '/' }), strings.FieldsFunc(b, func(r rune) bool { return r == '/' }))
