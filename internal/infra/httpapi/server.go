@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"charm.land/log/v2"
 	"github.com/gorilla/handlers"
@@ -10,6 +11,21 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 )
+
+type moduleContextKey struct{}
+
+type module struct {
+	prefix  string
+	handler http.Handler
+}
+
+// WithModule makes NewRouter serve handler under the path prefix, to
+// authenticated callers. Modules are separate from the rest of the API: handler
+// makes all other decisions about access.
+func WithModule(ctx context.Context, prefix string, handler http.Handler) context.Context {
+	modules, _ := ctx.Value(moduleContextKey{}).([]module)
+	return context.WithValue(ctx, moduleContextKey{}, append(slices.Clip(modules), module{prefix, handler}))
+}
 
 // NewRouter returns a new HTTP router.
 func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
@@ -45,6 +61,11 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 		RegisterKeyRoutes(api)
 		RegisterTokenRoutes(api)
 		RegisterAPIKeyRoutes(api)
+
+		modules, _ := ctx.Value(moduleContextKey{}).([]module)
+		for _, m := range modules {
+			router.PathPrefix(m.prefix).Handler(httpAuth.Middleware(m.handler))
+		}
 	}
 
 	// Git routes
