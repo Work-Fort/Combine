@@ -154,6 +154,15 @@ type WebBundleVisibility struct {
 	ChangedAt                time.Time
 }
 
+// LiveWebBundle is the live build of a channel with what a list shows of it.
+type LiveWebBundle struct {
+	WebBundlePromotion
+	// Launch is the ProtoJSON of the WebBundleLaunch.
+	Launch string
+	// Visibility is empty if nobody ever set it.
+	Visibility string
+}
+
 // WebBundleBuild is a bundle as a build of one app. Apps of a project that
 // uploaded the same content share the bundle.
 type WebBundleBuild struct {
@@ -196,6 +205,10 @@ type WebBundleStore interface {
 	// ListLiveWebBundles returns the live build of each channel of an app, sorted
 	// by channel.
 	ListLiveWebBundles(ctx context.Context, projectID, appID string) ([]WebBundlePromotion, error)
+
+	// ListLiveWebBundlesOfAll returns the live build of each channel of every app,
+	// in no particular order, or only those on channel if it is not empty.
+	ListLiveWebBundlesOfAll(ctx context.Context, channel string) ([]LiveWebBundle, error)
 
 	// GetWebBundlePromotion returns the live build of a channel.
 	GetWebBundlePromotion(ctx context.Context, c WebBundleChannel) (*WebBundlePromotion, error)

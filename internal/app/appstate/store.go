@@ -31,9 +31,7 @@ type store struct {
 
 func openStore(ctx context.Context, dsn string) (_ *store, err error) {
 	s := &store{postgres: strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")}
-	dialect := goose.DialectSQLite3
 	if s.postgres {
-		dialect = goose.DialectPostgres
 		s.db, err = sql.Open("pgx", dsn)
 	} else {
 		s.db, err = sql.Open("sqlite", sqliteDSN(dsn))
@@ -51,19 +49,27 @@ func openStore(ctx context.Context, dsn string) (_ *store, err error) {
 		s.db.SetMaxOpenConns(1)
 	}
 
+	provider, err := migrations(s)
+	if err != nil {
+		return nil, fmt.Errorf("load migrations: %w", err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return s, nil
+}
+
+func migrations(s *store) (*goose.Provider, error) {
+	dialect := goose.DialectSQLite3
+	if s.postgres {
+		dialect = goose.DialectPostgres
+	}
 	files, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {
 		return nil, err
 	}
-	migrations, err := goose.NewProvider(dialect, s.db, files,
+	return goose.NewProvider(dialect, s.db, files,
 		goose.WithTableName(versionTable), goose.WithDisableGlobalRegistry(true))
-	if err != nil {
-		return nil, fmt.Errorf("load migrations: %w", err)
-	}
-	if _, err := migrations.Up(ctx); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	return s, nil
 }
 
 // sqliteDSN makes every connection wait for the locks of Combine's own
@@ -99,17 +105,21 @@ type slot struct {
 	projectID, appID, digest string
 	label                    string
 	revision                 int64
+	conflicts                int32
 	createdAt, updatedAt     int64 // Unix microseconds
 }
 
-const slotColumns = `id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at`
+// slotColumns are what scan reads. A conflict is a snapshot without a revision.
+const slotColumns = `id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at,
+	(SELECT COUNT(*) FROM app_state_snapshots c WHERE c.slot_id = app_state_slots.id AND c.revision = 0)`
 
 func (s *slot) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&s.id, &s.userID, &s.projectID, &s.appID, &s.digest, &s.label, &s.revision, &s.createdAt, &s.updatedAt)
+	return row.Scan(&s.id, &s.userID, &s.projectID, &s.appID, &s.digest, &s.label, &s.revision, &s.createdAt, &s.updatedAt, &s.conflicts)
 }
 
 func (s *store) insertSlot(ctx context.Context, sl slot) error {
-	_, err := s.db.ExecContext(ctx, s.bind(`INSERT INTO app_state_slots (`+slotColumns+`, label_fold)
+	_, err := s.db.ExecContext(ctx, s.bind(`INSERT INTO app_state_slots
+		(id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at, label_fold)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		sl.id, sl.userID, sl.projectID, sl.appID, sl.digest, sl.label, sl.revision, sl.createdAt, sl.updatedAt, strings.ToLower(sl.label))
 	if err != nil {
@@ -123,6 +133,7 @@ type slotFilter struct {
 	userID                   string
 	projectID, appID, digest string
 	labelQuery               string // lower case
+	conflicts                bool   // only slots with a conflict
 	after                    *pagePosition
 	limit                    int
 }
@@ -143,6 +154,9 @@ func (s *store) listSlots(ctx context.Context, f slotFilter) ([]slot, error) {
 	if f.labelQuery != "" {
 		query += ` AND label_fold LIKE ? ESCAPE '\'`
 		args = append(args, "%"+likeEscaper.Replace(f.labelQuery)+"%")
+	}
+	if f.conflicts {
+		query += ` AND EXISTS (SELECT 1 FROM app_state_snapshots c WHERE c.slot_id = app_state_slots.id AND c.revision = 0)`
 	}
 	if f.after != nil {
 		query += ` AND (updated_at, id) < (?, ?)`

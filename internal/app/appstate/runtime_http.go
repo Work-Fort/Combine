@@ -18,7 +18,7 @@ const (
 	// grantHeader carries the grant where the body is the raw bytes of a file.
 	grantHeader = "Combine-App-State-Grant"
 	// maxIndexBody is ample for the longest file index allowed.
-	maxIndexBody = 2 << 20
+	maxIndexBody = 4 << 20
 )
 
 func (m *Module) runtimeRoutes(mux *http.ServeMux) {
@@ -26,7 +26,7 @@ func (m *Module) runtimeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+runtime+"load", m.asGateway(maxBody, m.handleLoad))
 	mux.HandleFunc("GET "+runtime+"snapshots/{snapshot}/files/{sha256}", m.asGateway(maxBody, m.handleLoadFile))
 	mux.HandleFunc("POST "+runtime+"writes", m.asGateway(maxIndexBody, m.handleBeginWrite))
-	mux.HandleFunc("PUT "+runtime+"writes/{write}/files/{sha256}", m.asGateway(maxSnapshotSize+1, m.handleStoreFile))
+	mux.HandleFunc("PUT "+runtime+"writes/{write}/files/{sha256}", m.asGateway(MaxFileBytes+1, m.handleStoreFile))
 	mux.HandleFunc("POST "+runtime+"writes/{write}/complete", m.asGateway(maxBody, m.handleCompleteWrite))
 }
 

@@ -129,6 +129,30 @@ func (e *env) load(g *combinev1.AppStateGrant) *combinev1.AppStateSnapshot {
 	return resp.GetSnapshot()
 }
 
+// conflict checks the answer to a stale write.
+func (e *env) conflict(w *httptest.ResponseRecorder) *combinev1.AppStateConflict {
+	e.Helper()
+	var se combinev1.AppStateError
+	if err := wire.Unmarshal(w.Body.Bytes(), &se); err != nil || w.Code != http.StatusConflict ||
+		se.GetCode() != codeStaleRevision || se.GetConflict().GetSnapshotId() == "" {
+		e.Fatalf("got %d %s (%v), want a conflict", w.Code, w.Body, err)
+	}
+	return se.GetConflict()
+}
+
+// hasConflicts checks what the user sees of a slot's conflicts.
+func (e *env) hasConflicts(g *combinev1.AppStateGrant, want int32) {
+	e.Helper()
+	for query, listed := range map[string]bool{"": true, "?conflicts_only=true": want > 0} {
+		var resp combinev1.ListAppStateSlotsResponse
+		e.ok(g.GetUserId(), "GET", "slots"+query, "", &resp)
+		i := slices.IndexFunc(resp.GetSlots(), func(s *combinev1.AppStateSlot) bool { return s.GetId() == g.GetSlotId() })
+		if (i >= 0) != listed || listed && resp.GetSlots()[i].GetConflictCount() != want {
+			e.Errorf("slots%s = %v, want %d conflicts", query, resp.GetSlots(), want)
+		}
+	}
+}
+
 // stored counts the contents on disk, and checks that no transfer left a file.
 func (e *env) stored(want int) {
 	e.Helper()
@@ -401,35 +425,70 @@ func TestStaleWrite(t *testing.T) {
 		e.put(g, two.GetWriteId(), "from two")
 		won := &combinev1.CompleteAppStateWriteResponse{}
 		e.want(e.complete(g, two.GetWriteId()), http.StatusOK, "", won)
+		kept := ""
 		for range 2 {
-			e.want(e.complete(g, one.GetWriteId()), http.StatusConflict, "stale_revision", nil)
-			e.want(e.runtime("POST", "writes", nil, beginBody(g, 1, "one", index("a", "from one")), nil), http.StatusConflict, "stale_revision", nil)
+			for _, w := range []*httptest.ResponseRecorder{
+				e.complete(g, one.GetWriteId()),
+				e.runtime("POST", "writes", nil, beginBody(g, 1, "one", index("a", "from one")), nil),
+			} {
+				c := e.conflict(w)
+				if c.GetCurrentRevision() != 2 || kept != "" && c.GetSnapshotId() != kept {
+					e.Errorf("conflict = %v, want snapshot %q at revision 2", c, kept)
+				}
+				kept = c.GetSnapshotId()
+			}
 		}
 		if got := e.load(g); got.GetRevision() != 2 || !proto.Equal(got, won.GetSnapshot()) {
 			e.Errorf("load = %v, want %v", got, won.GetSnapshot())
 		}
-		e.stored(2) // not that of the stale write
+		e.stored(3)
+		e.hasConflicts(g, 1)
+
+		// The app cannot load the conflict, and going on from the old snapshot
+		// makes another one. The retries above are still answered alike.
+		e.want(e.runtime("GET", "snapshots/"+kept+"/files/"+sum("from one"), g, nil, nil), http.StatusNotFound, "not_found", nil)
+		later := e.begin(g, 1, "later", index("a", "from one, later"))
+		e.put(g, later.GetWriteId(), "from one, later")
+		if c := e.conflict(e.complete(g, later.GetWriteId())); c.GetSnapshotId() == kept || c.GetCurrentRevision() != 2 {
+			e.Errorf("second conflict = %v", c)
+		}
+		e.save(g, 2, "on", "a", "from two, later")
+		if c := e.conflict(e.complete(g, one.GetWriteId())); c.GetSnapshotId() != kept || c.GetCurrentRevision() != 2 {
+			e.Errorf("late retry = %v", c)
+		}
+		snap, err := e.m.store.snapshot(e.Context(), e.m.store.db, `s.id = ?`, kept)
+		if err != nil {
+			e.Fatal(err)
+		}
+		if p := snap.proto(); !p.GetConflict() || p.GetRevision() != 0 || p.GetBaseRevision() != 1 || p.GetFiles()[0].GetSha256() != sum("from one") {
+			e.Errorf("kept = %v", p)
+		}
 
 		// A revision that is not there yet is no better.
 		ahead := e.begin(g, 9, "ahead", nil)
-		e.want(e.complete(g, ahead.GetWriteId()), http.StatusConflict, "stale_revision", nil)
+		e.conflict(e.complete(g, ahead.GetWriteId()))
+		e.hasConflicts(g, 3)
 	})
 }
 
+// Several devices write at the same moment: one wins, and nothing is lost.
 func TestStaleWriteConcurrent(t *testing.T) {
 	onStores(t, func(e *env) {
 		g := grantFor("ann", e.create("ann", "prj_1", "app1", buildA, "one"))
-		var ids []string
-		for i := range 8 {
-			content := fmt.Sprint("content ", i)
-			begun := e.begin(g, 0, content, index("a", content))
-			e.put(g, begun.GetWriteId(), content)
-			ids = append(ids, begun.GetWriteId())
-		}
-		codes := make([]int, len(ids))
+		codes := make([]int, 8)
 		var wg sync.WaitGroup
-		for i, id := range ids {
-			wg.Go(func() { codes[i] = e.complete(g, id).Code })
+		for i := range codes {
+			wg.Go(func() {
+				content := fmt.Sprint("content ", i)
+				var begun combinev1.BeginAppStateWriteResponse
+				w := e.runtime("POST", "writes", nil, beginBody(g, 0, content, index("a", content)), nil)
+				if err := wire.Unmarshal(w.Body.Bytes(), &begun); err != nil || w.Code != http.StatusOK {
+					e.Errorf("begin = %d %s", w.Code, w.Body)
+					return
+				}
+				e.put(g, begun.GetWriteId(), content)
+				codes[i] = e.complete(g, begun.GetWriteId()).Code
+			})
 		}
 		wg.Wait()
 		slices.Sort(codes)
@@ -439,7 +498,8 @@ func TestStaleWriteConcurrent(t *testing.T) {
 		if got := e.load(g).GetRevision(); got != 1 {
 			e.Errorf("revision = %d, want 1", got)
 		}
-		e.stored(1)
+		e.stored(8)
+		e.hasConflicts(g, 7)
 	})
 }
 
@@ -568,7 +628,7 @@ func TestWriteRules(t *testing.T) {
 			return []*combinev1.AppStateFile{{Path: path, Sha256: buildA, Size: size}}
 		}
 		var many []*combinev1.AppStateFile
-		for i := range maxSnapshotFiles + 1 {
+		for i := range e.limits.SnapshotFiles + 1 {
 			many = append(many, index(fmt.Sprint(i), "")...)
 		}
 		long := strings.Repeat("a", maxPathLength)
@@ -583,9 +643,9 @@ func TestWriteRules(t *testing.T) {
 				e.Errorf("%s = %d %s", name, w.Code, w.Body)
 			}
 		}
-		half := int64(maxSnapshotSize / 2)
+		half := e.limits.SnapshotBytes / 2
 		for name, files := range map[string][]*combinev1.AppStateFile{
-			"many files": many, "large file": one("a", maxSnapshotSize+1), "overflow": append(one("a", 1<<62), one("b", 1<<62)...),
+			"many files": many, "large file": one("a", e.limits.SnapshotBytes+1), "overflow": append(one("a", 1<<62), one("b", 1<<62)...),
 			"large sum": append(one("a", half), append(one("b", half), index("c", "x")...)...), "large index": one(strings.Repeat("a", maxIndexBody), 1),
 		} {
 			if w := e.runtime("POST", "writes", nil, beginBody(g, 0, "k", files), nil); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), codeTooLarge) {
@@ -604,6 +664,12 @@ func TestWriteRules(t *testing.T) {
 				e.Errorf("%s = %d %s", name, w.Code, w.Body)
 			}
 		}
+		e.begin(g, 0, "fits", index("a", "1234", "b", "5678"))
+		e.limits.SnapshotFiles = 1
+		e.want(e.runtime("POST", "writes", nil, beginBody(g, 0, "k", index("a", "1", "b", "2")), nil), http.StatusRequestEntityTooLarge, "too_large", nil)
+		e.limits.SnapshotFiles, e.limits.SnapshotBytes = 256, 7
+		e.want(e.runtime("POST", "writes", nil, beginBody(g, 0, "k", index("a", "1234", "b", "5678")), nil), http.StatusRequestEntityTooLarge, "too_large", nil)
+		e.limits.SnapshotBytes = 32 << 20
 		// The limits themselves are fine.
 		e.begin(g, 0, "k", append(one(long, half), append(one("b", half), many[3:]...)...))
 	})

@@ -238,6 +238,7 @@ func staticSettings(cfg *Config) map[string]domain.StaticSetting {
 	}
 	if cfg.LocalMode {
 		out[domain.SettingWebBundleBudget] = domain.StaticSetting{Value: domain.LocalWebBundleBudget, Source: domain.SettingFromDefault}
+		out[domain.SettingAppStateBudget] = domain.StaticSetting{Value: domain.LocalAppStateBudget, Source: domain.SettingFromDefault}
 	}
 	return out
 }

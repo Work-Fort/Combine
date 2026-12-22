@@ -22,7 +22,8 @@ type StatsServer struct { //nolint:revive
 
 // NewStatsServer returns a new StatsServer. Besides the collectors registered
 // across Combine it serves combine_build_info and combine_database_up, which
-// pings the context's store on every scrape, and the space of web bundles.
+// pings the context's store on every scrape, and the space of web bundles and
+// of app state if that is on.
 //
 // It listens on stats.listen_addr, localhost:23233 by default: set it to a
 // reachable address (for example 0.0.0.0:23233 on an internal network) before
@@ -31,7 +32,10 @@ func NewStatsServer(ctx context.Context) (*StatsServer, error) {
 	cfg := config.FromContext(ctx)
 	collectors := livenessCollectors(domain.StoreFromContext(ctx))
 	if be := backend.FromContext(ctx); be != nil {
-		collectors = append(collectors, bundleCollector{be.Bundles()})
+		collectors = append(collectors, spaceCollector{bundleUsedDesc, bundleBudgetDesc, be.Bundles()})
+	}
+	if state, ok := ctx.Value(appStateKey{}).(Space); ok {
+		collectors = append(collectors, spaceCollector{appStateUsedDesc, appStateBudgetDesc, state})
 	}
 	if err := register(prometheus.DefaultRegisterer, collectors); err != nil {
 		return nil, err

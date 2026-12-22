@@ -64,6 +64,27 @@ var definitions = []Definition{
 		strconv.Itoa(domain.DefaultWebBundleKeepUnpromoted), intParser(1, domain.MaxWebBundleKeepUnpromoted),
 	},
 	{
+		domain.SettingAppStateSnapshotFiles, fmt.Sprintf("Files that one snapshot of app state may have (1 to %d)", domain.MaxAppStateSnapshotFiles),
+		strconv.Itoa(domain.DefaultAppStateSnapshotFiles), intParser(1, domain.MaxAppStateSnapshotFiles),
+	},
+	{domain.SettingAppStateSnapshotSize, "Size that one snapshot of app state may have (at most 1GiB)", domain.DefaultAppStateSnapshotSize, parseAppStateSnapshotSize},
+	{
+		domain.SettingAppStateUserLimit, "Space for the app state of each user (e.g. 512MiB). Writes over it are refused; nothing is deleted to make room", domain.DefaultAppStateUserLimit,
+		parseWebBundleBudget,
+	},
+	{
+		domain.SettingAppStateBudget, "Space for the app state of all users together (e.g. 20GiB). Writes over it are refused; nothing is deleted to make room", domain.DefaultAppStateBudget,
+		parseWebBundleBudget,
+	},
+	{
+		domain.SettingAppStateWritesPerMinute, fmt.Sprintf("How often a slot of app state can be written in a minute (1 to %d)", domain.MaxAppStateWritesPerMinute),
+		strconv.Itoa(domain.DefaultAppStateWritesPerMinute), intParser(1, domain.MaxAppStateWritesPerMinute),
+	},
+	{
+		domain.SettingAppStateKeepSnapshots, fmt.Sprintf("Newest snapshots of app state to keep per slot (1 to %d). Conflicts are kept besides, until the user discards them", domain.MaxAppStateKeepSnapshots),
+		strconv.Itoa(domain.DefaultAppStateKeepSnapshots), intParser(1, domain.MaxAppStateKeepSnapshots),
+	},
+	{
 		domain.SettingHiveSyncInterval, fmt.Sprintf("How often to sync teams from Hive (%s to %s)", domain.MinHiveSyncInterval, domain.MaxHiveSyncInterval), domain.DefaultHiveSyncInterval.String(),
 		durationParser(func(d time.Duration) error {
 			return domain.TeamSyncSettings{Interval: d, StaleAfter: domain.DefaultHiveTeamStaleAfter}.Validate()
@@ -152,6 +173,14 @@ func parseRefFormat(v string) (string, error) {
 func parseWebBundleBudget(v string) (string, error) {
 	n, err := domain.ParseWebBundleBudget(v)
 	return domain.FormatWebBundleBudget(n), err
+}
+
+func parseAppStateSnapshotSize(v string) (string, error) {
+	n, err := domain.ParseWebBundleBudget(v)
+	if err != nil || n < 1 || n > domain.MaxAppStateSnapshotSize {
+		return "", errors.New("must be a size from 1 to 1GiB, such as 32MiB")
+	}
+	return domain.FormatWebBundleBudget(n), nil
 }
 
 func intParser(lowest, highest int) func(string) (string, error) {

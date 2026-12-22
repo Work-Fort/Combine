@@ -59,7 +59,7 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 - Services with the role `admin`, such as Flow, get `agent-key:manage`, `repo:read`, `pr:read`, `pr:write`, `issue:read` and `issue:write`, so they cannot push or merge. Servers seeded by an older version, which gave only `agent-key:manage`, keep their saved policy and key scopes.
 - The service with the role `app-gateway` (deprecated name: `arcade-gateway`), such as Pylon, gets exactly `bundle:read` and `bundle:act-for-user`.
 - A file with `"update": true` adds an app gateway to a server that is already set up. Besides `schema` and `service` it needs exactly one identity with the role `app-gateway` and one key; the rest is ignored. A new key replaces the one a seed gave before. Each key is applied once, so a revoked key stays revoked until the file has a new one. A bad update is logged and changes nothing. A server without a policy refuses an update and exits.
-- Web bundles get 20GiB by default (`web_bundle_budget`), and app state is on (`--app-state-enabled=false` turns it off).
+- Web bundles get 20GiB by default (`web_bundle_budget`), and app state is on (`--app-state-enabled=false` turns it off) with 5GiB for all users together (`web_app_state_budget`).
 - `<principal_prefix>*`, such as `local-worker-*`, gets `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read` and `issue:write`.
 - `--policy-file`, `--bootstrap-admin` and `--bootstrap-super-admin` are refused.
 
@@ -222,6 +222,14 @@ A person who signed in through OIDC may open a game if they are a member of the 
 - A service with `bundle:read` and `bundle:act-for-user` can set `X-WorkFort-User-Subject` to read with that user's access.
 - `404 not_found`: the project is unknown or hidden from the caller, or the app has no builds. `403`: the caller may see the project but holds neither right on the app.
 - The cleanup removes old builds that were never promoted. Treat a build that is not listed as gone; do not retry.
+
+## Listing Promoted Apps
+
+`POST /api/v1/bundles/promoted` with a `ListPromotedWebBundlesRequest` returns what is live, one entry per app and channel, sorted by title. Page size: 50 by default, at most 500.
+
+- Only for a person who signed in, by their own access, or a service with `bundle:act-for-user` that sets `X-WorkFort-User-Subject`. The service sees only apps for which it has `bundle:read`. Others get `403`.
+- Set `all_projects` or `project_ids`, not both (`400`). With neither the list is empty.
+- `team_ids`, `channel` and `title_query` (title or team display name) narrow the list before paging.
 
 ## Uploading Web Bundles for an Owner
 

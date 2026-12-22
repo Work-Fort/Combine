@@ -95,6 +95,13 @@ func TestLocalMode(t *testing.T) {
 		if got := cfg.StaticSettings[domain.SettingWebBundleBudget]; cfg.AppStateEnabled != c.state || got.Value != c.budget {
 			t.Errorf("%v, app state %q: on = %t, budget = %+v", c.args, c.env, cfg.AppStateEnabled, got)
 		}
+		wantState := ""
+		if c.budget != "" {
+			wantState = domain.LocalAppStateBudget
+		}
+		if got := cfg.StaticSettings[domain.SettingAppStateBudget]; got.Value != wantState {
+			t.Errorf("%v, app state %q: app state budget = %+v, want %q", c.args, c.env, got, wantState)
+		}
 	}
 
 	// A typo must not start the server without the policy.

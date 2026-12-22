@@ -139,7 +139,15 @@ func (m *Module) write(w http.ResponseWriter, r *http.Request, resp proto.Messag
 			refused = &apiError{http.StatusInternalServerError, codeInternal, "internal error"}
 		}
 		status = refused.status
-		resp = &combinev1.AppStateError{Code: refused.code, Message: refused.message}
+		body := &combinev1.AppStateError{Code: refused.code, Message: refused.message}
+		var detailed *detailedError
+		if errors.As(err, &detailed) {
+			body.Conflict, body.RetryAfterSeconds = detailed.conflict, detailed.retryAfter
+		}
+		if body.GetRetryAfterSeconds() > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(body.GetRetryAfterSeconds())))
+		}
+		resp = body
 	}
 	body, err := wire.Marshal(resp)
 	if err != nil {

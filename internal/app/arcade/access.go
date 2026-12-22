@@ -83,18 +83,53 @@ func (a *Access) MaySee(ctx context.Context, user domain.Player, c domain.WebBun
 }
 
 // allows is the rule behind MayOpen and MaySee: opened tells whether the team
-// opened the thing in question to every signed-in user. That only counts while
-// the project has a team, which could close it again.
+// opened the thing in question to every signed-in user.
 func (a *Access) allows(ctx context.Context, user domain.Player, projectID string, opened func() (bool, error)) (bool, error) {
+	v := a.Viewer(ctx, user)
 	switch {
-	case a == nil || user.Subject == "" || projectID == "":
-		return false, nil
-	case a.Projects(ctx, user).Has(projectID):
+	case v.own.Has(projectID):
 		return true, nil
-	case a.channels == nil || a.owner == "" && !a.policies.Snapshot(ctx).Teams.HasProject(projectID):
+	case !v.mayBeOpened(projectID) || a.channels == nil:
 		return false, nil
 	}
 	return opened()
+}
+
+// Viewer returns what user may see, to filter a list by the rule of MaySee
+// without a query for each entry. Use it for one request only.
+func (a *Access) Viewer(ctx context.Context, user domain.Player) Viewer {
+	if a == nil || user.Subject == "" {
+		return Viewer{}
+	}
+	v := Viewer{own: a.Projects(ctx, user), signedIn: true, local: a.owner != ""}
+	if !v.local {
+		v.teams = a.policies.Snapshot(ctx).Teams
+	}
+	return v
+}
+
+// Viewer is a user who looks at a list. The zero value sees nothing.
+type Viewer struct {
+	own             Projects
+	teams           *policy.Teams
+	signedIn, local bool
+}
+
+// MaySee is Access.MaySee for a channel of a project whose visibility is known.
+func (v Viewer) MaySee(projectID, visibility string) bool {
+	return v.own.Has(projectID) || visibility == domain.VisibilitySignedIn && v.mayBeOpened(projectID)
+}
+
+// Owner returns the names of a project and of the team that owns it. They are
+// empty on a local server without a Hive.
+func (v Viewer) Owner(projectID string) policy.ProjectOwner {
+	return v.teams.Owner(projectID)
+}
+
+// mayBeOpened reports whether what a team opened counts for this user. It only
+// does while the project has a team, which could close it again.
+func (v Viewer) mayBeOpened(projectID string) bool {
+	return v.signedIn && projectID != "" && (v.local || v.teams.HasProject(projectID))
 }
 
 // Projects returns the projects of the teams that player is a member of: they

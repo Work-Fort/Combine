@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // States of a write.
@@ -24,8 +25,9 @@ type file struct {
 
 type snapshot struct {
 	id, slotID             string
-	revision, baseRevision int64
+	revision, baseRevision int64 // revision is 0 for a conflict
 	createdAt              int64 // Unix microseconds
+	size                   int64 // of all files; not set when read
 	files                  []file
 }
 
@@ -34,7 +36,10 @@ type write struct {
 	key, fingerprint   string
 	expectedRevision   int64
 	state, snapshotID  string
-	expiresAt          int64 // Unix microseconds
+	size               int64 // of all files
+	resultRevision     int64 // the slot's revision when the write finished
+	// Unix microseconds
+	createdAt, finishedAt, expiresAt int64
 }
 
 // content is one distinct content of an open write.
@@ -58,15 +63,25 @@ func (s *store) locked(ctx context.Context, userID string, fn func(tx tx) error)
 	}
 	defer sqlTx.Rollback() //nolint: errcheck // no effect after the commit
 	t := tx{sqlTx, s}
-	if s.postgres { // SQLite has one writer at a time
-		if _, err := t.exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "app_state:"+userID); err != nil {
-			return fmt.Errorf("lock app state: %w", err)
-		}
+	if err := t.lock(ctx, "app_state:"+userID); err != nil {
+		return err
 	}
 	if err := fn(t); err != nil {
 		return err
 	}
 	return sqlTx.Commit()
+}
+
+// lock keeps other transactions that take the same lock waiting until this one
+// ends. SQLite has one writer at a time anyway.
+func (t tx) lock(ctx context.Context, name string) error {
+	if !t.s.postgres {
+		return nil
+	}
+	if _, err := t.exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, name); err != nil {
+		return fmt.Errorf("lock app state: %w", err)
+	}
+	return nil
 }
 
 // exec returns the number of rows it changed.
@@ -136,10 +151,11 @@ func (s *store) currentSnapshot(ctx context.Context, slotID string) (*snapshot, 
 }
 
 // fileSize returns errNotFound unless a snapshot of the slot has the content.
+// Conflicts do not count: only the user can get at them.
 func (s *store) fileSize(ctx context.Context, slotID, snapshotID, sha string) (int64, error) {
 	var size int64
 	err := s.db.QueryRowContext(ctx, s.bind(`SELECT f.size FROM app_state_snapshot_files f JOIN app_state_snapshots s ON s.id = f.snapshot_id
-		WHERE s.id = ? AND s.slot_id = ? AND f.sha256 = ? LIMIT 1`), snapshotID, slotID, sha).Scan(&size)
+		WHERE s.id = ? AND s.slot_id = ? AND s.revision > 0 AND f.sha256 = ? LIMIT 1`), snapshotID, slotID, sha).Scan(&size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errNotFound
 	}
@@ -152,9 +168,10 @@ func (s *store) fileSize(ctx context.Context, slotID, snapshotID, sha string) (i
 // write returns nil if there is none.
 func (s *store) write(ctx context.Context, q rowQuerier, where string, args ...any) (*write, error) {
 	var w write
-	err := q.QueryRowContext(ctx, s.bind(`SELECT id, user_id, slot_id, idempotency_key, fingerprint, expected_revision, state, snapshot_id, expires_at
-		FROM app_state_writes WHERE `+where), args...).
-		Scan(&w.id, &w.userID, &w.slotID, &w.key, &w.fingerprint, &w.expectedRevision, &w.state, &w.snapshotID, &w.expiresAt)
+	err := q.QueryRowContext(ctx, s.bind(`SELECT id, user_id, slot_id, idempotency_key, fingerprint, expected_revision, state, snapshot_id,
+		size, result_revision, created_at, finished_at, expires_at FROM app_state_writes WHERE `+where), args...).
+		Scan(&w.id, &w.userID, &w.slotID, &w.key, &w.fingerprint, &w.expectedRevision, &w.state, &w.snapshotID,
+			&w.size, &w.resultRevision, &w.createdAt, &w.finishedAt, &w.expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -176,9 +193,9 @@ func (s *store) slotWrite(ctx context.Context, q rowQuerier, slotID, writeID str
 
 // insertWrite marks the contents as present that the slot already has.
 func (t tx) insertWrite(ctx context.Context, w write, files []file) error {
-	if _, err := t.exec(ctx, `INSERT INTO app_state_writes (id, user_id, slot_id, idempotency_key, fingerprint, expected_revision, state, snapshot_id, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.id, w.userID, w.slotID, w.key, w.fingerprint, w.expectedRevision, w.state, w.snapshotID, w.expiresAt); err != nil {
+	if _, err := t.exec(ctx, `INSERT INTO app_state_writes (id, user_id, slot_id, idempotency_key, fingerprint, expected_revision, state, snapshot_id, size, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.id, w.userID, w.slotID, w.key, w.fingerprint, w.expectedRevision, w.state, w.snapshotID, w.size, w.createdAt, w.expiresAt); err != nil {
 		return fmt.Errorf("insert write: %w", err)
 	}
 	for _, f := range files {
@@ -247,27 +264,32 @@ func (t tx) deleteWrite(ctx context.Context, writeID string) error {
 }
 
 // finishWrite keeps the result of a write, and forgets its files.
-func (t tx) finishWrite(ctx context.Context, writeID, state, snapshotID string, expiresAt int64) error {
+func (t tx) finishWrite(ctx context.Context, writeID, state, snapshotID string, revision int64, now time.Time) error {
 	if _, err := t.exec(ctx, `DELETE FROM app_state_write_files WHERE write_id = ?`, writeID); err != nil {
 		return fmt.Errorf("finish write: %w", err)
 	}
-	if _, err := t.exec(ctx, `UPDATE app_state_writes SET state = ?, snapshot_id = ?, expires_at = ? WHERE id = ?`,
-		state, snapshotID, expiresAt, writeID); err != nil {
+	if _, err := t.exec(ctx, `UPDATE app_state_writes SET state = ?, snapshot_id = ?, result_revision = ?, finished_at = ?, expires_at = ? WHERE id = ?`,
+		state, snapshotID, revision, now.UnixMicro(), now.Add(resultTTL).UnixMicro(), writeID); err != nil {
 		return fmt.Errorf("finish write: %w", err)
 	}
 	return nil
 }
 
-// publish makes the files of a write the slot's current snapshot.
-func (t tx) publish(ctx context.Context, w *write, snap snapshot) error {
-	if _, err := t.exec(ctx, `INSERT INTO app_state_snapshots (id, slot_id, revision, base_revision, created_at) VALUES (?, ?, ?, ?, ?)`,
-		snap.id, snap.slotID, snap.revision, snap.baseRevision, snap.createdAt); err != nil {
+// insertSnapshot keeps the files of a write as a snapshot.
+func (t tx) insertSnapshot(ctx context.Context, writeID string, snap snapshot) error {
+	if _, err := t.exec(ctx, `INSERT INTO app_state_snapshots (id, slot_id, revision, base_revision, created_at, size) VALUES (?, ?, ?, ?, ?, ?)`,
+		snap.id, snap.slotID, snap.revision, snap.baseRevision, snap.createdAt, snap.size); err != nil {
 		return fmt.Errorf("insert snapshot: %w", err)
 	}
 	if _, err := t.exec(ctx, `INSERT INTO app_state_snapshot_files (snapshot_id, path, user_id, sha256, size)
-		SELECT ?, path, user_id, sha256, size FROM app_state_write_files WHERE write_id = ?`, snap.id, w.id); err != nil {
+		SELECT ?, path, user_id, sha256, size FROM app_state_write_files WHERE write_id = ?`, snap.id, writeID); err != nil {
 		return fmt.Errorf("insert files of a snapshot: %w", err)
 	}
+	return nil
+}
+
+// switchSlot makes a snapshot the slot's current one.
+func (t tx) switchSlot(ctx context.Context, snap snapshot) error {
 	n, err := t.exec(ctx, `UPDATE app_state_slots SET current_revision = ?, updated_at = ? WHERE id = ? AND current_revision = ?`,
 		snap.revision, snap.createdAt, snap.slotID, snap.baseRevision)
 	if err != nil {
@@ -277,6 +299,79 @@ func (t tx) publish(ctx context.Context, w *write, snap snapshot) error {
 		return errors.New("switch slot: its revision changed under the lock")
 	}
 	return nil
+}
+
+// oldSnapshots returns what rotation removes from a slot if it keeps the given
+// number of its newest snapshots, and the size of that. It never returns a
+// conflict: only the user discards those. Whatever else must stay, such as a
+// snapshot that another user was promised, has to be left out here.
+func (s *store) oldSnapshots(ctx context.Context, q rowQuerier, slotID string, keep int) (ids []string, size int64, err error) {
+	rows, err := q.QueryContext(ctx, s.bind(`SELECT id, size FROM app_state_snapshots WHERE slot_id = ? AND revision > 0 ORDER BY revision DESC`), slotID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list old snapshots: %w", err)
+	}
+	defer rows.Close()
+	for n := 1; rows.Next(); n++ {
+		var id string
+		var bytes int64
+		if err := rows.Scan(&id, &bytes); err != nil {
+			return nil, 0, fmt.Errorf("list old snapshots: %w", err)
+		}
+		if n > keep {
+			ids = append(ids, id)
+			size += bytes
+		}
+	}
+	return ids, size, rows.Err()
+}
+
+func (t tx) deleteSnapshots(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		if _, err := t.exec(ctx, `DELETE FROM app_state_snapshots WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("delete old snapshot: %w", err)
+		}
+	}
+	return nil
+}
+
+// usage returns the size of all snapshots of a user, or of everyone if userID is
+// empty, and how much writes in progress add to it. Contents count each time they
+// are used, so usage tells nobody what is stored already.
+func (s *store) usage(ctx context.Context, q rowQuerier, userID string, now int64) (kept, reserved int64, err error) {
+	snapshots := `SELECT CAST(COALESCE(SUM(size), 0) AS BIGINT) FROM app_state_snapshots`
+	writes := `SELECT CAST(COALESCE(SUM(size), 0) AS BIGINT) FROM app_state_writes WHERE state = 'open' AND expires_at > ?`
+	var args []any
+	if userID != "" {
+		snapshots += ` WHERE slot_id IN (SELECT id FROM app_state_slots WHERE user_id = ?)`
+		writes += ` AND user_id = ?`
+		args = []any{userID}
+	}
+	if err := q.QueryRowContext(ctx, s.bind(snapshots), args...).Scan(&kept); err != nil {
+		return 0, 0, fmt.Errorf("add up snapshots: %w", err)
+	}
+	if err := q.QueryRowContext(ctx, s.bind(writes), append([]any{now}, args...)...).Scan(&reserved); err != nil {
+		return 0, 0, fmt.Errorf("add up writes: %w", err)
+	}
+	return kept, reserved, nil
+}
+
+// recentWrites returns when the slot's last writes began, newest first.
+func (s *store) recentWrites(ctx context.Context, q rowQuerier, slotID string, after int64, limit int) ([]int64, error) {
+	rows, err := q.QueryContext(ctx, s.bind(`SELECT created_at FROM app_state_writes WHERE slot_id = ? AND created_at > ?
+		ORDER BY created_at DESC LIMIT ?`), slotID, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list recent writes: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var at int64
+		if err := rows.Scan(&at); err != nil {
+			return nil, fmt.Errorf("list recent writes: %w", err)
+		}
+		out = append(out, at)
+	}
+	return out, rows.Err()
 }
 
 func (s *store) expiredWrites(ctx context.Context, now int64) ([]write, error) {
