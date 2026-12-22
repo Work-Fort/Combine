@@ -141,6 +141,10 @@ type WebBundleStore interface {
 	// CreateWebBundlePromotion adds a revision. It returns ErrAlreadyExists if
 	// the channel has that revision.
 	CreateWebBundlePromotion(ctx context.Context, p *WebBundlePromotion) error
+	// ListPromotedWebBundles returns, once each, the bundles that are live on any
+	// channel and those to roll back to: per channel the last one promoted that
+	// differs from the live one.
+	ListPromotedWebBundles(ctx context.Context) ([]WebBundle, error)
 
 	GetWebBundleUpload(ctx context.Context, id string) (*WebBundleUpload, error)
 	GetWebBundleUploadByJob(ctx context.Context, job WebBundleJob) (*WebBundleUpload, error)

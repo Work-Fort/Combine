@@ -99,6 +99,7 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 		return nil, err
 	}
 	if promoted {
+		s.wakeBackup()
 		s.logger.Info("promoted a web bundle", "project", live.ProjectID, "app", live.AppID, "channel", live.Channel,
 			"revision", live.Revision, "source_sha", live.SourceSHA, "digest", live.Digest, "principal", by)
 	}
