@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -138,6 +139,46 @@ func TestCIDispatchCLI(t *testing.T) {
 		{"org/app", "check.yml", "--input", "=x"},
 		{"org/app", "check.yml", "--input", "a=1", "--input", "a=2"},
 	} {
+		if _, err := run(args...); err == nil || sent != "" {
+			t.Errorf("%v = %v, sent %q", args, err, sent)
+		}
+	}
+}
+
+func TestCICancelCLI(t *testing.T) {
+	t.Setenv("COMBINE_TOKEN", "cbk_testtoken")
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = r.Method + " " + r.URL.RequestURI()
+		if strings.Contains(r.URL.Path, "/900/") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"run already finished: run 900"}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"repo":"org/app","run_id":901,"force":` + strconv.FormatBool(r.URL.Query().Get("force") == "true") + `}`))
+	}))
+	defer srv.Close()
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		sent = ""
+		return runCLICmd(t, NewCICmd(), "", append(append([]string{"cancel"}, args...), "--server-url", srv.URL)...)
+	}
+
+	const path = "POST /api/v1/repos/org/app/ci/runs/901/cancel"
+	if out, err := run("org/app", "--run", "901"); err != nil || out != "cancelling run 901\n" || sent != path {
+		t.Errorf("cancel = %q, %v (sent %s)", out, err, sent)
+	}
+	if out, err := run("org/app", "--run", "901", "--force"); err != nil || out != "force-cancelling run 901\n" || sent != path+"?force=true" {
+		t.Errorf("cancel --force = %q, %v (sent %s)", out, err, sent)
+	}
+	if out, err := run("org/app", "--run", "901", "--json"); err != nil || !strings.Contains(out, `"run_id": 901`) {
+		t.Errorf("cancel --json = %q, %v", out, err)
+	}
+	if _, err := run("org/app", "--run", "900"); err == nil || !strings.Contains(err.Error(), "run already finished") {
+		t.Errorf("finished run = %v", err)
+	}
+	for _, args := range [][]string{{"org/app"}, {"--run", "901"}, {"org/app", "--run", "-1"}} {
 		if _, err := run(args...); err == nil || sent != "" {
 			t.Errorf("%v = %v, sent %q", args, err, sent)
 		}

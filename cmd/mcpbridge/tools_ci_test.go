@@ -58,3 +58,38 @@ func TestDispatchCIWorkflowTool(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelCIRunTool(t *testing.T) {
+	t.Setenv("COMBINE_TOKEN", "cbk_testtoken")
+	var requested string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = r.Method + " " + r.URL.RequestURI()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"run_id":901}`))
+	}))
+	defer srv.Close()
+	c, err := apiclient.New(apiclient.Config{ServerURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := server.NewMCPServer("combine", "test", server.WithToolCapabilities(true))
+	registerCITools(s, &apiClient{Client: c})
+	const path = "POST /api/v1/repos/org/app/ci/runs/901/cancel"
+	for _, tc := range []struct {
+		args map[string]any
+		want string // empty when the call is refused
+	}{
+		{map[string]any{"repo": "org/app", "run": float64(901)}, path},
+		{map[string]any{"repo": "org/app", "run": float64(901), "force": true}, path + "?force=true"},
+		{map[string]any{"repo": "org/app"}, ""},
+		{map[string]any{"run": float64(901)}, ""},
+	} {
+		requested = ""
+		var req mcp.CallToolRequest
+		req.Params.Name, req.Params.Arguments = "cancel_ci_run", tc.args
+		res, err := s.GetTool(req.Params.Name).Handler(t.Context(), req)
+		if err != nil || res.IsError != (tc.want == "") || requested != tc.want {
+			t.Errorf("%v = %+v, %v; requested %q, want %q", tc.args, res, err, requested, tc.want)
+		}
+	}
+}

@@ -63,6 +63,7 @@ combine repos forge history org/repo                         # revisions, newest
 combine ci checks org/repo --pr 12                           # CI checks of a PR (or --sha <sha>), with run and job IDs (repo:read)
 combine ci logs org/repo --job 123456                        # failed steps' log, cut to the failures (--full: whole log; --json: with excerpt)
 combine ci rerun org/repo --run 987654                       # re-run failed jobs of a finished run, max 2 per commit (repo:write)
+combine ci cancel org/repo --run 987654                      # cancel a running workflow run; --force if it ignores that (repo:write)
 combine ci dispatch org/repo check.yml --ref my-branch --input arch=arm64  # start a workflow_dispatch workflow; prints the run ID and URL (repo:write)
 
 combine upstream prs list org/repo --state open              # PRs on the GitHub upstream, e.g. Dependabot (pr:read)

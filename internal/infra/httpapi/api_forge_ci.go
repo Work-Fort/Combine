@@ -25,6 +25,7 @@ func registerForgeCIRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/ci/checks", handleForgeCIChecks).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/ci/jobs/{job_id:[0-9]+}/log", handleForgeCIJobLog).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/ci/runs/{run_id:[0-9]+}/rerun-failed", handleForgeCIRerun).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/ci/runs/{run_id:[0-9]+}/cancel", handleForgeCICancel).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch", handleForgeCIDispatch).Methods("POST")
 }
 
@@ -58,7 +59,8 @@ func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	case errors.Is(err, domain.ErrForgeDispatchRejected):
 		status = http.StatusUnprocessableEntity
-	case errors.Is(err, domain.ErrForgeCIRunInProgress):
+	case errors.Is(err, domain.ErrForgeCIRunInProgress), errors.Is(err, domain.ErrForgeCIRunFinished),
+		errors.Is(err, domain.ErrForgeCICancelRejected):
 		status = http.StatusConflict
 	case errors.Is(err, domain.ErrForgeAccessDenied), errors.Is(err, domain.ErrForgeTokenUnavailable):
 		status = http.StatusFailedDependency
@@ -153,6 +155,33 @@ func handleForgeCIRerun(w http.ResponseWriter, r *http.Request) {
 	var req backend.ForgeRerunRequest
 	req.ActorID, req.ActorName = ciActor(ctx)
 	res, err := backend.FromContext(ctx).RerunForgeFailedJobs(ctx, name, runID, req)
+	if err != nil {
+		writeForgeCIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+func handleForgeCICancel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:write", name, "") {
+		return
+	}
+	runID, err := strconv.ParseInt(mux.Vars(r)["run_id"], 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid run id"})
+		return
+	}
+	var req backend.ForgeCancelRequest
+	if raw := r.URL.Query().Get("force"); raw != "" {
+		if req.Force, err = strconv.ParseBool(raw); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "force must be true or false"})
+			return
+		}
+	}
+	req.ActorID, req.ActorName = ciActor(ctx)
+	res, err := backend.FromContext(ctx).CancelForgeRun(ctx, name, runID, req)
 	if err != nil {
 		writeForgeCIError(w, r, err)
 		return

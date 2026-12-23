@@ -10,7 +10,8 @@ import (
 )
 
 // The CI part of the forge port reads a repository's check results and job
-// logs on its upstream forge and re-runs failed jobs. Adapters use the
+// logs on its upstream forge, re-runs failed jobs, and starts and cancels
+// workflow runs. Adapters use the
 // repository's upstream token, which never leaves the daemon.
 
 var (
@@ -25,6 +26,14 @@ var (
 	// ErrForgeCIRunInProgress is returned when re-running the failed jobs
 	// of a workflow run that has not finished.
 	ErrForgeCIRunInProgress = errors.New("workflow run is still in progress")
+
+	// ErrForgeCIRunFinished is returned when cancelling a workflow run that
+	// has already finished.
+	ErrForgeCIRunFinished = errors.New("run already finished")
+
+	// ErrForgeCICancelRejected is returned when the forge refuses to cancel a
+	// workflow run in its present state, though it has not finished.
+	ErrForgeCICancelRejected = errors.New("the forge refused to cancel the run")
 
 	// ErrForgeDispatchRejected is returned when the forge refuses to start a
 	// workflow as asked, e.g. for an unknown ref or bad inputs.
@@ -172,6 +181,11 @@ type ForgeCI interface {
 	GetRun(ctx context.Context, repo ForgeRepoRef, runID int64) (*ForgeRun, error)
 	// RerunFailedJobs re-runs the failed jobs of a finished workflow run.
 	RerunFailedJobs(ctx context.Context, repo ForgeRepoRef, runID int64) error
+	// CancelRun asks the forge to cancel a workflow run, which stops some time
+	// later. force is for runs that do not react to a normal cancel. A finished
+	// run is ErrForgeCIRunFinished; other states the forge cannot cancel are
+	// ErrForgeCICancelRejected.
+	CancelRun(ctx context.Context, repo ForgeRepoRef, runID int64, force bool) error
 	// DispatchWorkflow starts a run of a workflow that allows manual starts.
 	// The run is nil, without an error, when the forge started it but it
 	// could not be told which run it is; callers must not start it again.
