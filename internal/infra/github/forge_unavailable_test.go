@@ -166,6 +166,10 @@ func TestForgeWritesAreNotRetried(t *testing.T) {
 		{"POST", "/repos/acme/app/actions/runs/900/rerun-failed-jobs", func(f *Forge) error {
 			return f.RerunFailedJobs(t.Context(), appRef, 900)
 		}},
+		{"POST", "/repos/acme/app/actions/workflows/check.yml/dispatches", func(f *Forge) error {
+			_, err := f.DispatchWorkflow(t.Context(), appRef, domain.ForgeDispatch{Workflow: "check.yml", Ref: "main"})
+			return err
+		}},
 	} {
 		o := &failingGitHub{method: tc.method, pathPart: tc.path, status: 503, retryAfter: "0", fails: 5}
 		checkUnavailable(t, tc.call(retryingForge(t, o)), 503)
