@@ -22,6 +22,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	gitb "github.com/Work-Fort/Combine/internal/infra/git"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
@@ -107,12 +108,13 @@ func withParams(next http.Handler) http.Handler {
 }
 
 // GitController is a router for git services.
-func GitController(_ context.Context, r *mux.Router) {
+func GitController(ctx context.Context, r *mux.Router) {
+	logger := log.FromContext(ctx)
 	basePrefix := "/{repo:.*}"
 	for _, route := range gitRoutes {
 		// NOTE: withParam must always be the outermost wrapper, otherwise the
 		// request vars will not be set.
-		r.Handle(basePrefix+route.path, withParams(withAccess(route)))
+		r.Handle(basePrefix+route.path, withParams(withAccessLog(logger, withAccess(route))))
 	}
 
 	// Handle go-get
@@ -171,6 +173,12 @@ var gitRoutes = []GitRoute{
 		method:  []string{http.MethodPost},
 		handler: serviceLfsBasicVerify,
 		path:    "/info/lfs/objects/basic/verify",
+	},
+	{
+		// Any other object ID, so that it is recorded.
+		method:  []string{http.MethodGet, http.MethodPut},
+		handler: refuseLfsBasic,
+		path:    "/info/lfs/objects/basic/{oid:.+}",
 	},
 	// Git LFS locks
 	{
@@ -249,6 +257,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		r = r.WithContext(ctx)
 
 		if identity != nil {
+			accesslog.FromContext(ctx).SetUser(identity.Username)
 			logger.Debug("authenticated", "username", identity.Username)
 		}
 
@@ -465,6 +474,8 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 	cmd.Stdout = &flushResponseWriter{w}
 
 	if err := service.Handler(ctx, cmd); err != nil {
+		// The status was sent before git ran.
+		accesslog.FromContext(ctx).Fail()
 		logger.Error("failed to handle git service", "service", service, "err", err, "repo", repoName)
 		return
 	}

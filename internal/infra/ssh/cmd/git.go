@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"errors"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -11,10 +13,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/spf13/cobra"
+	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
@@ -109,7 +113,7 @@ func GitUploadPackCommand() *cobra.Command {
 		Short:  "Git upload pack",
 		Args:   cobra.ExactArgs(1),
 		Hidden: true,
-		RunE:   gitRunE,
+		RunE:   recordGitRunE,
 	}
 
 	return cmd
@@ -122,7 +126,7 @@ func GitUploadArchiveCommand() *cobra.Command {
 		Short:  "Git upload archive",
 		Args:   cobra.ExactArgs(1),
 		Hidden: true,
-		RunE:   gitRunE,
+		RunE:   recordGitRunE,
 	}
 
 	return cmd
@@ -135,7 +139,7 @@ func GitReceivePackCommand() *cobra.Command {
 		Short:  "Git receive pack",
 		Args:   cobra.ExactArgs(1),
 		Hidden: true,
-		RunE:   gitRunE,
+		RunE:   recordGitRunE,
 	}
 
 	return cmd
@@ -148,7 +152,7 @@ func GitLFSAuthenticateCommand() *cobra.Command {
 		Short:  "Git LFS authenticate",
 		Args:   cobra.ExactArgs(2),
 		Hidden: true,
-		RunE:   gitRunE,
+		RunE:   recordGitRunE,
 	}
 
 	return cmd
@@ -161,10 +165,78 @@ func GitLFSTransfer() *cobra.Command {
 		Short:  "Git LFS transfer",
 		Args:   cobra.ExactArgs(2),
 		Hidden: true,
-		RunE:   gitRunE,
+		RunE:   recordGitRunE,
 	}
 
 	return cmd
+}
+
+// AccessEntry returns the access log entry for a command line, without an
+// operation if it is not a Git or LFS command.
+func AccessEntry(ctx context.Context, client net.Addr, args []string) *accesslog.Entry {
+	e := &accesslog.Entry{Transport: accesslog.SSH, Client: client.String()}
+	if identity := domain.IdentityFromContext(ctx); identity != nil {
+		e.User = identity.Username
+	} else if pk := sshutils.PublicKeyFromContext(ctx); pk != nil {
+		e.Key = gossh.FingerprintSHA256(pk)
+	}
+	if len(args) > 0 {
+		describe(e, args[0], args[1:])
+	}
+	return e
+}
+
+// describe sets the operation and repository of an entry.
+func describe(e *accesslog.Entry, command string, args []string) {
+	var direction string
+	if len(args) > 1 {
+		direction = args[1]
+	}
+	switch git.Service(command) {
+	case git.UploadPackService:
+		e.Operation = accesslog.Fetch
+	case git.ReceivePackService:
+		e.Operation = accesslog.Push
+	case git.UploadArchiveService:
+		e.Operation = accesslog.Archive
+	case git.LFSAuthenticateService:
+		switch direction {
+		case lfs.OperationDownload:
+			e.Operation = accesslog.AuthenticateDownload
+		case lfs.OperationUpload:
+			e.Operation = accesslog.AuthenticateUpload
+		default:
+			e.Operation = accesslog.Authenticate
+		}
+	case git.LFSTransferService:
+		switch direction {
+		case lfs.OperationDownload:
+			e.Operation = accesslog.TransferDownload
+		case lfs.OperationUpload:
+			e.Operation = accesslog.TransferUpload
+		default:
+			e.Operation = accesslog.Transfer
+		}
+	default:
+		return
+	}
+	if len(args) > 0 {
+		e.Repo = utils.SanitizeRepo(args[0])
+	}
+}
+
+// recordGitRunE runs a Git or LFS command and completes its access log entry.
+func recordGitRunE(cmd *cobra.Command, args []string) error {
+	entry := accesslog.FromContext(cmd.Context())
+	if entry != nil {
+		// Options may come before the command, so only cobra knows which one runs.
+		describe(entry, cmd.Name(), args)
+	}
+	err := gitRunE(cmd, args)
+	if err != nil && !errors.Is(err, git.ErrNotAuthed) && !errors.Is(err, git.ErrInvalidRepo) && !errors.Is(err, git.ErrInvalidRequest) {
+		entry.Fail()
+	}
+	return err
 }
 
 func gitRunE(cmd *cobra.Command, args []string) error {
@@ -389,6 +461,10 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 
 		if err := service.Handler(ctx, scmd); err != nil {
 			logger.Error("failed to handle lfs service", "service", service, "err", err, "repo", name)
+			if errors.Is(err, domain.ErrUserNotFound) {
+				// Only users can get an LFS token.
+				return git.ErrNotAuthed
+			}
 			return git.ErrSystemMalfunction
 		}
 

@@ -931,9 +931,57 @@ on an internal network. The liveness metrics are:
 | `combine_web_bundle_storage_budget_bytes` | Space that web bundles may use (`web_bundle_budget`) |
 | `combine_app_state_storage_used_bytes` | With `--app-state-enabled`: app state of all users, each snapshot in full, plus the space that writes in progress reserve |
 | `combine_app_state_storage_budget_bytes` | With `--app-state-enabled`: space that app state may use (`web_app_state_budget`) |
+| `combine_access_operations_total{transport,operation,result}` | Git and LFS operations (see [Access log](#access-log)) |
+| `combine_access_refused_objects_total{reason}` | Refused LFS object IDs by `invalid` (not a SHA-256 hash), `not_found` or `mismatch` (wrong size or content) |
 
 [`docs/prometheus/combine.rules.yml`](docs/prometheus/combine.rules.yml) has an
 alert rules for web bundle storage and app state that are at least 80% full.
+
+## Access log
+
+Combine logs one `repository access` line for each Git and LFS operation over
+SSH and HTTP, refused ones included:
+
+```json
+{"time":"2026-12-23 18:00:00","level":"info","prefix":"access","msg":"repository access","user":"ada","repo":"app","operation":"lfs-batch-download","result":"ok","transport":"http","client":"192.0.2.7:51234","objects":2,"refused":1,"refused_ids":["../../x"]}
+```
+
+**The log lives only as long as the container.** Combine writes it to standard
+error (or to the file in `log.path`) and keeps no copy, and a deploy that replaces the
+container deletes its logs. To be able to answer later who read a repository,
+ship the container logs to a log store and set how long it keeps them. Set
+`COMBINE_LOG_FORMAT=json` so that it can read the fields.
+
+| Field | Meaning |
+|-------|---------|
+| `time` | When the operation ended, in the format `COMBINE_LOG_TIME_FORMAT` |
+| `user` | Username; empty for callers without an account or with bad credentials |
+| `key` | SSH only: fingerprint of a key that belongs to no user |
+| `repo` | Repository that was asked for, whether it exists or not |
+| `operation` | See below |
+| `result` | `ok`, `refused` (no access, not found, bad request, or every object refused) or `error` (it broke, or the client left) |
+| `transport` | `ssh` or `http` |
+| `client` | Address of the connection. Behind a proxy this is the proxy's address |
+| `objects`, `refused` | LFS objects asked for, and how many of them were refused |
+| `refused_ids` | The first 20 refused object IDs, each cut off after 200 characters |
+
+| Operation | Meaning |
+|-----------|---------|
+| `fetch`, `push`, `archive` | Git transfers |
+| `fetch-refs`, `push-refs` | HTTP only: the request for the branches that comes before a transfer |
+| `read-file` | HTTP only: a file read with the old "dumb" protocol |
+| `lfs-batch-download`, `lfs-batch-upload` | HTTP requests for the links of objects; `lfs-batch` if refused before it was read |
+| `lfs-download`, `lfs-upload`, `lfs-verify` | HTTP requests for one object |
+| `lfs-lock`, `lfs-unlock`, `lfs-list-locks` | HTTP requests for locks |
+| `lfs-authenticate-download`, `lfs-authenticate-upload` | SSH requests for a token for LFS over HTTP |
+| `lfs-transfer-download`, `lfs-transfer-upload` | LFS sessions over SSH, one line for the whole session; `upload` if it uploaded anything |
+
+- Over HTTP each request is an operation, so one `git clone` leaves several
+  lines. Git first asks without credentials, so a `refused` line without a user
+  often comes just before an `ok` line.
+- `ok` for a `push` means that Git ran. A hook may still have declined a branch.
+- Tokens, headers and content are never in these lines. Reads through the REST
+  API and the web UI are not recorded here.
 
 ## Development
 

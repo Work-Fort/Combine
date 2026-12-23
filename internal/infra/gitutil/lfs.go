@@ -16,6 +16,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
@@ -84,11 +85,14 @@ func LFSTransfer(ctx context.Context, cmd ServiceCommand) error {
 }
 
 // Batch implements transfer.Backend.
-func (t *lfsTransfer) Batch(_ string, pointers []transfer.BatchItem, _ transfer.Args) ([]transfer.BatchItem, error) {
+func (t *lfsTransfer) Batch(op string, pointers []transfer.BatchItem, _ transfer.Args) ([]transfer.BatchItem, error) {
+	entry := accesslog.FromContext(t.ctx)
 	for i := range pointers {
 		// The object ID becomes part of a path.
 		if !(lfs.Pointer{Oid: pointers[i].Oid}).IsValid() {
 			pointers[i].Present = false
+			entry.AddObjects(1)
+			entry.RefuseObject(pointers[i].Oid, accesslog.Invalid)
 			continue
 		}
 
@@ -108,6 +112,12 @@ func (t *lfsTransfer) Batch(_ string, pointers []transfer.BatchItem, _ transfer.
 				return pointers, err
 			}
 		}
+
+		// Uploads ask for missing objects.
+		if !pointers[i].Present && op == lfs.OperationDownload {
+			entry.AddObjects(1)
+			entry.RefuseObject(pointers[i].Oid, accesslog.NotFound)
+		}
 	}
 
 	return pointers, nil
@@ -115,8 +125,11 @@ func (t *lfsTransfer) Batch(_ string, pointers []transfer.BatchItem, _ transfer.
 
 // Download implements transfer.Backend.
 func (t *lfsTransfer) Download(oid string, _ transfer.Args) (io.ReadCloser, int64, error) {
+	entry := accesslog.FromContext(t.ctx)
+	entry.AddObjects(1)
 	// The object ID becomes part of a path.
 	if !(lfs.Pointer{Oid: oid}).IsValid() {
+		entry.RefuseObject(oid, accesslog.Invalid)
 		return nil, 0, fs.ErrNotExist
 	}
 
@@ -126,6 +139,9 @@ func (t *lfsTransfer) Download(oid string, _ transfer.Args) (io.ReadCloser, int6
 	pointer := transfer.Pointer{Oid: oid}
 	obj, err := strg.Open(path.Join("objects", pointer.RelativePath()))
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			entry.RefuseObject(oid, accesslog.NotFound)
+		}
 		return nil, 0, err
 	}
 	stat, err := obj.Stat()
@@ -146,6 +162,10 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 		return fmt.Errorf("%w: uploads need a session opened for upload", transfer.ErrForbidden)
 	}
 
+	entry := accesslog.FromContext(t.ctx)
+	// The protocol allows uploads whatever operation the session was opened for.
+	entry.SetOperation(accesslog.TransferUpload)
+	entry.AddObjects(1)
 	err := lfs.StoreObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
 	if err == nil {
 		return nil
@@ -153,6 +173,14 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 	t.logger.Errorf("error storing object: %v", err)
 	// Read what is left of the content, so that the next command can follow.
 	_, _ = io.Copy(io.Discard, r)
+	// The reader checks the content too, and then fails with ErrCorruptData.
+	if errors.Is(err, lfs.ErrContentMismatch) || errors.Is(err, transfer.ErrCorruptData) {
+		reason := accesslog.Mismatch
+		if !(lfs.Pointer{Oid: oid}).IsValid() {
+			reason = accesslog.Invalid
+		}
+		entry.RefuseObject(oid, reason)
+	}
 	if errors.Is(err, lfs.ErrContentMismatch) {
 		return fmt.Errorf("%w: %w", transfer.ErrCorruptData, err)
 	}
@@ -161,9 +189,16 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 
 // Verify implements transfer.Backend.
 func (t *lfsTransfer) Verify(oid string, size int64, _ transfer.Args) (transfer.Status, error) {
+	entry := accesslog.FromContext(t.ctx)
 	obj, err := t.store.GetLFSObjectByOid(t.ctx, t.repo.ID, oid)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
+			reason := accesslog.NotFound
+			if !(lfs.Pointer{Oid: oid}).IsValid() {
+				reason = accesslog.Invalid
+			}
+			entry.AddObjects(1)
+			entry.RefuseObject(oid, reason)
 			return transfer.NewStatus(transfer.StatusNotFound, "object not found"), nil
 		}
 		t.logger.Errorf("error getting object: %v", err)
@@ -172,6 +207,8 @@ func (t *lfsTransfer) Verify(oid string, size int64, _ transfer.Args) (transfer.
 
 	if obj.Size != size {
 		t.logger.Errorf("size mismatch: %d != %d", obj.Size, size)
+		entry.AddObjects(1)
+		entry.RefuseObject(oid, accesslog.Mismatch)
 		return transfer.NewStatus(transfer.StatusConflict, "size mismatch"), nil
 	}
 
