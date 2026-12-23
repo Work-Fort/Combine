@@ -78,7 +78,7 @@ func ValidateWebhookURL(ctx context.Context, rawURL string) error {
 	// Resolve hostname to IP addresses
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, hostname)
 	if err != nil {
-		return fmt.Errorf("%w: cannot resolve hostname: %v", ErrInvalidURL, err)
+		return fmt.Errorf("%w: cannot resolve hostname: %w", ErrInvalidURL, err)
 	}
 
 	// Check all resolved IPs

@@ -843,6 +843,8 @@ or in the environment, as `COMBINE_WEBHOOK_INTERNAL_HOSTS`, separated by commas.
   `100.64.0.0/10`). Loopback, link-local, cloud metadata and unspecified
   addresses stay blocked for every host. Combine checks the address it connects
   to, for each delivery, so a DNS change cannot get around this.
+- Creating a webhook, or changing its URL, applies the same rules: a refused URL
+  or a hostname that does not resolve gets a 400 and is not saved.
 - Deliveries to listed hosts must use `https`. Combine presents the client
   certificate it also uses for Hive (`hive.cert` and `hive.key`, required here
   even without `hive.url`) and trusts `hive.ca_cert` besides the system's
