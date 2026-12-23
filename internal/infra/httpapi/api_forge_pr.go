@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode"
 
-	"charm.land/log/v2"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -83,8 +82,7 @@ func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		writePRError(w, http.StatusGatewayTimeout, "timeout", err)
 	default:
-		log.FromContext(r.Context()).Error("forge pull request request failed", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "forge_error", "error": "forge pull request request failed"})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "forge_error", "error": forgeFailure(r, "forge pull request request failed", err)})
 	}
 }
 
