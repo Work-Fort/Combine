@@ -98,6 +98,34 @@ func TestCheckTargetAppID(t *testing.T) {
 	}
 }
 
+// uploadUnchecked stores a build of prj_1 with the given cover, without the checks
+// of an upload on it.
+func (e *env) uploadUnchecked(app, cover string, m *combinev1.WebBundleManifest, contents ...string) string {
+	e.Helper()
+	// Without a cover, the upload stores the files.
+	e.upload("prj_1", app, "files", m, contents...)
+	m.Launch.Cover = cover
+	b, err := wire.Marshal(m)
+	if err != nil {
+		e.Fatal(err)
+	}
+	var files []domain.WebBundleContent
+	for _, c := range contents {
+		files = append(files, domain.WebBundleContent{SHA256: sum(c), Size: int64(len(c))})
+	}
+	digest := Digest(m)
+	if err := e.store.CreateWebBundle(e.Context(), &domain.WebBundle{ProjectID: "prj_1", Digest: digest, Manifest: string(b), CreatedAt: e.clock}, files); err != nil {
+		e.Fatal(err)
+	}
+	if err := e.store.CreateWebBundleReceipt(e.Context(), &domain.WebBundleReceipt{
+		WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", GameID: app, JobID: "cover"},
+		UploadID:     "upload-" + app, SourceSHA: commitA, Digest: digest, UploadedAt: e.clock,
+	}); err != nil {
+		e.Fatal(err)
+	}
+	return digest
+}
+
 func TestOpenCover(t *testing.T) {
 	const (
 		jpeg = "\xff\xd8\xff\xe0-cover"
@@ -146,7 +174,11 @@ func TestOpenCover(t *testing.T) {
 		missing("prj_1", "app_1", upload("app_1", "cover.png", png, "image/png", ""))
 		// An image that claims to be something that a browser would run.
 		for _, mediaType := range []string{"image/svg+xml", "text/html", "image/jpeg"} {
-			missing("prj_1", "app_1", upload("app_1", "cover.png", png, mediaType, "cover.png"))
+			// Complete refuses these now, but older builds may have them.
+			app := "old_" + strings.NewReplacer("/", "_", "+", "_").Replace(mediaType)
+			m := bundle("page", png)
+			m.Files[1].MediaType = mediaType
+			missing("prj_1", app, e.uploadUnchecked(app, "f1", m, "page", png))
 		}
 
 		// Upload refuses other content already, but reading does not rely on it.
@@ -170,24 +202,7 @@ func TestOpenCoverSizeLimit(t *testing.T) {
 			m.Files[1].MediaType = "image/png"
 			app := fmt.Sprintf("app_%d", c.size)
 			// Begin refuses larger covers, so store the build without that check.
-			e.upload("prj_1", app, "files", m, "page", content)
-			m.Launch.Cover = "f1"
-			b, err := wire.Marshal(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			digest := Digest(m)
-			if err := e.store.CreateWebBundle(t.Context(), &domain.WebBundle{ProjectID: "prj_1", Digest: digest, Manifest: string(b), CreatedAt: e.clock}, []domain.WebBundleContent{
-				{SHA256: sum("page"), Size: 4}, {SHA256: sum(content), Size: int64(c.size)},
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := e.store.CreateWebBundleReceipt(t.Context(), &domain.WebBundleReceipt{
-				WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", GameID: app, JobID: "cover"},
-				UploadID:     "upload-" + app, SourceSHA: commitA, Digest: digest, UploadedAt: e.clock,
-			}); err != nil {
-				t.Fatal(err)
-			}
+			digest := e.uploadUnchecked(app, "f1", m, "page", content)
 			f, err := e.svc.OpenCover(t.Context(), "prj_1", app, digest)
 			if !c.ok {
 				wantCode(t, err, CodeNotFound)

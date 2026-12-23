@@ -513,7 +513,9 @@ func (s *Service) Complete(ctx context.Context, uploadID string) (*combinev1.Web
 	return toProto(receipt), nil
 }
 
-// checkCover verifies the content of the cover, whatever its name says.
+// checkCover verifies the content of the cover, whatever its name says, and that
+// its declared media type is the one of the content. OpenCover would never serve
+// any other cover.
 func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) error {
 	for _, f := range m.GetFiles() {
 		if m.GetLaunch().GetCover() == "" || f.GetPath() != m.GetLaunch().GetCover() {
@@ -530,6 +532,9 @@ func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) e
 		}
 		if mediaType == "" {
 			return refuse(CodeInvalidCover, "the cover %q is not a PNG, JPEG or WebP image", f.GetPath())
+		}
+		if f.GetMediaType() != mediaType {
+			return refuse(CodeInvalidBundle, "the cover %q is declared as %q, but its content is %q", f.GetPath(), f.GetMediaType(), mediaType)
 		}
 	}
 	return nil
