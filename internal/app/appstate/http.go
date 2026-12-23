@@ -25,6 +25,8 @@ func (m *Module) Handler() http.Handler {
 	mux.HandleFunc("POST "+slots, m.asUser(m.handleCreateSlot))
 	mux.HandleFunc("PATCH "+slots+"/{slot}", m.asUser(m.handleRenameSlot))
 	mux.HandleFunc("DELETE "+slots+"/{slot}", m.asUser(m.handleDeleteSlot))
+	mux.HandleFunc("GET "+slots+"/{slot}/snapshots", m.asUser(m.handleListSnapshots))
+	mux.HandleFunc("DELETE "+PathPrefix+"user/conflicts/{snapshot}", m.asUser(m.handleDiscardConflict))
 	mux.HandleFunc("POST "+PathPrefix+"user/delete-all", m.asUser(m.handleDeleteAll))
 	const snapshots, invitations = PathPrefix + "user/snapshots", PathPrefix + "user/invitations"
 	mux.HandleFunc("POST "+snapshots+"/{snapshot}/fork", m.asUser(m.handleFork))
@@ -78,15 +80,47 @@ func (m *Module) handleListSlots(r *http.Request, userID string) (proto.Message,
 		LabelQuery:   q.Get("label_query"),
 		PageToken:    q.Get("page_token"),
 	}
-	if v := q.Get("conflicts_only"); v != "" {
-		if req.ConflictsOnly, err = strconv.ParseBool(v); err != nil {
-			return nil, invalid("conflicts_only must be true or false")
-		}
+	if req.ConflictsOnly, err = conflictsOnly(q); err != nil {
+		return nil, err
 	}
 	if req.PageSize, err = pageSize(q); err != nil {
 		return nil, err
 	}
 	return m.listSlots(r.Context(), userID, req)
+}
+
+func (m *Module) handleListSnapshots(r *http.Request, userID string) (proto.Message, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, invalid("the query is not valid")
+	}
+	req := &combinev1.ListAppStateSnapshotsRequest{SlotId: r.PathValue("slot"), PageToken: q.Get("page_token")}
+	if req.ConflictsOnly, err = conflictsOnly(q); err != nil {
+		return nil, err
+	}
+	if req.PageSize, err = pageSize(q); err != nil {
+		return nil, err
+	}
+	return m.listSnapshots(r.Context(), userID, req)
+}
+
+func (m *Module) handleDiscardConflict(r *http.Request, userID string) (proto.Message, error) {
+	if err := m.discardConflict(r.Context(), userID, r.PathValue("snapshot")); err != nil {
+		return nil, err
+	}
+	return &combinev1.DiscardAppStateConflictResponse{}, nil
+}
+
+func conflictsOnly(q url.Values) (bool, error) {
+	v := q.Get("conflicts_only")
+	if v == "" {
+		return false, nil
+	}
+	only, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, invalid("conflicts_only must be true or false")
+	}
+	return only, nil
 }
 
 func pageSize(q url.Values) (int32, error) {

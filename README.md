@@ -497,6 +497,8 @@ app gateway loads and writes them. The bodies are the Proto types in
 | `PATCH /combine/v1/app-state/user/slots/{slot_id}` | `RenameAppStateSlotRequest` | The slot |
 | `DELETE /combine/v1/app-state/user/slots/{slot_id}` | None | `DeleteAppStateSlotResponse` |
 | `POST /combine/v1/app-state/user/delete-all` | `DeleteAllAppStateRequest` (`{}`) | `DeleteAllAppStateResponse` |
+| `GET /combine/v1/app-state/user/slots/{slot_id}/snapshots` | `conflicts_only`, `page_size` (default 50, at most 200), `page_token` | The slot's history and conflicts, newest first |
+| `DELETE /combine/v1/app-state/user/conflicts/{snapshot_id}` | None | `DiscardAppStateConflictResponse` |
 | `POST /combine/v1/app-state/user/snapshots/{snapshot_id}/fork` | `ForkAppStateSnapshotRequest` | The new slot |
 | `POST /combine/v1/app-state/user/snapshots/{snapshot_id}/share` | `ShareAppStateSnapshotRequest`, at most 50 people | An invitation for each person |
 | `GET /combine/v1/app-state/user/invitations` | `direction` (`received` or `sent`, required), `state`, `snapshot_id` (only with `sent`), `page_size`, `page_token` | Invitations, newest first |
@@ -506,11 +508,12 @@ app gateway loads and writes them. The bodies are the Proto types in
 
 - The user is always the person who signed in through OIDC. API keys and client
   certificates get `403 forbidden`. Policy rules and admin roles give no access,
-  and someone else's slot is `404 not_found`, like one that does not exist.
+  and someone else's slot or snapshot is `404 not_found`, like one that does not
+  exist.
 - Creating a slot requires a stored build that the user may open: they must be a
   member of the Hive team that owns its project (in local mode without a Hive,
   the owner from the seed). Otherwise create is `404 not_found`. Listing,
-  renaming and deleting do not depend on it.
+  renaming, deleting and discarding do not depend on it.
 - Browsers can change app state only from Combine's own origin or one in
   `http.cors.allowed_origins`. Never list an origin that serves hosted apps there.
 - Besides the codes in `app_state.proto` there are `invalid_request` (400, 413 or
@@ -595,12 +598,25 @@ a restart, and a lower limit deletes nothing by itself:
   when it completes, it stays open, and `complete` works once there is room.
 - Forks and accepted copies count in full for the user who gets them.
 - The current snapshot is always kept, and so is one with a pending invitation.
-  Conflicts do not count as one of the 10,
-  and are never removed to make room. Until a user can discard them one by one,
-  they go with their slot.
+  Conflicts do not count as one of the 10, and are never removed to make room:
+  they stay until the user discards them or deletes the slot.
 - The metrics `combine_app_state_storage_used_bytes` and
   `combine_app_state_storage_budget_bytes` show the space, and
   [an alert rule](docs/prometheus/combine.rules.yml) fires at 80%.
+
+### Discarding a conflict
+
+In the list of a slot's snapshots, `conflict` marks those kept from a stale write.
+To keep one, [fork it](#fork-and-share-a-snapshot) into a slot of its own first.
+Discarding deletes it for good:
+
+- Only a conflict can be discarded. The current snapshot and the history are
+  `404 not_found`, and so is a conflict that is already gone.
+- Its pending invitations are withdrawn. Forks and accepted copies stay.
+- Its space is free at once, and files that nothing else of the user needs are
+  deleted right after.
+- Unlike a deleted slot, a discarded conflict is not recorded, so a restored
+  backup brings it back.
 
 ### Deleting app state
 
