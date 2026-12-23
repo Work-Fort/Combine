@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -86,5 +87,59 @@ func TestCICLI(t *testing.T) {
 	}
 	if _, err := run("rerun", "org/app", "--run", "901"); err == nil || !strings.Contains(err.Error(), "limit") {
 		t.Errorf("rerun at limit = %v", err)
+	}
+}
+
+func TestCIDispatchCLI(t *testing.T) {
+	t.Setenv("COMBINE_TOKEN", "cbk_testtoken")
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = r.Method + " " + r.URL.Path + " " + strings.TrimSpace(string(body))
+		if strings.Contains(r.URL.Path, "missing.yml") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"workflow missing.yml not found"}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		if strings.Contains(r.URL.Path, "unnamed.yml") {
+			_, _ = w.Write([]byte(`{"workflow":"unnamed.yml","ref":"main","note":"do not start it again"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"workflow":"check.yml","ref":"topic","run_id":77,"html_url":"https://x/runs/77"}`))
+	}))
+	defer srv.Close()
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		sent = ""
+		return runCLICmd(t, NewCICmd(), "", append(append([]string{"dispatch"}, args...), "--server-url", srv.URL)...)
+	}
+
+	out, err := run("org/app", "check.yml", "--ref", "topic", "--input", "arch=arm64", "--input", "flags=a=b,c")
+	if err != nil || out != "started check.yml on topic: run 77\nhttps://x/runs/77\n" {
+		t.Errorf("dispatch = %q, %v", out, err)
+	}
+	if want := `POST /api/v1/repos/org/app/ci/workflows/check.yml/dispatch {"ref":"topic","inputs":{"arch":"arm64","flags":"a=b,c"}}`; sent != want {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+	if out, err := run("org/app", "check.yml", "--json"); err != nil || !strings.Contains(out, `"run_id": 77`) || !strings.HasSuffix(sent, " {}") {
+		t.Errorf("dispatch --json = %q, %v (sent %s)", out, err, sent)
+	}
+	if out, err := run("org/app", "unnamed.yml"); err != nil || !strings.Contains(out, "do not start it again") {
+		t.Errorf("unidentified run = %q, %v", out, err)
+	}
+	if _, err := run("org/app", "missing.yml"); err == nil || !strings.Contains(err.Error(), "missing.yml not found") {
+		t.Errorf("missing workflow = %v", err)
+	}
+	for _, args := range [][]string{
+		{"org/app"},
+		{"org/app", ".github/workflows/check.yml"},
+		{"org/app", "check.yml", "--input", "arch"},
+		{"org/app", "check.yml", "--input", "=x"},
+		{"org/app", "check.yml", "--input", "a=1", "--input", "a=2"},
+	} {
+		if _, err := run(args...); err == nil || sent != "" {
+			t.Errorf("%v = %v, sent %q", args, err, sent)
+		}
 	}
 }

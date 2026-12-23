@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -34,6 +35,8 @@ type TokenSource func(ctx context.Context, repo domain.ForgeRepoRef) (string, er
 type Forge struct {
 	client *Client
 	tokens TokenSource
+	// dispatchWait is the pause between lookups of a started workflow run.
+	dispatchWait time.Duration
 
 	mu    sync.Mutex
 	etags map[string]cachedBody
@@ -48,7 +51,7 @@ var _ domain.Forge = (*Forge)(nil)
 
 // NewForge returns a GitHub forge adapter using client and tokens.
 func NewForge(client *Client, tokens TokenSource) *Forge {
-	return &Forge{client: client, tokens: tokens, etags: make(map[string]cachedBody)}
+	return &Forge{client: client, tokens: tokens, dispatchWait: dispatchLookupWait, etags: make(map[string]cachedBody)}
 }
 
 // Kind implements domain.Forge.

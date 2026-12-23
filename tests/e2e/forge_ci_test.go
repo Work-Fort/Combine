@@ -78,6 +78,17 @@ func TestForgeCI(t *testing.T) {
 			reruns++
 			mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
+		case r.URL.Path == "/repos/acme/app/actions/workflows/check.yml/dispatches" && r.Method == http.MethodPost:
+			var body struct {
+				Ref    string            `json:"ref"`
+				Inputs map[string]string `json:"inputs"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Ref != "topic" || body.Inputs["arch"] != "arm64" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"message":"No ref found for: ` + body.Ref + `"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"workflow_run_id":950,"html_url":"https://github.com/acme/app/actions/runs/950"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
@@ -185,6 +196,21 @@ func TestForgeCI(t *testing.T) {
 		t.Errorf("GitHub got %d re-runs, want 2", reruns)
 	}
 	mu.Unlock()
+
+	// Starting a workflow needs repo:write and reports the run.
+	if out, err := cli("flow", "dispatch", "app", "check.yml", "--ref", "topic"); err == nil || !strings.Contains(out, "403") {
+		t.Fatalf("flow started a workflow: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "dispatch", "app", "check.yml", "--ref", "topic", "--input", "arch=arm64"); err != nil ||
+		!strings.Contains(out, "run 950") || !strings.Contains(out, "https://github.com/acme/app/actions/runs/950") {
+		t.Fatalf("dispatch: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "dispatch", "app", "check.yml", "--ref", "none"); err == nil || !strings.Contains(out, "422") || !strings.Contains(out, "No ref found for: none") {
+		t.Fatalf("dispatch on an unknown ref: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "dispatch", "app", "missing.yml", "--ref", "topic"); err == nil || !strings.Contains(out, "404") {
+		t.Fatalf("dispatch of a missing workflow: %v\n%s", err, out)
+	}
 
 	// A repository without a GitHub upstream.
 	admin.CreateRepo(t, "local", false)

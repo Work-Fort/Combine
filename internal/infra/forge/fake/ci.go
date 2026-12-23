@@ -21,6 +21,10 @@ type ciState struct {
 	// deny, when set, is the permission every CI call lacks.
 	deny     string
 	rerunErr error
+
+	workflows   map[string]*domain.ForgeRun
+	dispatches  []domain.ForgeDispatch
+	dispatchErr error
 }
 
 func (f *Forge) ci(ctx context.Context, ref domain.ForgeRepoRef) (*ciState, error) {
@@ -32,6 +36,7 @@ func (f *Forge) ci(ctx context.Context, ref domain.ForgeRepoRef) (*ciState, erro
 		st.ci = &ciState{
 			prs: map[int]string{}, checks: map[string][]domain.ForgeCheck{}, jobs: map[int64]domain.ForgeJob{},
 			logs: map[int64][]byte{}, runs: map[int64]domain.ForgeRun{},
+			workflows: map[string]*domain.ForgeRun{},
 		}
 	}
 	if st.ci.deny != "" {
@@ -91,6 +96,24 @@ func (f *Forge) SetRerunError(ref domain.ForgeRepoRef, err error) {
 func (f *Forge) Reruns(ref domain.ForgeRepoRef) []int64 {
 	var out []int64
 	f.editCI(ref, func(c *ciState) { out = clone(c.reruns) })
+	return out
+}
+
+// PutWorkflow adds a workflow that can be dispatched, and the run that
+// dispatching it reports; nil means the run cannot be identified.
+func (f *Forge) PutWorkflow(ref domain.ForgeRepoRef, file string, run *domain.ForgeRun) {
+	f.editCI(ref, func(c *ciState) { c.workflows[file] = clone(run) })
+}
+
+// SetDispatchError makes DispatchWorkflow fail with err; nil lets it succeed.
+func (f *Forge) SetDispatchError(ref domain.ForgeRepoRef, err error) {
+	f.editCI(ref, func(c *ciState) { c.dispatchErr = err })
+}
+
+// Dispatches returns the workflow runs that were started, in order.
+func (f *Forge) Dispatches(ref domain.ForgeRepoRef) []domain.ForgeDispatch {
+	var out []domain.ForgeDispatch
+	f.editCI(ref, func(c *ciState) { out = clone(c.dispatches) })
 	return out
 }
 
@@ -217,4 +240,23 @@ func (f *Forge) RerunFailedJobs(ctx context.Context, ref domain.ForgeRepoRef, ru
 	}
 	c.reruns = append(c.reruns, runID)
 	return nil
+}
+
+// DispatchWorkflow implements domain.ForgeCI.
+func (f *Forge) DispatchWorkflow(ctx context.Context, ref domain.ForgeRepoRef, d domain.ForgeDispatch) (*domain.ForgeRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if c.dispatchErr != nil {
+		return nil, c.dispatchErr
+	}
+	run, ok := c.workflows[d.Workflow]
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow %s", domain.ErrForgeNotFound, d.Workflow)
+	}
+	c.dispatches = append(c.dispatches, clone(d))
+	return clone(run), nil
 }

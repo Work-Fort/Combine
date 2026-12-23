@@ -2,7 +2,10 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,6 +25,7 @@ func registerForgeCIRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/ci/checks", handleForgeCIChecks).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/ci/jobs/{job_id:[0-9]+}/log", handleForgeCIJobLog).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/ci/runs/{run_id:[0-9]+}/rerun-failed", handleForgeCIRerun).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch", handleForgeCIDispatch).Methods("POST")
 }
 
 // forgeFailure logs an error that CI and pull request requests map to no
@@ -52,6 +56,8 @@ func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &rerunLimit):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "reruns": rerunLimit.Count, "max_reruns": rerunLimit.Max})
 		return
+	case errors.Is(err, domain.ErrForgeDispatchRejected):
+		status = http.StatusUnprocessableEntity
 	case errors.Is(err, domain.ErrForgeCIRunInProgress):
 		status = http.StatusConflict
 	case errors.Is(err, domain.ErrForgeAccessDenied), errors.Is(err, domain.ErrForgeTokenUnavailable):
@@ -145,15 +151,72 @@ func handleForgeCIRerun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req backend.ForgeRerunRequest
-	if id, ok := auth.IdentityFromContext(ctx); ok {
-		req.ActorID, req.ActorName = id.Subject, id.CanonicalName()
-	} else if id := domain.IdentityFromContext(ctx); id != nil {
-		req.ActorID, req.ActorName = id.ID, id.Username
-	}
+	req.ActorID, req.ActorName = ciActor(ctx)
 	res, err := backend.FromContext(ctx).RerunForgeFailedJobs(ctx, name, runID, req)
 	if err != nil {
 		writeForgeCIError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, res)
+}
+
+// ciActor returns the authenticated caller, for the audit trail.
+func ciActor(ctx context.Context) (id, name string) {
+	if id, ok := auth.IdentityFromContext(ctx); ok {
+		return id.Subject, id.CanonicalName()
+	}
+	if id := domain.IdentityFromContext(ctx); id != nil {
+		return id.ID, id.Username
+	}
+	return "", ""
+}
+
+// maxDispatchBody is above GitHub's own limit of 65,535 characters of inputs.
+const maxDispatchBody = 256 << 10
+
+func handleForgeCIDispatch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	name := mux.Vars(r)["repo"]
+	if !checkPolicy(w, r, "repo:write", name, "") {
+		return
+	}
+	var body struct {
+		Ref    string                   `json:"ref"`
+		Inputs map[string]dispatchInput `json:"inputs"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDispatchBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body: " + err.Error()})
+		return
+	}
+	req := backend.ForgeDispatchRequest{Workflow: mux.Vars(r)["workflow"], Ref: body.Ref}
+	req.ActorID, req.ActorName = ciActor(ctx)
+	if len(body.Inputs) > 0 {
+		req.Inputs = make(map[string]string, len(body.Inputs))
+		for k, v := range body.Inputs {
+			req.Inputs[k] = string(v)
+		}
+	}
+	res, err := backend.FromContext(ctx).DispatchForgeWorkflow(ctx, name, req)
+	if err != nil {
+		writeForgeCIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+// dispatchInput is a workflow input. GitHub takes strings; JSON numbers and
+// booleans are accepted as they are written.
+type dispatchInput string
+
+func (v *dispatchInput) UnmarshalJSON(data []byte) error {
+	switch data[0] {
+	case '"':
+		return json.Unmarshal(data, (*string)(v))
+	case '{', '[', 'n':
+		return fmt.Errorf("workflow inputs must be strings, numbers or booleans")
+	}
+	*v = dispatchInput(data)
+	return nil
 }

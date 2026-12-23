@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -14,7 +15,8 @@ import (
 )
 
 // registerCITools registers the tools for CI results on a repository's
-// upstream forge (GitHub): checks, job logs and re-runs of failed jobs.
+// upstream forge (GitHub): checks, job logs, re-runs of failed jobs and
+// starting workflows.
 func registerCITools(s *server.MCPServer, client *apiClient) {
 	s.AddTool(
 		mcp.NewTool("list_ci_checks",
@@ -95,6 +97,44 @@ func registerCITools(s *server.MCPServer, client *apiClient) {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			body, status, err := client.do(ctx, "POST", fmt.Sprintf("%s/ci/runs/%d/rerun-failed", apiclient.RepoPath(repo), run), nil)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			return toolResult(body, status), nil
+		},
+	)
+
+	s.AddTool(
+		mcp.NewTool("dispatch_ci_workflow",
+			mcp.WithDescription("Start a workflow that has a workflow_dispatch trigger on a repository's upstream forge (GitHub). "+
+				"Returns {repo, workflow, ref, run_id, html_url}; without run_id the workflow was started but its run could not be "+
+				"identified (see note), so do not start it again. Needs repo:write."),
+			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
+			mcp.WithString("workflow", mcp.Required(), mcp.Description("Workflow file name, e.g. check.yml")),
+			mcp.WithString("ref", mcp.Description("Branch or tag to run on (default: the upstream's default branch)")),
+			mcp.WithObject("inputs", mcp.Description("Workflow inputs by name; values are strings, numbers or booleans"),
+				mcp.AdditionalProperties(true)),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			repo, err := request.RequireString("repo")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			workflow, err := request.RequireString("workflow")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			if workflow == "" || strings.Contains(workflow, "/") {
+				return mcp.NewToolResultError("workflow must be a file name only, e.g. check.yml"), nil
+			}
+			payload := map[string]any{}
+			if ref := request.GetString("ref", ""); ref != "" {
+				payload["ref"] = ref
+			}
+			if inputs, ok := request.GetArguments()["inputs"]; ok && inputs != nil {
+				payload["inputs"] = inputs
+			}
+			body, status, err := client.do(ctx, "POST", apiclient.RepoPath(repo)+"/ci/workflows/"+url.PathEscape(workflow)+"/dispatch", payload)
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
