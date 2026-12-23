@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -67,17 +68,23 @@ func compileScope(scope map[string]string) (scopeMatcher, error) {
 }
 
 // matches reports whether every key of m is one of keys, those that narrow the
-// checked capability, and matches. A key that is not supported is never ignored.
-//
-// Like the branches of a rule, a branch scope also matches a check without a
-// branch, which asks about any branch: pushes are checked again for each one.
-func (m scopeMatcher) matches(keys []string, resource map[string]string) bool {
+// checked capability, and matches t. A key that is not supported is never ignored.
+func (m scopeMatcher) matches(keys []string, t target) bool {
 	for key, pattern := range m {
 		if !slices.Contains(keys, key) {
 			return false
 		}
-		value := resource[key]
-		if value == "" && key == scopeBranch {
+		if t.mode == modeAnywhere {
+			continue
+		}
+		value := ""
+		switch key {
+		case scopeRepo:
+			value = t.repo
+		case scopeBranch:
+			value = t.branch
+		}
+		if value == "" && key == scopeBranch && t.mode == modeCall {
 			continue
 		}
 		if value == "" || !pattern.Match(value) {
@@ -423,61 +430,74 @@ func (p *Policy) BundleGrants(c Caller, capability, repo, branch string) BundleD
 // bundleGrants is BundleGrants for a settled caller and its groups. With first
 // set, it stops at the first source.
 func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability, repo, branch string, first bool) (d BundleDecision) {
-	if !p.bundles.inForce() || explicitOnly(capability) {
-		return d
-	}
-	privileged := isPrivilegedCapability(capability)
-	fresh := p.bundles.State() == BundlesActive
-	keys := sharedCapabilityOf(capability).scopeKeys
-	resource := map[string]string{scopeRepo: repo, scopeBranch: branch}
-
-	check := func(a *BundleAssignment, name string) (done bool) {
-		def := p.bundles.bundles[a.Bundle]
-		if def == nil || privileged && len(a.scope) > 0 || !a.scope.matches(keys, resource) {
-			return false
-		}
-		matched, looked := "", false
-		for _, g := range def.grants {
-			if !slices.Contains(g.caps, capability) || !g.scope.matches(keys, resource) {
-				continue
-			}
-			if !looked {
-				matched, looked = p.matchingPrincipal(a.Principals, c, groups), true
-			}
-			if matched == "" {
-				return false
-			}
-			if privileged && !fresh {
-				d.Stale = true
-				return false
-			}
-			d.Sources = append(d.Sources, &policyv1.GrantSource{
-				Kind: "bundle", Bundle: a.Bundle, BundleAssignment: name,
-				MatchedPrincipal: matched, Grant: g.grant, AssignmentScope: a.Scope,
-			})
+	for h := range p.bundleHits(capability, target{repo: repo, branch: branch}) {
+		matched := p.matchingPrincipal(h.principals, c, groups)
+		switch {
+		case matched == "":
+		case h.stale:
+			d.Stale = true
+		default:
+			d.Sources = append(d.Sources, h.source(matched))
 			if first {
-				return true
+				return d
 			}
-		}
-		return false
-	}
-	for i := range p.BundleAssignments {
-		a := &p.BundleAssignments[i]
-		name := a.ID
-		if name == "" {
-			name = fmt.Sprintf("bundle_assignments[%d]", i)
-		}
-		if check(a, name) {
-			return d
-		}
-	}
-	for i := range p.bundles.central {
-		a := &p.bundles.central[i]
-		if check(a, centralPrefix+a.ID) {
-			return d
 		}
 	}
 	return d
+}
+
+// bundleHits yields every grant from an assigned bundle that gives capability
+// on t to the principals of the assignment.
+func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
+	return func(yield func(hit) bool) {
+		if !p.bundles.inForce() || explicitOnly(capability) {
+			return
+		}
+		privileged := isPrivilegedCapability(capability)
+		stale := privileged && p.bundles.State() != BundlesActive
+		keys := sharedCapabilityOf(capability).scopeKeys
+
+		visit := func(a *BundleAssignment, name string) bool {
+			def := p.bundles.bundles[a.Bundle]
+			if def == nil || privileged && len(a.scope) > 0 || !a.scope.matches(keys, t) {
+				return true
+			}
+			for _, g := range def.grants {
+				if !slices.Contains(g.caps, capability) || !g.scope.matches(keys, t) {
+					continue
+				}
+				if t.mode == modeAnywhere && !satisfiable(a.Scope, g.grant.GetScope()) {
+					continue
+				}
+				source := func(matched string) *policyv1.GrantSource {
+					return &policyv1.GrantSource{
+						Kind: "bundle", Bundle: a.Bundle, BundleAssignment: name,
+						MatchedPrincipal: matched, Grant: g.grant, AssignmentScope: a.Scope,
+					}
+				}
+				if !yield(hit{principals: a.Principals, source: source, stale: stale}) {
+					return false
+				}
+			}
+			return true
+		}
+		for i := range p.BundleAssignments {
+			a := &p.BundleAssignments[i]
+			name := a.ID
+			if name == "" {
+				name = fmt.Sprintf("bundle_assignments[%d]", i)
+			}
+			if !visit(a, name) {
+				return
+			}
+		}
+		for i := range p.bundles.central {
+			a := &p.bundles.central[i]
+			if !visit(a, centralPrefix+a.ID) {
+				return
+			}
+		}
+	}
 }
 
 // privilegedAssignments returns the assignments, central ones included, of

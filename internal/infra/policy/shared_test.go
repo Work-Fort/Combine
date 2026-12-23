@@ -44,6 +44,14 @@ func TestSharedCapabilitiesDescribeEveryKnownCapability(t *testing.T) {
 		t.Errorf("capabilities = %q, want %q", aliases, want)
 	}
 
+	// Explicit-only are exactly those that "*" gives in no rule.
+	star := mustParse(t, `{"combine": [{"repo": "*", "principals": ["u"], "capabilities": ["*"]}]}`)
+	for _, c := range resp.GetCapabilities() {
+		if got, want := c.GetExplicitOnly(), !star.Allows(Caller{Username: "u"}, c.GetAliases()[0], "r", ""); got != want || got && !c.GetPrivileged() {
+			t.Errorf("%s explicit_only = %t, want %t; privileged = %t", c.GetName(), got, want, c.GetPrivileged())
+		}
+	}
+
 	// Privileged are exactly those that "*" does not give in a scoped rule.
 	scoped, err := Parse([]byte(`{"combine": [{"repo": "*", "principals": ["u"], "capabilities": ["*"], "branches": ["b"]}]}`))
 	if err != nil {

@@ -683,7 +683,7 @@ combine-auth`.
 
 ## Shared policy API
 
-Combine serves the reading part of `workfort.policy.v1`, the policy API that all
+Combine serves the reading and eval parts of `workfort.policy.v1`, the policy API that all
 WorkFort services share, under `/api/v1/policy/shared`. `GET /ui/health` lists it.
 The routes under `/api/v1/policy` are unchanged. Reading needs what it needs
 there: `policy:read`, `policy:onboard` or `policy:admin`.
@@ -694,6 +694,7 @@ there: `policy:read`, `policy:onboard` or `policy:admin`.
 | `GET /api/v1/policy/shared/capabilities` | Every permission with a label, a description and the scope keys that narrow it |
 | `GET /api/v1/policy/shared/revisions?before=&limit=` | Revisions, newest first (50 by default, at most 200) |
 | `GET /api/v1/policy/shared/revisions/{revision}` | One revision. If it no longer validates, only its source |
+| `POST /api/v1/policy/shared/eval` | Who may do what, and why |
 
 Permissions have three-part names there, such as `combine:repo:write` for
 `repo:write`. The structured policy shows what the rules give today:
@@ -704,6 +705,30 @@ Permissions have three-part names there, such as `combine:repo:write` for
   `pr:merge`. The checks of other permissions ignore branches, so their grants
   have no `branch`.
 - Rules for `bundle:<project ID>/<app ID>` have the scope key `bundle`.
+
+`eval` answers three questions, with every grant that allows something as a
+source. It uses the matching that Combine enforces:
+
+```json
+{"principal": "kaz", "permission": "combine:repo:write", "resource": {"repo": "flow", "branch": "master"}}
+{"principal": "kaz", "resource": {"repo": "flow"}}
+{"permission": "combine:repo:write", "anywhere": true, "principal_query": "lead", "limit": 50}
+```
+
+- With a `principal` and a `permission` it decides one, with only a `principal`
+  all of them, and with only a `permission` it lists who has it (50 per page by
+  default, at most 200). A `page_token` gets `409` once the policy or Hive's
+  bundles have changed.
+- `resource` is taken literally: without a `branch`, a rule for some branches does
+  not count. `POST /api/v1/policy/check` without a branch asks about any branch.
+- A grant to `*` is listed as `*`, not as everyone. A wildcard such as `ci-*` is
+  listed as written, beside the names it matches that Combine knows.
+- People count as signed in, without the groups in their tokens, which Combine
+  does not know. The scopes of API keys are ignored.
+- While Combine has no current copy of Hive's teams, a team is listed as
+  `team:<slug>`, and its members are denied with `team_membership_unknown`.
+- Only `policy:admin` holders see bootstrap admins, as in `/policy/check`.
+- A `draft` can be evaluated as `hujson`, not in the structured form yet.
 
 ## GitHub upstream events
 

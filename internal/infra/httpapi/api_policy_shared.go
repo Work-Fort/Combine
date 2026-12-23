@@ -26,11 +26,12 @@ const (
 	maxSharedRevisions     = 200
 )
 
-// RegisterSharedPolicyRoutes registers the reading part of workfort.policy.v1,
+// RegisterSharedPolicyRoutes registers the reading and eval parts of workfort.policy.v1,
 // the policy API that every WorkFort service serves.
 func RegisterSharedPolicyRoutes(r *mux.Router) {
 	r.HandleFunc(sharedPolicyRoute, handleGetSharedPolicy).Methods("GET")
 	r.HandleFunc(sharedPolicyRoute+"/capabilities", handleListSharedCapabilities).Methods("GET")
+	r.HandleFunc(sharedPolicyRoute+"/eval", handleEvalSharedPolicy).Methods("POST")
 	r.HandleFunc(sharedPolicyRoute+"/revisions", handleListSharedRevisions).Methods("GET")
 	r.HandleFunc(sharedPolicyRoute+"/revisions/{rev:[0-9]+}", handleGetSharedRevision).Methods("GET")
 }
