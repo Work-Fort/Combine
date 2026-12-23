@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -39,13 +38,15 @@ func ParseUpstreamTokenFiles(raw, baseDir string) (UpstreamTokenFiles, error) {
 		}
 		return filepath.Clean(p), nil
 	}
-	if strings.ContainsAny(raw, "\x00\r\n") {
-		return out, errors.New("must be a single line")
-	}
+	// Entries are trimmed, so a YAML block or a list wrapped after its commas
+	// still works; a line break inside one entry is refused.
 	for entry := range strings.SplitSeq(raw, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
+		}
+		if strings.ContainsAny(entry, "\x00\r\n") {
+			return UpstreamTokenFiles{}, fmt.Errorf("entry %q must be a single line", entry)
 		}
 		owner, path, hasOwner := strings.Cut(entry, "=")
 		if !hasOwner {

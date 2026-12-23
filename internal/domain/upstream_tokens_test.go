@@ -8,6 +8,7 @@ func TestParseUpstreamTokenFiles(t *testing.T) {
 		{"token", "/data", "/data/token"}, // a single path, the oldest form
 		{"acme=/s/../s/a", "", "acme=/s/a"},
 		{" , ", "", ""},
+		{"acme=/s/a,\n  /s/default\n", "", "acme=/s/a,/s/default"}, // a YAML block, wrapped after the comma
 	} {
 		f, err := ParseUpstreamTokenFiles(tc.raw, tc.baseDir)
 		if err != nil || f.String() != tc.want {
@@ -19,7 +20,7 @@ func TestParseUpstreamTokenFiles(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"/a,/b", "=/a", "Work-Fort=", "a/b=/x", "kazw=/a,KazW=/b", "a=/x\nb=/y"} {
+	for _, bad := range []string{"/a,/b", "=/a", "Work-Fort=", "a/b=/x", "kazw=/a,KazW=/b", "a=/x\nb=/y", "a=/x\r/y", "a=/x\x00"} {
 		if _, err := ParseUpstreamTokenFiles(bad, "/data"); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
