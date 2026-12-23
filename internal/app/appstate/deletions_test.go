@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -197,6 +199,114 @@ func TestDeleteAllAfterSharing(t *testing.T) {
 		e.refused("cat", "POST", "invitations/"+sent[1].GetId()+"/accept", acceptBody("key", ""), http.StatusConflict, "invitation_closed")
 		if got := e.state("cat", "received"); !strings.Contains(got, "withdrawn") {
 			e.Errorf("cat's invitation is %q", got)
+		}
+	})
+}
+
+// Deleting everything clears the labels of what the user sent and received, but
+// of nothing else.
+func TestDeleteAllClearsInvitationLabels(t *testing.T) {
+	onStores(t, func(e *env) {
+		anns, bobs := e.slotOf("ann", "ann's"), e.slotOf("bob", "bob's")
+		annSnap, bobSnap := e.save(anns, 0, "k", "a", "from ann"), e.save(bobs, 0, "k", "a", "from bob")
+		e.accept("bob", e.share("ann", annSnap.GetId(), "bob")[0].GetId(), "accepted")
+		declined := e.share("ann", annSnap.GetId(), "bob")[0].GetId()
+		e.ok("bob", "POST", "invitations/"+declined+"/decline", "", &combinev1.DeclineAppStateInvitationResponse{})
+		e.share("ann", annSnap.GetId(), "bob", "cat")
+		toAnn := e.share("bob", bobSnap.GetId(), "ann", "cat")[0].GetId()
+
+		// want compares the state and label of each, newest first.
+		want := func(user, direction string, want ...string) {
+			e.Helper()
+			var got []string
+			for _, inv := range e.invitations(user, "direction="+direction).GetInvitations() {
+				got = append(got, inv.GetState()+" "+inv.GetLabel())
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				e.Errorf("%s %s = %q, want %q", user, direction, got, want)
+			}
+		}
+		// Deleting one slot keeps the labels.
+		e.ok("ann", "DELETE", "slots/"+e.slotOf("ann", "other").GetSlotId(), "", &combinev1.DeleteAppStateSlotResponse{})
+		want("ann", "sent", "accepted ann's", "declined ann's", "pending ann's", "pending ann's")
+
+		e.deleteAll("ann")
+		want("ann", "sent", "accepted ", "declined ", "withdrawn ", "withdrawn ")
+		want("bob", "received", "accepted ", "declined ", "withdrawn ")
+		want("ann", "received", "pending ")
+		want("bob", "sent", "pending ", "pending bob's")
+		want("cat", "received", "pending bob's", "withdrawn ")
+		// Bob's slots are his: also the copy, which has the label it was accepted with.
+		if got := e.labels("bob", ""); got != "ann's,bob's" && got != "bob's,ann's" {
+			e.Errorf("bob has %q", got)
+		}
+		e.content(bobs, "from bob")
+
+		// Sharing again gives the pending one its label back. Ann has no slot any
+		// more, but it is cleared all the same.
+		if again := e.share("bob", bobSnap.GetId(), "ann")[0]; again.GetId() != toAnn || again.GetLabel() != "bob's" {
+			e.Errorf("shared again = %v", again)
+		}
+		e.deleteAll("ann")
+		want("ann", "received", "pending ")
+
+		// A slot needs a label, so accepting asks for one.
+		e.refused("ann", "POST", "invitations/"+toAnn+"/accept", acceptBody("key", ""), http.StatusBadRequest, "invalid_request")
+		want("ann", "received", "pending ")
+		e.ok("ann", "POST", "invitations/"+toAnn+"/accept", acceptBody("key", "mine"), &combinev1.AcceptAppStateInvitationResponse{})
+		if got := e.labels("ann", ""); got != "mine" {
+			e.Errorf("ann has %q", got)
+		}
+	})
+}
+
+// Deleting everything also clears the label a recipient gave when accepting.
+func TestDeleteAllClearsAcceptLabels(t *testing.T) {
+	onStores(t, func(e *env) {
+		snap := e.save(e.slotOf("ann", "ann's"), 0, "k", "a", "from ann")
+		inv := e.share("ann", snap.GetId(), "bob")[0].GetId()
+		e.ok("bob", "POST", "invitations/"+inv+"/accept", acceptBody("key", "bob's name for it"), &combinev1.AcceptAppStateInvitationResponse{})
+		count := func() (n int) {
+			e.Helper()
+			if err := e.m.store.db.QueryRowContext(e.Context(), e.m.store.bind(`SELECT COUNT(*) FROM app_state_invitations WHERE accept_label <> ''`)).Scan(&n); err != nil {
+				e.Fatal(err)
+			}
+			return n
+		}
+		e.deleteAll("ann")
+		if n := count(); n != 1 {
+			e.Fatalf("after the sender deleted everything, %d accept labels, want 1", n)
+		}
+		e.deleteAll("bob")
+		if n := count(); n != 0 {
+			e.Errorf("after the recipient deleted everything, %d accept labels, want 0", n)
+		}
+	})
+}
+
+// Two people who invited each other delete everything at the same time.
+func TestDeleteAllBothWays(t *testing.T) {
+	onStores(t, func(e *env) {
+		for i := range 10 {
+			for from, to := range map[string]string{"ann": "bob", "bob": "ann"} {
+				g := e.slotOf(from, "one")
+				e.share(from, e.save(g, 0, fmt.Sprint("k", i), "a", "one").GetId(), to)
+			}
+			var wg sync.WaitGroup
+			for _, user := range []string{"ann", "bob"} {
+				wg.Go(func() {
+					if err := e.m.deleteAll(e.Context(), user); err != nil {
+						e.Errorf("%s: %v", user, err)
+					}
+				})
+			}
+			wg.Wait()
+		}
+		for _, inv := range e.invitations("ann", "direction=sent").GetInvitations() {
+			if inv.GetState() != "withdrawn" || inv.GetLabel() != "" {
+				e.Errorf("invitation = %v", inv)
+			}
 		}
 	})
 }

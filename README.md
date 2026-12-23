@@ -630,6 +630,11 @@ the signed-in user only; the app gateway cannot call them.
   is still running.
 - Pending invitations to its snapshots are withdrawn. They stay in the lists of both
   people, with the slot's label, but can no longer be accepted.
+- `delete-all` also clears the label on every invitation that the user sent or
+  received, whatever its state, for both people. The invitations stay in the lists.
+  One that the user received and that is still pending can be accepted, but only
+  with a `label` (`400 invalid_request` without one). Sharing again sets the label
+  again. The label a recipient gave when accepting is cleared too.
 - Files that no other slot of the user has are deleted right after. If Combine
   stops in between, it deletes them on its next start. What other users have is
   theirs and stays.

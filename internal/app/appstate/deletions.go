@@ -34,7 +34,8 @@ func (m *Module) deleteSlot(ctx context.Context, userID, slotID string) error {
 	return err
 }
 
-// deleteAll deletes every slot of a user. It also finishes an earlier call that
+// deleteAll deletes every slot of a user, and the labels on their invitations,
+// also on those they received. It also finishes an earlier call that
 // broke off before all files were gone.
 func (m *Module) deleteAll(ctx context.Context, userID string) error {
 	_, err := m.deleteSlots(ctx, userID, "")
@@ -66,8 +67,19 @@ func (m *Module) deleteSlots(ctx context.Context, userID, slotID string) (int, e
 	return len(ids), nil
 }
 
-// deleteSlots returns the IDs of the slots that it deleted.
+// deleteSlots returns the IDs of the slots that it deleted. If slotID is empty,
+// it also clears the labels on the user's invitations.
 func (t tx) deleteSlots(ctx context.Context, userID, slotID string, now int64) ([]string, error) {
+	// Two people who invited each other change the same invitations. One at a
+	// time, so that they cannot wait for each other.
+	if err := t.lock(ctx, "app_state_deletions"); err != nil {
+		return nil, err
+	}
+	if slotID == "" {
+		if err := t.clearInvitationLabels(ctx, userID); err != nil {
+			return nil, err
+		}
+	}
 	where, args := ` WHERE user_id = ?`, []any{userID}
 	if slotID != "" {
 		where += ` AND id = ?`
