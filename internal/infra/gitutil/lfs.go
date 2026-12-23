@@ -28,6 +28,9 @@ type lfsTransfer struct {
 	logger  *log.Logger
 	storage storage.Storage
 	repo    *domain.Repo
+	// op is the operation the session was opened for. Only upload sessions,
+	// whose caller was checked for write access, may change anything.
+	op string
 }
 
 var _ transfer.Backend = &lfsTransfer{}
@@ -74,6 +77,7 @@ func LFSTransfer(ctx context.Context, cmd ServiceCommand) error {
 		logger:  logger,
 		storage: storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID)),
 		repo:    repo,
+		op:      op,
 	}, &lfsLogger{logger})
 
 	return processor.ProcessCommands(op)
@@ -136,6 +140,11 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 	if r == nil {
 		return fmt.Errorf("no reader: %w", transfer.ErrMissingData)
 	}
+	if t.op != lfs.OperationUpload {
+		// Read the content, so that the next command can follow.
+		_, _ = io.Copy(io.Discard, r)
+		return fmt.Errorf("%w: uploads need a session opened for upload", transfer.ErrForbidden)
+	}
 
 	err := lfs.StoreObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
 	if err == nil {
@@ -190,6 +199,9 @@ func (t *lfsTransfer) LockBackend(args transfer.Args) transfer.LockBackend {
 
 // Create implements transfer.LockBackend.
 func (l *lfsLockBackend) Create(path, refname string) (transfer.Lock, error) {
+	if l.op != lfs.OperationUpload {
+		return nil, fmt.Errorf("%w: locks need a session opened for upload", transfer.ErrForbidden)
+	}
 	var lock LFSLock
 
 	if err := l.store.Transaction(l.ctx, func(tx domain.Store) error {
@@ -345,6 +357,9 @@ func (l *lfsLockBackend) Range(cursor string, limit int, fn func(transfer.Lock) 
 
 // Unlock implements transfer.LockBackend.
 func (l *lfsLockBackend) Unlock(lock transfer.Lock) error {
+	if l.op != lfs.OperationUpload {
+		return fmt.Errorf("%w: unlocking needs a session opened for upload", transfer.ErrForbidden)
+	}
 	id, err := strconv.ParseInt(lock.ID(), 10, 64)
 	if err != nil {
 		return err
