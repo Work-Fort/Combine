@@ -181,8 +181,13 @@ func (ident seedIdentity) allow(ctx context.Context, tx domain.Store) error {
 			return nil
 		}
 	}
-	pol.Combine = append(pol.Combine, policy.Rule{Repo: "*", Principals: []string{ident.Username}, Capabilities: want})
-	_, err = policy.Save(ctx, tx, pol, rev.Revision, importedBy, updateNote)
+	next := pol.Clone()
+	next.Combine = append(next.Combine, policy.Rule{Repo: "*", Principals: []string{ident.Username}, Capabilities: want})
+	source, _, err := pol.Update(next)
+	if err != nil {
+		return err
+	}
+	_, err = policy.SaveSource(ctx, tx, source, &domain.PolicyRevision{Revision: rev.Revision + 1, CreatedBy: importedBy, Note: updateNote})
 	return err
 }
 

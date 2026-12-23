@@ -10,10 +10,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-// Canonical returns the validated JSON form of p as stored in the database.
-// Rule order is preserved.
+// Canonical returns the validated JSON form of p, without comments and keys that
+// Combine does not know. Rule order is preserved.
 func (p *Policy) Canonical() ([]byte, error) {
-	doc := Policy{Groups: p.Groups, Combine: p.Combine, BundleAssignments: p.BundleAssignments}
+	doc := Policy{Groups: p.Groups, Combine: p.Combine, BundleAssignments: p.BundleAssignments, Tests: p.Tests}
 	if doc.Groups == nil {
 		doc.Groups = map[string][]string{}
 	}
@@ -38,16 +38,31 @@ func (p *Policy) Clone() *Policy {
 		out.Groups[name] = slices.Clone(members)
 	}
 	for _, r := range p.Combine {
-		out.Combine = append(out.Combine, Rule{
-			Repo:         r.Repo,
-			Principals:   slices.Clone(r.Principals),
-			Capabilities: slices.Clone(r.Capabilities),
-			Branches:     slices.Clone(r.Branches),
-		})
+		out.Combine = append(out.Combine, r.clone())
 	}
 	for _, a := range p.BundleAssignments {
 		a.Principals, a.Scope = slices.Clone(a.Principals), maps.Clone(a.Scope)
 		out.BundleAssignments = append(out.BundleAssignments, a)
+	}
+	for _, t := range p.Tests {
+		t.Resource, t.Allow, t.Deny = maps.Clone(t.Resource), slices.Clone(t.Allow), slices.Clone(t.Deny)
+		out.Tests = append(out.Tests, t)
+	}
+	return out
+}
+
+// clone returns a deep copy of the document fields of r.
+func (r *Rule) clone() Rule {
+	out := Rule{
+		ID:           r.ID,
+		Description:  r.Description,
+		Repo:         r.Repo,
+		Principals:   slices.Clone(r.Principals),
+		Capabilities: slices.Clone(r.Capabilities),
+		Branches:     slices.Clone(r.Branches),
+	}
+	for _, g := range r.Grants {
+		out.Grants = append(out.Grants, Grant{Permission: g.Permission, Scope: maps.Clone(g.Scope)})
 	}
 	return out
 }
@@ -59,7 +74,7 @@ func (p *Policy) HasAdminGrant(ctx context.Context, store domain.IdentityStore) 
 	if found, err := AnySuperAdmin(ctx, store, p.Groups[SuperAdminGroup]); found || err != nil {
 		return found, err
 	}
-	for _, r := range p.Combine {
+	for r := range p.plainRules() {
 		if r.Repo != "*" || len(r.Branches) > 0 || !matchCapability(r.Capabilities, CapPolicyAdmin) {
 			continue
 		}

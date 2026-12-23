@@ -77,7 +77,7 @@ func resolvePolicy(ctx context.Context, store domain.PolicyStore, file func() (*
 		if perr != nil {
 			// Deny everyone but bootstrap and super admins, who can repair it.
 			log.Error("stored policy is invalid; denying", "revision", rev.Revision, "err", perr)
-			pol = &Policy{Groups: salvageSuperAdmins([]byte(rev.PolicyJSON))}
+			pol = &Policy{Groups: salvageSuperAdmins([]byte(rev.PolicyJSON)), source: []byte(rev.PolicyJSON)}
 		}
 		return Snapshot{Source: SourceDatabase, Revision: rev.Revision, Policy: pol.WithBootstrap(bootstrap)}, nil
 	case !errors.Is(err, domain.ErrNotFound):

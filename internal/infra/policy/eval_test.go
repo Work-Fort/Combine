@@ -28,6 +28,14 @@ const evalDoc = `{
 		{"repo": "*", "principals": ["ci-*", "group:writers"], "capabilities": ["issue:write"], "branches": ["x"]},
 		{"repo": "flow", "principals": ["bea"], "capabilities": ["repo:forge_admin", "key:manage"]},
 		{"repo": "*", "principals": ["*", "a*b", "team:gone"], "capabilities": ["bundle:upload-for-owner"]},
+		{"id": "gil-rule", "principals": ["gil"], "grants": [
+			{"permission": "combine:*:read", "scope": {"repo": "flow*"}},
+			{"permission": "combine:repo:write", "scope": {"repo": "flow", "branch": "feat/*"}},
+			{"permission": "combine:repo:write", "scope": {"repo": "proto"}},
+			{"permission": "combine:bundle:upload", "scope": {"bundle": "prj_1/*"}},
+			{"permission": "combine:bundle:act-for-user"},
+		]},
+		{"principals": ["gia"], "grants": [{"permission": "*"}]},
 	],
 	"bundle_assignments": [
 		{"id": "w", "bundle": "writer", "principals": ["group:writers"], "scope": {"repo": "flow*"}},
@@ -212,6 +220,20 @@ func TestEvalSources(t *testing.T) {
 			name: "bundle with both scopes", pol: fresh, resource: map[string]string{"repo": "proto-api"}, who: "pat", capab: "repo:read",
 			want: "pat bundle/protosbundle_assignments[1]:pat:combine:repo:read{repo=proto*}{repo=*-api}",
 		},
+		{
+			name: "rule with grants", pol: fresh, resource: map[string]string{"repo": "flow", "branch": "feat/a"}, who: "gil", capab: "repo:write",
+			want: "gil rule/gil-rule:gil:combine:repo:write{branch=feat/*,repo=flow}",
+		},
+		{name: "rule with grants, no branch given", pol: fresh, resource: map[string]string{"repo": "flow"}, who: "gil", capab: "repo:write", want: "gilno_grant"},
+		{
+			name: "rule with grants, wildcard", pol: fresh, resource: map[string]string{"repo": "flow-api"}, who: "gil", capab: "issue:read",
+			want: "gil rule/gil-rule:gil:combine:*:read{repo=flow*}",
+		},
+		{
+			name: "rule with grants, anywhere", pol: fresh, anywhere: true, who: "gil", capab: "repo:write",
+			want: "gil rule/gil-rule:gil:combine:repo:write{branch=feat/*,repo=flow} rule/gil-rule:gil:combine:repo:write{repo=proto}",
+		},
+		{name: "rule with grants, everything", pol: fresh, who: "gia", capab: "policy:read", want: "gia rule/rules[11]:gia:*{}"},
 		{name: "different patterns anywhere", pol: fresh, anywhere: true, who: "pat", capab: "repo:read", want: "patno_grant"},
 		{
 			name: "pattern and star anywhere", pol: fresh, anywhere: true, who: "paul", capab: "repo:read",
@@ -221,10 +243,10 @@ func TestEvalSources(t *testing.T) {
 		{name: "stale bundles", pol: stale, who: "boss", capab: "policy:admin", want: "bossbundles_stale"},
 		{name: "unknown team", pol: stale, resource: map[string]string{"repo": "flow", "branch": "fix/a"}, who: "bot", capab: "repo:write", want: "botteam_membership_unknown"},
 		{name: "explicit only", pol: fresh, who: "sue", capab: "bundle:act-for-user", want: "sueno_grant"},
-		{name: "who may, explicit only", pol: fresh, capab: "bundle:act-for-user", want: "pylon rule/rules[3]:pylon:combine:bundle:act-for-user{}"},
+		{name: "who may, explicit only", pol: fresh, capab: "bundle:act-for-user", want: "gil rule/gil-rule:gil:combine:bundle:act-for-user{}\npylon rule/rules[3]:pylon:combine:bundle:act-for-user{}"},
 		{
 			name: "who may, wildcards and people not seen yet", pol: fresh, capab: "policy:admin",
-			want: "boss bundle/adminshive:role-admins:boss:*:policy:admin{}\nlead-* rule/rules[0]:group:leads:*{}\nlead-x rule/rules[0]:group:leads:*{}\n" +
+			want: "boss bundle/adminshive:role-admins:boss:*:policy:admin{}\ngia rule/rules[11]:gia:*{}\nlead-* rule/rules[0]:group:leads:*{}\nlead-x rule/rules[0]:group:leads:*{}\n" +
 				"lee rule/rules[0]:group:leads:*{}\nnewcomer super_admin/:group:super_admin:*{}\n" + builtin,
 		},
 		{

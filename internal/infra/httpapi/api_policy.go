@@ -81,7 +81,11 @@ func revisionResponse(r *domain.PolicyRevision) policyRevisionResponse {
 		CreatedAt: r.CreatedAt,
 	}
 	if r.PolicyJSON != "" {
-		resp.Policy = json.RawMessage(r.PolicyJSON)
+		doc, err := policy.CanonicalSource(r.PolicyJSON)
+		if err != nil {
+			log.Error("stored policy revision is unreadable", "revision", r.Revision, "err", err)
+		}
+		resp.Policy = doc
 	}
 	return resp
 }
@@ -171,84 +175,79 @@ func expectedRevision(w http.ResponseWriter, r *http.Request, req *policyRequest
 	return true
 }
 
-// commitPolicy validates proposed, enforces the admin tiers, and
-// stores it as the revision following req.snap.
-func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, proposed *policy.Policy, status int) {
-	ctx := r.Context()
-	note := r.URL.Query().Get("note")
-	if err := policy.CheckNote(note); err != nil {
-		writePolicyError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	data, err := proposed.Canonical()
-	if err == nil {
-		proposed, err = policy.Parse(data)
-	}
-	if err != nil {
-		writePolicyError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	proposed = proposed.WithTeams(req.snap.Teams).WithBundles(req.snap.Bundles)
+// changeProblems are the reasons not to replace the policy with another.
+type changeProblems struct {
+	// forbidden is set if the caller may not make the change.
+	forbidden error
+	// invalid are the reasons why nobody may.
+	invalid []error
+}
 
+// errOwnAccess refuses a change that locks its author out.
+var errOwnAccess = errors.New("refusing a policy that removes your own policy:admin; configure --bootstrap-super-admin or keep a rule granting it to you")
+
+// checkChange enforces the admin tiers and checks what proposed, a valid
+// document, adds to the policy of req. The error is a failure of the store.
+func checkChange(r *http.Request, req *policyRequest, proposed *policy.Policy) (problems changeProblems, err error) {
+	ctx := r.Context()
 	store := domain.StoreFromContext(ctx)
 	caller := policy.CallerOf(req.id)
 	isAdmin := req.holds(policy.CapPolicyAdmin)
+	var checks []error
 	if !isAdmin {
-		err = policy.CheckDelegated(req.snap.Policy, proposed, caller)
+		checks = append(checks, policy.CheckDelegated(req.snap.Policy, proposed, caller))
 	}
-	if err == nil {
-		err = policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller)
-	}
-	if err == nil {
-		err = policy.CheckWildcards(req.snap.Policy, proposed)
-	}
-	if err == nil {
-		err = policy.CheckTeams(req.snap.Teams, req.snap.Policy, proposed)
-	}
-	if err == nil {
-		err = policy.CheckBundles(req.snap.Bundles, req.snap.Policy, proposed)
-	}
-	if err != nil {
-		status := http.StatusInternalServerError
+	checks = append(checks,
+		policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller),
+		policy.CheckWildcards(req.snap.Policy, proposed),
+		policy.CheckTeams(req.snap.Teams, req.snap.Policy, proposed),
+		policy.CheckBundles(req.snap.Bundles, req.snap.Policy, proposed))
+	for _, err := range checks {
 		switch {
+		case err == nil:
 		case errors.Is(err, policy.ErrProtected), errors.Is(err, policy.ErrSuperAdminRequired):
-			status = http.StatusForbidden
+			if problems.forbidden == nil {
+				problems.forbidden = err
+			}
 		case errors.Is(err, policy.ErrInvalidSuperAdmins), errors.Is(err, policy.ErrInvalidTeams), errors.Is(err, policy.ErrInvalidBundles), errors.Is(err, policy.ErrInvalidWildcard):
-			status = http.StatusBadRequest
+			problems.invalid = append(problems.invalid, err)
 		default:
-			log.FromContext(ctx).Error("failed to check policy change", "err", err)
-			writePolicyError(w, status, "failed to check policy change")
-			return
+			return changeProblems{}, err
 		}
-		req.auditRefusal(r, err.Error())
-		writePolicyError(w, status, err.Error())
-		return
 	}
-	if isAdmin {
+	if isAdmin && problems.forbidden == nil && len(problems.invalid) == 0 {
 		boot := req.provider.Bootstrap()
 		bootSuper, err := policy.AnySuperAdmin(ctx, store, boot.SuperAdmins)
 		if err != nil {
-			log.FromContext(ctx).Error("failed to check policy change", "err", err)
-			writePolicyError(w, http.StatusInternalServerError, "failed to check policy change")
-			return
+			return changeProblems{}, err
 		}
 		if len(boot.Admins) == 0 && !bootSuper && !proposed.Allows(caller, policy.CapPolicyAdmin, "", "") {
-			writePolicyError(w, http.StatusBadRequest, "refusing a policy that removes your own policy:admin; configure --bootstrap-super-admin or keep a rule granting it to you")
-			return
+			problems.invalid = append(problems.invalid, errOwnAccess)
 		}
 	}
+	return problems, nil
+}
 
+// storePolicy saves source, the document of proposed, as the revision following
+// req.snap, and logs its warnings. It writes the response if that fails.
+func storePolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, proposed *policy.Policy, source []byte, note string, rolledBackFrom int64) (rev *domain.PolicyRevision, warnings []string, ok bool) {
+	ctx := r.Context()
 	author := req.id.Username
 	if author == "" {
 		author = req.id.Subject
 	}
 	// The audit record commits with the change, so neither exists alone.
 	change := policy.DiffSuperAdmins(req.snap.Policy, proposed)
-	var rev *domain.PolicyRevision
-	err = store.Transaction(ctx, func(tx domain.Store) error {
+	err := domain.StoreFromContext(ctx).Transaction(ctx, func(tx domain.Store) error {
 		var err error
-		rev, err = policy.Save(ctx, tx, proposed, req.snap.Revision, author, note)
-		if err != nil || change.Empty() {
+		rev, err = policy.SaveSource(ctx, tx, source, &domain.PolicyRevision{
+			Revision: req.snap.Revision + 1, CreatedBy: author, Note: note, RolledBackFrom: rolledBackFrom,
+		})
+		if err != nil {
+			return err
+		}
+		// The database sets the time.
+		if rev, err = tx.GetPolicyRevision(ctx, rev.Revision); err != nil || change.Empty() {
 			return err
 		}
 		return tx.CreateSuperAdminAudit(ctx, req.auditRecord(r, domain.SuperAdminAuditApplied, change.String(), rev.Revision))
@@ -257,19 +256,91 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	switch {
 	case errors.Is(err, domain.ErrPolicyConflict):
 		writePolicyError(w, http.StatusConflict, "policy changed concurrently; retry")
+		return nil, nil, false
 	case err != nil:
 		log.FromContext(ctx).Error("failed to save policy", "err", err)
 		writePolicyError(w, http.StatusInternalServerError, "failed to save policy")
-	default:
-		log.FromContext(ctx).Info("policy updated", "revision", rev.Revision, "by", rev.CreatedBy, "sha256", rev.SHA256)
-		resp := revisionResponse(rev)
-		// With the bootstrap principals, whose warnings belong here too.
-		resp.Warnings = policyWarnings(r, proposed.WithBootstrap(req.provider.Bootstrap()))
-		for _, msg := range resp.Warnings {
-			log.FromContext(ctx).Warn("policy saved with a problem", "revision", rev.Revision, "problem", msg)
-		}
-		writeJSON(w, status, resp)
+		return nil, nil, false
 	}
+	log.FromContext(ctx).Info("policy updated", "revision", rev.Revision, "by", rev.CreatedBy, "sha256", rev.SHA256)
+	// With the bootstrap principals, whose warnings belong here too.
+	warnings = policyWarnings(r, proposed.WithBootstrap(req.provider.Bootstrap()))
+	for _, msg := range warnings {
+		log.FromContext(ctx).Warn("policy saved with a problem", "revision", rev.Revision, "problem", msg)
+	}
+	return rev, warnings, true
+}
+
+// commitPolicy validates proposed, enforces the admin tiers, and
+// stores it as the revision following req.snap. toSource returns the document to
+// store for the validated policy, or is nil to store only what Combine knows.
+func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, proposed *policy.Policy, status int, rolledBackFrom int64, toSource func(*policy.Policy) ([]byte, error)) {
+	note := r.URL.Query().Get("note")
+	if err := policy.CheckNote(note); err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Invalid tests are not in the canonical form.
+	err := proposed.TestsProblem()
+	var data []byte
+	if err == nil {
+		data, err = proposed.Canonical()
+	}
+	if err == nil {
+		proposed, err = policy.Parse(data)
+	}
+	if err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	source := data
+	if toSource != nil {
+		if source, err = toSource(proposed); err != nil {
+			log.FromContext(r.Context()).Error("failed to edit policy", "err", err)
+			writePolicyError(w, http.StatusInternalServerError, "failed to edit policy")
+			return
+		}
+	}
+	proposed = proposed.WithTeams(req.snap.Teams).WithBundles(req.snap.Bundles)
+
+	problems, err := checkChange(r, req, proposed)
+	switch {
+	case err != nil:
+		log.FromContext(r.Context()).Error("failed to check policy change", "err", err)
+		writePolicyError(w, http.StatusInternalServerError, "failed to check policy change")
+		return
+	case problems.forbidden != nil:
+		req.auditRefusal(r, problems.forbidden.Error())
+		writePolicyError(w, http.StatusForbidden, problems.forbidden.Error())
+		return
+	case len(problems.invalid) > 0:
+		if err := problems.invalid[0]; !errors.Is(err, errOwnAccess) {
+			req.auditRefusal(r, err.Error())
+		}
+		writePolicyError(w, http.StatusBadRequest, problems.invalid[0].Error())
+		return
+	}
+	if err := proposed.CheckAssertions(); err != nil {
+		writePolicyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	rev, warnings, ok := storePolicy(w, r, req, proposed, source, note, rolledBackFrom)
+	if !ok {
+		return
+	}
+	resp := revisionResponse(rev)
+	resp.Warnings = warnings
+	writeJSON(w, status, resp)
+}
+
+// commitEdit is commitPolicy for a change to a part of the current policy. It
+// keeps the rest of the document.
+func commitEdit(w http.ResponseWriter, r *http.Request, req *policyRequest, next *policy.Policy, status int) {
+	commitPolicy(w, r, req, next, status, 0, func(p *policy.Policy) ([]byte, error) {
+		source, _, err := req.snap.Policy.Update(p)
+		return source, err
+	})
 }
 
 // editPolicy authorizes a group or rule change. Those edit the database
@@ -327,7 +398,7 @@ func handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	commitPolicy(w, r, req, proposed, http.StatusOK)
+	commitPolicy(w, r, req, proposed, http.StatusOK, 0, nil)
 }
 
 func handleListPolicyRevisions(w http.ResponseWriter, r *http.Request) {
@@ -394,7 +465,9 @@ func handleRollbackPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	commitPolicy(w, r, req, proposed, http.StatusOK)
+	commitPolicy(w, r, req, proposed, http.StatusOK, body.Revision, func(*policy.Policy) ([]byte, error) {
+		return req.snap.Policy.RestoreSource(rev.PolicyJSON), nil
+	})
 }
 
 // maxPolicyAudit bounds the audit listing to the most recent records.
@@ -597,7 +670,7 @@ func handleCreatePolicyGroup(w http.ResponseWriter, r *http.Request) {
 		body.Members = []string{}
 	}
 	next.Groups[body.Name] = body.Members
-	commitPolicy(w, r, req, next, http.StatusCreated)
+	commitEdit(w, r, req, next, http.StatusCreated)
 }
 
 // editGroup applies change to an existing group's members.
@@ -617,7 +690,7 @@ func editGroup(w http.ResponseWriter, r *http.Request, change func(next *policy.
 		writePolicyError(w, http.StatusNotFound, "member not found")
 		return
 	}
-	commitPolicy(w, r, req, next, http.StatusOK)
+	commitEdit(w, r, req, next, http.StatusOK)
 }
 
 func handleDeletePolicyGroup(w http.ResponseWriter, r *http.Request) {
@@ -688,7 +761,7 @@ func handleCreatePolicyRule(w http.ResponseWriter, r *http.Request) {
 	}
 	next := req.snap.Policy.Clone()
 	next.Combine = append(next.Combine, rule)
-	commitPolicy(w, r, req, next, http.StatusCreated)
+	commitEdit(w, r, req, next, http.StatusCreated)
 }
 
 // editRule applies change at an existing rule index. The caller must name the
@@ -705,7 +778,7 @@ func editRule(w http.ResponseWriter, r *http.Request, change func(next *policy.P
 		return
 	}
 	change(next, i)
-	commitPolicy(w, r, req, next, http.StatusOK)
+	commitEdit(w, r, req, next, http.StatusOK)
 }
 
 func handleUpdatePolicyRule(w http.ResponseWriter, r *http.Request) {

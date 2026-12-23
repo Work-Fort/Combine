@@ -119,7 +119,7 @@ func SharedCapabilities() *policyv1.ListCapabilitiesResponse {
 }
 
 // Shared returns the document of p in the shared model: one rule per rule, in
-// order, the groups by name, and its own bundle assignments.
+// order, the groups by name, its own bundle assignments, and the tests.
 func (p *Policy) Shared() *policyv1.Policy {
 	out := &policyv1.Policy{}
 	for _, name := range slices.Sorted(maps.Keys(p.Groups)) {
@@ -127,11 +127,16 @@ func (p *Policy) Shared() *policyv1.Policy {
 	}
 	for i := range p.Combine {
 		r := &p.Combine[i]
-		out.Rules = append(out.Rules, &policyv1.Rule{Principals: r.Principals, Grants: r.sharedGrants()})
+		out.Rules = append(out.Rules, &policyv1.Rule{Id: r.ID, Description: r.Description, Principals: r.Principals, Grants: r.sharedGrants()})
 	}
 	for _, a := range p.BundleAssignments {
 		out.BundleAssignments = append(out.BundleAssignments, &policyv1.BundleAssignment{
 			Id: a.ID, Bundle: a.Bundle, Principals: a.Principals, Scope: a.Scope, Description: a.Description,
+		})
+	}
+	for _, t := range p.Tests {
+		out.Tests = append(out.Tests, &policyv1.AssertionTest{
+			Name: t.Name, Principal: t.Principal, Resource: t.Resource, Allow: t.Allow, Deny: t.Deny,
 		})
 	}
 	return out
@@ -141,6 +146,13 @@ func (p *Policy) Shared() *policyv1.Policy {
 // repository and branch. In others it never includes a privileged capability,
 // so it becomes the ordinary ones that the rule can give.
 func (r *Rule) sharedGrants() []*policyv1.Grant {
+	if len(r.Grants) > 0 {
+		grants := make([]*policyv1.Grant, 0, len(r.Grants))
+		for _, g := range r.Grants {
+			grants = append(grants, g.shared())
+		}
+		return grants
+	}
 	scoped := r.Repo != "*" || len(r.Branches) > 0
 	var caps []string
 	add := func(c string) {

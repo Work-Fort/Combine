@@ -32,6 +32,9 @@ const (
 // cannot work.
 var ErrInvalidBundles = errors.New("invalid bundle assignment")
 
+// ErrScopedBundle is the ErrInvalidBundles for a scope on a privileged bundle.
+var ErrScopedBundle = fmt.Errorf("%w", ErrInvalidBundles)
+
 // BundleAssignment gives one of Hive's bundles to principals. Scope narrows
 // every grant of the bundle, in addition to the grant's own scope.
 type BundleAssignment struct {
@@ -67,6 +70,17 @@ func compileScope(scope map[string]string) (scopeMatcher, error) {
 	return m, nil
 }
 
+// matchesResource reports whether every key of m is one of keys and matches its
+// value in resource, which must have one.
+func (m scopeMatcher) matchesResource(keys []string, resource map[string]string) bool {
+	for key, pattern := range m {
+		if value := resource[key]; value == "" || !slices.Contains(keys, key) || !pattern.Match(value) {
+			return false
+		}
+	}
+	return true
+}
+
 // matches reports whether every key of m is one of keys, those that narrow the
 // checked capability, and matches t. A key that is not supported is never ignored.
 func (m scopeMatcher) matches(keys []string, t target) bool {
@@ -95,39 +109,39 @@ func (m scopeMatcher) matches(keys []string, t target) bool {
 }
 
 // parseAssignments validates and compiles the bundle_assignments of a policy.
-func parseAssignments(list []BundleAssignment) error {
+func parseAssignments(list []BundleAssignment, issues *issueList) {
 	ids := map[string]bool{}
 	for i := range list {
 		a := &list[i]
-		fail := func(format string, args ...any) error {
-			return fmt.Errorf("bundle_assignments[%d]: "+format, append([]any{i}, args...)...)
+		at := fmt.Sprintf("bundle_assignments[%d]", i)
+		failf := func(code, field, format string, args ...any) {
+			issues.failf(code, at+field, at+": "+format, args...)
 		}
 		if a.ID != "" {
 			if strings.TrimSpace(a.ID) != a.ID || strings.HasPrefix(a.ID, centralPrefix) {
-				return fail("invalid id %q: it must not start with %q or have spaces around it", a.ID, centralPrefix)
+				failf("invalid_id", ".id", "invalid id %q: it must not start with %q or have spaces around it", a.ID, centralPrefix)
 			}
 			if ids[a.ID] {
-				return fail("duplicate id %q", a.ID)
+				failf("duplicate_id", ".id", "duplicate id %q", a.ID)
 			}
 			ids[a.ID] = true
 		}
 		if a.Bundle == "" || strings.TrimSpace(a.Bundle) != a.Bundle {
-			return fail("bundle name is required, without spaces around it")
+			failf("unknown_bundle", ".bundle", "bundle name is required, without spaces around it")
 		}
 		if err := checkPrincipals(a.Principals); err != nil {
-			return fmt.Errorf("bundle_assignments[%d]%w", i, err)
+			issues.failf("empty_principals", at+principalPath(err), "%s%v", at, err)
 		}
 		for _, key := range slices.Sorted(maps.Keys(a.Scope)) {
 			if !slices.ContainsFunc(sharedScopeKeys, func(k *policyv1.ScopeKey) bool { return k.GetKey() == key }) {
-				return fail("unknown scope key %q", key)
+				failf("unknown_scope_key", ".scope", "unknown scope key %q", key)
 			}
 		}
 		var err error
 		if a.scope, err = compileScope(a.Scope); err != nil {
-			return fail("%w", err)
+			failf("invalid_pattern", ".scope", "%v", err)
 		}
 	}
-	return nil
 }
 
 // bundleGrant is a grant of a bundle and the capabilities it gives here.
@@ -547,16 +561,23 @@ func CheckBundles(b *Bundles, old, proposed *Policy) error {
 		if slices.ContainsFunc(old.BundleAssignments, a.equal) {
 			continue
 		}
-		switch st := b.State(); {
-		case st == BundlesOff:
-			return fmt.Errorf("%w: cannot assign bundle %q: Hive is not configured (see --hive-url)", ErrInvalidBundles, a.Bundle)
-		case st == BundlesNeverFetched:
-			return fmt.Errorf("%w: cannot assign bundle %q: bundles have never been fetched from Hive", ErrInvalidBundles, a.Bundle)
-		case b.bundles[a.Bundle] == nil:
-			return fmt.Errorf("%w: bundle %q does not exist in Hive", ErrInvalidBundles, a.Bundle)
-		case len(a.Scope) > 0 && b.isPrivileged(a.Bundle):
-			return fmt.Errorf("%w: bundle %q is privileged, so its assignment must not have a scope", ErrInvalidBundles, a.Bundle)
+		if err := b.checkAssignment(a); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func (b *Bundles) checkAssignment(a BundleAssignment) error {
+	switch st := b.State(); {
+	case st == BundlesOff:
+		return fmt.Errorf("%w: cannot assign bundle %q: Hive is not configured (see --hive-url)", ErrInvalidBundles, a.Bundle)
+	case st == BundlesNeverFetched:
+		return fmt.Errorf("%w: cannot assign bundle %q: bundles have never been fetched from Hive", ErrInvalidBundles, a.Bundle)
+	case b.bundles[a.Bundle] == nil:
+		return fmt.Errorf("%w: bundle %q does not exist in Hive", ErrInvalidBundles, a.Bundle)
+	case len(a.Scope) > 0 && b.isPrivileged(a.Bundle):
+		return fmt.Errorf("%w: bundle %q is privileged, so its assignment must not have a scope", ErrScopedBundle, a.Bundle)
 	}
 	return nil
 }

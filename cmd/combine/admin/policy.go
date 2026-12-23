@@ -98,6 +98,9 @@ func newPolicyCmd() *cobra.Command {
 			if err := policy.CheckBundles(active.Bundles, old, pol); err != nil {
 				return err
 			}
+			if err := pol.WithTeams(active.Teams).WithBundles(active.Bundles).CheckAssertions(); err != nil {
+				return err
+			}
 			bootstrap := policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins}
 			super, _, err := pol.WithBootstrap(bootstrap).SuperAdminWarnings(ctx, store)
 			if err != nil {
