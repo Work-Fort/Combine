@@ -155,7 +155,7 @@ func TestForgeCI(t *testing.T) {
 		t.Fatalf("ci checks: %v\n%s", err, out)
 	}
 	out, err = cli("flow", "checks", "app", "--sha", sha, "--json")
-	if err != nil || !strings.Contains(out, `"job_id": 2`) {
+	if err != nil || !strings.Contains(out, `"job_id": "2"`) {
 		t.Fatalf("ci checks --json: %v\n%s", err, out)
 	}
 

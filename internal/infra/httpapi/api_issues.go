@@ -19,28 +19,6 @@ type identityRef struct {
 	Username string `json:"username"`
 }
 
-type issueResponse struct {
-	Number     int64        `json:"number"`
-	Title      string       `json:"title"`
-	Body       string       `json:"body"`
-	Status     string       `json:"status"`
-	Resolution string       `json:"resolution"`
-	Author     identityRef  `json:"author"`
-	Assignee   *identityRef `json:"assignee,omitempty"`
-	Labels     []string     `json:"labels"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
-	ClosedAt   *time.Time   `json:"closed_at,omitempty"`
-}
-
-type commentResponse struct {
-	ID        int64       `json:"id"`
-	Author    identityRef `json:"author"`
-	Body      string      `json:"body"`
-	CreatedAt time.Time   `json:"created_at"`
-	UpdatedAt time.Time   `json:"updated_at"`
-}
-
 // RegisterIssueRoutes registers the issue REST API routes on the given router.
 func RegisterIssueRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/issues", handleListIssues).Methods("GET")
@@ -59,27 +37,32 @@ func resolveIdentity(ctx context.Context, store domain.Store, id string) identit
 	return identityRef{ID: ident.ID, Username: ident.Username}
 }
 
-func issueToResponse(ctx context.Context, store domain.Store, issue *domain.Issue) issueResponse {
-	resp := issueResponse{
+func issueToProto(ctx context.Context, store domain.Store, issue *domain.Issue) *combinev1.Issue {
+	author := resolveIdentity(ctx, store, issue.AuthorID)
+	resp := &combinev1.Issue{
 		Number:     issue.Number,
 		Title:      issue.Title,
 		Body:       issue.Body,
 		Status:     string(issue.Status),
 		Resolution: string(issue.Resolution),
-		Author:     resolveIdentity(ctx, store, issue.AuthorID),
+		Author:     author.proto(),
 		Labels:     issue.Labels,
-		CreatedAt:  issue.CreatedAt,
-		UpdatedAt:  issue.UpdatedAt,
-		ClosedAt:   issue.ClosedAt,
-	}
-	if resp.Labels == nil {
-		resp.Labels = []string{}
+		CreatedAt:  protoTime(issue.CreatedAt),
+		UpdatedAt:  protoTime(issue.UpdatedAt),
+		ClosedAt:   protoTimePtr(issue.ClosedAt),
 	}
 	if issue.AssigneeID != nil {
-		ref := resolveIdentity(ctx, store, *issue.AssigneeID)
-		resp.Assignee = &ref
+		assignee := resolveIdentity(ctx, store, *issue.AssigneeID)
+		resp.Assignee = assignee.proto()
 	}
 	return resp
+}
+
+func commentToProto(ctx context.Context, store domain.Store, c *domain.IssueComment) *combinev1.IssueComment {
+	author := resolveIdentity(ctx, store, c.AuthorID)
+	return &combinev1.IssueComment{
+		Id: c.ID, Author: author.proto(), Body: c.Body, CreatedAt: protoTime(c.CreatedAt), UpdatedAt: protoTime(c.UpdatedAt),
+	}
 }
 
 func handleCreateIssue(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +115,7 @@ func handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		issue.Labels = req.Labels
 	}
 
-	writeJSON(w, http.StatusCreated, issueToResponse(ctx, store, &issue))
+	writeProto(w, r, http.StatusCreated, issueToProto(ctx, store, &issue))
 
 	if wh, err := webhook.NewIssueOpenedEvent(ctx, identity, repo, &issue); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck
@@ -160,7 +143,7 @@ func handleGetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, issueToResponse(ctx, store, issue))
+	writeProto(w, r, http.StatusOK, issueToProto(ctx, store, issue))
 }
 
 func handleListIssues(w http.ResponseWriter, r *http.Request) {
@@ -195,11 +178,9 @@ func handleListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]issueResponse, 0, len(issues))
-	for _, issue := range issues {
-		resp = append(resp, issueToResponse(ctx, store, issue))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeProtoList(w, r, http.StatusOK, protoList(issues, func(issue *domain.Issue) *combinev1.Issue {
+		return issueToProto(ctx, store, issue)
+	}))
 }
 
 // clearsLabels reports whether an UpdateIssueRequest body has an empty list of
@@ -282,7 +263,7 @@ func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		issue.Labels = req.Labels
 	}
 
-	writeJSON(w, http.StatusOK, issueToResponse(ctx, store, issue))
+	writeProto(w, r, http.StatusOK, issueToProto(ctx, store, issue))
 
 	if req.Status != nil && domain.IssueStatus(*req.Status) != oldStatus {
 		if wh, err := webhook.NewIssueStatusChangedEvent(ctx, identity, repo, issue, string(oldStatus), *req.Status); err == nil {
@@ -323,17 +304,9 @@ func handleListComments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]commentResponse, 0, len(comments))
-	for _, c := range comments {
-		resp = append(resp, commentResponse{
-			ID:        c.ID,
-			Author:    resolveIdentity(ctx, store, c.AuthorID),
-			Body:      c.Body,
-			CreatedAt: c.CreatedAt,
-			UpdatedAt: c.UpdatedAt,
-		})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeProtoList(w, r, http.StatusOK, protoList(comments, func(c *domain.IssueComment) *combinev1.IssueComment {
+		return commentToProto(ctx, store, c)
+	}))
 }
 
 func handleCreateComment(w http.ResponseWriter, r *http.Request) {
@@ -382,13 +355,7 @@ func handleCreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, commentResponse{
-		ID:        comment.ID,
-		Author:    resolveIdentity(ctx, store, comment.AuthorID),
-		Body:      comment.Body,
-		CreatedAt: comment.CreatedAt,
-		UpdatedAt: comment.UpdatedAt,
-	})
+	writeProto(w, r, http.StatusCreated, commentToProto(ctx, store, &comment))
 
 	if wh, err := webhook.NewIssueCommentEvent(ctx, identity, repo, issue, &comment); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck

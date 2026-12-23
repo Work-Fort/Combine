@@ -43,11 +43,11 @@ func (o *cliOptions) ciClient() (*apiclient.Client, error) {
 }
 
 type ciCheck struct {
-	Name    string `json:"name"`
-	State   string `json:"state"`
-	RunID   int64  `json:"run_id"`
-	JobID   int64  `json:"job_id"`
-	HTMLURL string `json:"html_url"`
+	Name    string  `json:"name"`
+	State   string  `json:"state"`
+	RunID   wireInt `json:"run_id"`
+	JobID   wireInt `json:"job_id"`
+	HTMLURL string  `json:"html_url"`
 }
 
 func newCIChecksCmd(opts *cliOptions) *cobra.Command {
@@ -306,11 +306,11 @@ check.yml. The repository's upstream token needs Actions: read and write.`,
 	return cmd
 }
 
-func idOrDash(id int64) string {
+func idOrDash(id wireInt) string {
 	if id == 0 {
 		return "-"
 	}
-	return strconv.FormatInt(id, 10)
+	return strconv.FormatInt(int64(id), 10)
 }
 
 func shortSHA(sha string) string {

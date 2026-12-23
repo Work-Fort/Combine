@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +11,9 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -104,15 +106,15 @@ func TestForgeCIAPI(t *testing.T) {
 
 	// Checks: repo:read, by sha or pull request.
 	resp := expect(200, "ops", "GET", "/repos/org/app/ci/checks?pr=7", `"sha":"`+ciTestSHA+`"`)
-	var checks backend.ForgeChecksResult
-	if err := json.Unmarshal([]byte(resp), &checks); err != nil {
+	var checks combinev1.ListCiChecksResponse
+	if err := wire.Unmarshal([]byte(resp), &checks); err != nil {
 		t.Fatal(err)
 	}
-	if checks.PR != 7 || checks.Upstream != "github.com/acme/app" || len(checks.Checks) != 3 ||
-		checks.Summary != (backend.ForgeCheckSummary{Total: 3, Passed: 1, Failed: 1, Pending: 1}) {
+	if checks.Pr != 7 || checks.Upstream != "github.com/acme/app" || len(checks.Checks) != 3 ||
+		!proto.Equal(checks.Summary, &combinev1.CiCheckSummary{Total: 3, Passed: 1, Failed: 1, Pending: 1}) {
 		t.Errorf("checks = %s", resp)
 	}
-	expect(200, "bot", "GET", "/repos/org/app/ci/checks?sha="+ciTestSHA, `"job_id":2`)
+	expect(200, "bot", "GET", "/repos/org/app/ci/checks?sha="+ciTestSHA, `"job_id":"2"`)
 	expect(403, "kazw", "GET", "/repos/org/app/ci/checks?sha="+ciTestSHA, "forbidden")
 	expect(400, "ops", "GET", "/repos/org/app/ci/checks", "either a commit sha or a pull request")
 	expect(400, "ops", "GET", "/repos/org/app/ci/checks?sha="+ciTestSHA+"&pr=7", "either")
@@ -139,11 +141,11 @@ func TestForgeCIAPI(t *testing.T) {
 		}
 	}
 	w = do("ops", "GET", "/repos/org/app/ci/jobs/2/log", "", "application/json")
-	var logRes backend.ForgeJobLog
-	if err := json.Unmarshal(w.Body.Bytes(), &logRes); err != nil || w.Code != 200 {
+	var logRes combinev1.CiJobLog
+	if err := wire.Unmarshal(w.Body.Bytes(), &logRes); err != nil || w.Code != 200 {
 		t.Fatalf("json log: %d %v %s", w.Code, err, w.Body.String())
 	}
-	if logRes.Job.ID != 2 || len(logRes.Steps) != 3 || logRes.Truncated || logRes.Full || logRes.Log != text ||
+	if logRes.Job.Id != 2 || len(logRes.Steps) != 3 || logRes.Truncated || logRes.Full || logRes.Log != text ||
 		len(logRes.Excerpt) == 0 || len(logRes.Excerpt) > 40 || !strings.Contains(strings.Join(logRes.Excerpt, "\n"), "--- FAIL: TestBroken") {
 		t.Errorf("json log = %s", w.Body.String())
 	}

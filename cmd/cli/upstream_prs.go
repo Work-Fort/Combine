@@ -45,21 +45,21 @@ merging pr:merge, on the pull request's target branch.`,
 }
 
 type upstreamPR struct {
-	Number         int    `json:"number"`
-	Title          string `json:"title"`
-	State          string `json:"state"`
-	Merged         bool   `json:"merged"`
-	Draft          bool   `json:"draft"`
-	Author         string `json:"author"`
-	SourceBranch   string `json:"source_branch"`
-	TargetBranch   string `json:"target_branch"`
-	HeadSHA        string `json:"head_sha"`
-	MergeSHA       string `json:"merge_sha"`
-	URL            string `json:"url"`
-	HeadRepo       string `json:"head_repo"`
-	Mergeable      *bool  `json:"mergeable"`
-	MergeableState string `json:"mergeable_state"`
-	Body           string `json:"body"`
+	Number         wireInt `json:"number"`
+	Title          string  `json:"title"`
+	State          string  `json:"state"`
+	Merged         bool    `json:"merged"`
+	Draft          bool    `json:"draft"`
+	Author         string  `json:"author"`
+	SourceBranch   string  `json:"source_branch"`
+	TargetBranch   string  `json:"target_branch"`
+	HeadSHA        string  `json:"head_sha"`
+	MergeSHA       string  `json:"merge_sha"`
+	URL            string  `json:"url"`
+	HeadRepo       string  `json:"head_repo"`
+	Mergeable      *bool   `json:"mergeable"`
+	MergeableState string  `json:"mergeable_state"`
+	Body           string  `json:"body"`
 }
 
 func (p upstreamPR) status() string {
@@ -203,9 +203,9 @@ Combine's audit log only, never on the forge.`,
 			setIf(payload, "head_sha", headSHA)
 			setIf(payload, "on_behalf_of", onBehalfOf)
 			var res struct {
-				ID    int64  `json:"id"`
-				State string `json:"state"`
-				URL   string `json:"url"`
+				ID    wireInt `json:"id"`
+				State string  `json:"state"`
+				URL   string  `json:"url"`
 			}
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path+"/review", payload, &res)
 			if err != nil {
@@ -260,16 +260,16 @@ Combine's audit log only, never on the forge.`,
 				payload["delete_branch"] = true
 			}
 			var res struct {
-				SHA                 string  `json:"sha"`
-				AlreadyMerged       bool    `json:"already_merged"`
-				Upstream            string  `json:"upstream"`
-				MergeMethod         string  `json:"merge_method"`
-				TargetBranch        string  `json:"target_branch"`
-				BaseSynced          bool    `json:"base_synced"`
-				BranchDeleted       bool    `json:"branch_deleted"`
-				BranchDeleteWarning string  `json:"branch_delete_warning"`
-				LocalPRsMerged      []int64 `json:"local_pull_requests_merged"`
-				LocalBranchDeleted  bool    `json:"local_branch_deleted"`
+				SHA                 string    `json:"sha"`
+				AlreadyMerged       bool      `json:"already_merged"`
+				Upstream            string    `json:"upstream"`
+				MergeMethod         string    `json:"merge_method"`
+				TargetBranch        string    `json:"target_branch"`
+				BaseSynced          bool      `json:"base_synced"`
+				BranchDeleted       bool      `json:"branch_deleted"`
+				BranchDeleteWarning string    `json:"branch_delete_warning"`
+				LocalPRsMerged      []wireInt `json:"local_pull_requests_merged"`
+				LocalBranchDeleted  bool      `json:"local_branch_deleted"`
 			}
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path+"/merge", payload, &res)
 			if err != nil {

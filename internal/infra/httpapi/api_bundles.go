@@ -66,12 +66,20 @@ var bundleErrorStatus = map[string]int{
 }
 
 func writeProto(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {
-	body, err := wire.Marshal(m)
+	body, err := marshalAnswer(m)
 	if err != nil {
-		log.FromContext(r.Context()).Error("failed to encode response", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		writeEncodeError(w, r, err)
 		return
 	}
+	writeJSONBody(w, status, body)
+}
+
+func writeEncodeError(w http.ResponseWriter, r *http.Request, err error) {
+	log.FromContext(r.Context()).Error("failed to encode response", "err", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+}
+
+func writeJSONBody(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

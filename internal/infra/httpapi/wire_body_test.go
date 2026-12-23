@@ -102,7 +102,8 @@ func TestIssueAndPullRequestBodies(t *testing.T) {
 	}
 	expect := func(got map[string]any, title, body, status string) {
 		t.Helper()
-		if got["title"] != title || got["body"] != body || got["status"] != status {
+		gotBody, _ := got["body"].(string) // left out when empty
+		if got["title"] != title || gotBody != body || got["status"] != status {
 			t.Errorf("got %v, want title %q, body %q, status %q", got, title, body, status)
 		}
 	}
@@ -116,8 +117,8 @@ func TestIssueAndPullRequestBodies(t *testing.T) {
 
 	const issue = "/repos/app/issues/1"
 	created := call(201, "POST", "/repos/app/issues", `{"title":"T","body":"B","labels":["bug","ui"]}`)
-	if n, ok := created["number"].(float64); !ok || n != 1 {
-		t.Errorf("number = %#v, want the JSON number 1", created["number"])
+	if created["number"] != "1" {
+		t.Errorf("number = %#v, want the string 1", created["number"])
 	}
 	labels(created, "bug", "ui")
 	call(400, "POST", "/repos/app/issues", `{"body":"B"}`)

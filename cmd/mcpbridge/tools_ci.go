@@ -54,7 +54,7 @@ func registerCITools(s *server.MCPServer, client *apiClient) {
 			mcp.WithDescription("Read a CI job's log on a repository's upstream forge (GitHub), as JSON {job, steps, log, excerpt, truncated}. "+
 				"By default log holds only the failed steps, cut to the failing lines (--- FAIL, FAIL, panic, DATA RACE, error) with 15 lines "+
 				"of context, without ANSI codes and timestamps, at most 64 KiB; excerpt is at most 40 lines that best explain the failure. "+
-				"full=true returns the whole log (its last 5 MiB). Needs repo:read."),
+				"full=true returns the whole log (its last 5 MiB). truncated is only there when true. Needs repo:read."),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithNumber("job", mcp.Required(), mcp.Description("Job ID, from list_ci_checks")),
 			mcp.WithBoolean("full", mcp.Description("Return the whole log")),
