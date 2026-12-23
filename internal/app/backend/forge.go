@@ -78,7 +78,7 @@ func (d *Backend) forge() (domain.Forge, error) {
 		d.forgeState.forge = d.cfg.Forge
 		return d.forgeState.forge, nil
 	}
-	cfg := github.Config{BaseURL: d.cfg.UpstreamGitHubAPIURL}
+	cfg := github.Config{BaseURL: d.cfg.UpstreamGitHubAPIURL, RetryReads: true}
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = github.DefaultBaseURL
 	}

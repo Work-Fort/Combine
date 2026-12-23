@@ -28,6 +28,19 @@ func registerForgeCIRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch", handleForgeCIDispatch).Methods("POST")
 }
 
+// forgeFailure logs an error that CI and pull request requests map to no
+// status of their own, and returns the message for the client: that the forge
+// itself failed if it answered 5xx, else the generic one. The cause may hold
+// the forge's response, so it is only logged.
+func forgeFailure(r *http.Request, generic string, err error) string {
+	log.FromContext(r.Context()).Error(generic, "err", err)
+	var unavailable *domain.ForgeUnavailableError
+	if errors.As(err, &unavailable) {
+		return unavailable.Error()
+	}
+	return generic
+}
+
 // writeForgeCIError maps CI errors to statuses. Missing token permissions
 // are 424 Failed Dependency and name the permission; a repository without a
 // GitHub upstream is 400.
@@ -58,8 +71,7 @@ func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		status = http.StatusGatewayTimeout
 	default:
-		log.FromContext(r.Context()).Error("forge CI request failed", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "forge CI request failed"})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": forgeFailure(r, "forge CI request failed", err)})
 		return
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})

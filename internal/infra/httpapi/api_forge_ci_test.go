@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
+	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -199,6 +200,29 @@ func TestForgeCIErrorStatuses(t *testing.T) {
 		writeForgeCIError(w, httptest.NewRequestWithContext(t.Context(), "GET", "/", nil), tc.err)
 		if w.Code != tc.want {
 			t.Errorf("%v = %d, want %d", tc.err, w.Code, tc.want)
+		}
+	}
+}
+
+// TestForgeUnavailable checks that CI and pull request errors say when the
+// forge itself failed, without its response body.
+func TestForgeUnavailable(t *testing.T) {
+	for name, write := range map[string]func(http.ResponseWriter, *http.Request, error){"ci": writeForgeCIError, "pr": writeForgePRError} {
+		for _, tc := range []struct {
+			status int
+			want   string
+		}{
+			{503, `"error":"GitHub answered 503 Service Unavailable; try again shortly"`},
+			{500, `"error":"GitHub answered 500 Internal Server Error; try again shortly"`},
+			{520, `"error":"GitHub answered 520; try again shortly"`},
+			{418, `request failed"`},
+		} {
+			w := httptest.NewRecorder()
+			err := fmt.Errorf("wrapped: %w", &github.StatusError{Status: tc.status, Message: "secret body"})
+			write(w, httptest.NewRequestWithContext(t.Context(), "GET", "/", nil), err)
+			if body := w.Body.String(); w.Code != http.StatusBadGateway || !strings.Contains(body, tc.want) || strings.Contains(body, "secret") {
+				t.Errorf("%s: %d = %d %s, want 502 with %s", name, tc.status, w.Code, body, tc.want)
+			}
 		}
 	}
 }
