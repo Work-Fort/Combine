@@ -752,7 +752,7 @@ func FromViper() (*Config, error) {
 
 	upstreamTokenFiles, err := domain.ParseUpstreamTokenFiles(viper.GetString("upstream.token_file"), dataPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("upstream token file: %w", err)
 	}
 	upstreamCACert := strings.TrimSpace(viper.GetString("upstream.ca_cert"))
 	if upstreamCACert != "" && !filepath.IsAbs(upstreamCACert) {
