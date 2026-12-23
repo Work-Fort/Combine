@@ -634,7 +634,7 @@ the signed-in user only; the app gateway cannot call them.
   received, whatever its state, for both people. The invitations stay in the lists.
   One that the user received and that is still pending can be accepted, but only
   with a `label` (`400 invalid_request` without one). Sharing again sets the label
-  again.
+  again. The label a recipient gave when accepting is cleared too.
 - Files that no other slot of the user has are deleted right after. If Combine
   stops in between, it deletes them on its next start. What other users have is
   theirs and stays.

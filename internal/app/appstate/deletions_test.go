@@ -261,6 +261,30 @@ func TestDeleteAllClearsInvitationLabels(t *testing.T) {
 	})
 }
 
+// Deleting everything also clears the label a recipient gave when accepting.
+func TestDeleteAllClearsAcceptLabels(t *testing.T) {
+	onStores(t, func(e *env) {
+		snap := e.save(e.slotOf("ann", "ann's"), 0, "k", "a", "from ann")
+		inv := e.share("ann", snap.GetId(), "bob")[0].GetId()
+		e.ok("bob", "POST", "invitations/"+inv+"/accept", acceptBody("key", "bob's name for it"), &combinev1.AcceptAppStateInvitationResponse{})
+		count := func() (n int) {
+			e.Helper()
+			if err := e.m.store.db.QueryRowContext(e.Context(), e.m.store.bind(`SELECT COUNT(*) FROM app_state_invitations WHERE accept_label <> ''`)).Scan(&n); err != nil {
+				e.Fatal(err)
+			}
+			return n
+		}
+		e.deleteAll("ann")
+		if n := count(); n != 1 {
+			e.Fatalf("after the sender deleted everything, %d accept labels, want 1", n)
+		}
+		e.deleteAll("bob")
+		if n := count(); n != 0 {
+			e.Errorf("after the recipient deleted everything, %d accept labels, want 0", n)
+		}
+	})
+}
+
 // Two people who invited each other delete everything at the same time.
 func TestDeleteAllBothWays(t *testing.T) {
 	onStores(t, func(e *env) {

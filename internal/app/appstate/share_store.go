@@ -188,10 +188,13 @@ func (t tx) withdrawDeleted(ctx context.Context, userID string, now int64) error
 }
 
 // clearInvitationLabels clears the label on all that the user sent or received,
-// for both people. The rows stay.
+// for both people, and the label the user gave when accepting. The rows stay.
 func (t tx) clearInvitationLabels(ctx context.Context, userID string) error {
 	if _, err := t.exec(ctx, `UPDATE app_state_invitations SET label = '' WHERE (sender_id = ? OR recipient_id = ?) AND label <> ''`, userID, userID); err != nil {
 		return fmt.Errorf("clear labels of invitations: %w", err)
+	}
+	if _, err := t.exec(ctx, `UPDATE app_state_invitations SET accept_label = '' WHERE recipient_id = ? AND accept_label <> ''`, userID); err != nil {
+		return fmt.Errorf("clear accept labels of invitations: %w", err)
 	}
 	return nil
 }
