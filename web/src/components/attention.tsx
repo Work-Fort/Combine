@@ -61,6 +61,7 @@ export function createAttention(opts: {
       if (!disposed && pastEnd(res) && res.offset === offset()) opts.setPage(Math.ceil(res.total / opts.pageSize));
       return res;
     },
+    (key) => `attention ${key}`,
   );
 
   const problem = (): FlowProblem | undefined => {

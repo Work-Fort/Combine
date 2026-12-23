@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import { api, qs, repoPath } from '../client';
+import { qs, repoPath } from '../client';
 import { firstLine } from '../lib/format';
 import { useNav } from '../lib/nav';
-import { createResource } from '../lib/resource';
+import { createGet } from '../lib/resource';
 import type { Branch, CommitList, ForgePRList, PullRequest, Repo, Tag } from '../types';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, Time } from './common';
 import { SyncBadge, UpstreamLink } from './home';
@@ -46,18 +46,13 @@ export function RefSelect(props: {
 
 export function RepoOverview(props: { repo: string }) {
   const nav = useNav();
-  // Fetchers build their URL from the source value, never from props: they
-  // run in an effect's apply phase, where reads are untracked.
   const path = () => `/repos/${repoPath(props.repo)}`;
-  const [repo, { refetch }] = createResource(path, (p) => api.get<Repo>(p));
-  const [pulls] = createResource(path, (p) => api.get<PullRequest[]>(`${p}/pulls${qs({ status: 'open' })}`));
-  const [branches] = createResource(path, (p) => api.get<Branch[]>(`${p}/branches`));
-  const [tags] = createResource(path, (p) => api.get<Tag[]>(`${p}/tags`));
-  const [commits] = createResource(path, (p) => api.get<CommitList>(`${p}/commits${qs({ limit: 15 })}`));
-  const [upstream] = createResource(
-    () => (repo()?.upstream_url ? path() : null),
-    (p) => api.get<ForgePRList>(`${p}/upstream/prs${qs({ state: 'open' })}`),
-  );
+  const [repo, { refetch }] = createGet<Repo>(path);
+  const [pulls] = createGet<PullRequest[]>(() => `${path()}/pulls${qs({ status: 'open' })}`);
+  const [branches] = createGet<Branch[]>(() => `${path()}/branches`);
+  const [tags] = createGet<Tag[]>(() => `${path()}/tags`);
+  const [commits] = createGet<CommitList>(() => `${path()}/commits${qs({ limit: 15 })}`);
+  const [upstream] = createGet<ForgePRList>(() => (repo()?.upstream_url ? `${path()}/upstream/prs${qs({ state: 'open' })}` : null));
 
   const [base, setBase] = createSignal('');
   const [head, setHead] = createSignal('');

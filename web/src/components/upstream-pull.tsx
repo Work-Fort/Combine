@@ -3,7 +3,7 @@ import { createMemo, createSignal, Show } from 'solid-js';
 import { api, qs, repoPath } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
-import { createResource } from '../lib/resource';
+import { createGet } from '../lib/resource';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
@@ -14,8 +14,8 @@ const TABS = ['overview', 'files', 'checks'] as const;
 export function UpstreamPull(props: { repo: string; number: number }) {
   const nav = useNav();
   const base = () => `/repos/${repoPath(props.repo)}/upstream/prs/${props.number}`;
-  const [pr, { refetch, mutate }] = createResource(base, (b) => api.get<ForgePR>(b));
-  const [diff, { refetch: refetchDiff }] = createResource(base, (b) => api.get<StructuredDiff>(`${b}/diff`));
+  const [pr, { refetch, mutate }] = createGet<ForgePR>(base);
+  const [diff, { refetch: refetchDiff }] = createGet<StructuredDiff>(() => `${base()}/diff`);
   const loadFull = async (path: string): Promise<DiffFile | undefined> => {
     const d = await api.get<StructuredDiff>(`${base()}/diff${qs({ path, full: 'true' })}`);
     return d.files.find((f) => f.path === path || f.old_path === path);

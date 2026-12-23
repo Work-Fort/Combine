@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createMemo, Show } from 'solid-js';
+import { Show } from 'solid-js';
 import { api, APIError, qs, repoPath } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { plural } from '../lib/format';
 import { useNav } from '../lib/nav';
-import { createResource } from '../lib/resource';
+import { createGet } from '../lib/resource';
 import type { Branch, Compare as CompareResult, DiffFile, Repo, Tag } from '../types';
 import { Breadcrumbs, EmptyState, ErrorState, LoadingRows, Sha } from './common';
 import { DiffViewer } from './diff-viewer';
@@ -16,17 +16,11 @@ export function Compare(props: { repo: string }) {
   const path = () => `/repos/${repoPath(props.repo)}`;
   const mode = () => (q().mode === 'two_dot' ? 'two_dot' : 'three_dot');
 
-  const [repo] = createResource(path, (p) => api.get<Repo>(p));
-  const [branches] = createResource(path, (p) => api.get<Branch[]>(`${p}/branches`));
-  const [tags] = createResource(path, (p) => api.get<Tag[]>(`${p}/tags`));
-  const params = createMemo(() => ({ repo: props.repo, base: q().base ?? '', head: q().head ?? '', mode: mode() }));
-  const [result, { refetch }] = createResource(
-    () => (params().head ? params() : null),
-    (p) =>
-      api.get<CompareResult>(
-        `/repos/${repoPath(p.repo)}/compare${qs({ base: p.base || undefined, head: p.head, mode: p.mode === 'two_dot' ? 'two_dot' : undefined })}`,
-      ),
-  );
+  const [repo] = createGet<Repo>(path);
+  const [branches] = createGet<Branch[]>(() => `${path()}/branches`);
+  const [tags] = createGet<Tag[]>(() => `${path()}/tags`);
+  const params = () => ({ base: q().base, head: q().head, mode: mode() === 'two_dot' ? 'two_dot' : undefined });
+  const [result, { refetch }] = createGet<CompareResult>(() => (q().head ? `${path()}/compare${qs(params())}` : null));
 
   const defaultBranch = () => repo()?.default_branch ?? branches()?.find((b) => b.is_default)?.name ?? '';
   const noMergeBase = () => {
@@ -34,10 +28,7 @@ export function Compare(props: { repo: string }) {
     return e instanceof APIError && e.status === 422;
   };
   const loadFull = async (file: string): Promise<DiffFile | undefined> => {
-    const p = params();
-    const d = await api.get<CompareResult>(
-      `/repos/${repoPath(p.repo)}/compare${qs({ base: p.base || undefined, head: p.head, mode: p.mode === 'two_dot' ? 'two_dot' : undefined, path: file, full: 'true' })}`,
-    );
+    const d = await api.get<CompareResult>(`${path()}/compare${qs({ ...params(), path: file, full: 'true' })}`);
     return d.diff.files.find((f) => f.path === file || f.old_path === file);
   };
 

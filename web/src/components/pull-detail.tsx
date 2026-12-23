@@ -5,7 +5,7 @@ import { viewedKey } from '../lib/diff';
 import { eventValue, listen } from '../lib/events';
 import { firstLine, plural } from '../lib/format';
 import { useNav } from '../lib/nav';
-import { createResource } from '../lib/resource';
+import { createGet } from '../lib/resource';
 import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
@@ -45,12 +45,11 @@ export function PullDetail(props: { repo: string; number: number }) {
   const nav = useNav();
   const base = () => `/repos/${repoPath(props.repo)}/pulls/${props.number}`;
 
-  // Fetchers take the URL from their source (they run untracked).
-  const [pr, { refetch: refetchPR, mutate: setPR }] = createResource(base, (b) => api.get<PullRequest>(b));
-  const [repo] = createResource(() => `/repos/${repoPath(props.repo)}`, (p) => api.get<Repo>(p));
-  const [reviews, { refetch: refetchReviews }] = createResource(base, (b) => api.get<Review[]>(`${b}/reviews`));
-  const [commits] = createResource(base, (b) => api.get<Commit[]>(`${b}/commits`));
-  const [diff, { refetch: refetchDiff }] = createResource(base, (b) => api.get<StructuredDiff>(`${b}/diff${qs({ format: 'json' })}`));
+  const [pr, { refetch: refetchPR, mutate: setPR }] = createGet<PullRequest>(base);
+  const [repo] = createGet<Repo>(() => `/repos/${repoPath(props.repo)}`);
+  const [reviews, { refetch: refetchReviews }] = createGet<Review[]>(() => `${base()}/reviews`);
+  const [commits] = createGet<Commit[]>(() => `${base()}/commits`);
+  const [diff, { refetch: refetchDiff }] = createGet<StructuredDiff>(() => `${base()}/diff${qs({ format: 'json' })}`);
 
   const tab = createMemo<Tab>(() => {
     const q = nav.loc().query;
