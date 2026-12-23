@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -513,28 +514,46 @@ func TestLostFile(t *testing.T) {
 func TestCoverContent(t *testing.T) {
 	onStores(t, func(e *env) {
 		for i, c := range []struct {
-			content string
-			ok      bool
+			content, mediaType string
+			code               string // Empty if the upload completes.
 		}{
-			{png, true},
-			{"\xff\xd8\xff\xe0 jpeg", true},
-			{"RIFF\x00\x00\x00\x00WEBPVP8 ", true},
-			{"<svg xmlns='http://www.w3.org/2000/svg'/>", false},
-			{"GIF89a", false},
-			{"", false},
+			{png, "image/png", ""},
+			{"\xff\xd8\xff\xe0 jpeg", "image/jpeg", ""},
+			{"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp", ""},
+			{png, "image/jpeg", CodeInvalidBundle},
+			{png, "image/svg+xml", CodeInvalidBundle},
+			{png, "text/html", CodeInvalidBundle},
+			{"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/png", CodeInvalidCover},
+			{"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml", CodeInvalidCover},
+			{"GIF89a", "image/png", CodeInvalidCover},
+			{"", "image/png", CodeInvalidCover},
 		} {
 			m := bundle("page", c.content)
-			// Neither name nor media type counts.
-			m.Files[1].Path, m.Files[1].MediaType, m.Launch.Cover = "cover.png", "image/png", "cover.png"
+			// The name does not count.
+			m.Files[1].Path, m.Files[1].MediaType, m.Launch.Cover = "cover.png", c.mediaType, "cover.png"
 			up := e.begin(request(fmt.Sprint("job", i), commitA, m)).GetUploadId()
 			e.put(up, "page", c.content)
 			_, err := e.svc.Complete(e.Context(), up)
-			if c.ok && err != nil {
-				t.Errorf("cover %q: %v", c.content, err)
-			} else if !c.ok {
-				wantCode(t, err, CodeInvalidCover)
+			if c.code != "" {
+				wantCode(t, err, c.code)
+			} else if err != nil {
+				t.Errorf("cover %q as %s: %v", c.content, c.mediaType, err)
+			}
+			if c.code == CodeInvalidBundle {
+				for _, part := range []string{`"cover.png"`, strconv.Quote(c.mediaType), `"image/png"`} {
+					if !strings.Contains(fmt.Sprint(err), part) {
+						t.Errorf("cover as %s: %v does not name %s", c.mediaType, err, part)
+					}
+				}
 			}
 		}
+
+		// The type of an image that is not the cover is not checked.
+		m := bundle("page", png)
+		m.Files[1].MediaType = "text/html"
+		up := e.begin(request("no-cover", commitA, m)).GetUploadId()
+		e.put(up, "page", png)
+		e.complete(up)
 	})
 }
 
