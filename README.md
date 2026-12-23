@@ -685,10 +685,11 @@ combine-auth`.
 
 ## Shared policy API
 
-Combine serves the reading and eval parts of `workfort.policy.v1`, the policy API that all
-WorkFort services share, under `/api/v1/policy/shared`. `GET /ui/health` lists it.
-The routes under `/api/v1/policy` are unchanged. Reading needs what it needs
-there: `policy:read`, `policy:onboard` or `policy:admin`.
+Combine serves `workfort.policy.v1`, the policy API that all WorkFort services
+share, under `/api/v1/policy/shared`. `GET /ui/health` lists it. The routes under
+`/api/v1/policy` stay. Reading, `eval` and validating need what reading needs
+there: `policy:read`, `policy:onboard` or `policy:admin`. Saving and rolling back
+need `policy:admin`.
 
 | Route | Returns |
 | --- | --- |
@@ -697,6 +698,9 @@ there: `policy:read`, `policy:onboard` or `policy:admin`.
 | `GET /api/v1/policy/shared/revisions?before=&limit=` | Revisions, newest first (50 by default, at most 200) |
 | `GET /api/v1/policy/shared/revisions/{revision}` | One revision. If it no longer validates, only its source |
 | `POST /api/v1/policy/shared/eval` | Who may do what, and why |
+| `PUT /api/v1/policy/shared` | Saves a draft, structured or HuJSON: `200`, `422` with a report if it is invalid or a test fails, `409` if `base_revision` is not current |
+| `POST /api/v1/policy/shared/validate` | The same report, without saving |
+| `POST /api/v1/policy/shared/rollback` | Saves an earlier revision as a new one, with the same checks and status codes |
 
 Permissions have three-part names there, such as `combine:repo:write` for
 `repo:write`. The structured policy shows what the rules give today:
@@ -731,6 +735,47 @@ source. It uses the matching that Combine enforces:
   `team:<slug>`, and its members are denied with `team_membership_unknown`.
 - Only `policy:admin` holders see bootstrap admins, as in `/policy/check`.
 - A `draft` can be evaluated as `hujson`, not in the structured form yet.
+- A source names its rule by `id`, or as `rules[<index>]` if it has none.
+
+### Saving
+
+A HuJSON draft is stored as it is, while `PUT /api/v1/policy` and `combine policy
+import` still store only what Combine knows, without comments. A structured draft
+edits the stored document:
+
+- Top-level keys that Combine does not know stay, with their comments. A rollback
+  leaves them as they are now.
+- Comments of groups and of rules with an `id` stay. The report counts the others,
+  which are lost, in `comments_dropped`.
+- A rule whose grants did not change keeps its form, also a `"*"` for one
+  repository. Others are stored with `repo`, `capabilities` and `branches` if
+  these can say the same, else with `grants`:
+
+```jsonc
+{"id": "docs", "principals": ["team:docs"], "grants": [
+  {"permission": "combine:*:read"},
+  {"permission": "combine:repo:write", "scope": {"repo": "docs*", "branch": "feat/*"}}
+]}
+```
+
+### Tests in the policy
+
+The document can have tests. They run on every save and rollback, on the older
+routes and in `combine admin policy import` too, and a policy that fails one is
+not saved. `combine policy check <policy-file>` runs them as well, but knows no
+teams and bundles from Hive. A separate tests file still works there.
+
+```jsonc
+"tests": [
+  {"name": "docs", "principal": "docs-lead", "resource": {"repo": "docs", "branch": "feat/x"},
+   "allow": ["combine:repo:write"], "deny": ["combine:repo:admin"]}
+]
+```
+
+- `principal` is the name or ID of one user or agent.
+- A grant for some branches or repositories does not count for a `resource` that
+  names none.
+- Bootstrap admins count for nothing in tests.
 
 ## GitHub upstream events
 

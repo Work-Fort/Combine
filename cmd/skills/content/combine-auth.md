@@ -290,3 +290,5 @@ On the server host, `combine admin policy import <file>` writes the database dir
 combine policy check /path/to/permissions.hujson
 combine policy check /path/to/permissions.hujson /path/to/policy-tests.json
 ```
+
+The policy document can have `tests` of its own, which also run on every save and rollback: `{"principal": "docs-lead", "resource": {"repo": "docs"}, "allow": ["combine:repo:read"], "deny": ["combine:repo:admin"]}`. A policy that fails one is not saved. The check above runs them too, without teams and bundles from Hive.

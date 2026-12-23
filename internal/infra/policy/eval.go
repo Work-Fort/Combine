@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -50,9 +49,7 @@ const (
 // SharedPermission returns the capability that name, canonical or an alias,
 // stands for. ok is false if there is none.
 func SharedPermission(name string) (capability string, ok bool) {
-	capability = strings.TrimPrefix(name, sharedService+":")
-	_, ok = KnownCapabilities[capability]
-	return capability, ok
+	return capabilityNamed(name)
 }
 
 // SharedPermissionName returns the canonical shared name of capability.
@@ -86,6 +83,9 @@ func satisfiable(scopes ...map[string]string) bool {
 
 // grantsOf returns the grants of r, in the shared form, that give capability on t.
 func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
+	if len(r.Grants) > 0 {
+		return r.scopedGrantsOf(capability, t)
+	}
 	if t.mode != modeAnywhere && !r.gives(capability, t.repo, t.branch) {
 		return nil
 	}
@@ -109,6 +109,25 @@ func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
 		i := slices.Index(r.Branches, pattern)
 		return t.branch == "" || !r.branchGlobs[i].Match(t.branch)
 	})
+}
+
+// scopedGrantsOf is grantsOf for a rule that has Grants. Each of its expanded
+// rules is one capability of one grant.
+func (r *Rule) scopedGrantsOf(capability string, t target) []*policyv1.Grant {
+	var out []*policyv1.Grant
+	for i := range r.expanded {
+		e := &r.expanded[i]
+		g := r.Grants[e.grant]
+		if t.mode == modeAnywhere {
+			if !ruleGrants(e, capability) || !satisfiable(g.Scope) {
+				continue
+			}
+		} else if !e.gives(capability, t.repo, t.branch) || t.mode == modeHere && t.branch == "" && len(e.Branches) > 0 {
+			continue
+		}
+		out = append(out, g.shared())
+	}
+	return out
 }
 
 // People are the principals that Combine knows, by the name that eval shows.
@@ -268,7 +287,7 @@ func (e *Evaluator) hits(capability string) []hit {
 		r := &e.pol.Combine[i]
 		for _, g := range r.grantsOf(capability, t) {
 			out = append(out, hit{principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
-				return &policyv1.GrantSource{Kind: "rule", Rule: fmt.Sprintf("rules[%d]", i), MatchedPrincipal: matched, Grant: g}
+				return &policyv1.GrantSource{Kind: "rule", Rule: r.sourceName(i), MatchedPrincipal: matched, Grant: g}
 			}})
 		}
 	}

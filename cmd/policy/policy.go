@@ -17,7 +17,7 @@ func NewCmd() *cobra.Command {
 
 	checkCmd := &cobra.Command{
 		Use:   "check <policy-file> [tests-file]",
-		Short: "Validate a policy file and optionally run policy assertion tests",
+		Short: "Validate a policy file, and run its tests and optionally those of a separate file",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(c *cobra.Command, args []string) error {
 			pol, err := internalpolicy.LoadFile(args[0])
@@ -27,6 +27,16 @@ func NewCmd() *cobra.Command {
 			fmt.Fprintf(c.OutOrStdout(), "policy OK: %s (%d groups, %d combine rules)\n", args[0], len(pol.Groups), len(pol.Combine))
 			for _, w := range pol.WildcardWarnings() {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
+			}
+
+			if err := pol.CheckAssertions(); err != nil {
+				if pol.NeedsHive() {
+					fmt.Fprintln(c.ErrOrStderr(), "warning: teams and bundles from Hive are unknown here and grant nothing in this check")
+				}
+				return err
+			}
+			if n := len(pol.Tests); n > 0 {
+				fmt.Fprintf(c.OutOrStdout(), "all %d tests in the policy passed\n", n)
 			}
 
 			if len(args) == 2 {

@@ -26,10 +26,13 @@ const (
 	maxSharedRevisions     = 200
 )
 
-// RegisterSharedPolicyRoutes registers the reading and eval parts of workfort.policy.v1,
-// the policy API that every WorkFort service serves.
+// RegisterSharedPolicyRoutes registers workfort.policy.v1, the policy API that
+// every WorkFort service serves.
 func RegisterSharedPolicyRoutes(r *mux.Router) {
 	r.HandleFunc(sharedPolicyRoute, handleGetSharedPolicy).Methods("GET")
+	r.HandleFunc(sharedPolicyRoute, handleReplaceSharedPolicy).Methods("PUT")
+	r.HandleFunc(sharedPolicyRoute+"/validate", handleValidateSharedPolicy).Methods("POST")
+	r.HandleFunc(sharedPolicyRoute+"/rollback", handleRollbackSharedPolicy).Methods("POST")
 	r.HandleFunc(sharedPolicyRoute+"/capabilities", handleListSharedCapabilities).Methods("GET")
 	r.HandleFunc(sharedPolicyRoute+"/eval", handleEvalSharedPolicy).Methods("POST")
 	r.HandleFunc(sharedPolicyRoute+"/revisions", handleListSharedRevisions).Methods("GET")
@@ -73,13 +76,17 @@ func handleGetSharedPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func sharedRevision(rev *domain.PolicyRevision) *policyv1.PolicyRevision {
-	return &policyv1.PolicyRevision{
+	out := &policyv1.PolicyRevision{
 		Revision:  rev.Revision,
 		Sha256:    rev.SHA256,
 		CreatedBy: rev.CreatedBy,
 		Note:      rev.Note,
 		CreatedAt: timestamppb.New(rev.CreatedAt),
 	}
+	if rev.RolledBackFrom > 0 {
+		out.RolledBackFrom = &rev.RolledBackFrom
+	}
+	return out
 }
 
 // sharedSnapshot returns rev in both forms. A revision that no longer validates,

@@ -41,8 +41,14 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 				return ok && (p.teams.names(slug, c.Subject) || p.teams.names(slug, c.Username))
 			})
 	}
-	return slices.ContainsFunc(p.Combine, func(r Rule) bool { return isPrivileged(r.Capabilities) && names(r.Principals) }) ||
+	return slices.ContainsFunc(p.Combine, func(r Rule) bool { return isPrivileged(r.names()) && names(r.Principals) }) ||
 		slices.ContainsFunc(p.privilegedAssignments(), func(a BundleAssignment) bool { return names(a.Principals) })
+}
+
+// protectingCapabilities protect the groups and teams that a rule gives them to.
+var protectingCapabilities = []string{
+	"*", CapPolicyAdmin, CapPolicyOnboard, CapAgentKeyManage, CapActForUser, CapBundleUploadForOwner,
+	CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote,
 }
 
 // protectedPrincipals returns the groups "admin" and "super_admin" plus every
@@ -67,16 +73,7 @@ func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
 			protect(a.Principals)
 		}
 		for _, r := range p.Combine {
-			if !slices.Contains(r.Capabilities, "*") &&
-				!slices.Contains(r.Capabilities, CapPolicyAdmin) &&
-				!slices.Contains(r.Capabilities, CapPolicyOnboard) &&
-				!slices.Contains(r.Capabilities, CapAgentKeyManage) &&
-				!slices.Contains(r.Capabilities, CapActForUser) &&
-				!slices.Contains(r.Capabilities, CapBundleUploadForOwner) &&
-				!slices.Contains(r.Capabilities, CapRepoForgeAdmin) &&
-				!slices.Contains(r.Capabilities, CapBundleUpload) &&
-				!slices.Contains(r.Capabilities, CapBundleRead) &&
-				!slices.Contains(r.Capabilities, CapBundlePromote) {
+			if !slices.ContainsFunc(r.names(), func(c string) bool { return slices.Contains(protectingCapabilities, c) }) {
 				continue
 			}
 			protect(r.Principals)
@@ -161,7 +158,7 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 		changedRules = append(changedRules, Rule{Principals: a.Principals})
 	}
 	for _, r := range changedRules {
-		if isPrivileged(r.Capabilities) {
+		if isPrivileged(r.names()) {
 			return deny("rules granting \"*\", policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner, repo:forge_admin, bundle:upload, bundle:read or bundle:promote are protected")
 		}
 		for _, pr := range r.Principals {

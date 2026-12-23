@@ -9,11 +9,11 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-const policyColumns = `revision, policy_json, sha256, created_by, note, created_at`
+const policyColumns = `revision, policy_json, sha256, created_by, note, created_at, rolled_back_from`
 
 func scanPolicyRevision(row *sql.Row) (*domain.PolicyRevision, error) {
 	var r domain.PolicyRevision
-	if err := row.Scan(&r.Revision, &r.PolicyJSON, &r.SHA256, &r.CreatedBy, &r.Note, &r.CreatedAt); err != nil {
+	if err := row.Scan(&r.Revision, &r.PolicyJSON, &r.SHA256, &r.CreatedBy, &r.Note, &r.CreatedAt, &r.RolledBackFrom); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("%w: policy revision", domain.ErrNotFound)
 		}
@@ -40,7 +40,7 @@ func getPolicyRevision(ctx context.Context, q querier, revision int64) (*domain.
 
 func listPolicyRevisions(ctx context.Context, q querier) ([]*domain.PolicyRevision, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT revision, sha256, created_by, note, created_at FROM policy_revisions ORDER BY revision DESC`)
+		`SELECT revision, sha256, created_by, note, created_at, rolled_back_from FROM policy_revisions ORDER BY revision DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list policy revisions: %w", err)
 	}
@@ -49,7 +49,7 @@ func listPolicyRevisions(ctx context.Context, q querier) ([]*domain.PolicyRevisi
 	var out []*domain.PolicyRevision
 	for rows.Next() {
 		var r domain.PolicyRevision
-		if err := rows.Scan(&r.Revision, &r.SHA256, &r.CreatedBy, &r.Note, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.Revision, &r.SHA256, &r.CreatedBy, &r.Note, &r.CreatedAt, &r.RolledBackFrom); err != nil {
 			return nil, fmt.Errorf("scan policy revision: %w", err)
 		}
 		out = append(out, &r)
@@ -59,8 +59,8 @@ func listPolicyRevisions(ctx context.Context, q querier) ([]*domain.PolicyRevisi
 
 func createPolicyRevision(ctx context.Context, q querier, rev *domain.PolicyRevision) error {
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO policy_revisions (revision, policy_json, sha256, created_by, note) VALUES (?, ?, ?, ?, ?)`,
-		rev.Revision, rev.PolicyJSON, rev.SHA256, rev.CreatedBy, rev.Note)
+		`INSERT INTO policy_revisions (revision, policy_json, sha256, created_by, note, rolled_back_from) VALUES (?, ?, ?, ?, ?, ?)`,
+		rev.Revision, rev.PolicyJSON, rev.SHA256, rev.CreatedBy, rev.Note, rev.RolledBackFrom)
 	if isUniqueViolation(err) {
 		return domain.ErrPolicyConflict
 	}

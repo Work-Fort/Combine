@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/gobwas/glob"
 	"github.com/google/uuid"
 	"github.com/tailscale/hujson"
@@ -106,6 +108,13 @@ type Policy struct {
 	Combine []Rule              `json:"combine"`
 	// BundleAssignments give shared bundles from Hive to principals.
 	BundleAssignments []BundleAssignment `json:"bundle_assignments,omitempty"`
+	// Tests run before every save.
+	Tests []AssertionTest `json:"tests,omitempty"`
+
+	// source is the document that the policy was parsed from.
+	source []byte
+	// testIssues are the problems of Tests.
+	testIssues issueList
 
 	// bootstrap comes from static daemon configuration and is never part of the
 	// stored document.
@@ -116,16 +125,24 @@ type Policy struct {
 	bundles *Bundles
 }
 
-// Rule grants capabilities on matching repositories (and optional branch globs)
-// to matching principals.
+// Rule grants permissions to matching principals, in one of two forms: either
+// capabilities on matching repositories (and optional branch globs), or Grants,
+// each with its own scope.
 type Rule struct {
-	Repo         string   `json:"repo"`
+	ID           string   `json:"id,omitempty"`
+	Description  string   `json:"description,omitempty"`
+	Repo         string   `json:"repo,omitempty"`
 	Principals   []string `json:"principals"`
-	Capabilities []string `json:"capabilities"`
+	Capabilities []string `json:"capabilities,omitempty"`
 	Branches     []string `json:"branches,omitempty"`
+	Grants       []Grant  `json:"grants,omitempty"`
 
 	repoGlob    glob.Glob
 	branchGlobs []glob.Glob
+	// expanded is what Grants give, as rules of the other form. In these, grant is
+	// the index in Grants that they come from.
+	expanded []Rule
+	grant    int
 }
 
 // Parse parses and validates a HuJSON or JSON policy document.
@@ -133,35 +150,57 @@ type Rule struct {
 // Unknown top-level keys are ignored so a shared permissions.hujson can serve
 // multiple WorkFort services; fields inside "groups", "combine" and
 // "bundle_assignments" are strictly validated.
+//
+// Problems with the assertion tests do not fail it, so that they never disable a
+// policy that is in force. CheckAssertions reports them.
 func Parse(data []byte) (*Policy, error) {
-	std, err := hujson.Standardize(data)
+	p, issues, err := parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("standardize hujson: %w", err)
+		return nil, err
+	}
+	for _, issue := range issues {
+		if issue.GetSeverity() == severityError {
+			return nil, errors.New(issue.GetMessage())
+		}
+	}
+	return p, nil
+}
+
+// parse is Parse, but it returns every problem of a document that it can decode,
+// except those of the tests, which stay in the policy.
+func parse(data []byte) (*Policy, []*policyv1.ValidationIssue, error) {
+	// Standardize blanks the comments in its argument, too.
+	std, err := hujson.Standardize(slices.Clone(data))
+	if err != nil {
+		return nil, nil, fmt.Errorf("standardize hujson: %w", err)
 	}
 
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(std, &top); err != nil {
-		return nil, fmt.Errorf("decode policy object: %w", err)
+		return nil, nil, fmt.Errorf("decode policy object: %w", err)
 	}
 
 	p := &Policy{
 		Groups: make(map[string][]string),
+		source: slices.Clone(data),
 	}
+	var issues issueList
 
 	if rawGroups, ok := top["groups"]; ok && !isNullJSON(rawGroups) {
 		if err := decodeStrict(rawGroups, &p.Groups); err != nil {
-			return nil, fmt.Errorf("decode groups: %w", err)
+			return nil, nil, fmt.Errorf("decode groups: %w", err)
 		}
-		for gName, members := range p.Groups {
+		for g, gName := range slices.Sorted(maps.Keys(p.Groups)) {
 			if strings.TrimSpace(gName) == "" {
-				return nil, fmt.Errorf("groups: empty group name")
+				issues.failf("invalid_group", fmt.Sprintf("groups[%d].name", g), "groups: empty group name")
 			}
-			for i, m := range members {
+			for i, m := range p.Groups[gName] {
+				path := fmt.Sprintf("groups[%d].members[%d]", g, i)
 				if strings.TrimSpace(m) == "" {
-					return nil, fmt.Errorf("groups[%q][%d]: empty member", gName, i)
+					issues.failf("empty_principals", path, "groups[%q][%d]: empty member", gName, i)
 				}
 				if gName == SuperAdminGroup && isTeamRef(m) {
-					return nil, fmt.Errorf("groups[%q][%d]: %w", gName, i, errTeamSuperAdmin)
+					issues.failf("invalid_super_admins", path, "groups[%q][%d]: %v", gName, i, errTeamSuperAdmin)
 				}
 			}
 		}
@@ -169,64 +208,108 @@ func Parse(data []byte) (*Policy, error) {
 
 	if rawCombine, ok := top["combine"]; ok && !isNullJSON(rawCombine) {
 		if err := decodeStrict(rawCombine, &p.Combine); err != nil {
-			return nil, fmt.Errorf("decode combine rules: %w", err)
+			return nil, nil, fmt.Errorf("decode combine rules: %w", err)
 		}
 	}
-
+	ids := map[string]bool{}
 	for i := range p.Combine {
 		rule := &p.Combine[i]
-		if strings.TrimSpace(rule.Repo) == "" {
-			return nil, fmt.Errorf("combine[%d]: repo pattern is required", i)
-		}
-		if rule.Repo != "*" {
-			g, err := glob.Compile(rule.Repo)
-			if err != nil {
-				return nil, fmt.Errorf("combine[%d]: invalid repo glob %q: %w", i, rule.Repo, err)
+		if id := rule.ID; id != "" {
+			if strings.TrimSpace(id) != id || strings.HasPrefix(id, "rules[") {
+				issues.failf("invalid_id", fmt.Sprintf("rules[%d].id", i), "combine[%d]: invalid id %q: it must not start with \"rules[\" or have spaces around it", i, id)
 			}
-			rule.repoGlob = g
-		}
-		if err := checkPrincipals(rule.Principals); err != nil {
-			return nil, fmt.Errorf("combine[%d]%w", i, err)
-		}
-		if len(rule.Capabilities) == 0 {
-			return nil, fmt.Errorf("combine[%d]: capabilities must not be empty", i)
-		}
-		for j, capName := range rule.Capabilities {
-			if capName == "*" {
-				continue
+			if ids[id] {
+				issues.failf("duplicate_id", fmt.Sprintf("rules[%d].id", i), "combine[%d]: duplicate id %q", i, id)
 			}
-			if _, ok := KnownCapabilities[capName]; !ok {
-				return nil, fmt.Errorf("combine[%d].capabilities[%d]: unknown capability %q", i, j, capName)
-			}
+			ids[id] = true
 		}
-		if (rule.Repo != "*" || len(rule.Branches) > 0) && slices.ContainsFunc(rule.Capabilities, IsGlobalCapability) {
-			return nil, fmt.Errorf("combine[%d]: policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner capabilities require repo \"*\" and no branches", i)
-		}
-		if len(rule.Branches) > 0 {
-			rule.branchGlobs = make([]glob.Glob, 0, len(rule.Branches))
-			for j, br := range rule.Branches {
-				if strings.TrimSpace(br) == "" {
-					return nil, fmt.Errorf("combine[%d].branches[%d]: branch pattern must not be empty", i, j)
-				}
-				bg, err := glob.Compile(br)
-				if err != nil {
-					return nil, fmt.Errorf("combine[%d].branches[%d]: invalid branch glob %q: %w", i, j, br, err)
-				}
-				rule.branchGlobs = append(rule.branchGlobs, bg)
-			}
-		}
+		rule.compile(i, &issues)
 	}
 
 	if raw, ok := top["bundle_assignments"]; ok && !isNullJSON(raw) {
 		if err := decodeStrict(raw, &p.BundleAssignments); err != nil {
-			return nil, fmt.Errorf("decode bundle_assignments: %w", err)
+			return nil, nil, fmt.Errorf("decode bundle_assignments: %w", err)
 		}
-		if err := parseAssignments(p.BundleAssignments); err != nil {
-			return nil, err
-		}
+		parseAssignments(p.BundleAssignments, &issues)
 	}
 
-	return p, nil
+	if raw, ok := top["tests"]; ok && !isNullJSON(raw) {
+		p.parseTests(raw)
+	}
+	return p, issues, nil
+}
+
+// compile validates rule i of a document and prepares it for evaluation.
+func (r *Rule) compile(i int, issues *issueList) {
+	at := fmt.Sprintf("rules[%d]", i)
+	if err := checkPrincipals(r.Principals); err != nil {
+		issues.failf("empty_principals", at+principalPath(err), "combine[%d]%v", i, err)
+	}
+	if len(r.Grants) > 0 {
+		if r.Repo != "" || len(r.Capabilities) > 0 || len(r.Branches) > 0 {
+			issues.failf("invalid_rule", at, "combine[%d]: a rule has either grants or repo, capabilities and branches", i)
+			return
+		}
+		r.compileGrants(i, issues)
+		return
+	}
+
+	if strings.TrimSpace(r.Repo) == "" {
+		issues.failf("invalid_pattern", at, "combine[%d]: repo pattern is required", i)
+		return
+	}
+	if r.Repo != "*" {
+		g, err := glob.Compile(r.Repo)
+		if err != nil {
+			issues.failf("invalid_pattern", at, "combine[%d]: invalid repo glob %q: %v", i, r.Repo, err)
+			return
+		}
+		r.repoGlob = g
+	}
+	if len(r.Capabilities) == 0 {
+		issues.failf("empty_grants", at+".grants", "combine[%d]: capabilities must not be empty", i)
+	}
+	var aliases []string
+	for j, name := range r.Capabilities {
+		if name == "*" {
+			continue
+		}
+		capability, ok := capabilityNamed(name)
+		if !ok {
+			issues.failf("unknown_permission", at+".grants", "combine[%d].capabilities[%d]: unknown capability %q", i, j, name)
+			continue
+		}
+		if name == capability {
+			aliases = append(aliases, name)
+		}
+		r.Capabilities[j] = capability
+	}
+	if len(aliases) > 0 {
+		issues.warnf(codeAlias, at+".grants", "combine[%d]: older names of permissions, which now start with %q: %s", i, sharedService+":", strings.Join(aliases, ", "))
+	}
+	if (r.Repo != "*" || len(r.Branches) > 0) && slices.ContainsFunc(r.Capabilities, IsGlobalCapability) {
+		issues.failf("privileged_scoped", at, "combine[%d]: policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner capabilities require repo \"*\" and no branches", i)
+	}
+	for j, br := range r.Branches {
+		if strings.TrimSpace(br) == "" {
+			issues.failf("invalid_pattern", at, "combine[%d].branches[%d]: branch pattern must not be empty", i, j)
+			continue
+		}
+		bg, err := glob.Compile(br)
+		if err != nil {
+			issues.failf("invalid_pattern", at, "combine[%d].branches[%d]: invalid branch glob %q: %v", i, j, br, err)
+			continue
+		}
+		r.branchGlobs = append(r.branchGlobs, bg)
+	}
+}
+
+// principalPath returns the path that an error of checkPrincipals starts with.
+func principalPath(err error) string {
+	if path, _, _ := strings.Cut(err.Error(), ":"); path != "" {
+		return path
+	}
+	return ".principals"
 }
 
 // checkPrincipals validates the principals of a rule or bundle assignment. Its
@@ -374,8 +457,7 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 	}
 
 	groupSet := p.groupSet(c)
-	for i := range p.Combine {
-		rule := &p.Combine[i]
+	for rule := range p.plainRules() {
 		if rule.gives(capability, repo, branch) && p.matchesPrincipal(rule.Principals, c, groupSet) {
 			return true
 		}
