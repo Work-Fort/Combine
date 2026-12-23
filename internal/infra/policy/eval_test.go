@@ -36,6 +36,20 @@ const evalDoc = `{
 			{"permission": "combine:bundle:act-for-user"},
 		]},
 		{"principals": ["gia"], "grants": [{"permission": "*"}]},
+		// Patterns that match web apps, repositories or both in unusual ways.
+		{"repo": "b*", "principals": ["odd-b"], "capabilities": ["*", "bundle:read", "key:manage"]},
+		{"repo": "?undle:prj_[1-2]/{a,b}", "principals": ["odd-class"], "capabilities": ["*", "bundle:read"]},
+		{"repo": "{flow,bundle:prj_2/*}", "principals": ["odd-either"], "capabilities": ["repo:write", "bundle:promote"], "branches": ["x"]},
+		{"repo": "[!f]*/a", "principals": ["odd-not"], "capabilities": ["repo:read", "bundle:upload"]},
+		{"repo": "**", "principals": ["odd-all"], "capabilities": ["*", "bundle:read"]},
+		{"repo": "bundles*", "principals": ["odd-repo"], "capabilities": ["repo:read", "bundle:read"]},
+		{"repo": "bundle:prj_1", "principals": ["odd-no-app"], "capabilities": ["repo:read", "bundle:read"]},
+		{"repo": "*:prj_1/a", "principals": ["odd-colon"], "capabilities": ["repo:read", "bundle:read"]},
+		{"principals": ["odd-grants"], "grants": [
+			{"permission": "combine:repo:read", "scope": {"repo": "[b]undle:*"}},
+			{"permission": "combine:bundle:read", "scope": {"bundle": "{prj_2,x}/?"}},
+			{"permission": "combine:bundle:upload", "scope": {"bundle": "prj_1"}},
+		]},
 	],
 	"bundle_assignments": [
 		{"id": "w", "bundle": "writer", "principals": ["group:writers"], "scope": {"repo": "flow*"}},
@@ -71,7 +85,7 @@ func TestEvalAgreesWithEnforcement(t *testing.T) {
 	for _, c := range people.list {
 		names = append(names, c.Name)
 	}
-	repos := []string{"flow", "flow-api", "proto-api", "proto", "prj_1/a", "other"}
+	repos := []string{"flow", "flow-api", "proto-api", "proto", "prj_1/a", "other", "bundles"}
 	branches := []string{"feat/a", "fix/b", "master", "x"}
 	apps := []string{"prj_1/a", "prj_2/a"}
 
@@ -238,6 +252,14 @@ func TestEvalSources(t *testing.T) {
 		{
 			name: "pattern and star anywhere", pol: fresh, anywhere: true, who: "paul", capab: "repo:read",
 			want: "paul bundle/protosbundle_assignments[2]:paul:combine:repo:read{repo=proto*}{repo=*}",
+		},
+		{
+			name: "unusual pattern for a web app", pol: fresh, resource: map[string]string{"bundle": "prj_1/a"}, who: "odd-b", capab: "bundle:read",
+			want: "odd-b rule/rules[12]:odd-b:combine:bundle:read{repo=b*}",
+		},
+		{
+			name: "unusual pattern anywhere", pol: fresh, anywhere: true, who: "odd-b", capab: "bundle:read",
+			want: "odd-b rule/rules[12]:odd-b:combine:bundle:read{repo=b*}",
 		},
 		{name: "central assignment", pol: fresh, who: "boss", capab: "policy:admin", want: "boss bundle/adminshive:role-admins:boss:*:policy:admin{}"},
 		{name: "stale bundles", pol: stale, who: "boss", capab: "policy:admin", want: "bossbundles_stale"},

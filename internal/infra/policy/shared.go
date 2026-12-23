@@ -202,8 +202,9 @@ func (r *Rule) sharedScopes(c sharedCapability) []map[string]string {
 				// "*/app_1" also matches the target "bundle:prj_1/app_1".
 				key = scopeBundle
 			}
-			// Any other pattern is for repositories, which these capabilities
-			// ignore: the grant keeps the key that it cannot use and never applies.
+			// Any other pattern keeps the key "repo". Most are for repositories,
+			// which these capabilities ignore, but some, such as "b*", match the
+			// target of an app too, and no "bundle" pattern says the same.
 		}
 		target[key] = pattern
 	}

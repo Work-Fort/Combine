@@ -67,8 +67,8 @@ func satisfiable(scopes ...map[string]string) bool {
 	merged := map[string]string{}
 	for _, scope := range scopes {
 		for key, pattern := range scope {
-			if key == scopeRepo && strings.HasPrefix(pattern, bundleTargetPrefix) {
-				return false // repository names have no colon
+			if key == scopeRepo && !repoTargets.reachedBy(pattern) {
+				return false
 			}
 			switch have, ok := merged[key]; {
 			case !ok, have == "*":
@@ -81,26 +81,31 @@ func satisfiable(scopes ...map[string]string) bool {
 	return true
 }
 
+// reaches reports whether the repo pattern of r matches any target that
+// capability is checked on.
+func (r *Rule) reaches(capability string) bool {
+	if r.Repo == "*" {
+		return true
+	}
+	keys := sharedCapabilityOf(capability).scopeKeys
+	return slices.Contains(keys, scopeRepo) && repoTargets.reachedBy(r.Repo) ||
+		slices.Contains(keys, scopeBundle) && bundleTargets.reachedBy(r.Repo)
+}
+
 // grantsOf returns the grants of r, in the shared form, that give capability on t.
 func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
 	if len(r.Grants) > 0 {
 		return r.scopedGrantsOf(capability, t)
 	}
-	if t.mode != modeAnywhere && !r.gives(capability, t.repo, t.branch) {
+	if t.mode == modeAnywhere && !r.reaches(capability) || t.mode != modeAnywhere && !r.gives(capability, t.repo, t.branch) {
 		return nil
 	}
-	keys := sharedCapabilityOf(capability).scopeKeys
 	return slices.DeleteFunc(r.sharedGrants(), func(g *policyv1.Grant) bool {
 		if g.GetPermission() != sharedName(capability) && (g.GetPermission() != "*" || explicitOnly(capability)) {
 			return true
 		}
 		if t.mode == modeAnywhere {
-			for key := range g.GetScope() {
-				if !slices.Contains(keys, key) {
-					return true
-				}
-			}
-			return !satisfiable(g.GetScope())
+			return false
 		}
 		pattern, limited := g.GetScope()[scopeBranch]
 		if !limited || t.branch == "" && t.mode == modeCall {
@@ -119,7 +124,7 @@ func (r *Rule) scopedGrantsOf(capability string, t target) []*policyv1.Grant {
 		e := &r.expanded[i]
 		g := r.Grants[e.grant]
 		if t.mode == modeAnywhere {
-			if !ruleGrants(e, capability) || !satisfiable(g.Scope) {
+			if !ruleGrants(e, capability) || !e.reaches(capability) {
 				continue
 			}
 		} else if !e.gives(capability, t.repo, t.branch) || t.mode == modeHere && t.branch == "" && len(e.Branches) > 0 {

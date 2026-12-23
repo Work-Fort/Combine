@@ -1,0 +1,58 @@
+package policy
+
+import (
+	"testing"
+
+	"github.com/gobwas/glob"
+)
+
+// TestReachedBy also checks each answer with the compiled pattern: a pattern
+// reaches a kind of target exactly if it matches the example.
+func TestReachedBy(t *testing.T) {
+	const none = ""
+	for _, c := range []struct{ pattern, repo, app string }{
+		{"*", "x", "bundle:p/a"},
+		{"**", "x", "bundle:p/a"},
+		{"b*", "b", "bundle:p/a"},
+		{"bundle*", "bundle", "bundle:p/a"},
+		{"bundle:*", none, "bundle:p/a"},
+		{"bundle:prj_1/*", none, "bundle:prj_1/a"},
+		{"bundle:prj_1/a", none, "bundle:prj_1/a"},
+		{"bundle:prj_1", none, none},
+		{"bundle:prj_1/", none, none},
+		{"bundle:/a", none, none},
+		{"bundle:p/a/b", none, none},
+		{"bundle:-p/*", none, none},
+		{"bundles*", "bundles", none},
+		{"[b]undle:*", none, "bundle:p/a"},
+		{"[!b]undle:*", none, none},
+		{"[!b]*", "x", none},
+		{"[a-c]*", "a", "bundle:p/a"},
+		{"[!a-c]*", "x", none},
+		{"[é]*", "é", none},
+		{"[:]*", none, none},
+		{"?undle?p/a", "bundle-p/a", "bundle:p/a"},
+		{"{flow,bundle:p/*}", "flow", "bundle:p/a"},
+		{"{b,c}{undle,}:{p,q}/a", none, "bundle:p/a"},
+		{"*-api", "x-api", "bundle:p/x-api"},
+		{"*/a", "x/a", "bundle:p/a"},
+		{"*:*:*", none, none},
+		{`bundle\:p/\*`, none, none},
+		{"flow", "flow", none},
+		{"é*", "é", none},
+		{"[a", none, none},
+	} {
+		for _, k := range []struct {
+			name    string
+			kind    targetKind
+			example string
+		}{{"repositories", repoTargets, c.repo}, {"apps", bundleTargets, c.app}} {
+			if got, want := k.kind.reachedBy(c.pattern), k.example != none; got != want {
+				t.Errorf("%q reaches %s = %t, want %t", c.pattern, k.name, got, want)
+			}
+			if k.example != none && !glob.MustCompile(c.pattern).Match(k.example) {
+				t.Errorf("%q does not match the example %q", c.pattern, k.example)
+			}
+		}
+	}
+}
