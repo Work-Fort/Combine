@@ -518,11 +518,25 @@ func (rp *repoPoll) pollSource(ctx context.Context, src pollSource, prev *domain
 			rp.released = true
 		}
 	}
+	rp.refreshCIStates(commit.Events)
 	var limited *github.RateLimitError
 	if errors.As(pollErr, &limited) {
 		return limited
 	}
 	return nil
+}
+
+// refreshCIStates updates the CI state of the commits whose workflow runs
+// changed. The state is read again, as it also covers checks other than runs.
+func (rp *repoPoll) refreshCIStates(events []*domain.UpstreamEvent) {
+	seen := make(map[string]bool)
+	for _, e := range events {
+		if e.Seq == 0 || e.Backfill || e.Type != "workflow_run" && e.Type != "ci" || seen[e.CommitSHA] || !commitSHA.MatchString(e.CommitSHA) {
+			continue
+		}
+		seen[e.CommitSHA] = true
+		rp.p.be.refreshForgeCIState(ForgeCIStateKey{Repo: rp.repo.Name, SHA: e.CommitSHA}, true)
+	}
 }
 
 func classifyPollError(err error) string {

@@ -132,6 +132,7 @@ func (d *Backend) ForgeChecks(ctx context.Context, name, sha string, pr int) (*F
 			return nil, err
 		}
 	}
+	asked := d.ciStates.time()
 	checks, err := ci.ListChecks(ctx, ref, sha)
 	if err != nil {
 		return nil, err
@@ -141,7 +142,7 @@ func (d *Backend) ForgeChecks(ctx context.Context, name, sha string, pr int) (*F
 	}
 	res := &ForgeChecksResult{Repo: repo.Name, Upstream: ref.String(), SHA: sha, PR: pr, Checks: checks}
 	summarizeChecks(res)
-	d.rememberForgeChecks(repo.Name, res)
+	d.rememberForgeChecks(repo.Name, res, asked)
 	return res, nil
 }
 

@@ -26,6 +26,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
+	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 )
 
 type obj = map[string]any
@@ -571,6 +573,49 @@ func TestUpstreamEvents_CI(t *testing.T) {
 		e.step(nil)
 		e.step(func() { finish(wait, "success") }, "workflow_run.started", "workflow_run.completed=success")
 		e.step(nil, "ci.completed=success")
+	})
+}
+
+// Runs seen by the poller refresh the stored CI state of their commit.
+func TestUpstreamEvents_RefreshCIState(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		owner, name, _ := strings.Cut(fakeRepo, "/")
+		ref := domain.ForgeRepoRef{Host: "github.com", Owner: owner, Name: name}
+		f := fake.New()
+		f.Put(ref, forgetest.FixtureSettings(), forgetest.FixtureRules())
+		f.PutChecks(ref, "aaaaaaa", nil)
+		e.be.cfg.Forge = f
+		stored := func() string {
+			t.Helper()
+			waitCI(t, e.be)
+			states, err := st.ListForgeCIStates(t.Context(), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(states) != 1 || states[0].Repo != "combine" || states[0].SHA != "bbbbbbb" {
+				t.Fatalf("stored states = %+v", states)
+			}
+			return states[0].State
+		}
+
+		// History is not worth a request.
+		e.step(func() { e.g.run(1, "CI", "master", "aaaaaaa", "completed", "success") },
+			"workflow_run.started", "workflow_run.completed=success", "ci.completed=success")
+		var run obj
+		f.PutChecks(ref, "bbbbbbb", []domain.ForgeCheck{{Name: "ci", State: "pending", CheckID: 1}})
+		e.step(func() { run = e.g.run(2, "CI", "feat", "bbbbbbb", "in_progress", "") }, "workflow_run.started")
+		if got := stored(); got != ForgeCIStatePending {
+			t.Errorf("running = %q", got)
+		}
+		// Another check failed, though the run passed.
+		f.PutChecks(ref, "bbbbbbb", []domain.ForgeCheck{{Name: "ci", State: "success", CheckID: 1}, {Name: "ext", State: "failure", CheckID: 2}})
+		e.step(func() {
+			run["status"], run["conclusion"], run["updated_at"] = "completed", "success", e.g.ts(0)
+		}, "workflow_run.completed=success")
+		if got := stored(); got != ForgeCIStateFailing {
+			t.Errorf("finished = %q", got)
+		}
 	})
 }
 

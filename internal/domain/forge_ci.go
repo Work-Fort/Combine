@@ -175,3 +175,23 @@ type ForgeCIRerunStore interface {
 	// DeleteForgeCIRerun removes a re-run, e.g. when the forge refused it.
 	DeleteForgeCIRerun(ctx context.Context, repoID int64, headSHA string, seq int) error
 }
+
+// ForgeCIState is the summarized CI state of a commit as last read from the
+// upstream forge. An empty State means the commit had no checks.
+type ForgeCIState struct {
+	Repo      string
+	SHA       string
+	State     string
+	CheckedAt time.Time
+}
+
+// ForgeCIStateStore keeps CI states across restarts.
+type ForgeCIStateStore interface {
+	// PutForgeCIState stores st unless a newer state is stored. It does
+	// nothing when the repository does not exist.
+	PutForgeCIState(ctx context.Context, st *ForgeCIState) error
+	// ListForgeCIStates returns up to limit states, last checked first.
+	ListForgeCIStates(ctx context.Context, limit int) ([]*ForgeCIState, error)
+	// PruneForgeCIStates deletes the states checked before the cutoff.
+	PruneForgeCIStates(ctx context.Context, before time.Time) error
+}

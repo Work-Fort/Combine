@@ -441,8 +441,9 @@ type repoPullRequestResponse struct {
 	// commented when there are only comments; empty without reviews.
 	ReviewState string `json:"review_state,omitempty"`
 	// CIState sums up the upstream forge checks of an open pull request's
-	// head: success, failing or pending; empty when unknown. It is served
-	// from Combine's cache of forge CI summaries.
+	// head: success, failing or pending, or unknown while Combine has not
+	// read them; empty without checks or upstream. It is the last known
+	// state, refreshed in the background.
 	CIState string `json:"ci_state,omitempty"`
 }
 
@@ -535,25 +536,31 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	out := make([]repoPullRequestResponse, 0, len(prs))
-	opened := map[string]*gitpkg.Repository{}
+	prIDs := make([]int64, len(prs))
+	for i, pr := range prs {
+		prIDs[i] = pr.ID
+	}
+	reviews, err := store.ListReviewVerdicts(ctx, prIDs)
+	if err != nil {
+		log.FromContext(ctx).Warn("failed to list reviews of pull requests", "err", err)
+	}
+	tips := openPullRequestTips(ctx, be, prs, names)
 	for _, pr := range prs {
 		item := repoPullRequestResponse{Repo: names[pr.RepoID], pullRequestResponse: prToResponse(ctx, store, pr)}
 		if pr.Status == domain.PullRequestStatusOpen {
 			// Open pull requests carry their branch tips, as GET .../pulls/{n}.
-			item.BaseSHA, item.HeadSHA = openPullRequestTips(ctx, be, opened, item.Repo, pr)
+			item.BaseSHA, item.HeadSHA = tips[pr.RepoID][pr.TargetBranch], tips[pr.RepoID][pr.SourceBranch]
 		}
-		if reviews, err := store.ListReviewsByPRID(ctx, pr.ID); err == nil {
-			item.ReviewState = reviewSummary(reviews)
-		}
+		item.ReviewState = reviewSummary(reviews[pr.ID])
 		out = append(out, item)
 	}
-	addCIStates(ctx, be, out, ciRepos)
+	addCIStates(be, out, ciRepos)
 	writeJSON(w, http.StatusOK, out)
 }
 
 // addCIStates fills in the CI state of the open pull requests of a page in
 // one batch lookup.
-func addCIStates(ctx context.Context, be *backend.Backend, items []repoPullRequestResponse, repos map[string]bool) {
+func addCIStates(be *backend.Backend, items []repoPullRequestResponse, repos map[string]bool) {
 	if be == nil {
 		return
 	}
@@ -566,30 +573,39 @@ func addCIStates(ctx context.Context, be *backend.Backend, items []repoPullReque
 	if len(keys) == 0 {
 		return
 	}
-	states := be.ForgeCIStates(ctx, keys)
+	states := be.ForgeCIStates(keys)
 	for i := range items {
 		items[i].CIState = states[backend.ForgeCIStateKey{Repo: items[i].Repo, SHA: items[i].HeadSHA}]
 	}
 }
 
-// openPullRequestTips resolves the target and source branch tips of an open
-// pull request, or "" for a branch that is missing. opened caches the
-// repositories opened while listing.
-func openPullRequestTips(ctx context.Context, be *backend.Backend, opened map[string]*gitpkg.Repository, name string, pr *domain.PullRequest) (string, string) {
+// openPullRequestTips resolves the target and source branch tips of the open
+// pull requests of a page, by repository ID and branch, with one git call per
+// repository. Missing branches are left out.
+func openPullRequestTips(ctx context.Context, be *backend.Backend, prs []*domain.PullRequest, names map[int64]string) map[int64]map[string]string {
+	out := map[int64]map[string]string{}
 	if be == nil {
-		return "", ""
+		return out
 	}
-	repo, ok := opened[name]
-	if !ok {
-		repo, _ = be.OpenRepo(name)
-		opened[name] = repo
+	branches := map[int64][]string{}
+	for _, pr := range prs {
+		if pr.Status == domain.PullRequestStatusOpen {
+			branches[pr.RepoID] = append(branches[pr.RepoID], pr.TargetBranch, pr.SourceBranch)
+		}
 	}
-	if repo == nil {
-		return "", ""
+	for id, list := range branches {
+		repo, err := be.OpenRepo(names[id])
+		if err != nil {
+			continue
+		}
+		tips, err := repo.BranchTips(ctx, list)
+		if err != nil {
+			log.FromContext(ctx).Warn("failed to read branch tips", "repo", names[id], "err", err)
+			continue
+		}
+		out[id] = tips
 	}
-	base, _ := repo.ResolveCommit(ctx, "refs/heads/"+pr.TargetBranch)
-	head, _ := repo.ResolveCommit(ctx, "refs/heads/"+pr.SourceBranch)
-	return base, head
+	return out
 }
 
 // repoDefaultBranch returns the default branch of a repository, or "".

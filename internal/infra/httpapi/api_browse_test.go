@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/log/v2"
 
@@ -430,8 +432,8 @@ func TestPullsCIState(t *testing.T) {
 		return out
 	}
 
-	// Unknown on the forge: left out, and not asked again right away.
-	if got := ciStates("bot"); got["org/app"] != "" || got["org/other"] != "" {
+	// Not read from the forge yet.
+	if got := ciStates("bot"); got["org/app"] != "unknown" || got["org/other"] != "" {
 		t.Errorf("unknown commit = %v", got)
 	}
 
@@ -456,5 +458,60 @@ func TestPullsCIState(t *testing.T) {
 	}
 	if body := a.expect(200, "bot", "GET", "/pulls?status=all", "", ""); strings.Count(body, `"ci_state"`) != 1 {
 		t.Errorf("ci_state only on the open upstream entry: %s", body)
+	}
+}
+
+// A forge that does not answer must not hold up the list; its states show up
+// once it does.
+func TestPullsDoNotWaitForForge(t *testing.T) {
+	a := newBrowseAPI(t)
+	_, c2 := a.seed()
+	a.expect(200, "root", "PATCH", "/repos/org/app/upstream", `{"upstream_url":"https://github.com/acme/app"}`, "")
+	const prs = 30
+	for i := range prs {
+		branch := fmt.Sprintf("topic/%d", i)
+		runGit(t, a.bare("org/app"), "branch", branch, c2)
+		a.expect(201, "bot", "POST", "/repos/org/app/pulls", `{"title":"T","source_branch":"`+branch+`","target_branch":"main"}`, "")
+	}
+	ref := domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "app"}
+	a.f.PutChecks(ref, c2, []domain.ForgeCheck{{Name: "lint", State: "success", CheckID: 1}})
+	release := a.f.BlockChecks()
+	defer release()
+
+	list := func() []repoPullRequestResponse {
+		t.Helper()
+		var all []repoPullRequestResponse
+		a.getJSON("bot", "/pulls", &all)
+		if len(all) != prs {
+			t.Fatalf("listed %d pull requests, want %d", len(all), prs)
+		}
+		return all
+	}
+	// The best of a few tries, so that a busy test machine does not count.
+	best := time.Hour
+	for range 5 {
+		start := time.Now()
+		all := list()
+		best = min(best, time.Since(start))
+		for _, pr := range all {
+			if pr.CIState != "unknown" || pr.HeadSHA != c2 || pr.BaseSHA == "" {
+				t.Fatalf("while the forge is blocked: %+v", pr)
+			}
+		}
+	}
+	t.Logf("GET /pulls took %s", best)
+	if best >= 200*time.Millisecond {
+		t.Errorf("GET /pulls took %s with the forge blocked, want under 200ms", best)
+	}
+	release()
+	deadline := time.Now().Add(5 * time.Second)
+	for list()[0].CIState != "success" {
+		if time.Now().After(deadline) {
+			t.Fatal("the background refresh did not fill in the state")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := a.f.ChecksCalls(); n != 1 {
+		t.Errorf("forge asked %d times for one commit, want 1", n)
 	}
 }

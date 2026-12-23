@@ -188,6 +188,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
+	be.WarmForgeCIStates()
 	if err := be.ReportAccessSettings(ctx); err != nil {
 		return err
 	}

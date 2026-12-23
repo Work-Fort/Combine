@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"strings"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -65,6 +66,36 @@ func listReviewsByPRID(ctx context.Context, q querier, prID int64) ([]*domain.Pu
 	return reviews, nil
 }
 
+// listReviewVerdicts returns the reviews of several pull requests by pull
+// request ID, oldest first, without bodies and comments.
+func listReviewVerdicts(ctx context.Context, q querier, prIDs []int64) (map[int64][]*domain.PullRequestReview, error) {
+	out := make(map[int64][]*domain.PullRequestReview)
+	if len(prIDs) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(prIDs))
+	args := make([]any, len(prIDs))
+	for i, id := range prIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := q.QueryContext(ctx,
+		`SELECT id, pr_id, author_id, state, created_at FROM pull_request_reviews
+		 WHERE pr_id IN (`+strings.Join(placeholders, ",")+`) ORDER BY created_at ASC, id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r domain.PullRequestReview
+		if err := rows.Scan(&r.ID, &r.PRID, &r.AuthorID, &r.State, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out[r.PRID] = append(out[r.PRID], &r)
+	}
+	return out, rows.Err()
+}
+
 func createReviewComment(ctx context.Context, q querier, comment *domain.ReviewComment) error {
 	res, err := q.ExecContext(ctx,
 		`INSERT INTO review_comments (review_id, path, line, side, body, updated_at)
@@ -110,6 +141,10 @@ func (s *Store) ListReviewsByPRID(ctx context.Context, prID int64) ([]*domain.Pu
 	return listReviewsByPRID(ctx, s.q(), prID)
 }
 
+func (s *Store) ListReviewVerdicts(ctx context.Context, prIDs []int64) (map[int64][]*domain.PullRequestReview, error) {
+	return listReviewVerdicts(ctx, s.q(), prIDs)
+}
+
 func (s *Store) CreateReviewComment(ctx context.Context, comment *domain.ReviewComment) error {
 	return createReviewComment(ctx, s.q(), comment)
 }
@@ -126,6 +161,10 @@ func (ts *txStore) CreateReview(ctx context.Context, review *domain.PullRequestR
 
 func (ts *txStore) ListReviewsByPRID(ctx context.Context, prID int64) ([]*domain.PullRequestReview, error) {
 	return listReviewsByPRID(ctx, ts.q(), prID)
+}
+
+func (ts *txStore) ListReviewVerdicts(ctx context.Context, prIDs []int64) (map[int64][]*domain.PullRequestReview, error) {
+	return listReviewVerdicts(ctx, ts.q(), prIDs)
 }
 
 func (ts *txStore) CreateReviewComment(ctx context.Context, comment *domain.ReviewComment) error {
