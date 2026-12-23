@@ -8,6 +8,7 @@ import (
 	"time"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -88,6 +89,9 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 			}
 			return refused
 		}
+		if err := s.checkFiles(ctx, tx, channel, target.GetDigest()); err != nil {
+			return err
+		}
 		live = &domain.WebBundlePromotion{
 			WebBundleChannel: channel, Revision: revision + 1, SourceSHA: target.GetSourceSha(), Digest: target.GetDigest(),
 			PromotedBy: by, PromotedAt: s.now().UTC().Truncate(time.Second),
@@ -104,6 +108,33 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 			"revision", live.Revision, "source_sha", live.SourceSHA, "digest", live.Digest, "principal", by)
 	}
 	return promotionToProto(live), nil
+}
+
+// checkFiles refuses a build that lacks files on disk, as it does after a restore
+// from a backup, which has the files of promoted builds only.
+func (s *Service) checkFiles(ctx context.Context, tx domain.Store, c domain.WebBundleChannel, digest string) error {
+	b, err := tx.GetWebBundleOfApp(ctx, c.ProjectID, c.AppID, digest)
+	if err != nil {
+		return err
+	}
+	var m combinev1.WebBundleManifest
+	if err := wire.Unmarshal([]byte(b.Manifest), &m); err != nil {
+		return fmt.Errorf("decode the stored manifest of %s: %w", digest, err)
+	}
+	missing := 0
+	for _, f := range m.GetFiles() {
+		ok, err := s.onDisk(c.ProjectID, domain.WebBundleContent{SHA256: f.GetSha256(), Size: f.GetSize()})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			missing++
+		}
+	}
+	if missing > 0 {
+		return refuse(CodeNoReceipt, "%d of %d files of this build are missing or damaged; upload the build again with a new job", missing, len(m.GetFiles()))
+	}
+	return nil
 }
 
 // Promotion returns the build that is live on a channel, or an Error with
