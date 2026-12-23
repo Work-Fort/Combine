@@ -3,6 +3,7 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 	"github.com/Work-Fort/Combine/internal/infra/version"
@@ -40,30 +43,67 @@ type Delivery struct {
 	Event Event
 }
 
-// secureHTTPClient creates an HTTP client with SSRF protection.
-var secureHTTPClient = &http.Client{
-	Timeout: 30 * time.Second,
-	Transport: &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-			// Control runs for every address a hostname resolves to, right
-			// before the connection, so DNS changes can't get around the check.
-			Control: checkDialAddress,
-		}).DialContext,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	},
-	// Don't follow redirects to prevent bypassing IP validation
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
+// secureHTTPClient sends webhooks to external hosts. It trusts the system's
+// certificates and presents none.
+var secureHTTPClient = newHTTPClient(checkDialAddress, nil)
+
+// newHTTPClient creates an HTTP client with SSRF protection by check.
+func newHTTPClient(check func(network, address string, _ syscall.RawConn) error, tlsConfig *tls.Config) *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+				// Control runs for every address a hostname resolves to, right
+				// before the connection, so DNS changes can't get around the check.
+				Control: check,
+			}).DialContext,
+			TLSClientConfig:       tlsConfig,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		// Don't follow redirects to prevent bypassing IP validation
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// clientFor returns the client for a webhook to u. The one for an allowed
+// internal host presents Combine's client certificate and also trusts the
+// internal CA. Like the Hive client, it reads both for every request, so that
+// rotated files are picked up.
+func clientFor(ctx context.Context, u *url.URL) (*http.Client, error) {
+	if !isInternalHost(ctx, u.Hostname()) {
+		return secureHTTPClient, nil
+	}
+	if u.Scheme != "https" {
+		return nil, ErrInternalScheme
+	}
+	hive := config.FromContext(ctx).Hive
+	tlsConfig, err := auth.ClientTLSConfig(hive.Cert, hive.Key, hive.CACert)
+	if err != nil {
+		return nil, fmt.Errorf("internal webhook: %w", err)
+	}
+	hc := newHTTPClient(checkInternalDialAddress, tlsConfig)
+	hc.Transport.(*http.Transport).DisableKeepAlives = true
+	return hc, nil
 }
 
 // checkDialAddress refuses connections to private and internal addresses.
 func checkDialAddress(_, address string, _ syscall.RawConn) error {
+	return checkAddress(address, isPrivateOrInternalIP)
+}
+
+// checkInternalDialAddress is checkDialAddress for allowed internal hosts.
+func checkInternalDialAddress(_, address string, _ syscall.RawConn) error {
+	return checkAddress(address, isBlockedForInternalHost)
+}
+
+func checkAddress(address string, blocked func(net.IP) bool) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return err //nolint:wrapcheck
@@ -72,8 +112,8 @@ func checkDialAddress(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return fmt.Errorf("blocked connection to unknown address: %w", err)
 	}
-	if err := ValidateIPBeforeDial(addr.WithZone("").AsSlice()); err != nil {
-		return fmt.Errorf("blocked connection to private IP: %w", err)
+	if blocked(addr.WithZone("").AsSlice()) {
+		return fmt.Errorf("blocked connection to private IP: %w", ErrPrivateIP)
 	}
 	return nil
 }
@@ -87,7 +127,11 @@ func do(ctx context.Context, url, method string, headers http.Header, body io.Re
 	}
 
 	req.Header = headers
-	res, err := secureHTTPClient.Do(req)
+	client, err := clientFor(ctx, req.URL)
+	if err != nil {
+		return nil, err
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ import (
 // CreateWebhook creates a webhook for a repository.
 func (b *Backend) CreateWebhook(ctx context.Context, repo *domain.Repo, url string, contentType webhook.ContentType, format string, events []webhook.Event, active bool) error {
 	// Validate webhook URL to prevent SSRF attacks
-	if err := webhook.ValidateWebhookURL(url); err != nil {
+	if err := webhook.ValidateWebhookURL(ctx, url); err != nil {
 		return err //nolint:wrapcheck
 	}
 	if err := webhook.ValidateFormat(format, contentType); err != nil {
@@ -109,7 +109,7 @@ func (b *Backend) ListWebhooks(ctx context.Context, repo *domain.Repo) ([]webhoo
 // UpdateWebhook updates a webhook.
 func (b *Backend) UpdateWebhook(ctx context.Context, repo *domain.Repo, id int64, url string, contentType webhook.ContentType, format string, updatedEvents []webhook.Event, active bool) error {
 	// Validate webhook URL to prevent SSRF attacks
-	if err := webhook.ValidateWebhookURL(url); err != nil {
+	if err := webhook.ValidateWebhookURL(ctx, url); err != nil {
 		return err
 	}
 	if err := webhook.ValidateFormat(format, contentType); err != nil {
