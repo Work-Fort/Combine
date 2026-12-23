@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -200,5 +201,60 @@ func TestLFSTransferBatchChecksUnrecordedFiles(t *testing.T) {
 	}
 	if aside, err := strg.List("corrupt"); err != nil || len(aside) != 1 {
 		t.Errorf("moved aside: %v, %v", aside, err)
+	}
+}
+
+// A session opened for download changes nothing: read access was enough to
+// open it, so uploads and lock changes are refused.
+func TestLFSTransferDownloadSessionRefusesWrites(t *testing.T) {
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	repo := &domain.Repo{Name: "app"}
+	if err := st.CreateRepo(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	const content = "anonymous content"
+	p, err := lfs.GeneratePointer(strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var in, out bytes.Buffer
+	client := transfer.NewPktline(nil, &in, nil)
+	for _, err := range []error{
+		client.WritePacketText("put-object " + p.Oid),
+		client.WritePacketText("size=" + strconv.Itoa(len(content))),
+		client.WriteDelim(),
+		client.WritePacket([]byte(content)),
+		client.WriteFlush(),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dir := t.TempDir()
+	ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+	ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
+	ctx = log.WithContext(ctx, log.New(io.Discard))
+	if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{"app", lfs.OperationDownload}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Contains(got, "status 200") || !strings.Contains(got, "status 403") {
+		t.Errorf("upload in a download session: %q", got)
+	}
+	if objs, err := st.ListLFSObjects(t.Context(), repo.ID); err != nil || len(objs) != 0 {
+		t.Errorf("recorded %d objects, %v", len(objs), err)
+	}
+
+	locks := &lfsLockBackend{lfsTransfer: &lfsTransfer{ctx: ctx, store: st, logger: log.New(io.Discard), repo: repo, op: lfs.OperationDownload}, identity: &domain.Identity{ID: "someone"}}
+	if _, err := locks.Create("big.bin", "refs/heads/main"); !errors.Is(err, transfer.ErrForbidden) {
+		t.Errorf("lock in a download session: %v", err)
+	}
+	if err := locks.Unlock(&LFSLock{lock: &domain.LFSLock{ID: 1}, backend: locks}); !errors.Is(err, transfer.ErrForbidden) {
+		t.Errorf("unlock in a download session: %v", err)
 	}
 }
