@@ -105,7 +105,7 @@ func (d *Backend) forge() (domain.Forge, error) {
 		if _, _, err := ValidateUpstreamURL(ctx, canonical, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(apiURL)); err != nil {
 			return "", err
 		}
-		token, err := d.readUpstreamToken(canonical)
+		token, err := d.readUpstreamToken(ctx, canonical)
 		if err != nil {
 			// The cause names a file path, which belongs in the log only.
 			d.logger.Debug("upstream token unavailable", "repo", repo.String(), "err", err)

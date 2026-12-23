@@ -225,8 +225,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	be := New(ctx, st, BackendConfig{
 		RepoDir:              filepath.Join(dp, "repos"),
 		DataDir:              dp,
-		GitRefFormat:         git.RefFormatReftable,
-		UpstreamTokenFile:    tokenFile,
+		Settings:             tokenFileSettings(st, tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,
 		UpstreamCACert:       caFile,

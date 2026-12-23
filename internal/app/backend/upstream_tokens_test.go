@@ -2,13 +2,36 @@ package backend
 
 import (
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"charm.land/log/v2"
+
 	"github.com/Work-Fort/Combine/internal/app/network"
+	"github.com/Work-Fort/Combine/internal/app/settings"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
+
+// tokenFileSettings returns settings with the token files given at startup.
+func tokenFileSettings(st domain.Store, files string) *settings.Service {
+	return settings.New(st, map[string]domain.StaticSetting{
+		domain.SettingUpstreamTokenFiles: {Value: files, Source: domain.SettingFromFlag},
+	}, log.New(io.Discard))
+}
+
+func openTokenStore(t *testing.T) domain.Store {
+	t.Helper()
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
 
 func authHeaderToken(t *testing.T, env []string) string {
 	t.Helper()
@@ -42,14 +65,10 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 	voidable := write("voidableui", "tok-voidableui")
 	def := write("default", "tok-default")
 
+	st := openTokenStore(t)
 	d := &Backend{cfg: BackendConfig{
-		UpstreamTokenFile: def,
-		UpstreamOrgTokens: map[string]string{
-			"work-fort":   workFort,
-			"kazatronics": kazatronics,
-			"kazw":        kazw,
-			"voidableui":  voidable,
-		},
+		Settings: tokenFileSettings(st, "Work-Fort="+workFort+",Kazatronics="+kazatronics+
+			",kazw="+kazw+",VoidableUI="+voidable+","+def),
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
 
@@ -62,7 +81,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 		{"https://github.com/someone-else/repo.git", "tok-default"},
 	}
 	for _, tc := range cases {
-		env, err := d.upstreamGitEnv(nil, tc.url, githubConn)
+		env, err := d.upstreamGitEnv(t.Context(), nil, tc.url, githubConn)
 		if err != nil {
 			t.Fatalf("%s: upstreamGitEnv: %v", tc.url, err)
 		}
@@ -73,7 +92,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 
 	// Rotation: the owner file is re-read on every call.
 	write("kazw", "tok-kazw-rotated")
-	env, err := d.upstreamGitEnv(nil, "https://github.com/KazW/dotfiles", githubConn)
+	env, err := d.upstreamGitEnv(t.Context(), nil, "https://github.com/KazW/dotfiles", githubConn)
 	if err != nil {
 		t.Fatalf("upstreamGitEnv after rotation: %v", err)
 	}
@@ -86,7 +105,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 	if err := os.Remove(voidable); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.upstreamGitEnv(nil, "https://github.com/VoidableUI/voidable.git", githubConn); err == nil {
+	if _, err := d.upstreamGitEnv(t.Context(), nil, "https://github.com/VoidableUI/voidable.git", githubConn); err == nil {
 		t.Fatal("expected error for missing owner token file")
 	}
 }
@@ -98,14 +117,61 @@ func TestUpstreamGitEnv_OrgTokensWithoutDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &Backend{cfg: BackendConfig{
-		UpstreamOrgTokens:    map[string]string{"work-fort": p},
+		Settings:             tokenFileSettings(openTokenStore(t), "work-fort="+p),
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
-	env, err := d.upstreamGitEnv(nil, "https://github.com/other/repo", githubConn)
+	env, err := d.upstreamGitEnv(t.Context(), nil, "https://github.com/other/repo", githubConn)
 	if err != nil {
 		t.Fatalf("upstreamGitEnv: %v", err)
 	}
 	if got := authHeaderToken(t, env); got != "" {
 		t.Fatalf("unmapped owner should get no token, got %q", got)
+	}
+}
+
+// Changing the registry in the database applies to the next use of a token.
+func TestUpstreamGitEnv_RegistryChangesAtRuntime(t *testing.T) {
+	t.Setenv("COMBINE_UPSTREAM_TOKEN", "")
+	ctx := t.Context()
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "one"), filepath.Join(dir, "two")
+	for _, p := range []string{one, two} {
+		if err := os.WriteFile(p, []byte("tok-"+filepath.Base(p)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := openTokenStore(t)
+	d := &Backend{cfg: BackendConfig{
+		Settings:             tokenFileSettings(st, one),
+		UpstreamAllowedHosts: []string{"github.com"},
+	}}
+	expect := func(want string) {
+		t.Helper()
+		env, err := d.upstreamGitEnv(ctx, nil, "https://github.com/Acme/repo", githubConn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := authHeaderToken(t, env); got != want {
+			t.Fatalf("token = %q, want %q", got, want)
+		}
+	}
+	set := func(value string) {
+		t.Helper()
+		if err := d.Settings().Set(ctx, domain.SettingActor{Name: "kazw"}, map[string]string{domain.SettingUpstreamTokenFiles: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect("tok-one")
+	set("Acme=" + two + "," + one)
+	expect("tok-two")
+	set("")
+	expect("")
+
+	// An unusable registry fails instead of using the startup value.
+	if err := st.SetSetting(ctx, domain.SettingUpstreamTokenFiles, "acme=relative"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.upstreamGitEnv(ctx, nil, "https://github.com/Acme/repo", githubConn); err == nil {
+		t.Fatal("used an invalid registry")
 	}
 }

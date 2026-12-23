@@ -29,11 +29,7 @@ type BackendConfig struct {
 	// Settings holds the settings that can change at runtime.
 	Settings *settings.Service
 	// Access holds the access settings given at startup.
-	Access            domain.AccessSettings
-	UpstreamTokenFile string
-	// UpstreamOrgTokens maps a lowercased upstream owner/org to its token file;
-	// owners without an entry use UpstreamTokenFile.
-	UpstreamOrgTokens    map[string]string
+	Access               domain.AccessSettings
 	UpstreamAllowedHosts []string
 	UpstreamAllowPrivate bool
 	UpstreamCACert       string

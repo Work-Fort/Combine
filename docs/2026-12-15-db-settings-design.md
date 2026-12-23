@@ -17,6 +17,7 @@
 | `hive_team_stale_after` | `24h0m0s` | `1h` to `168h` |
 | `forge_drift_schedule` | `@every 1h` | schedule |
 | `forge_publish_identity` | empty | comma-separated `[owner=]type:id` (see `2026-12-16-forge-port-design.md`) |
+| `upstream_token_files` | empty | comma-separated `OWNER=PATH`, and at most one bare default `PATH`; absolute paths |
 
 A schedule is a five-field cron expression, a descriptor such as `@daily`, `@every <duration>` of at least one minute, or `disabled` (`off` is accepted too). A `CRON_TZ=<zone> ` prefix is allowed. Schedules that can never run, such as 31 February, are rejected.
 
@@ -29,6 +30,8 @@ A schedule is a five-field cron expression, a descriptor such as `@daily`, `@eve
 5. `default`
 
 Every response names the source. Nothing changes on upgrade: the five job and Git settings get no row until an administrator sets one, so existing flags and environment variables still apply, including values outside the bounds above. At startup the daemon warns about each one and says whether the database overrides it. The flags are deprecated, not removed.
+
+`upstream_token_files` is the exception: the first start with `--upstream-token-file` and no row imports the value, recorded in the audit as `startup-import`. The flag is ignored from then on, even if the list is cleared, so it can be dropped. The row holds paths, never tokens. If it is invalid, operations that need a token fail instead of using the startup value, which could be another owner's token.
 
 The four event and Hive settings never had flags. Migrations `010` and `013` gave them rows, so their source is `database` even if nobody has changed them.
 
@@ -72,12 +75,13 @@ The daemon also compares the table with what it last applied every 5 seconds. Th
 |---|---|---|
 | `jobs.maintenance`, `jobs.maintenance_workers`, `jobs.upstream_sync`, `git.ref_format` | Move | Operational, as requested |
 | `jobs.mirror_pull` | Move | Operational, same kind as the other schedules |
+| `upstream.token_file` | Move | The list of GitHub orgs changes while Combine runs; the token files themselves stay on disk |
 | `data_path`, `db.*` | Static | Needed to reach the database |
 | `ssh.enabled`, `ssh.listen_addr`, `http.enabled`, `http.listen_addr`, `stats.*`, `mtls.addr` | Static | Listeners, opened at startup |
 | `ssh.public_url`, `http.public_url` | Static | Tied to the listeners and to the server's identity |
 | `ssh.max_timeout`, `ssh.idle_timeout` | Static | Fixed when the SSH listener is created; they protect it from idle connections |
 | `name` | Static | Server identity |
-| `ssh.key_path`, `ssh.client_key_path`, `http.tls_*`, `mtls.cert`, `mtls.key`, `upstream.token_file` | Static | Secret and certificate paths |
+| `ssh.key_path`, `ssh.client_key_path`, `http.tls_*`, `mtls.cert`, `mtls.key` | Static | Secret and certificate paths |
 | `oidc.*`, `mtls.client_ca`, `mtls.san_suffix`, `ssh.user_ca` | Static | Decide who callers are |
 | `hive.url`, `hive.cert`, `hive.key`, `hive.ca_cert` | Static | Source of team grants, and certificate paths |
 | `upstream.allowed_hosts`, `upstream.allow_private`, `upstream.ca_cert`, `upstream.github_api_url` | Static | Limit where GitHub tokens are sent; an administrator at runtime must not widen them |

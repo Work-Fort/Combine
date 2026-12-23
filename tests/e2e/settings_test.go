@@ -21,6 +21,7 @@ func TestSettings(t *testing.T) {
 		"COMBINE_BOOTSTRAP_ADMINS=root",
 		"COMBINE_JOBS_MAINTENANCE=@every 3h",
 		"COMBINE_GIT_REF_FORMAT=files",
+		"COMBINE_UPSTREAM_TOKEN_FILE=Acme=/run/secrets/acme,/run/secrets/default",
 	})
 	root := d.APIClient(t, "root")
 
@@ -49,6 +50,20 @@ func TestSettings(t *testing.T) {
 	}
 	if s := get("git_maintenance_workers"); s.Value != "2" || s.Source != "default" {
 		t.Errorf("default = %+v", s)
+	}
+	// The upstream token files are imported into the database, then change there.
+	expectLog("COMBINE_UPSTREAM_TOKEN_FILE is deprecated and ignored")
+	if s := get("upstream_token_files"); s.Value != "acme=/run/secrets/acme,/run/secrets/default" || s.Source != "database" {
+		t.Errorf("imported token files = %+v", s)
+	}
+	if code := put(root, "upstream_token_files", "acme=/run/secrets/acme,KazW=/run/secrets/kazw"); code != http.StatusOK {
+		t.Errorf("change token files = %d", code)
+	}
+	if s := get("upstream_token_files"); s.Value != "acme=/run/secrets/acme,kazw=/run/secrets/kazw" {
+		t.Errorf("changed token files = %+v", s)
+	}
+	if code := put(root, "upstream_token_files", "acme=secret"); code != http.StatusBadRequest {
+		t.Errorf("relative token file = %d", code)
 	}
 	// Repositories whose sync mode is auto are synced on a schedule by default.
 	if s := get("upstream_sync_schedule"); s.Value != "@every 10m" || s.Source != "default" {
@@ -141,6 +156,7 @@ func TestSettings(t *testing.T) {
 		by[c.Key+"="+c.NewValue] = c.ActorName
 	}
 	for change, actor := range map[string]string{
+		"upstream_token_files=acme=/run/secrets/acme,/run/secrets/default": "COMBINE_UPSTREAM_TOKEN_FILE",
 		"git_ref_format=reftable": "root", "git_maintenance_schedule=@every 45m": "root",
 		"upstream_sync_schedule=@every 20m": "root", "upstream_events_retention_days=7": "offline-admin",
 	} {

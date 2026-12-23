@@ -354,20 +354,31 @@ func upstreamOwner(rawURL string) string {
 }
 
 // upstreamTokenFileFor selects the token file for an upstream URL: the
-// owner-specific file when configured, else the default token file.
-func (d *Backend) upstreamTokenFileFor(rawURL string) string {
-	if len(d.cfg.UpstreamOrgTokens) > 0 {
-		if p, ok := d.cfg.UpstreamOrgTokens[upstreamOwner(rawURL)]; ok {
-			return strings.TrimSpace(p)
-		}
+// owner-specific file when configured, else the default token file. It fails
+// if the registry is unusable, rather than picking another owner's token.
+func (d *Backend) upstreamTokenFileFor(ctx context.Context, rawURL string) (string, error) {
+	set, err := d.cfg.Settings.Get(ctx, domain.SettingUpstreamTokenFiles)
+	if err != nil {
+		return "", err
 	}
-	return strings.TrimSpace(d.cfg.UpstreamTokenFile)
+	if set.Invalid != nil {
+		return "", fmt.Errorf("setting %s in the database is invalid: %w", set.Key, set.Invalid)
+	}
+	files, err := domain.ParseUpstreamTokenFiles(set.Value, "")
+	if err != nil {
+		return "", fmt.Errorf("setting %s: %w", set.Key, err)
+	}
+	return files.For(upstreamOwner(rawURL)), nil
 }
 
-// readUpstreamToken reads the token for rawURL fresh from disk on every call
-// so secret-sync rotations apply without a restart.
-func (d *Backend) readUpstreamToken(rawURL string) (string, error) {
-	if p := d.upstreamTokenFileFor(rawURL); p != "" {
+// readUpstreamToken reads the registry and the token for rawURL fresh on every
+// call, so changed settings and secret-sync rotations apply without a restart.
+func (d *Backend) readUpstreamToken(ctx context.Context, rawURL string) (string, error) {
+	p, err := d.upstreamTokenFileFor(ctx, rawURL)
+	if err != nil {
+		return "", err
+	}
+	if p != "" {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return "", fmt.Errorf("read upstream token file %s: %w", p, err)
@@ -401,7 +412,7 @@ func (d *Backend) connectUpstream(ctx context.Context, rawURL string) (*upstream
 	return &upstreamConn{net: net, host: host, scheme: scheme}, nil
 }
 
-func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL string, conn *upstreamConn) ([]string, error) {
+func (d *Backend) upstreamGitEnv(ctx context.Context, baseEnv []string, rawURL string, conn *upstreamConn) ([]string, error) {
 	env := make([]string, 0, len(baseEnv)+8)
 	for _, kv := range baseEnv {
 		if strings.HasPrefix(kv, "GIT_CONFIG_") {
@@ -428,7 +439,7 @@ func (d *Backend) upstreamGitEnv(baseEnv []string, rawURL string, conn *upstream
 	}
 
 	if conn.scheme == "https" && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(conn.host, d.cfg.UpstreamAllowedHosts)) {
-		tok, err := d.readUpstreamToken(rawURL)
+		tok, err := d.readUpstreamToken(ctx, rawURL)
 		if err != nil {
 			return nil, err
 		}
@@ -804,7 +815,7 @@ func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOption
 }
 
 func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *domain.Repo, opts SyncOptions, conn *upstreamConn) (*SyncResult, error) {
-	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, conn)
+	env, err := d.upstreamGitEnv(ctx, os.Environ(), repo.UpstreamURL, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -1012,7 +1023,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		return res, nil
 	}
 
-	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, conn)
+	env, err := d.upstreamGitEnv(ctx, os.Environ(), repo.UpstreamURL, conn)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, err
@@ -1178,7 +1189,7 @@ func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env 
 }
 
 func (d *Backend) detectUpstreamDefaultBranch(ctx context.Context, rawURL string, conn *upstreamConn) string {
-	env, err := d.upstreamGitEnv(os.Environ(), rawURL, conn)
+	env, err := d.upstreamGitEnv(ctx, os.Environ(), rawURL, conn)
 	if err != nil {
 		return ""
 	}

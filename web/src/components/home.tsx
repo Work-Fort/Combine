@@ -331,6 +331,9 @@ export function Home() {
       <void-page-head>
         <span data-void-type="label">Combine</span>
         <h1>Repositories</h1>
+        <Link to={{ kind: 'settings' }} class="cmb-small">
+          Server settings
+        </Link>
       </void-page-head>
 
       <PullIndex repos={repos()} />

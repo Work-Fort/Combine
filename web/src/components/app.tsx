@@ -7,6 +7,7 @@ import { CommitView } from './commit';
 import { Home } from './home';
 import { PullDetail } from './pull-detail';
 import { RepoOverview } from './repo-overview';
+import { ServerSettings } from './server-settings';
 import { UpstreamPull } from './upstream-pull';
 import { Link } from './common';
 import '../styles/app.css';
@@ -85,6 +86,9 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
             <Switch>
               <Match when={route().kind === 'home'}>
                 <Home />
+              </Match>
+              <Match when={route().kind === 'settings'}>
+                <ServerSettings />
               </Match>
               <Match when={route().kind === 'repo' && (route() as { repo: string })}>
                 {(r) => <RepoOverview repo={r().repo} />}

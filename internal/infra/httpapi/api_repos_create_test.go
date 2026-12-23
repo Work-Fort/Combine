@@ -9,6 +9,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -22,8 +23,11 @@ func TestCreateRepoWithUpstreamAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openTestStore(t)
+	tokens := settings.New(st, map[string]domain.StaticSetting{
+		domain.SettingUpstreamTokenFiles: {Value: "acme=" + tokenFile, Source: domain.SettingFromFlag},
+	}, log.Default())
 	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, UpstreamOrgTokens: map[string]string{"acme": tokenFile}}, log.Default())
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Settings: tokens}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) {
 		t.Helper()
 		got, resp := call(user, method, path, body)

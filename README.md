@@ -262,6 +262,26 @@ The flags `--git-maintenance-schedule`, `--git-maintenance-workers`,
 variables, are deprecated. They apply only while the database has no value. See
 [the design](docs/2026-12-15-db-settings-design.md).
 
+### GitHub tokens
+
+Tokens stay in files on the server. `upstream_token_files` says which file
+belongs to which GitHub org or user, and changes without a restart:
+
+```bash
+combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,KazW=/run/secrets/gh-kazw,/run/secrets/gh-default"
+```
+
+- Entries are `OWNER=PATH`; one bare `PATH` is the default for all other owners.
+  Paths must be absolute as Combine sees them, without commas. The value replaces the whole list,
+  and an empty one clears it.
+- The registry and the files are read on each use, so rotated tokens apply too. If
+  the file of a listed owner can't be read, the operation fails; it doesn't use the
+  default.
+- `--upstream-token-file` (`COMBINE_UPSTREAM_TOKEN_FILE`) is deprecated. The first
+  start that finds it and no value in the database imports it; from then on it is
+  ignored and can be removed.
+- Tokens are only sent to `--upstream-allowed-hosts`, which stays a startup option.
+
 ## Web bundles
 
 Combine stores private web bundles: immutable static web builds, such as a game
@@ -813,7 +833,8 @@ combine repos events my/repo --after 42 --json              # read the feed
 ```
 
 The REST endpoint is `GET /api/v1/repos/{repo}/upstream/events?after=<seq>&limit=<1..500>`
-and needs `repo:read`. Polling uses the tokens from `--upstream-token-file`.
+and needs `repo:read`. Polling uses the tokens of `upstream_token_files`
+(see [GitHub tokens](#github-tokens)).
 Server-wide settings live in the database and apply without a restart:
 
 ```bash

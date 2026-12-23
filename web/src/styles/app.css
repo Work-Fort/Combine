@@ -371,3 +371,18 @@ void-diff-empty {
   align-items: center;
   gap: var(--void-space-2, 0.5rem);
 }
+
+.cmb-setting-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cmb-setting-value code {
+  overflow-wrap: anywhere;
+}
+
+.cmb-setting-value void-input {
+  flex: 1 1 16rem;
+}

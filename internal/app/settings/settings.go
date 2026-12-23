@@ -124,15 +124,39 @@ func (s *Service) Set(ctx context.Context, actor domain.SettingActor, values map
 		}
 		parsed[key] = v
 	}
+	return s.save(ctx, actor, parsed, false)
+}
+
+// Import saves a value given at startup, unless the database has one already.
+func (s *Service) Import(ctx context.Context, actor domain.SettingActor, key, value string) error {
+	def, err := definition(key)
+	if err != nil {
+		return err
+	}
+	v, err := def.parse(strings.TrimSpace(value))
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", domain.ErrInvalidSetting, key, err)
+	}
+	return s.save(ctx, actor, map[string]string{key: v}, true)
+}
+
+// save stores parsed values and who changed them in one transaction, then
+// applies them. With onlyNew it leaves settings alone that have a value.
+func (s *Service) save(ctx context.Context, actor domain.SettingActor, parsed map[string]string, onlyNew bool) error {
 	keys := slices.Sorted(maps.Keys(parsed))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var saved []string
 	if err := s.store.Transaction(ctx, func(tx domain.Store) error {
+		saved = nil
 		for _, key := range keys {
 			old, err := tx.GetSetting(ctx, key)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return err
+			}
+			if onlyNew && err == nil {
+				continue
 			}
 			if err := tx.SetSetting(ctx, key, parsed[key]); err != nil {
 				return err
@@ -146,12 +170,13 @@ func (s *Service) Set(ctx context.Context, actor domain.SettingActor, values map
 			}); err != nil {
 				return err
 			}
+			saved = append(saved, key)
 		}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
-	for _, key := range keys {
+	for _, key := range saved {
 		s.logger.Info("setting changed", "setting", key, "value", parsed[key], "by", actor.Name)
 	}
 

@@ -47,6 +47,10 @@ var definitions = []Definition{
 		parsePublishIdentity,
 	},
 	{
+		domain.SettingUpstreamTokenFiles, "Token files on the server for upstream owners (GitHub orgs and users): comma-separated OWNER=PATH entries and at most one bare PATH, the default for other owners. Files are read on each use", "",
+		parseUpstreamTokenFiles,
+	},
+	{
 		domain.SettingUpstreamEventsPollInterval, "How often to poll each GitHub upstream for events (0 disables, minimum 10s)", domain.DefaultUpstreamEventsPollInterval.String(),
 		durationParser(domain.ValidateUpstreamEventsPollInterval),
 	},
@@ -168,6 +172,11 @@ func parsePublishIdentity(v string) (string, error) {
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, ","), nil
+}
+
+func parseUpstreamTokenFiles(v string) (string, error) {
+	files, err := domain.ParseUpstreamTokenFiles(v, "")
+	return files.String(), err
 }
 
 func parseRefFormat(v string) (string, error) {
