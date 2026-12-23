@@ -12,8 +12,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
-// Only a local server without a Hive has an owner who may open every game.
-func TestLocalGameOwner(t *testing.T) {
+// Only a local server without a Hive has an owner who may open every app.
+func TestLocalAppOwner(t *testing.T) {
 	st, err := sqlite.Open("")
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestLocalGameOwner(t *testing.T) {
 	} {
 		cfg := &config.Config{LocalMode: c.local}
 		cfg.Hive.URL = c.hive
-		if got, err := localGameOwner(t.Context(), cfg, st, log.New(io.Discard)); err != nil || got != c.want {
+		if got, err := localAppOwner(t.Context(), cfg, st, log.New(io.Discard)); err != nil || got != c.want {
 			t.Errorf("local mode %t, Hive %q: owner = %q, %v; want %q", c.local, c.hive, got, err, c.want)
 		}
 	}

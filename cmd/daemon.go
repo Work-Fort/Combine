@@ -22,7 +22,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -230,11 +230,11 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
-	gameOwner, err := localGameOwner(ctx, cfg, store, logger)
+	appOwner, err := localAppOwner(ctx, cfg, store, logger)
 	if err != nil {
 		return fmt.Errorf("local mode: %w", err)
 	}
-	ctx = arcade.WithContext(ctx, arcade.NewAccess(policyProvider, store, gameOwner))
+	ctx = appaccess.WithContext(ctx, appaccess.NewAccess(policyProvider, store, appOwner))
 	warnings, unknown, err := policyProvider.Snapshot(ctx).Policy.SuperAdminWarnings(ctx, store)
 	if err != nil {
 		return fmt.Errorf("check super admins: %w", err)
@@ -585,16 +585,16 @@ func setUpLocalMode(ctx context.Context, cfg *config.Config, store domain.Store,
 	return nil
 }
 
-// localGameOwner returns the OIDC subject of the person who may open every game:
+// localAppOwner returns the OIDC subject of the person who may open every app:
 // the owner of a local server without a Hive, which has no teams. It is empty
 // anywhere else, where only teams count and a missing Hive opens nothing.
-func localGameOwner(ctx context.Context, cfg *config.Config, store domain.PolicyStore, logger *log.Logger) (string, error) {
+func localAppOwner(ctx context.Context, cfg *config.Config, store domain.PolicyStore, logger *log.Logger) (string, error) {
 	if !cfg.LocalMode || cfg.Hive.URL != "" {
 		return "", nil
 	}
 	owner, err := localseed.Owner(ctx, store)
 	if err == nil && owner == "" {
-		logger.Warn("nobody can open games: the policy did not come from a seed file, and --hive-url is not set")
+		logger.Warn("nobody can open apps: the policy did not come from a seed file, and --hive-url is not set")
 	}
 	return owner, err
 }

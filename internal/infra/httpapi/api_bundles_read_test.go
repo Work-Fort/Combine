@@ -224,7 +224,7 @@ func TestBundleReadAPI(t *testing.T) {
 
 func TestBundleUploadAPI_AppID(t *testing.T) {
 	call := newPolicyAPI(t, []string{"root"})
-	req := bundleRequest("prj_1", "game_1", "job", "page")
+	req := bundleRequest("prj_1", "app_2", "job", "page")
 	req.AppId = "app_1"
 	// Refused before authorization, so also for those without permission.
 	for _, user := range []string{"root", "kazw"} {

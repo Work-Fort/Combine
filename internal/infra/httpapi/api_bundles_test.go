@@ -24,13 +24,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
-func bundleRequest(project, game, job string, contents ...string) *combinev1.BeginWebBundleUploadRequest {
-	m := &combinev1.WebBundleManifest{Launch: &combinev1.WebBundleLaunch{EntryPoint: "f0", Title: "Game"}}
+func bundleRequest(project, app, job string, contents ...string) *combinev1.BeginWebBundleUploadRequest {
+	m := &combinev1.WebBundleManifest{Launch: &combinev1.WebBundleLaunch{EntryPoint: "f0", Title: "App"}}
 	for i, c := range contents {
 		m.Files = append(m.Files, &combinev1.WebBundleFile{Path: fmt.Sprintf("f%d", i), Sha256: bundleSum(c), Size: int64(len(c)), MediaType: "text/html"})
 	}
 	return &combinev1.BeginWebBundleUploadRequest{
-		ProjectId: project, GameId: game, JobId: job, SourceSha: "0123456789abcdef0123456789abcdef01234567", Manifest: m,
+		ProjectId: project, GameId: app, JobId: job, SourceSha: "0123456789abcdef0123456789abcdef01234567", Manifest: m,
 	}
 }
 
@@ -71,21 +71,21 @@ func TestBundleUploadAPI(t *testing.T) {
 		}
 	}
 	const uploads = "/bundles/uploads"
-	begin := mustWire(t, bundleRequest("prj_1", "game_1", "job", "page", "wasm"))
+	begin := mustWire(t, bundleRequest("prj_1", "app_1", "job", "page", "wasm"))
 
 	expect(200, "root", "PUT", "/policy", `{"combine": [
-		{"repo": "bundle:prj_1/game_1", "principals": ["bot"], "capabilities": ["bundle:upload"]},
+		{"repo": "bundle:prj_1/app_1", "principals": ["bot"], "capabilities": ["bundle:upload"]},
 		{"repo": "bundle:prj_2/*", "principals": ["ops"], "capabilities": ["bundle:upload"]},
 		{"repo": "*", "principals": ["adm"], "capabilities": ["repo:admin", "repo:write"]}
 	]}`, nil)
 
-	// Only for the game that a rule names.
+	// Only for the app that a rule names.
 	for _, user := range []string{"ops", "adm", "scoped", "kazw"} {
 		if resp := expect(403, user, "POST", uploads, begin, nil); !strings.Contains(resp, "forbidden") {
 			t.Errorf("%s: %s", user, resp)
 		}
 	}
-	expect(403, "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_2", "job", "page")), nil)
+	expect(403, "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "app_2", "job", "page")), nil)
 	expect(401, "nobody", "POST", uploads, begin, nil)
 
 	var up combinev1.BeginWebBundleUploadResponse
@@ -111,23 +111,23 @@ func TestBundleUploadAPI(t *testing.T) {
 	var done, again combinev1.CompleteWebBundleUploadResponse
 	expect(200, "bot", "POST", path+"/complete", "", &done)
 	expect(200, "bot", "POST", path+"/complete", "", &again)
-	if r := done.GetReceipt(); r.GetProjectId() != "prj_1" || r.GetGameId() != "game_1" || r.GetJobId() != "job" || len(r.GetDigest()) != 64 || !proto.Equal(&done, &again) {
+	if r := done.GetReceipt(); r.GetProjectId() != "prj_1" || r.GetGameId() != "app_1" || r.GetJobId() != "job" || len(r.GetDigest()) != 64 || !proto.Equal(&done, &again) {
 		t.Errorf("receipts = %v, %v", &done, &again)
 	}
 	// A receipt is no more public than its upload.
 	expect(403, "ops", "POST", path+"/complete", "", nil)
 
 	var conflict combinev1.WebBundleError
-	expect(409, "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job", "other")), &conflict)
+	expect(409, "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "app_1", "job", "other")), &conflict)
 	if conflict.GetCode() != "job_conflict" || !proto.Equal(conflict.GetExistingReceipt(), done.GetReceipt()) {
 		t.Errorf("conflict = %v, want the receipt %v", &conflict, done.GetReceipt())
 	}
-	refused(422, "invalid_bundle", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job2")))
-	refused(413, "too_large", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job2", make([]string, 257)...)))
+	refused(422, "invalid_bundle", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "app_1", "job2")))
+	refused(413, "too_large", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "app_1", "job2", make([]string, 257)...)))
 	refused(413, "too_large", "bot", "POST", uploads, strings.Repeat(" ", maxBundleIndexBody+1))
 	refused(400, "invalid_request", "bot", "POST", uploads, "nope")
-	refused(400, "invalid_request", "bot", "POST", uploads, mustWire(t, bundleRequest("../x", "game_1", "job2", "page")))
-	bad := bundleRequest("prj_1", "game_1", "job2", "page", "svg")
+	refused(400, "invalid_request", "bot", "POST", uploads, mustWire(t, bundleRequest("../x", "app_1", "job2", "page")))
+	bad := bundleRequest("prj_1", "app_1", "job2", "page", "svg")
 	bad.Manifest.Launch.Cover = "f1"
 	expect(200, "bot", "POST", uploads, mustWire(t, bad), &up)
 	path = uploads + "/" + up.GetUploadId()
@@ -135,7 +135,7 @@ func TestBundleUploadAPI(t *testing.T) {
 	refused(422, "invalid_cover", "bot", "POST", path+"/complete", "")
 
 	expect(200, "root", "PUT", "/settings/web_bundle_budget", `{"value":"8"}`, nil)
-	refused(507, "over_budget", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "game_1", "job3", "more")))
+	refused(507, "over_budget", "bot", "POST", uploads, mustWire(t, bundleRequest("prj_1", "app_1", "job3", "more")))
 }
 
 func TestBundlePromotionAPI(t *testing.T) {
@@ -262,7 +262,7 @@ func TestBundlePromotionAPI(t *testing.T) {
 // Without a policy nobody may upload or promote, unlike to repositories.
 func TestBundleUploadAPI_LegacyMode(t *testing.T) {
 	call := newPolicyAPI(t, nil)
-	if code, body := call("kazw", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "game_1", "job", "page"))); code != 403 {
+	if code, body := call("kazw", "POST", "/bundles/uploads", mustWire(t, bundleRequest("prj_1", "app_1", "job", "page"))); code != 403 {
 		t.Errorf("begin = %d: %s", code, body)
 	}
 	prior := int64(0)
@@ -297,7 +297,7 @@ func TestBundleUploadCutOff(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	_, body := do("POST", "", mustWire(t, bundleRequest("prj_1", "game_1", "job", "content")))
+	_, body := do("POST", "", mustWire(t, bundleRequest("prj_1", "app_1", "job", "content")))
 	var up combinev1.BeginWebBundleUploadResponse
 	if err := wire.Unmarshal([]byte(body), &up); err != nil {
 		t.Fatal(err)

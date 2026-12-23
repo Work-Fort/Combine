@@ -12,12 +12,12 @@ import (
 
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
-func games(t *testing.T, etag string, projects []*hivev1.DirectoryProject, subs ...string) string {
+func directoryJSON(t *testing.T, etag string, projects []*hivev1.DirectoryProject, subs ...string) string {
 	t.Helper()
 	team := &hivev1.DirectoryTeam{Id: "t1", Slug: "eng", DisplayName: "Eng", Projects: projects}
 	for _, s := range subs {
@@ -26,7 +26,7 @@ func games(t *testing.T, etag string, projects []*hivev1.DirectoryProject, subs 
 	return marshal(t, &hivev1.TeamDirectory{Etag: etag, TeamCount: proto.Int32(1), Teams: []*hivev1.DirectoryTeam{team}})
 }
 
-// The team sync alone gives and takes access to games.
+// The team sync alone gives and takes access to apps.
 func TestSyncProjects(t *testing.T) {
 	ctx := t.Context()
 	var body, match string
@@ -39,7 +39,7 @@ func TestSyncProjects(t *testing.T) {
 		_, _ = io.WriteString(w, body)
 	})
 	provider := policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true})
-	access := arcade.NewAccess(provider, st, "")
+	access := appaccess.NewAccess(provider, st, "")
 	expect := func(step string, want ...string) {
 		t.Helper()
 		if err := s.Sync(ctx); err != nil {
@@ -48,7 +48,7 @@ func TestSyncProjects(t *testing.T) {
 		provider.Invalidate()
 		var got []string
 		for _, sub := range []string{"alice", "bob"} {
-			ok, err := access.MayOpen(ctx, domain.Player{Subject: sub}, domain.GameBuild{ProjectID: "prj_1", GameID: "g", Digest: "d"})
+			ok, err := access.MayOpen(ctx, domain.AppUser{Subject: sub}, domain.AppBuild{ProjectID: "prj_1", AppID: "g", Digest: "d"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,30 +57,30 @@ func TestSyncProjects(t *testing.T) {
 			}
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("%s: %q may open the game, want %q", step, got, want)
+			t.Errorf("%s: %q may open the app, want %q", step, got, want)
 		}
 	}
 	pong := []*hivev1.DirectoryProject{{Id: "prj_1", Name: "Pong"}}
 
-	body = games(t, "e1", nil, "alice", "bob")
+	body = directoryJSON(t, "e1", nil, "alice", "bob")
 	if strings.Contains(body, "projects") {
 		t.Fatalf("not what a Hive without projects sends: %s", body)
 	}
 	expect("Hive without projects")
-	body = games(t, "e2", pong, "alice", "bob")
+	body = directoryJSON(t, "e2", pong, "alice", "bob")
 	expect("Hive with projects", "alice", "bob")
 	expect("unchanged", "alice", "bob")
 	if match != `"e2"` {
 		t.Errorf("If-None-Match = %s", match)
 	}
-	body = games(t, "e3", pong, "bob")
+	body = directoryJSON(t, "e3", pong, "bob")
 	expect("removed member", "bob")
-	body = games(t, "e4", nil, "bob")
+	body = directoryJSON(t, "e4", nil, "bob")
 	expect("project gone")
 
 	// A copy without projects, stored by an older version, is fetched again
 	// although the ETag still matches.
-	body = games(t, "e5", pong, "bob")
+	body = directoryJSON(t, "e5", pong, "bob")
 	if err := st.ReplaceTeamDirectory(ctx, "e5", []domain.Team{{ID: "t1", Slug: "eng"}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestParseProjects(t *testing.T) {
 		}
 		return out
 	}
-	dir, err := parseDirectory([]byte(games(t, "e", project("prj_1", "prj_2"))))
+	dir, err := parseDirectory([]byte(directoryJSON(t, "e", project("prj_1", "prj_2"))))
 	if err != nil || !slices.Equal(dir.teams[0].Projects, []domain.TeamProject{{ID: "prj_1", Name: "Pong"}, {ID: "prj_2", Name: "Pong"}}) {
 		t.Fatalf("directory = %+v, %v", dir, err)
 	}
@@ -102,8 +102,8 @@ func TestParseProjects(t *testing.T) {
 		{Id: "t1", Slug: "a", Projects: project("prj_1")}, {Id: "t2", Slug: "b", Projects: project("prj_1")},
 	}})
 	for name, body := range map[string]string{
-		"no ID": games(t, "e", project("")), "padded ID": games(t, "e", project(" prj_1")),
-		"twice": games(t, "e", project("prj_1", "prj_1")), "two owners": shared,
+		"no ID": directoryJSON(t, "e", project("")), "padded ID": directoryJSON(t, "e", project(" prj_1")),
+		"twice": directoryJSON(t, "e", project("prj_1", "prj_1")), "two owners": shared,
 	} {
 		if _, err := parseDirectory([]byte(body)); err == nil {
 			t.Errorf("%s: accepted", name)

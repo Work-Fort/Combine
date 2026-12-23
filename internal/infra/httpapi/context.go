@@ -6,7 +6,7 @@ import (
 
 	"charm.land/log/v2"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -24,7 +24,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	datastore := domain.StoreFromContext(ctx)
 	httpAuth := httpAuthFromContext(ctx)
 	policyProvider := policy.ProviderFromContext(ctx)
-	games := arcade.FromContext(ctx)
+	access := appaccess.FromContext(ctx)
 	healthChecks := health.FromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,8 +43,8 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			if policyProvider != nil {
 				ctx = policy.WithProviderContext(ctx, policyProvider)
 			}
-			if games != nil {
-				ctx = arcade.WithContext(ctx, games)
+			if access != nil {
+				ctx = appaccess.WithContext(ctx, access)
 			}
 			if healthChecks != nil {
 				ctx = health.WithContext(ctx, healthChecks)

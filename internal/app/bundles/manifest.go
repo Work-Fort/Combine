@@ -24,7 +24,7 @@ const (
 	MaxBundleSize = 2 << 30
 	MaxFileSize   = 2 << 30
 	MaxFiles      = 256
-	// MaxCoverSize bounds the cover image, which Scope loads for every game it
+	// MaxCoverSize bounds the cover image, which Scope loads for every app it
 	// lists.
 	MaxCoverSize = 5 << 20
 

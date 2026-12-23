@@ -14,7 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -128,11 +128,11 @@ func authorizeChannelRead(w http.ResponseWriter, r *http.Request) (channel domai
 	// who may know it.
 	promoter := mayBundle(ctx, policy.CapBundlePromote, channel.ProjectID, channel.AppID)
 	caller, signedIn := auth.IdentityFromContext(ctx)
-	access := arcade.FromContext(ctx)
-	var user domain.Player
-	err := domain.ErrNoPlayer
+	access := appaccess.FromContext(ctx)
+	var user domain.AppUser
+	err := domain.ErrNoUser
 	if signedIn && (onBehalfOf == "" || mayBundle(ctx, policy.CapBundleRead, channel.ProjectID, channel.AppID)) {
-		user, err = access.Player(ctx, caller, onBehalfOf)
+		user, err = access.User(ctx, caller, onBehalfOf)
 	}
 	if err != nil {
 		if !promoter {
@@ -194,7 +194,7 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logBundleUpload(r.Context(), "web bundle upload began",
-		domain.WebBundleJob{ProjectID: projectID, GameID: appID, JobID: req.GetJobId()},
+		domain.WebBundleJob{ProjectID: projectID, AppID: appID, JobID: req.GetJobId()},
 		domain.WebBundleUploader{Caller: caller.Subject, Owner: owner})
 	writeProto(w, r, http.StatusOK, resp)
 }
@@ -239,9 +239,9 @@ func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundleUploa
 		return forbidden()
 	}
 	if u.by.Owner == (domain.Principal{}) {
-		return u, checkBundlePolicy(w, r, policy.CapBundleUpload, u.job.ProjectID, u.job.GameID)
+		return u, checkBundlePolicy(w, r, policy.CapBundleUpload, u.job.ProjectID, u.job.AppID)
 	}
-	if !mayUploadForOwner(r.Context(), u.by.Owner, u.job.ProjectID, u.job.GameID) {
+	if !mayUploadForOwner(r.Context(), u.by.Owner, u.job.ProjectID, u.job.AppID) {
 		return forbidden()
 	}
 	return u, true
@@ -250,7 +250,7 @@ func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundleUploa
 // logBundleUpload logs a step of an upload with who makes it and for whom.
 func logBundleUpload(ctx context.Context, msg string, job domain.WebBundleJob, by domain.WebBundleUploader) {
 	// The log library reserves the key "caller".
-	fields := []any{"principal", by.Caller, "project", job.ProjectID, "app", job.GameID, "job_id", job.JobID}
+	fields := []any{"principal", by.Caller, "project", job.ProjectID, "app", job.AppID, "job_id", job.JobID}
 	if by.Owner != (domain.Principal{}) {
 		fields = append(fields, "owner", by.Owner.Kind+":"+by.Owner.ID)
 	}

@@ -189,7 +189,7 @@ func TestBundleUploadSession(t *testing.T) {
 	// Nobody continues an upload from before the caller was recorded, but its
 	// job can begin again.
 	if err := st.CreateWebBundleUpload(t.Context(), &domain.WebBundleUpload{
-		ID: "upl_old", WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", GameID: "app_1", JobID: "old"},
+		ID: "upl_old", WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", AppID: "app_1", JobID: "old"},
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
 		Files: []domain.WebBundleContent{{SHA256: bundleSum("page-old"), Size: 8}},
 	}); err != nil {

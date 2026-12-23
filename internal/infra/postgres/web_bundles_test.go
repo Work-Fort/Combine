@@ -67,7 +67,7 @@ func TestWebBundleUploaderMigration(t *testing.T) {
 		"upl_self":  {Caller: "sub-ops"},
 		"upl_owner": {Caller: "sub-bot", Owner: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-ann"}},
 	} {
-		job := domain.WebBundleJob{ProjectID: "prj", GameID: "app", JobID: id}
+		job := domain.WebBundleJob{ProjectID: "prj", AppID: "app", JobID: id}
 		if err := st.CreateWebBundleUpload(t.Context(), &domain.WebBundleUpload{ID: id, WebBundleJob: job, WebBundleUploader: by, CreatedAt: time.Now(), ExpiresAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}

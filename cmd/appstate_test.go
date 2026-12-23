@@ -8,7 +8,7 @@ import (
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
@@ -29,10 +29,10 @@ func (b storedBuilds) Manifest(_ context.Context, _, _, digest string) (*combine
 
 // The app state module gets Combine's answer to who may open a build.
 func TestBuildAccess(t *testing.T) {
-	rule := arcade.NewAccess(nil, nil, "owner")
+	rule := appaccess.NewAccess(nil, nil, "owner")
 	for _, c := range []struct {
 		name         string
-		rule         *arcade.Access
+		rule         *appaccess.Access
 		user, digest string
 		want, fails  bool
 	}{

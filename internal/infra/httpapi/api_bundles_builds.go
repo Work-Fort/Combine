@@ -10,7 +10,7 @@ import (
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
@@ -32,9 +32,9 @@ func mayListBuilds(ctx context.Context, projectID, appID, onBehalfOf string) (ok
 	if !signedIn {
 		return false, true
 	}
-	access := arcade.FromContext(ctx)
+	access := appaccess.FromContext(ctx)
 	if reads || onBehalfOf == "" {
-		if user, err := access.Player(ctx, caller, onBehalfOf); err == nil {
+		if user, err := access.User(ctx, caller, onBehalfOf); err == nil {
 			ok = access.Projects(ctx, user).Has(projectID)
 			return ok, !ok
 		}

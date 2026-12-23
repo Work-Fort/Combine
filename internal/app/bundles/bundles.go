@@ -147,7 +147,7 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 	}
 
 	now := s.now()
-	job := domain.WebBundleJob{ProjectID: req.GetProjectId(), GameID: appID(req), JobID: req.GetJobId()}
+	job := domain.WebBundleJob{ProjectID: req.GetProjectId(), AppID: appID(req), JobID: req.GetJobId()}
 	next := &domain.WebBundleUpload{
 		ID: "upl_" + rand.Text(), WebBundleJob: job,
 		WebBundleUploader: domain.WebBundleUploader{
@@ -250,7 +250,7 @@ func (s *Service) Begin(ctx context.Context, caller string, req *combinev1.Begin
 		return nil, err
 	}
 	if replaced != nil {
-		s.logger.Info("replaced an unfinished web bundle upload", "project", job.ProjectID, "app", job.GameID, "job", job.JobID)
+		s.logger.Info("replaced an unfinished web bundle upload", "project", job.ProjectID, "app", job.AppID, "job", job.JobID)
 		s.removeUnrecorded(ctx, replaced.ProjectID, replaced.Files)
 	}
 	return resp, nil
@@ -542,7 +542,7 @@ func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) e
 
 func toProto(r *domain.WebBundleReceipt) *combinev1.WebBundleReceipt {
 	return &combinev1.WebBundleReceipt{
-		ProjectId: r.ProjectID, AppId: r.GameID, GameId: r.GameID, JobId: r.JobID, SourceSha: r.SourceSHA,
+		ProjectId: r.ProjectID, AppId: r.AppID, GameId: r.AppID, JobId: r.JobID, SourceSha: r.SourceSHA,
 		Digest: r.Digest, UploadedAt: timestamppb.New(r.UploadedAt),
 	}
 }
@@ -607,7 +607,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return err
 		}
 		if dropped != nil {
-			s.logger.Info("dropped an abandoned web bundle upload", "project", dropped.ProjectID, "app", dropped.GameID, "job", dropped.JobID)
+			s.logger.Info("dropped an abandoned web bundle upload", "project", dropped.ProjectID, "app", dropped.AppID, "job", dropped.JobID)
 			s.removeUnrecorded(ctx, dropped.ProjectID, dropped.Files)
 		}
 	}

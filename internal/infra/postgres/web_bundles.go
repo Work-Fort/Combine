@@ -31,7 +31,7 @@ func scanWebBundleReceipt(row interface{ Scan(...any) error }) (*domain.WebBundl
 	var r domain.WebBundleReceipt
 	var at int64
 	var caller, kind, id sql.NullString
-	err := row.Scan(&r.ProjectID, &r.GameID, &r.JobID, &r.UploadID, &r.SourceSHA, &r.Digest, &at, &caller, &kind, &id)
+	err := row.Scan(&r.ProjectID, &r.AppID, &r.JobID, &r.UploadID, &r.SourceSHA, &r.Digest, &at, &caller, &kind, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -46,7 +46,7 @@ func scanWebBundleReceipt(row interface{ Scan(...any) error }) (*domain.WebBundl
 func getWebBundleReceipt(ctx context.Context, q querier, job domain.WebBundleJob) (*domain.WebBundleReceipt, error) {
 	return scanWebBundleReceipt(q.QueryRowContext(ctx,
 		`SELECT `+webBundleReceiptColumns+` FROM web_bundle_receipts WHERE project_id = $1 AND game_id = $2 AND job_id = $3`,
-		job.ProjectID, job.GameID, job.JobID))
+		job.ProjectID, job.AppID, job.JobID))
 }
 
 func getWebBundleReceiptByUpload(ctx context.Context, q querier, uploadID string) (*domain.WebBundleReceipt, error) {
@@ -80,7 +80,7 @@ func listWebBundleReceipts(ctx context.Context, q querier, projectID, appID stri
 func createWebBundleReceipt(ctx context.Context, q querier, r *domain.WebBundleReceipt) error {
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO web_bundle_receipts (`+webBundleReceiptColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		r.ProjectID, r.GameID, r.JobID, r.UploadID, r.SourceSHA, r.Digest, r.UploadedAt.Unix(),
+		r.ProjectID, r.AppID, r.JobID, r.UploadID, r.SourceSHA, r.Digest, r.UploadedAt.Unix(),
 		nullString(r.Caller), nullString(r.Owner.Kind), nullString(r.Owner.ID))
 	if isUniqueViolation(err) {
 		return domain.ErrAlreadyExists
@@ -131,7 +131,7 @@ func scanWebBundleUpload(ctx context.Context, q querier, row *sql.Row) (*domain.
 	var u domain.WebBundleUpload
 	var created, expires int64
 	var caller, kind, id sql.NullString
-	err := row.Scan(&u.ID, &u.ProjectID, &u.GameID, &u.JobID, &u.SourceSHA, &u.Digest, &u.Manifest, &created, &expires, &caller, &kind, &id)
+	err := row.Scan(&u.ID, &u.ProjectID, &u.AppID, &u.JobID, &u.SourceSHA, &u.Digest, &u.Manifest, &created, &expires, &caller, &kind, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -165,14 +165,14 @@ func getWebBundleUpload(ctx context.Context, q querier, id string) (*domain.WebB
 
 func getWebBundleUploadByJob(ctx context.Context, q querier, job domain.WebBundleJob) (*domain.WebBundleUpload, error) {
 	return scanWebBundleUpload(ctx, q, q.QueryRowContext(ctx,
-		selectWebBundleUpload+`WHERE project_id = $1 AND game_id = $2 AND job_id = $3`, job.ProjectID, job.GameID, job.JobID))
+		selectWebBundleUpload+`WHERE project_id = $1 AND game_id = $2 AND job_id = $3`, job.ProjectID, job.AppID, job.JobID))
 }
 
 func createWebBundleUpload(ctx context.Context, q querier, u *domain.WebBundleUpload) error {
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO web_bundle_uploads (id, project_id, game_id, job_id, source_sha, digest, manifest, created_at, expires_at, caller, owner_kind, owner_id)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		u.ID, u.ProjectID, u.GameID, u.JobID, u.SourceSHA, u.Digest, u.Manifest, u.CreatedAt.Unix(), u.ExpiresAt.Unix(),
+		u.ID, u.ProjectID, u.AppID, u.JobID, u.SourceSHA, u.Digest, u.Manifest, u.CreatedAt.Unix(), u.ExpiresAt.Unix(),
 		nullString(u.Caller), nullString(u.Owner.Kind), nullString(u.Owner.ID))
 	if isUniqueViolation(err) {
 		return domain.ErrAlreadyExists

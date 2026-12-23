@@ -8,7 +8,7 @@ import (
 
 	"github.com/gorilla/mux"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -46,10 +46,10 @@ func bundleFileHandler(plain, compressed http.Handler) http.Handler {
 
 // authorizeBundleRead requires a service with bundle:read for the app in the URL
 // that may act for users, and a user who may open the build now.
-func authorizeBundleRead(w http.ResponseWriter, r *http.Request) (domain.GameBuild, bool) {
+func authorizeBundleRead(w http.ResponseWriter, r *http.Request) (domain.AppBuild, bool) {
 	vars := mux.Vars(r)
-	build := domain.GameBuild{ProjectID: vars["project"], GameID: vars["app"], Digest: vars["digest"]}
-	if !checkBundlePolicy(w, r, policy.CapBundleRead, build.ProjectID, build.GameID) {
+	build := domain.AppBuild{ProjectID: vars["project"], AppID: vars["app"], Digest: vars["digest"]}
+	if !checkBundlePolicy(w, r, policy.CapBundleRead, build.ProjectID, build.AppID) {
 		return build, false
 	}
 	subject := r.Header.Values(userSubjectHeader)
@@ -58,8 +58,8 @@ func authorizeBundleRead(w http.ResponseWriter, r *http.Request) (domain.GameBui
 		return build, false
 	}
 	caller, _ := auth.IdentityFromContext(r.Context())
-	access := arcade.FromContext(r.Context())
-	user, err := access.Player(r.Context(), caller, subject[0])
+	access := appaccess.FromContext(r.Context())
+	user, err := access.User(r.Context(), caller, subject[0])
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return build, false
@@ -80,7 +80,7 @@ func handleGetBundleManifest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	m, err := backend.FromContext(r.Context()).Bundles().Manifest(r.Context(), build.ProjectID, build.GameID, build.Digest)
+	m, err := backend.FromContext(r.Context()).Bundles().Manifest(r.Context(), build.ProjectID, build.AppID, build.Digest)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
@@ -94,7 +94,7 @@ func handleGetBundleFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f, err := backend.FromContext(r.Context()).Bundles().OpenFile(r.Context(), build.ProjectID, build.GameID, build.Digest, mux.Vars(r)["path"])
+	f, err := backend.FromContext(r.Context()).Bundles().OpenFile(r.Context(), build.ProjectID, build.AppID, build.Digest, mux.Vars(r)["path"])
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
@@ -108,10 +108,10 @@ func handleGetBundleFile(w http.ResponseWriter, r *http.Request) {
 // reason, there is no cover for those who may not see it.
 func handleGetBundleCover(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
-	build := domain.GameBuild{ProjectID: vars["project"], GameID: vars["app"], Digest: vars["digest"]}
+	build := domain.AppBuild{ProjectID: vars["project"], AppID: vars["app"], Digest: vars["digest"]}
 	caller, _ := auth.IdentityFromContext(r.Context())
-	access := arcade.FromContext(r.Context())
-	user, err := access.Player(r.Context(), caller, "")
+	access := appaccess.FromContext(r.Context())
+	user, err := access.User(r.Context(), caller, "")
 	if err != nil {
 		writeBundleError(w, r, bundles.ErrNotFound)
 		return
@@ -124,7 +124,7 @@ func handleGetBundleCover(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
-	f, err := backend.FromContext(r.Context()).Bundles().OpenCover(r.Context(), build.ProjectID, build.GameID, build.Digest)
+	f, err := backend.FromContext(r.Context()).Bundles().OpenCover(r.Context(), build.ProjectID, build.AppID, build.Digest)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return
