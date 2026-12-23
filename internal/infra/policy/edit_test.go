@@ -354,8 +354,13 @@ func TestAssertionSourcesMatchChecks(t *testing.T) {
 		{"repo": "*", "principals": ["c"], "capabilities": ["*"], "branches": ["m*"]},
 		{"principals": ["d"], "grants": [{"permission": "*:*:read"}, {"permission": "repo:write", "scope": {"branch": "m*"}}]},
 		{"repo": "bundle:p/*", "principals": ["e"], "capabilities": ["bundle:read", "bundle:upload"]},
+		// These match web apps too, though they do not start with "bundle:".
+		{"repo": "b*", "principals": ["g"], "capabilities": ["*", "bundle:read"]},
+		{"repo": "{app1,bundle:p/*}", "principals": ["h"], "capabilities": ["repo:write", "bundle:promote"], "branches": ["m*"]},
+		{"repo": "*u*", "principals": ["i"], "capabilities": ["bundle:read"]},
+		{"repo": "{app1,bundle:q/*}", "principals": ["j"], "capabilities": ["repo:read", "bundle:read"]},
 	]}`)
-	for _, who := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, who := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"} {
 		for c := range KnownCapabilities {
 			keys := sharedCapabilityOf(c).scopeKeys
 			for _, repo := range []string{"app1", "other"} {
@@ -379,6 +384,26 @@ func TestAssertionSourcesMatchChecks(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestAssertions_WebAppsByRepoPattern has repo patterns that match both
+// repositories and web apps.
+func TestAssertions_WebAppsByRepoPattern(t *testing.T) {
+	p := mustParse(t, `{
+		"combine": [
+			{"repo": "b*", "principals": ["b"], "capabilities": ["repo:read", "bundle:read"]},
+			{"repo": "{flow,bundle:prj_2/*}", "principals": ["either"], "capabilities": ["repo:read", "bundle:read"]},
+		],
+		"tests": [
+			{"principal": "b", "resource": {"bundle": "prj_1/a"}, "allow": ["combine:bundle:read"], "deny": ["combine:repo:read"]},
+			{"principal": "b", "resource": {"repo": "b1"}, "allow": ["combine:repo:read"], "deny": ["combine:bundle:read"]},
+			{"principal": "either", "resource": {"repo": "flow", "bundle": "prj_2/a"}, "allow": ["combine:repo:read", "combine:bundle:read"]},
+			{"principal": "either", "resource": {"repo": "flow", "bundle": "prj_1/a"}, "deny": ["combine:bundle:read"]},
+		],
+	}`)
+	if err := p.CheckAssertions(); err != nil {
+		t.Error(err)
 	}
 }
 

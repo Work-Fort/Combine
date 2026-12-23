@@ -198,13 +198,12 @@ func (r *Rule) sharedScopes(c sharedCapability) []map[string]string {
 		if slices.Contains(c.scopeKeys, scopeBundle) {
 			if app, ok := strings.CutPrefix(pattern, bundleTargetPrefix); ok {
 				key, pattern = scopeBundle, app
-			} else if strings.HasPrefix(pattern, "*") {
-				// "*/app_1" also matches the target "bundle:prj_1/app_1".
-				key = scopeBundle
+			} else if apps := webAppPattern(pattern); apps != "" {
+				// "b*" also matches the target "bundle:prj_1/app_1".
+				key, pattern = scopeBundle, apps
 			}
-			// Any other pattern keeps the key "repo". Most are for repositories,
-			// which these capabilities ignore, but some, such as "b*", match the
-			// target of an app too, and no "bundle" pattern says the same.
+			// Any other pattern is for repositories, which these capabilities
+			// ignore. It keeps the key "repo" and gives nothing.
 		}
 		target[key] = pattern
 	}

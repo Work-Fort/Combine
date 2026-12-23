@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -263,14 +264,13 @@ func (e *Evaluator) groupSet(c Caller) map[string]struct{} {
 	return set
 }
 
-func (e *Evaluator) target(capability string) target {
-	if e.anywhere {
-		return target{mode: modeAnywhere}
-	}
+// targetOf returns the target of a check of capability on exactly resource, which
+// maps scope keys to values.
+func targetOf(capability string, resource map[string]string) target {
 	// Checks never name what does not narrow the capability.
 	t := target{mode: modeHere}
 	for _, key := range sharedCapabilityOf(capability).scopeKeys {
-		value := e.resource[key]
+		value := resource[key]
 		switch {
 		case value == "":
 		case key == scopeRepo:
@@ -286,17 +286,28 @@ func (e *Evaluator) target(capability string) target {
 
 // hits returns every grant that gives capability on the resource, rules first.
 func (e *Evaluator) hits(capability string) []hit {
-	t := e.target(capability)
-	var out []hit
-	for i := range e.pol.Combine {
-		r := &e.pol.Combine[i]
-		for _, g := range r.grantsOf(capability, t) {
-			out = append(out, hit{principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
-				return &policyv1.GrantSource{Kind: "rule", Rule: r.sourceName(i), MatchedPrincipal: matched, Grant: g}
-			}})
-		}
+	t := target{mode: modeAnywhere}
+	if !e.anywhere {
+		t = targetOf(capability, e.resource)
 	}
-	return slices.AppendSeq(out, e.pol.bundleHits(capability, t))
+	return slices.Collect(e.pol.hits(capability, t))
+}
+
+// hits yields every grant that gives capability on t, those of rules first.
+func (p *Policy) hits(capability string, t target) iter.Seq[hit] {
+	return func(yield func(hit) bool) {
+		for i := range p.Combine {
+			r := &p.Combine[i]
+			for _, g := range r.grantsOf(capability, t) {
+				if !yield(hit{principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
+					return &policyv1.GrantSource{Kind: "rule", Rule: r.sourceName(i), MatchedPrincipal: matched, Grant: g}
+				}}) {
+					return
+				}
+			}
+		}
+		p.bundleHits(capability, t)(yield)
+	}
 }
 
 // builtin returns the sources outside rules and bundles: super admins and the
