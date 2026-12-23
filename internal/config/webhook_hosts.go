@@ -16,6 +16,17 @@ type WebhookConfig struct {
 	InternalHosts []string
 }
 
+// internalHostsEnv is the list for the environment of hooks. No hosts are
+// written as ",", which parses to an empty list: viper takes an empty variable
+// as unset, and hooks would read the config file, which may have changed since
+// the daemon checked it.
+func (c WebhookConfig) internalHostsEnv() string {
+	if len(c.InternalHosts) == 0 {
+		return ","
+	}
+	return strings.Join(c.InternalHosts, ",")
+}
+
 var hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 // numericLabelRe matches a last label with which resolvers may read the whole

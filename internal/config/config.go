@@ -1075,7 +1075,7 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_HIVE_CERT=%s", c.Hive.Cert),
 		fmt.Sprintf("COMBINE_HIVE_KEY=%s", c.Hive.Key),
 		fmt.Sprintf("COMBINE_HIVE_CA_CERT=%s", c.Hive.CACert),
-		fmt.Sprintf("COMBINE_WEBHOOK_INTERNAL_HOSTS=%s", strings.Join(c.Webhook.InternalHosts, ",")),
+		fmt.Sprintf("COMBINE_WEBHOOK_INTERNAL_HOSTS=%s", c.Webhook.internalHostsEnv()),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_SUPER_ADMIN=%s", strings.Join(c.BootstrapSuperAdmins, ",")),
 	}...)
