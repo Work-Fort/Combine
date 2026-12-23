@@ -71,6 +71,8 @@ const (
 	NotFound Reason = "not_found"
 	// Mismatch means that the size or content does not belong to the ID.
 	Mismatch Reason = "mismatch"
+	// Forbidden is an upload in a session that was opened for download.
+	Forbidden Reason = "forbidden"
 )
 
 const (

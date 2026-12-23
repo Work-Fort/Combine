@@ -156,16 +156,16 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 	if r == nil {
 		return fmt.Errorf("no reader: %w", transfer.ErrMissingData)
 	}
-	if t.op != lfs.OperationUpload {
-		// Read the content, so that the next command can follow.
-		_, _ = io.Copy(io.Discard, r)
-		return fmt.Errorf("%w: uploads need a session opened for upload", transfer.ErrForbidden)
-	}
-
 	entry := accesslog.FromContext(t.ctx)
 	// The protocol allows uploads whatever operation the session was opened for.
 	entry.SetOperation(accesslog.TransferUpload)
 	entry.AddObjects(1)
+	if t.op != lfs.OperationUpload {
+		// Read the content, so that the next command can follow.
+		_, _ = io.Copy(io.Discard, r)
+		entry.RefuseObject(oid, accesslog.Forbidden)
+		return fmt.Errorf("%w: uploads need a session opened for upload", transfer.ErrForbidden)
+	}
 	err := lfs.StoreObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
 	if err == nil {
 		return nil
