@@ -7,31 +7,12 @@ import (
 	"strconv"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
-
-type createIssueRequest struct {
-	Title      string   `json:"title"`
-	Body       string   `json:"body,omitempty"`
-	Labels     []string `json:"labels,omitempty"`
-	AssigneeID *string  `json:"assignee_id,omitempty"`
-}
-
-type updateIssueRequest struct {
-	Title      *string  `json:"title,omitempty"`
-	Body       *string  `json:"body,omitempty"`
-	Status     *string  `json:"status,omitempty"`
-	Resolution *string  `json:"resolution,omitempty"`
-	Labels     []string `json:"labels,omitempty"`
-	AssigneeID *string  `json:"assignee_id,omitempty"`
-}
-
-type createCommentRequest struct {
-	Body string `json:"body"`
-}
 
 type identityRef struct {
 	ID       string `json:"id"`
@@ -114,9 +95,8 @@ func handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req createIssueRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.CreateIssueRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 	if req.Title == "" {
@@ -136,7 +116,7 @@ func handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		Title:      req.Title,
 		Body:       req.Body,
 		Status:     domain.IssueStatusOpen,
-		AssigneeID: req.AssigneeID,
+		AssigneeID: req.AssigneeId,
 	}
 
 	if err := store.CreateIssue(ctx, &issue); err != nil {
@@ -222,6 +202,16 @@ func handleListIssues(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// clearsLabels reports whether an UpdateIssueRequest body has an empty list of
+// labels, which removes them all. The decoded message can't tell that from an
+// absent list, which leaves them unchanged.
+func clearsLabels(body []byte) bool {
+	var sent struct {
+		Labels []json.RawMessage `json:"labels"`
+	}
+	return json.Unmarshal(body, &sent) == nil && sent.Labels != nil && len(sent.Labels) == 0
+}
+
 func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := domain.IdentityFromContext(ctx)
@@ -236,9 +226,9 @@ func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
-	var req updateIssueRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.UpdateIssueRequest
+	body, ok := readWireBody(w, r, &req)
+	if !ok {
 		return
 	}
 
@@ -262,8 +252,8 @@ func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.Body != nil {
 		issue.Body = *req.Body
 	}
-	if req.AssigneeID != nil {
-		issue.AssigneeID = req.AssigneeID
+	if req.AssigneeId != nil {
+		issue.AssigneeID = req.AssigneeId
 	}
 	if req.Status != nil {
 		newStatus := domain.IssueStatus(*req.Status)
@@ -284,7 +274,7 @@ func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Labels != nil {
+	if len(req.Labels) > 0 || clearsLabels(body) {
 		if err := store.SetIssueLabels(ctx, issue.ID, req.Labels); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to set labels"})
 			return
@@ -360,9 +350,8 @@ func handleCreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
-	var req createCommentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.CreateCommentRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 	if req.Body == "" {

@@ -29,22 +29,15 @@ func WithModule(ctx context.Context, prefix string, handler http.Handler) contex
 	return context.WithValue(ctx, moduleContextKey{}, append(slices.Clip(modules), module{prefix, handler}))
 }
 
-// NewRouter returns a new HTTP router.
-func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
-	logger := log.FromContext(ctx).WithPrefix("http")
+// newRoutes registers every route.
+func newRoutes(ctx context.Context, httpAuth *HTTPAuth, modules []module) *mux.Router {
 	router := mux.NewRouter()
-
-	if httpAuth != nil {
-		ctx = WithHTTPAuthContext(ctx, httpAuth)
-	}
 
 	// Health routes (no auth required)
 	router.HandleFunc("/v1/health", handleHealth).Methods("GET")
 	// Web UI (no auth required): /ui/health and the embedded MFE at /ui/*,
 	// registered before GitController whose /{repo:.*} routes are greedy.
 	registerUIRoutes(router, embeddedUI(), uiVersion())
-
-	modules, _ := ctx.Value(moduleContextKey{}).([]module)
 
 	// REST API routes (auth required)
 	if httpAuth != nil {
@@ -76,6 +69,17 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	GitController(ctx, router)
 
 	router.PathPrefix("/").HandlerFunc(renderNotFound)
+	return router
+}
+
+// NewRouter returns a new HTTP router.
+func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
+	logger := log.FromContext(ctx).WithPrefix("http")
+	if httpAuth != nil {
+		ctx = WithHTTPAuthContext(ctx, httpAuth)
+	}
+	modules, _ := ctx.Value(moduleContextKey{}).([]module)
+	router := newRoutes(ctx, httpAuth, modules)
 
 	// Context handler
 	// Adds context to the request

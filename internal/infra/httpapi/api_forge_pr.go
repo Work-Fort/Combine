@@ -1,8 +1,8 @@
 package web
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -10,7 +10,10 @@ import (
 	"strings"
 	"unicode"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -108,10 +111,13 @@ func forgePRTarget(w http.ResponseWriter, r *http.Request) (string, int, bool) {
 	return name, number, true
 }
 
-// decodePRBody decodes an optional JSON body into v.
-func decodePRBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxForgePRBody))
-	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+// decodePRBody decodes an optional body into m.
+func decodePRBody(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxForgePRBody))
+	if err == nil && len(bytes.TrimSpace(body)) > 0 {
+		err = wire.Unmarshal(body, m)
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request", "error": "invalid JSON body: " + err.Error()})
 		return false
 	}
@@ -204,17 +210,12 @@ func handleForgePRReview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Event      string `json:"event"`
-		Body       string `json:"body"`
-		HeadSHA    string `json:"head_sha"`
-		OnBehalfOf string `json:"on_behalf_of"`
-	}
+	var req combinev1.ReviewUpstreamPullRequestRequest
 	if !decodePRBody(w, r, &req) {
 		return
 	}
 	res, err := backend.FromContext(r.Context()).ReviewForgePullRequest(r.Context(), name, number,
-		backend.ForgePRReviewInput{Event: req.Event, Body: req.Body, HeadSHA: req.HeadSHA},
+		backend.ForgePRReviewInput{Event: req.Event, Body: req.Body, HeadSHA: req.HeadSha},
 		prActor(r, req.OnBehalfOf), prAuthorizer(r, name))
 	if err != nil {
 		writeForgePRError(w, r, err)
@@ -228,20 +229,13 @@ func handleForgePRMerge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		HeadSHA       string `json:"head_sha"`
-		MergeMethod   string `json:"merge_method"`
-		CommitTitle   string `json:"commit_title"`
-		CommitMessage string `json:"commit_message"`
-		DeleteBranch  bool   `json:"delete_branch"`
-		OnBehalfOf    string `json:"on_behalf_of"`
-	}
+	var req combinev1.MergeUpstreamPullRequestRequest
 	if !decodePRBody(w, r, &req) {
 		return
 	}
 	res, err := backend.FromContext(r.Context()).MergeForgePullRequest(r.Context(), name, number,
 		backend.ForgePRMergeInput{
-			HeadSHA: req.HeadSHA, MergeMethod: domain.MergeMethod(req.MergeMethod),
+			HeadSHA: req.HeadSha, MergeMethod: domain.MergeMethod(req.MergeMethod),
 			CommitTitle: req.CommitTitle, CommitMessage: req.CommitMessage, DeleteBranch: req.DeleteBranch,
 		},
 		prActor(r, req.OnBehalfOf), prAuthorizer(r, name))
@@ -257,10 +251,7 @@ func handleForgePRClose(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Comment    string `json:"comment"`
-		OnBehalfOf string `json:"on_behalf_of"`
-	}
+	var req combinev1.CloseUpstreamPullRequestRequest
 	if !decodePRBody(w, r, &req) {
 		return
 	}
