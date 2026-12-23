@@ -140,13 +140,13 @@ func (s *store) ownSnapshot(ctx context.Context, q rowQuerier, userID, snapshotI
 }
 
 // invite saves an invitation. If the same one is still pending, it gets the new
-// expiry instead.
+// expiry instead, and a label if its own was cleared.
 func (t tx) invite(ctx context.Context, i invitation) (*invitation, error) {
 	var out invitation
-	err := out.scan(t.QueryRowContext(ctx, t.s.bind(`UPDATE app_state_invitations SET expires_at = ?
+	err := out.scan(t.QueryRowContext(ctx, t.s.bind(`UPDATE app_state_invitations SET expires_at = ?, label = CASE WHEN label = '' THEN ? ELSE label END
 		WHERE sender_id = ? AND recipient_id = ? AND snapshot_id = ? AND destination_digest = ? AND state = 'pending' AND expires_at > ?
 		RETURNING `+invitationColumns),
-		i.expiresAt, i.senderID, i.recipientID, i.snapshotID, i.destinationDigest, i.createdAt, i.createdAt))
+		i.expiresAt, i.label, i.senderID, i.recipientID, i.snapshotID, i.destinationDigest, i.createdAt, i.createdAt))
 	if err == nil {
 		return &out, nil
 	}
@@ -183,6 +183,15 @@ func (t tx) withdrawDeleted(ctx context.Context, userID string, now int64) error
 	if _, err := t.exec(ctx, `UPDATE app_state_invitations SET state = 'withdrawn' WHERE sender_id = ? AND state = 'pending' AND expires_at > ?
 		AND NOT EXISTS (SELECT 1 FROM app_state_snapshots s WHERE s.id = app_state_invitations.snapshot_id)`, userID, now); err != nil {
 		return fmt.Errorf("withdraw invitations: %w", err)
+	}
+	return nil
+}
+
+// clearInvitationLabels clears the label on all that the user sent or received,
+// for both people. The rows stay.
+func (t tx) clearInvitationLabels(ctx context.Context, userID string) error {
+	if _, err := t.exec(ctx, `UPDATE app_state_invitations SET label = '' WHERE (sender_id = ? OR recipient_id = ?) AND label <> ''`, userID, userID); err != nil {
+		return fmt.Errorf("clear labels of invitations: %w", err)
 	}
 	return nil
 }

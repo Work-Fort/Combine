@@ -410,6 +410,10 @@ func (m *Module) openInvitation(ctx context.Context, q rowQuerier, userID, id, k
 		}
 		return nil, nil, err
 	}
+	// The recipient deleted everything since they were invited.
+	if label == "" && inv.label == "" {
+		return nil, nil, invalid("label is required, because the invitation has none any more")
+	}
 	return inv, nil, nil
 }
 
