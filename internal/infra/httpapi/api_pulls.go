@@ -24,6 +24,8 @@ type mergePullRequestRequest struct {
 	Message     string `json:"message,omitempty"`
 }
 
+// pullRequestResponse is a pull request of GET /pulls, which has no message in
+// Proto yet. The other pull request calls answer with its proto form.
 type pullRequestResponse struct {
 	Number       int64        `json:"number"`
 	Title        string       `json:"title"`
@@ -163,7 +165,7 @@ func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, prToResponse(ctx, store, &pr))
+	writeProto(w, r, http.StatusCreated, prToResponse(ctx, store, &pr).proto())
 
 	if wh, err := webhook.NewPullRequestOpenedEvent(ctx, identity, repo, &pr); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck
@@ -206,7 +208,7 @@ func handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeProto(w, r, http.StatusOK, resp.proto())
 }
 
 func handleListPullRequests(w http.ResponseWriter, r *http.Request) {
@@ -238,11 +240,9 @@ func handleListPullRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]pullRequestResponse, 0, len(prs))
-	for _, pr := range prs {
-		resp = append(resp, prToResponse(ctx, store, pr))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeProtoList(w, r, http.StatusOK, protoList(prs, func(pr *domain.PullRequest) *combinev1.PullRequest {
+		return prToResponse(ctx, store, pr).proto()
+	}))
 }
 
 func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
@@ -311,7 +311,7 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, prToResponse(ctx, store, pr))
+	writeProto(w, r, http.StatusOK, prToResponse(ctx, store, pr).proto())
 
 	if statusChanged && pr.Status == domain.PullRequestStatusClosed {
 		if wh, err := webhook.NewPullRequestClosedEvent(ctx, identity, repo, pr); err == nil {
@@ -418,7 +418,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 
 	closeReferencedIssues(ctx, store, repo, pr.Body, identity)
 
-	writeJSON(w, http.StatusOK, prToResponse(ctx, store, pr))
+	writeProto(w, r, http.StatusOK, prToResponse(ctx, store, pr).proto())
 
 	if wh, err := webhook.NewPullRequestMergedEvent(ctx, identity, repo, pr); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck

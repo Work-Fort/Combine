@@ -608,7 +608,7 @@ func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, res)
+	writeProto(w, r, http.StatusOK, publishToProto(res))
 }
 
 // handleUnpublishUpstreamBranch deletes one published branch on the upstream.

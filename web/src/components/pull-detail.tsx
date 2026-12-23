@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { api, qs, repoPath } from '../client';
+import { readPullRequest, type Wire } from '../lib/answers';
 import { viewedKey } from '../lib/diff';
 import { eventValue, listen } from '../lib/events';
 import { firstLine, plural } from '../lib/format';
@@ -45,7 +46,7 @@ export function PullDetail(props: { repo: string; number: number }) {
   const nav = useNav();
   const base = () => `/repos/${repoPath(props.repo)}/pulls/${props.number}`;
 
-  const [pr, { refetch: refetchPR, mutate: setPR }] = createGet<PullRequest>(base);
+  const [pr, { refetch: refetchPR, mutate: setPR }] = createGet<PullRequest>(base, readPullRequest);
   const [repo] = createGet<Repo>(() => `/repos/${repoPath(props.repo)}`);
   const [reviews, { refetch: refetchReviews }] = createGet<Review[]>(() => `${base()}/reviews`);
   const [commits] = createGet<Commit[]>(() => `${base()}/commits`);
@@ -225,7 +226,7 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
     setBusy(true);
     setError(null);
     try {
-      const next = await api.post<PullRequest>(`${props.base}/merge`, { merge_method: chosen() });
+      const next = readPullRequest(await api.post<Wire<PullRequest>>(`${props.base}/merge`, { merge_method: chosen() }));
       setConfirming(false);
       props.onChange(next);
     } catch (err) {
@@ -239,7 +240,7 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
     setBusy(true);
     setError(null);
     try {
-      props.onChange(await api.patch<PullRequest>(props.base, { status }));
+      props.onChange(readPullRequest(await api.patch<Wire<PullRequest>>(props.base, { status })));
     } catch (err) {
       setError(err);
     } finally {

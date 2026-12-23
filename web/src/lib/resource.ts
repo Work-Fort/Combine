@@ -9,6 +9,7 @@
 // starts with its last value and refreshes it.
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
 import { api, APIError, apiURL } from '../client';
+import type { Wire } from './answers';
 
 export interface Resource<T> {
   (): T | undefined;
@@ -142,7 +143,7 @@ export function createResource<T, S>(
   ];
 }
 
-/** The JSON at an API path, remembered per URL. */
-export function createGet<T>(path: () => Source<string>): [Resource<T>, ResourceActions<T>] {
-  return createResource(path, (p: string) => api.get<T>(p), apiURL);
+/** The JSON at an API path, remembered per URL. `read` turns the answer into a T, for routes that answer in wire form. */
+export function createGet<T>(path: () => Source<string>, read?: (answer: Wire<T>) => T): [Resource<T>, ResourceActions<T>] {
+  return createResource(path, async (p: string) => (read ? read(await api.get<Wire<T>>(p)) : api.get<T>(p)), apiURL);
 }
