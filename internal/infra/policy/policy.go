@@ -373,24 +373,10 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 		return true
 	}
 
-	global := IsGlobalCapability(capability)
 	groupSet := p.groupSet(c)
-
 	for i := range p.Combine {
 		rule := &p.Combine[i]
-		if global && (rule.Repo != "*" || len(rule.Branches) > 0) {
-			continue
-		}
-		if !matchRepo(rule, repo) {
-			continue
-		}
-		if !matchBranch(rule, branch) {
-			continue
-		}
-		if !ruleGrants(rule, capability) {
-			continue
-		}
-		if p.matchesPrincipal(rule.Principals, c, groupSet) {
+		if rule.gives(capability, repo, branch) && p.matchesPrincipal(rule.Principals, c, groupSet) {
 			return true
 		}
 	}
@@ -457,6 +443,15 @@ func ScopeAllows(scopes []string, capability string) bool {
 		return true
 	}
 	return matchCapability(scopes, capability)
+}
+
+// gives reports whether r lets its principals exercise capability on repo (and
+// optional branch).
+func (r *Rule) gives(capability, repo, branch string) bool {
+	if IsGlobalCapability(capability) && (r.Repo != "*" || len(r.Branches) > 0) {
+		return false
+	}
+	return matchRepo(r, repo) && matchBranch(r, branch) && ruleGrants(r, capability)
 }
 
 func matchRepo(rule *Rule, repo string) bool {

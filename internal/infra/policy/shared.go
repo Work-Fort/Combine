@@ -109,8 +109,10 @@ func SharedCapabilities() *policyv1.ListCapabilitiesResponse {
 			Description: c.description,
 			Aliases:     []string{c.capability},
 			Privileged:  c.privileged,
-			ScopeKeys:   c.scopeKeys,
-			Category:    c.category,
+			// Only a rule that names it gives it.
+			ExplicitOnly: explicitOnly(c.capability),
+			ScopeKeys:    c.scopeKeys,
+			Category:     c.category,
 		})
 	}
 	return resp

@@ -40,9 +40,7 @@ func find(ctx context.Context, lookup func(context.Context, string) (*domain.Ide
 // Trust qualifies the stored username of ident, for credentials that say
 // nothing about it themselves, such as API keys and SSH keys.
 func Trust(ctx context.Context, store domain.IdentityStore, ident *domain.Identity) (auth.NameTrust, error) {
-	// The stored type alone doesn't prove much: SSH certificates of agents are
-	// stored as users, and people's ID tokens used to be stored as services.
-	if ident.ID == ident.Username || ident.Type == domain.IdentityTypeAgent {
+	if ownName(ident) {
 		return auth.NameVouched, nil
 	}
 	other, err := find(ctx, store.GetIdentityByID, ident.Username)
@@ -53,6 +51,13 @@ func Trust(ctx context.Context, store domain.IdentityStore, ident *domain.Identi
 		return auth.NameForeign, nil
 	}
 	return auth.NameClaimed, nil
+}
+
+// ownName reports whether the username of ident is its own beyond doubt. The
+// stored type alone doesn't prove much: SSH certificates of agents are stored as
+// users, and people's ID tokens used to be stored as services.
+func ownName(ident *domain.Identity) bool {
+	return ident.ID == ident.Username || ident.Type == domain.IdentityTypeAgent
 }
 
 // SignIn stores the holder of a verified OIDC token and returns the stored
