@@ -1,0 +1,421 @@
+package policy
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
+)
+
+// This file answers the questions of eval in workfort.policy.v1. It uses the
+// matching of Can (Rule.gives, bundleHits and matchingPrincipal), so that the
+// answers agree with what Combine enforces.
+
+type matchMode int
+
+const (
+	// modeCall is the check of a call. Without a branch it asks about any
+	// branch: pushes are checked again for each one.
+	modeCall matchMode = iota
+	// modeHere asks about exactly the given resource: a grant for some branches
+	// does not match if no branch is given.
+	modeHere
+	// modeAnywhere asks whether there is any resource that matches.
+	modeAnywhere
+)
+
+// target is what a check is about. For web bundles, repo is a BundleTarget.
+type target struct {
+	repo, branch string
+	mode         matchMode
+}
+
+// hit is a grant that gives a capability on a target to principals.
+type hit struct {
+	principals []string
+	source     func(matchedPrincipal string) *policyv1.GrantSource
+	// stale is set if the grant has stopped because the bundles are too old.
+	stale bool
+}
+
+// Reasons for a denied decision.
+const (
+	deniedNoGrant      = "no_grant"
+	deniedBundlesStale = "bundles_stale"
+	deniedTeamUnknown  = "team_membership_unknown"
+)
+
+// SharedPermission returns the capability that name, canonical or an alias,
+// stands for. ok is false if there is none.
+func SharedPermission(name string) (capability string, ok bool) {
+	capability = strings.TrimPrefix(name, sharedService+":")
+	_, ok = KnownCapabilities[capability]
+	return capability, ok
+}
+
+// SharedPermissionName returns the canonical shared name of capability.
+func SharedPermissionName(capability string) string { return sharedName(capability) }
+
+// IsScopeKey reports whether key can narrow a capability.
+func IsScopeKey(key string) bool {
+	return slices.ContainsFunc(sharedScopeKeys, func(k *policyv1.ScopeKey) bool { return k.GetKey() == key })
+}
+
+// satisfiable reports whether scopes that all apply can match the same resource,
+// as the contract decides it: patterns for the same key must be equal, or one of
+// them "*".
+func satisfiable(scopes ...map[string]string) bool {
+	merged := map[string]string{}
+	for _, scope := range scopes {
+		for key, pattern := range scope {
+			if key == scopeRepo && strings.HasPrefix(pattern, bundleTargetPrefix) {
+				return false // repository names have no colon
+			}
+			switch have, ok := merged[key]; {
+			case !ok, have == "*":
+				merged[key] = pattern
+			case pattern != "*" && pattern != have:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// grantsOf returns the grants of r, in the shared form, that give capability on t.
+func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
+	if t.mode != modeAnywhere && !r.gives(capability, t.repo, t.branch) {
+		return nil
+	}
+	keys := sharedCapabilityOf(capability).scopeKeys
+	return slices.DeleteFunc(r.sharedGrants(), func(g *policyv1.Grant) bool {
+		if g.GetPermission() != sharedName(capability) && (g.GetPermission() != "*" || explicitOnly(capability)) {
+			return true
+		}
+		if t.mode == modeAnywhere {
+			for key := range g.GetScope() {
+				if !slices.Contains(keys, key) {
+					return true
+				}
+			}
+			return !satisfiable(g.GetScope())
+		}
+		pattern, limited := g.GetScope()[scopeBranch]
+		if !limited || t.branch == "" && t.mode == modeCall {
+			return false
+		}
+		i := slices.Index(r.Branches, pattern)
+		return t.branch == "" || !r.branchGlobs[i].Match(t.branch)
+	})
+}
+
+// People are the principals that Combine knows, by the name that eval shows.
+type People struct {
+	list   []Candidate
+	byName map[string]Caller
+}
+
+// Candidate is a principal that eval can ask about.
+type Candidate struct {
+	Name   string
+	Caller Caller
+}
+
+// NewPeople returns the people in list. Their names must be distinct. aliases
+// are other names that Lookup finds; a name in list wins over them.
+func NewPeople(list []Candidate, aliases map[string]Caller) *People {
+	p := &People{list: list, byName: maps.Clone(aliases)}
+	if p.byName == nil {
+		p.byName = map[string]Caller{}
+	}
+	for _, c := range list {
+		p.byName[c.Name] = c.Caller
+	}
+	return p
+}
+
+// Lookup returns the caller that name stands for. An unknown name is someone who
+// has not connected yet. "*" is anyone at all, and a wildcard such as "ci-*" any
+// name that it matches.
+func (p *People) Lookup(name string) Caller {
+	if c, ok := p.byName[name]; ok {
+		return c
+	}
+	if name == "*" {
+		return Caller{} // matched by "*" alone
+	}
+	if prefix, ok := wildcardPrefix(name); ok {
+		// No entry can name this, so only wildcards that cover every match do.
+		name = prefix + "\x00"
+	}
+	// Human, because a super admin may be listed before signing in.
+	return Caller{Subject: name, Username: name, NameVouched: true, Human: true}
+}
+
+// NamesOne reports whether name can only be the name of one principal, not a
+// wildcard, group or team.
+func NamesOne(name string) bool {
+	return name != "" && !hasWildcard(name) && !isTeamRef(name) && !strings.HasPrefix(name, groupPrefix)
+}
+
+// Names returns every principal and group member that p names, exactly or by
+// wildcard, without groups and teams.
+func (p *Policy) Names() map[string]bool {
+	out := map[string]bool{}
+	add := func(list []string) {
+		for _, name := range list {
+			if !isTeamRef(name) && !strings.HasPrefix(name, groupPrefix) {
+				out[name] = true
+			}
+		}
+	}
+	add(p.bootstrap.Admins)
+	add(p.bootstrap.SuperAdmins)
+	for _, members := range p.Groups {
+		add(members)
+	}
+	for i := range p.Combine {
+		add(p.Combine[i].Principals)
+	}
+	for _, a := range slices.Concat(p.BundleAssignments, p.centralAssignments()) {
+		add(a.Principals)
+	}
+	return out
+}
+
+// Evaluator answers eval questions about one resource.
+type Evaluator struct {
+	pol      *Policy
+	people   *People
+	resource map[string]string
+	anywhere bool
+
+	// groups finds the policy groups that may list a name, and wildGroups are
+	// those with wildcards. They only save looking through every group.
+	groups     map[string][]string
+	wildGroups []string
+}
+
+// NewEvaluator returns an Evaluator of p for people. resource maps scope keys to
+// values. With anywhere set it is ignored, and any resource will do.
+func NewEvaluator(p *Policy, people *People, resource map[string]string, anywhere bool) *Evaluator {
+	e := &Evaluator{pol: p, people: people, resource: resource, anywhere: anywhere, groups: map[string][]string{}}
+	for name, members := range p.Groups {
+		if isTeamRef(name) {
+			continue
+		}
+		wild := false
+		for _, m := range members {
+			if hasWildcard(m) {
+				wild = true
+			} else {
+				e.groups[m] = append(e.groups[m], name)
+			}
+		}
+		if wild {
+			e.wildGroups = append(e.wildGroups, name)
+		}
+	}
+	return e
+}
+
+// groupSet is Policy.groupSet for a settled caller without token groups.
+func (e *Evaluator) groupSet(c Caller) map[string]struct{} {
+	set := map[string]struct{}{}
+	for _, name := range []string{c.Subject, c.Username} {
+		for _, g := range e.groups[name] {
+			if groupLists(g, []string{name}, c) {
+				set[g] = struct{}{}
+			}
+		}
+	}
+	for _, g := range e.wildGroups {
+		if _, in := set[g]; !in && groupLists(g, e.pol.Groups[g], c) {
+			set[g] = struct{}{}
+		}
+	}
+	return set
+}
+
+func (e *Evaluator) target(capability string) target {
+	if e.anywhere {
+		return target{mode: modeAnywhere}
+	}
+	// Checks never name what does not narrow the capability.
+	t := target{mode: modeHere}
+	for _, key := range sharedCapabilityOf(capability).scopeKeys {
+		value := e.resource[key]
+		switch {
+		case value == "":
+		case key == scopeRepo:
+			t.repo = value
+		case key == scopeBranch:
+			t.branch = value
+		case key == scopeBundle:
+			t.repo = bundleTargetPrefix + value
+		}
+	}
+	return t
+}
+
+// hits returns every grant that gives capability on the resource, rules first.
+func (e *Evaluator) hits(capability string) []hit {
+	t := e.target(capability)
+	var out []hit
+	for i := range e.pol.Combine {
+		r := &e.pol.Combine[i]
+		for _, g := range r.grantsOf(capability, t) {
+			out = append(out, hit{principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
+				return &policyv1.GrantSource{Kind: "rule", Rule: fmt.Sprintf("rules[%d]", i), MatchedPrincipal: matched, Grant: g}
+			}})
+		}
+	}
+	return slices.AppendSeq(out, e.pol.bundleHits(capability, t))
+}
+
+// builtin returns the sources outside rules and bundles: super admins and the
+// deprecated bootstrap admins.
+func (e *Evaluator) builtin(c Caller, capability string) []*policyv1.GrantSource {
+	if explicitOnly(capability) {
+		return nil
+	}
+	var out []*policyv1.GrantSource
+	add := func(kind, matched string) {
+		out = append(out, &policyv1.GrantSource{Kind: kind, MatchedPrincipal: matched, Grant: &policyv1.Grant{Permission: "*"}})
+	}
+	if e.pol.IsSuperAdmin(c) {
+		if c.subjectIn(e.pol.Groups[SuperAdminGroup]) {
+			add("super_admin", groupPrefix+SuperAdminGroup)
+		}
+		if c.subjectIn(e.pol.bootstrap.SuperAdmins) {
+			add("super_admin", c.Subject)
+		}
+	}
+	if i := slices.IndexFunc(e.pol.bootstrap.Admins, c.is); i >= 0 {
+		add("bootstrap", e.pol.bootstrap.Admins[i])
+	}
+	return out
+}
+
+func (e *Evaluator) decide(name string, c Caller, capability string, hits []hit) *policyv1.EvalDecision {
+	c = e.pol.settle(c)
+	groups := e.groupSet(c)
+	d := &policyv1.EvalDecision{Principal: name, Permission: sharedName(capability), Sources: e.builtin(c, capability)}
+	stale, unknown := false, false
+	for _, h := range hits {
+		matched := e.pol.matchingPrincipal(h.principals, c, groups)
+		switch {
+		case matched == "":
+			unknown = unknown || !h.stale && len(e.pol.unresolvedTeams(h.principals)) > 0
+		case h.stale:
+			stale = true
+		default:
+			d.Sources = append(d.Sources, h.source(matched))
+		}
+	}
+	switch d.Allowed = len(d.Sources) > 0; {
+	case d.Allowed:
+	case stale:
+		d.DeniedReason = deniedBundlesStale
+	case unknown:
+		d.DeniedReason = deniedTeamUnknown
+	default:
+		d.DeniedReason = deniedNoGrant
+	}
+	return d
+}
+
+// unresolvedTeams returns the teams among principals if Combine cannot tell who
+// is in them now.
+func (p *Policy) unresolvedTeams(principals []string) []string {
+	var out []string
+	for _, pr := range principals {
+		if slug, ok := teamSlug(pr); ok && !hasWildcard(slug) && p.teams.State() != TeamsActive {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+// May decides whether the named principal may exercise capability.
+func (e *Evaluator) May(name, capability string) *policyv1.EvalDecision {
+	return e.decide(name, e.people.Lookup(name), capability, e.hits(capability))
+}
+
+// Everything decides every capability for the named principal.
+func (e *Evaluator) Everything(name string) []*policyv1.EvalDecision {
+	c := e.people.Lookup(name)
+	out := make([]*policyv1.EvalDecision, 0, len(sharedCapabilities))
+	for _, s := range sharedCapabilities {
+		out = append(out, e.decide(name, c, s.capability, e.hits(s.capability)))
+	}
+	return out
+}
+
+// WhoMay returns the decisions of all principals that may exercise capability
+// and whose name contains query, ignoring case, by name.
+//
+// A grant to "*" is the principal "*": it does not list everyone. A wildcard is
+// listed as written, beside the known names that it matches. A team that Combine
+// cannot resolve is "team:<slug>".
+func (e *Evaluator) WhoMay(capability, query string) []*policyv1.EvalDecision {
+	query = strings.ToLower(query)
+	wanted := func(name string) bool { return strings.Contains(strings.ToLower(name), query) }
+	hits := e.hits(capability)
+
+	var out []*policyv1.EvalDecision
+	consider := func(name string, c Caller) {
+		if !wanted(name) {
+			return
+		}
+		d := e.decide(name, c, capability, hits)
+		if name == "*" && d.Allowed || slices.ContainsFunc(d.Sources, func(s *policyv1.GrantSource) bool { return s.GetMatchedPrincipal() != "*" }) {
+			out = append(out, d)
+		}
+	}
+	for _, c := range e.people.list {
+		consider(c.Name, c.Caller)
+	}
+	for name := range e.pol.Names() {
+		_, known := e.people.byName[name]
+		if _, wild := wildcardPrefix(name); known || hasWildcard(name) && !wild && name != "*" {
+			continue // listed already, or matches nothing
+		}
+		consider(name, e.people.Lookup(name))
+	}
+
+	teams := map[string]bool{}
+	for _, h := range hits {
+		for _, team := range e.pol.unresolvedTeams(h.principals) {
+			slug, _ := teamSlug(team)
+			name := teamPrefix + slug
+			if h.stale || teams[name] || !wanted(name) {
+				continue
+			}
+			teams[name] = true
+			out = append(out, e.team(name, capability, hits))
+		}
+	}
+	slices.SortFunc(out, func(a, b *policyv1.EvalDecision) int { return strings.Compare(a.GetPrincipal(), b.GetPrincipal()) })
+	return out
+}
+
+// team is the decision for an unresolved team: what its members would get.
+func (e *Evaluator) team(name, capability string, hits []hit) *policyv1.EvalDecision {
+	d := &policyv1.EvalDecision{Principal: name, Allowed: true, Permission: sharedName(capability)}
+	for _, h := range hits {
+		if h.stale {
+			continue
+		}
+		i := slices.IndexFunc(h.principals, func(pr string) bool { return strings.TrimSpace(pr) == name })
+		if i < 0 {
+			i = slices.Index(h.principals, "*")
+		}
+		if i >= 0 {
+			d.Sources = append(d.Sources, h.source(h.principals[i]))
+		}
+	}
+	return d
+}

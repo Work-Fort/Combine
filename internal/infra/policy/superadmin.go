@@ -318,7 +318,7 @@ func lookUpSuperAdmin(ctx context.Context, store domain.IdentityStore, entry str
 		case errors.Is(err, domain.ErrIdentityNotFound):
 		case err != nil:
 			return entryUnknown, nil, fmt.Errorf("look up %q: %w", entry, err)
-		case mayBePerson(ident):
+		case MayBePerson(ident):
 			return l.person, ident, nil
 		default:
 			return entryMachine, ident, nil
@@ -327,10 +327,10 @@ func lookUpSuperAdmin(ctx context.Context, store domain.IdentityStore, entry str
 	return entryUnknown, nil, nil
 }
 
-// mayBePerson reports whether a stored identity can be a person's. ID tokens
+// MayBePerson reports whether a stored identity can be a person's. ID tokens
 // used to be stored as services until the next sign-in, so a service only counts
 // as one if its ID is its name, as for those that Combine creates.
-func mayBePerson(ident *domain.Identity) bool {
+func MayBePerson(ident *domain.Identity) bool {
 	switch ident.Type {
 	case domain.IdentityTypeUser:
 		return true

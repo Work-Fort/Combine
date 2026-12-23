@@ -56,6 +56,8 @@ type Teams struct {
 	dir      domain.TeamDirectory
 	settings domain.TeamSyncSettings
 	members  map[string]map[domain.Principal]bool
+	// ids holds the ID of every member of any team, and agents those of agents.
+	ids, agents map[string]bool
 	// owners maps project IDs to the owning team.
 	owners map[string]projectOwner
 }
@@ -72,11 +74,15 @@ type ProjectOwner struct {
 
 // NewTeams indexes dir. enabled is false when no Hive is configured.
 func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSettings) *Teams {
-	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams)), owners: map[string]projectOwner{}}
+	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams)), ids: map[string]bool{}, agents: map[string]bool{}, owners: map[string]projectOwner{}}
 	for _, team := range dir.Teams {
 		set := make(map[domain.Principal]bool, len(team.Members))
 		for _, m := range team.Members {
 			set[m.Principal] = true
+			t.ids[m.ID] = true
+			if m.Kind == domain.PrincipalAgent {
+				t.agents[m.ID] = true
+			}
 		}
 		t.members[team.Slug] = set
 		for _, p := range team.Projects {
@@ -222,10 +228,12 @@ func (t *Teams) names(slug, principal string) bool {
 // hasMember reports whether id is the certificate name or OIDC subject of a
 // member of any team, however old the copy is.
 func (t *Teams) hasMember(id string) bool {
-	return t != nil && slices.ContainsFunc(t.dir.Teams, func(team domain.Team) bool {
-		return slices.ContainsFunc(team.Members, func(m domain.TeamMember) bool { return m.ID == id })
-	})
+	return t != nil && t.ids[id]
 }
+
+// HasAgent reports whether id is the certificate name of an agent in any team,
+// however old the copy is.
+func (t *Teams) HasAgent(id string) bool { return t != nil && t.agents[id] }
 
 // problem describes why team grants are off or about to stop, or returns "".
 func (t *Teams) problem() string {
