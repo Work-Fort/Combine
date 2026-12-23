@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gobwas/glob"
+	"github.com/Work-Fort/Combine/internal/domain/glob"
 )
 
 // Limits of desired forge settings.

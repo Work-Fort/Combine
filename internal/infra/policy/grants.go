@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
-	"github.com/gobwas/glob"
 )
 
 // Severities and codes of validation issues (docs/policy-v1.md in Proto).
@@ -224,12 +223,12 @@ func (g Grant) expand(capability string, principals []string) (rule Rule, ok boo
 	// check compiled the patterns before.
 	var err error
 	if rule.Repo != "*" {
-		if rule.repoGlob, err = glob.Compile(rule.Repo); err != nil {
+		if rule.repoGlob, err = compilePattern(rule.Repo); err != nil {
 			return Rule{}, false
 		}
 	}
 	for _, b := range rule.Branches {
-		g, err := glob.Compile(b)
+		g, err := compilePattern(b)
 		if err != nil {
 			return Rule{}, false
 		}

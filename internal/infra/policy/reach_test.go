@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gobwas/glob"
+	"github.com/Work-Fort/Combine/internal/domain/glob"
 )
 
 // TestReachedBy also checks each answer with the compiled pattern: a pattern
@@ -41,6 +41,8 @@ func TestReachedBy(t *testing.T) {
 		{`bundle\:p/\*`, none, none},
 		{"flow", "flow", none},
 		{"é*", "é", none},
+		{"*b{,}", "b", "bundle:p/b"},
+		{"x{*,y}z", "xz", none},
 		{"[a", none, none},
 	} {
 		for _, k := range []struct {

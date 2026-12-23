@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/gobwas/glob"
+	"github.com/Work-Fort/Combine/internal/domain/glob"
 )
 
 // LatestFile returns the contents of the first file at the specified path pattern in the repository and its file path.
