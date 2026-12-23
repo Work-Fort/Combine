@@ -104,6 +104,9 @@ func InitViper() {
 	viper.SetDefault("hive.key", "")
 	viper.SetDefault("hive.ca_cert", "")
 
+	// Webhooks (no flag; see WebhookConfig)
+	viper.SetDefault("webhook.internal_hosts", []string{})
+
 	// HTTP
 	viper.SetDefault("http.enabled", true)
 	viper.SetDefault("http.listen_addr", ":23232")
@@ -610,6 +613,7 @@ type Config struct {
 	OIDC             OIDCConfig
 	MTLS             MTLSConfig
 	Hive             HiveConfig
+	Webhook          WebhookConfig
 	Upstream         UpstreamConfig
 	InitialAdminKeys []string
 	// StaticSettings are the settings kept in the database that were also given
@@ -695,6 +699,12 @@ func FromViper() (*Config, error) {
 	httpInternalURLs, err := parseInternalURLs(viper.GetStringSlice("http.internal_urls"))
 	if err != nil {
 		_, name := settingSource("http.internal_urls")
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+
+	webhookInternalHosts, err := parseWebhookInternalHosts(viper.GetStringSlice("webhook.internal_hosts"))
+	if err != nil {
+		_, name := settingSource("webhook.internal_hosts")
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
@@ -868,7 +878,8 @@ func FromViper() (*Config, error) {
 			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
 			PublicURL: mtlsPublicURL,
 		},
-		Hive: hiveCfg,
+		Hive:    hiveCfg,
+		Webhook: WebhookConfig{InternalHosts: webhookInternalHosts},
 		Upstream: UpstreamConfig{
 			TokenFile:     upstreamTokenFile,
 			OrgTokenFiles: upstreamOrgTokenFiles,
@@ -1114,6 +1125,11 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_UPSTREAM_GITHUB_API_URL=%s", c.Upstream.GitHubAPIURL),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 		fmt.Sprintf("COMBINE_HIVE_URL=%s", c.Hive.URL),
+		// The update hook sends push webhooks.
+		fmt.Sprintf("COMBINE_HIVE_CERT=%s", c.Hive.Cert),
+		fmt.Sprintf("COMBINE_HIVE_KEY=%s", c.Hive.Key),
+		fmt.Sprintf("COMBINE_HIVE_CA_CERT=%s", c.Hive.CACert),
+		fmt.Sprintf("COMBINE_WEBHOOK_INTERNAL_HOSTS=%s", strings.Join(c.Webhook.InternalHosts, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_SUPER_ADMIN=%s", strings.Join(c.BootstrapSuperAdmins, ",")),
 	}...)

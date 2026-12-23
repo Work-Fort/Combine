@@ -30,6 +30,7 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_HTTP_PUBLIC_URL` | Base URL in links that Combine hands out | `http://localhost:23232` |
 | `COMBINE_HTTP_INTERNAL_URLS` | Further base URLs at which clients reach Combine, comma-separated (see [Local WorkFort mode](#local-workfort-mode)) | |
 | `COMBINE_MTLS_PUBLIC_URL` | Base URL at which clients reach the mTLS listener (see [Git LFS over mTLS](#git-lfs-over-mtls)) | |
+| `COMBINE_WEBHOOK_INTERNAL_HOSTS` | Hostnames that webhooks may reach on private addresses, comma-separated (see [Webhooks to internal hosts](#webhooks-to-internal-hosts)) | |
 | `COMBINE_DB_DRIVER` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `COMBINE_INITIAL_ADMIN_KEYS` | Admin SSH public keys | |
 | `COMBINE_ALLOW_KEYLESS` | Accept Git over HTTP without credentials and SSH without a key (`true` or `false`) | database value, or `true` |
@@ -792,6 +793,40 @@ teams and bundles from Hive. A separate tests file still works there.
 - A grant for some branches or repositories does not count for a `resource` that
   names none.
 - Bootstrap admins count for nothing in tests.
+
+## Webhooks to internal hosts
+
+Combine refuses to send webhooks to private and internal addresses. To reach a
+service on your own network, list its hostname in the config file:
+
+```yaml
+webhook:
+  internal_hosts:
+    - hooks.example.invalid
+hive:
+  cert: /path/to/combine.crt
+  key: /path/to/combine.key
+  ca_cert: /path/to/internal-ca.pem
+```
+
+or in the environment, as `COMBINE_WEBHOOK_INTERNAL_HOSTS`, separated by commas.
+
+- Entries are exact hostnames; case does not matter. With a wildcard, IP
+  address, address range, port or URL, Combine does not start.
+- A listed host may resolve to a private address (RFC 1918, `fc00::/7` or
+  `100.64.0.0/10`). Loopback, link-local, cloud metadata and unspecified
+  addresses stay blocked for every host. Combine checks the address it connects
+  to, for each delivery, so a DNS change cannot get around this.
+- Deliveries to listed hosts must use `https`. Combine presents the client
+  certificate it also uses for Hive (`hive.cert` and `hive.key`, required here
+  even without `hive.url`) and trusts `hive.ca_cert` besides the system's
+  certificates. It reads the files for each delivery, so rotated ones need no
+  restart.
+- All other webhooks get no client certificate and trust only the system's
+  certificates.
+
+This list is a security boundary. It is therefore a bootstrap setting: there is
+no database setting, API or flag for it, and changes need a restart.
 
 ## GitHub upstream events
 

@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/Work-Fort/Combine/internal/config"
 )
 
 var (
@@ -16,6 +18,8 @@ var (
 	ErrInvalidScheme = errors.New("webhook URL must use http or https scheme")
 	// ErrPrivateIP is returned when the webhook URL resolves to a private IP address.
 	ErrPrivateIP = errors.New("webhook URL cannot resolve to private or internal IP addresses")
+	// ErrInternalScheme is returned when the webhook URL names an allowed internal host without https.
+	ErrInternalScheme = errors.New("webhook URL for an internal host must use https")
 	// ErrInvalidURL is returned when the webhook URL is invalid.
 	ErrInvalidURL = errors.New("invalid webhook URL")
 )
@@ -24,9 +28,10 @@ var (
 // It checks:
 // - URL is properly formatted
 // - Scheme is http or https
-// - Hostname does not resolve to private/internal IP addresses
+// - Hostname does not resolve to private/internal IP addresses. Hosts in
+// webhook.internal_hosts may resolve to private ones, but need https.
 // - Hostname is not localhost or similar.
-func ValidateWebhookURL(rawURL string) error {
+func ValidateWebhookURL(ctx context.Context, rawURL string) error {
 	if rawURL == "" {
 		return ErrInvalidURL
 	}
@@ -48,6 +53,14 @@ func ValidateWebhookURL(rawURL string) error {
 		return fmt.Errorf("%w: missing hostname", ErrInvalidURL)
 	}
 
+	blocked := isPrivateOrInternalIP
+	if isInternalHost(ctx, hostname) {
+		if u.Scheme != "https" {
+			return ErrInternalScheme
+		}
+		blocked = isBlockedForInternalHost
+	}
+
 	// Check for localhost variations
 	if isLocalhost(hostname) {
 		return ErrPrivateIP
@@ -62,13 +75,13 @@ func ValidateWebhookURL(rawURL string) error {
 	}
 
 	// Resolve hostname to IP addresses
-	ips, err := net.DefaultResolver.LookupIPAddr(context.Background(), hostname)
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, hostname)
 	if err != nil {
 		return fmt.Errorf("%w: cannot resolve hostname: %v", ErrInvalidURL, err)
 	}
 
 	// Check all resolved IPs
-	if slices.ContainsFunc(ips, isPrivateOrInternalIPAddr) {
+	if slices.ContainsFunc(ips, func(a net.IPAddr) bool { return blocked(a.IP) }) {
 		return ErrPrivateIP
 	}
 
@@ -83,9 +96,30 @@ func isLocalhost(hostname string) bool {
 		strings.HasSuffix(hostname, ".localhost")
 }
 
-// isPrivateOrInternalIPAddr is a helper function that users net.IPAddr instead of net.IP.
-func isPrivateOrInternalIPAddr(ipAddr net.IPAddr) bool {
-	return isPrivateOrInternalIP(ipAddr.IP)
+// isInternalHost reports whether the operator listed hostname in
+// webhook.internal_hosts.
+func isInternalHost(ctx context.Context, hostname string) bool {
+	cfg := config.FromContext(ctx)
+	return cfg != nil && slices.Contains(cfg.Webhook.InternalHosts, strings.ToLower(hostname))
+}
+
+// metadataIPs are the cloud metadata services within the private ranges. The
+// others are link-local.
+var metadataIPs = []net.IP{
+	net.ParseIP("fd00:ec2::254"),   // AWS
+	net.ParseIP("fd20:ce::254"),    // Google Cloud
+	net.ParseIP("100.100.100.200"), // Alibaba Cloud
+}
+
+// isBlockedForInternalHost is isPrivateOrInternalIP for allowed internal hosts.
+// It only lets private networks (RFC 1918, fc00::/7 and 100.64.0.0/10) through.
+func isBlockedForInternalHost(ip net.IP) bool {
+	if slices.ContainsFunc(metadataIPs, ip.Equal) {
+		return true
+	}
+	ip4 := ip.To4()
+	shared := ip4 != nil && ip4[0] == 100 && ip4[1]&0xc0 == 64
+	return !ip.IsPrivate() && !shared && isPrivateOrInternalIP(ip)
 }
 
 // isPrivateOrInternalIP checks if an IP address is private, internal, or reserved.

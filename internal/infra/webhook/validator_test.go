@@ -181,7 +181,7 @@ func TestValidateWebhookURL(t *testing.T) {
 			if tt.skip != "" {
 				t.Skip(tt.skip)
 			}
-			err := ValidateWebhookURL(tt.url)
+			err := ValidateWebhookURL(t.Context(), tt.url)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ValidateWebhookURL() error = %v, wantErr %v", err, tt.wantErr)
 				return

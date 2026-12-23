@@ -126,6 +126,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if err := cfg.CheckLocalMode(); err != nil {
 		return err
 	}
+	if err := cfg.CheckWebhooks(); err != nil {
+		return err
+	}
 
 	// Ensure data directories exist
 	for _, dir := range []string{
