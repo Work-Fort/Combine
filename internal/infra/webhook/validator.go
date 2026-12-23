@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Work-Fort/Combine/internal/config"
 )
@@ -97,8 +98,15 @@ func isLocalhost(hostname string) bool {
 }
 
 // isInternalHost reports whether the operator listed hostname in
-// webhook.internal_hosts.
+// webhook.internal_hosts. Only ASCII names match: the transport dials the IDNA
+// form of a name, and Unicode case folding ("İ" to "i") would let a different
+// domain match a listed one.
 func isInternalHost(ctx context.Context, hostname string) bool {
+	for i := 0; i < len(hostname); i++ {
+		if hostname[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
 	cfg := config.FromContext(ctx)
 	return cfg != nil && slices.Contains(cfg.Webhook.InternalHosts, strings.ToLower(hostname))
 }
@@ -111,10 +119,21 @@ var metadataIPs = []net.IP{
 	net.ParseIP("100.100.100.200"), // Alibaba Cloud
 }
 
+// awsServices holds AWS's instance services inside fc00::/7: metadata at
+// fd00:ec2::254, but also EKS Pod Identity at fd00:ec2::23, which serves
+// credentials.
+var awsServices = func() *net.IPNet {
+	_, n, err := net.ParseCIDR("fd00:ec2::/32")
+	if err != nil {
+		panic(err)
+	}
+	return n
+}()
+
 // isBlockedForInternalHost is isPrivateOrInternalIP for allowed internal hosts.
 // It only lets private networks (RFC 1918, fc00::/7 and 100.64.0.0/10) through.
 func isBlockedForInternalHost(ip net.IP) bool {
-	if slices.ContainsFunc(metadataIPs, ip.Equal) {
+	if slices.ContainsFunc(metadataIPs, ip.Equal) || awsServices.Contains(ip) {
 		return true
 	}
 	ip4 := ip.To4()

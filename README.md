@@ -811,8 +811,9 @@ hive:
 
 or in the environment, as `COMBINE_WEBHOOK_INTERNAL_HOSTS`, separated by commas.
 
-- Entries are exact hostnames; case does not matter. With a wildcard, IP
-  address, address range, port or URL, Combine does not start.
+- Entries are exact ASCII hostnames; case does not matter. With a wildcard, IP
+  address, address range, port or URL, Combine does not start. A webhook URL
+  with a non-ASCII hostname never counts as listed.
 - A listed host may resolve to a private address (RFC 1918, `fc00::/7` or
   `100.64.0.0/10`). Loopback, link-local, cloud metadata and unspecified
   addresses stay blocked for every host. Combine checks the address it connects
@@ -824,6 +825,11 @@ or in the environment, as `COMBINE_WEBHOOK_INTERNAL_HOSTS`, separated by commas.
   restart.
 - All other webhooks get no client certificate and trust only the system's
   certificates.
+- Anyone who may manage a repository's webhooks can then send requests to any
+  path and port of a listed host as Combine, with its client certificate, and
+  read the answer in the delivery log. List only services that expect Combine's
+  webhooks, never Hive or another service that grants that certificate wider
+  rights.
 
 This list is a security boundary. It is therefore a bootstrap setting: there is
 no database setting, API or flag for it, and changes need a restart.

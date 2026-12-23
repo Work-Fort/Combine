@@ -312,3 +312,29 @@ func TestInternalClientReloadsCertificate(t *testing.T) {
 		t.Errorf("without a key: got error %v", err)
 	}
 }
+
+// A Unicode name that folds to a listed one is a different domain once dialed
+// (IDNA), so it must not count as listed.
+func TestInternalHostNeedsASCII(t *testing.T) {
+	ctx := internalContext(t, newTestCA(t))
+	if !isInternalHost(ctx, "FLOW.example.invalid") {
+		t.Error("listed host in upper case not matched")
+	}
+	for _, raw := range []string{"https://flow.example.İnvalid/x", "https://flow.example.%C4%B0nvalid/x", "https://FLOW.EXAMPLE.İNVALID/x"} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if isInternalHost(ctx, u.Hostname()) {
+			t.Errorf("%s counts as listed", raw)
+		}
+	}
+	for _, ip := range []string{"fd00:ec2::23", "fd00:ec2::254", "fd00:ec2:1::1"} {
+		if !isBlockedForInternalHost(net.ParseIP(ip)) {
+			t.Errorf("%s is not blocked", ip)
+		}
+	}
+	if isBlockedForInternalHost(net.ParseIP("fd12::1")) {
+		t.Error("fd12::1 is blocked")
+	}
+}
