@@ -4,8 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gobwas/glob/syntax"
-	"github.com/gobwas/glob/syntax/ast"
+	"github.com/Work-Fort/Combine/internal/domain/glob"
 )
 
 // This file decides whether a pattern matches any target at all, for the
@@ -67,34 +66,37 @@ var bundleTargets = func() targetKind {
 // reachedBy reports whether pattern matches any target of kind k. An invalid
 // pattern matches none.
 func (k targetKind) reachedBy(pattern string) bool {
-	tree, err := syntax.Parse(pattern)
+	nodes, err := glob.Parse(pattern)
 	if err != nil {
 		return false
 	}
-	return k.after(tree, 1)&(1<<k.accept) != 0
+	return k.afterAll(nodes, 1)&(1<<k.accept) != 0
 }
 
-// after returns the states that k can be in after text that n matches, from any
-// of the states in from.
-func (k targetKind) after(n *ast.Node, from stateSet) stateSet {
+// afterAll returns the states that k can be in after text that nodes, which
+// follow each other, match, from any of the states in from.
+func (k targetKind) afterAll(nodes []glob.Node, from stateSet) stateSet {
+	for _, n := range nodes {
+		from = k.after(n, from)
+	}
+	return from
+}
+
+// after is afterAll for a single node.
+func (k targetKind) after(n glob.Node, from stateSet) stateSet {
 	switch n.Kind {
-	case ast.KindPattern:
-		for _, c := range n.Children {
-			from = k.after(c, from)
-		}
-		return from
-	case ast.KindAnyOf:
+	case glob.AnyOf:
 		var out stateSet
-		for _, c := range n.Children {
-			out |= k.after(c, from)
+		for _, alternative := range n.Alternatives {
+			out |= k.afterAll(alternative, from)
 		}
 		return out
-	case ast.KindText:
-		for _, r := range n.Value.(ast.Text).Text {
+	case glob.Text:
+		for _, r := range n.Text {
 			from = k.step(from, string(r), nil)
 		}
 		return from
-	case ast.KindAny, ast.KindSuper: // the same without separators
+	case glob.Any, glob.Super: // the same without separators
 		for {
 			more := from | k.step(from, k.runes, nil)
 			if more == from {
@@ -102,14 +104,12 @@ func (k targetKind) after(n *ast.Node, from stateSet) stateSet {
 			}
 			from = more
 		}
-	case ast.KindSingle:
+	case glob.Single:
 		return k.step(from, k.runes, nil)
-	case ast.KindList:
-		l := n.Value.(ast.List)
-		return k.step(from, k.runes+l.Chars, func(r rune) bool { return strings.ContainsRune(l.Chars, r) != l.Not })
-	case ast.KindRange:
-		l := n.Value.(ast.Range)
-		return k.step(from, k.runes+string(l.Lo)+string(l.Hi), func(r rune) bool { return (l.Lo <= r && r <= l.Hi) != l.Not })
+	case glob.List:
+		return k.step(from, k.runes+n.Text, func(r rune) bool { return strings.ContainsRune(n.Text, r) != n.Not })
+	case glob.Range:
+		return k.step(from, k.runes+string(n.Lo)+string(n.Hi), func(r rune) bool { return (n.Lo <= r && r <= n.Hi) != n.Not })
 	}
 	return 0
 }
@@ -138,11 +138,11 @@ func (k targetKind) step(from stateSet, runes string, match func(rune) bool) sta
 // pattern matches: "*" for "b*", and "prj_2/*" for "{flow,bundle:prj_2/*}". It
 // is empty if pattern matches none.
 func webAppPattern(pattern string) string {
-	tree, err := syntax.Parse(pattern)
+	nodes, err := glob.Parse(pattern)
 	if err != nil {
 		return ""
 	}
-	tails := slices.DeleteFunc(appTails(tree, 1), func(tail string) bool {
+	tails := slices.DeleteFunc(appTails(nodes, 1), func(tail string) bool {
 		return !bundleTargets.reachedBy(bundleTargetPrefix + tail)
 	})
 	slices.Sort(tails)
@@ -157,40 +157,44 @@ func webAppPattern(pattern string) string {
 	return "{" + strings.Join(tails, ",") + "}"
 }
 
-// appTails returns patterns for what n can still match after the end of
-// bundleTargetPrefix, for every way in which that end is inside n or right after
-// it. from has the states of bundleTargets before n, all within the prefix.
-func appTails(n *ast.Node, from stateSet) []string {
-	const (
-		end    = len(bundleTargetPrefix)
-		within = stateSet(1)<<end - 1
-	)
+// appTails returns patterns for what nodes, which follow each other, can still
+// match after the end of bundleTargetPrefix, for every way in which that end is
+// inside one of them or right after it. from has the states of bundleTargets
+// before them, all within the prefix.
+func appTails(nodes []glob.Node, from stateSet) []string {
+	const within = stateSet(1)<<len(bundleTargetPrefix) - 1
+	var out []string
+	for i, n := range nodes {
+		rest := patternText(nodes[i+1:])
+		for _, tail := range nodeTails(n, from) {
+			out = append(out, tail+rest)
+		}
+		from = bundleTargets.after(n, from) & within
+	}
+	return out
+}
+
+// nodeTails is appTails for a single node.
+func nodeTails(n glob.Node, from stateSet) []string {
+	const end = len(bundleTargetPrefix)
 	var out []string
 	switch n.Kind {
-	case ast.KindPattern:
-		for i, c := range n.Children {
-			rest := patternText(n.Children[i+1:])
-			for _, tail := range appTails(c, from) {
-				out = append(out, tail+rest)
-			}
-			from = bundleTargets.after(c, from) & within
+	case glob.AnyOf:
+		for _, alternative := range n.Alternatives {
+			out = append(out, appTails(alternative, from)...)
 		}
-	case ast.KindAnyOf:
-		for _, c := range n.Children {
-			out = append(out, appTails(c, from)...)
-		}
-	case ast.KindText:
+	case glob.Text:
 		for state := range end {
 			if from&(1<<state) == 0 {
 				continue
 			}
-			if tail, ok := strings.CutPrefix(n.Value.(ast.Text).Text, bundleTargetPrefix[state:]); ok {
+			if tail, ok := strings.CutPrefix(n.Text, bundleTargetPrefix[state:]); ok {
 				out = append(out, textEscaper.Replace(tail))
 			}
 		}
-	case ast.KindAny, ast.KindSuper:
+	case glob.Any, glob.Super:
 		if from != 0 {
-			out = append(out, patternText([]*ast.Node{n}))
+			out = append(out, patternText([]glob.Node{n}))
 		}
 	default: // one rune
 		if bundleTargets.after(n, from)&(1<<end) != 0 {
@@ -206,38 +210,34 @@ var (
 )
 
 // patternText writes nodes, which follow each other, as a pattern.
-func patternText(nodes []*ast.Node) string {
+func patternText(nodes []glob.Node) string {
 	not := map[bool]string{true: "!"}
 	var b strings.Builder
 	for _, n := range nodes {
 		switch n.Kind {
-		case ast.KindPattern:
-			b.WriteString(patternText(n.Children))
-		case ast.KindAnyOf:
-			alternatives := make([]string, 0, len(n.Children))
-			for _, c := range n.Children {
-				alternatives = append(alternatives, patternText(c.Children))
+		case glob.AnyOf:
+			alternatives := make([]string, 0, len(n.Alternatives))
+			for _, alternative := range n.Alternatives {
+				alternatives = append(alternatives, patternText(alternative))
 			}
 			b.WriteString("{" + strings.Join(alternatives, ",") + "}")
-		case ast.KindText:
-			b.WriteString(textEscaper.Replace(n.Value.(ast.Text).Text))
-		case ast.KindAny:
+		case glob.Text:
+			b.WriteString(textEscaper.Replace(n.Text))
+		case glob.Any:
 			b.WriteString("*")
-		case ast.KindSuper:
+		case glob.Super:
 			b.WriteString("**")
-		case ast.KindSingle:
+		case glob.Single:
 			b.WriteString("?")
-		case ast.KindList:
-			l := n.Value.(ast.List)
-			chars := l.Chars
+		case glob.List:
+			chars := n.Text
 			if strings.Contains(chars, "-") {
 				// Anywhere but first it could make a range.
 				chars = "-" + strings.ReplaceAll(chars, "-", "")
 			}
-			b.WriteString("[" + not[l.Not] + listEscaper.Replace(chars) + "]")
-		case ast.KindRange:
-			l := n.Value.(ast.Range)
-			b.WriteString("[" + not[l.Not] + string(l.Lo) + "-" + string(l.Hi) + "]")
+			b.WriteString("[" + not[n.Not] + listEscaper.Replace(chars) + "]")
+		case glob.Range:
+			b.WriteString("[" + not[n.Not] + string(n.Lo) + "-" + string(n.Hi) + "]")
 		}
 	}
 	return b.String()
