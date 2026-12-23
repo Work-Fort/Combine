@@ -119,39 +119,52 @@ func (s *store) slot(ctx context.Context, q rowQuerier, userID, slotID string) (
 	return &sl, nil
 }
 
-// snapshot reads a snapshot with its files in one query, so that a slot deleted
-// meanwhile cannot make it look empty.
+// snapshot returns errNotFound if there is none.
 func (s *store) snapshot(ctx context.Context, q rowQuerier, where string, args ...any) (*snapshot, error) {
-	rows, err := q.QueryContext(ctx, s.bind(`SELECT s.id, s.slot_id, s.revision, s.base_revision, s.created_at, f.path, f.sha256, f.size
-		FROM app_state_snapshots s LEFT JOIN app_state_snapshot_files f ON f.snapshot_id = s.id WHERE `+where), args...)
+	snaps, err := s.snapshots(ctx, q, `app_state_snapshots`, ` WHERE `+where, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read snapshot: %w", err)
+		return nil, err
+	}
+	if len(snaps) == 0 {
+		return nil, errNotFound
+	}
+	return &snaps[0], nil
+}
+
+// snapshots reads snapshots, s, with their files in one query, so that a slot
+// deleted meanwhile cannot make one look empty. If there can be several, rest
+// must keep the rows of each together.
+func (s *store) snapshots(ctx context.Context, q rowQuerier, from, rest string, args ...any) ([]snapshot, error) {
+	rows, err := q.QueryContext(ctx, s.bind(`SELECT s.id, s.slot_id, s.revision, s.base_revision, s.created_at, f.path, f.sha256, f.size
+		FROM `+from+` s LEFT JOIN app_state_snapshot_files f ON f.snapshot_id = s.id`+rest), args...)
+	if err != nil {
+		return nil, fmt.Errorf("read snapshots: %w", err)
 	}
 	defer rows.Close()
-	var snap *snapshot
+	var snaps []snapshot
 	for rows.Next() {
 		var next snapshot
 		var path, sha sql.NullString
 		var size sql.NullInt64
 		if err := rows.Scan(&next.id, &next.slotID, &next.revision, &next.baseRevision, &next.createdAt, &path, &sha, &size); err != nil {
-			return nil, fmt.Errorf("read snapshot: %w", err)
+			return nil, fmt.Errorf("read snapshots: %w", err)
 		}
-		if snap == nil {
-			snap = &next
+		if len(snaps) == 0 || snaps[len(snaps)-1].id != next.id {
+			snaps = append(snaps, next)
 		}
 		if path.Valid {
-			snap.files = append(snap.files, file{path.String, sha.String, size.Int64})
+			last := &snaps[len(snaps)-1]
+			last.files = append(last.files, file{path.String, sha.String, size.Int64})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read snapshot: %w", err)
-	}
-	if snap == nil {
-		return nil, errNotFound
+		return nil, fmt.Errorf("read snapshots: %w", err)
 	}
 	// By bytes, which the collation of a database may not do.
-	slices.SortFunc(snap.files, func(a, b file) int { return cmp.Compare(a.path, b.path) })
-	return snap, nil
+	for _, snap := range snaps {
+		slices.SortFunc(snap.files, func(a, b file) int { return cmp.Compare(a.path, b.path) })
+	}
+	return snaps, nil
 }
 
 func (s *store) currentSnapshot(ctx context.Context, slotID string) (*snapshot, error) {
