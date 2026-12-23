@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -17,21 +18,6 @@ import (
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
-
-type createPullRequestRequest struct {
-	Title        string  `json:"title"`
-	Body         string  `json:"body,omitempty"`
-	SourceBranch string  `json:"source_branch"`
-	TargetBranch string  `json:"target_branch"`
-	AssigneeID   *string `json:"assignee_id,omitempty"`
-}
-
-type updatePullRequestRequest struct {
-	Title      *string `json:"title,omitempty"`
-	Body       *string `json:"body,omitempty"`
-	Status     *string `json:"status,omitempty"`
-	AssigneeID *string `json:"assignee_id,omitempty"`
-}
 
 type mergePullRequestRequest struct {
 	MergeMethod string `json:"merge_method"` // "merge", "squash", "rebase"
@@ -138,9 +124,8 @@ func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req createPullRequestRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.CreatePullRequestRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 	if req.Title == "" {
@@ -170,7 +155,7 @@ func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
 		SourceBranch: req.SourceBranch,
 		TargetBranch: req.TargetBranch,
 		Status:       domain.PullRequestStatusOpen,
-		AssigneeID:   req.AssigneeID,
+		AssigneeID:   req.AssigneeId,
 	}
 
 	if err := store.CreatePullRequest(ctx, &pr); err != nil {
@@ -274,9 +259,8 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
-	var req updatePullRequestRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.UpdatePullRequestRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 
@@ -298,8 +282,8 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 	if req.Body != nil {
 		pr.Body = *req.Body
 	}
-	if req.AssigneeID != nil {
-		pr.AssigneeID = req.AssigneeID
+	if req.AssigneeId != nil {
+		pr.AssigneeID = req.AssigneeId
 	}
 
 	var statusChanged bool

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -589,15 +590,19 @@ func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req backend.PublishBranchOptions
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.PublishBranchRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
-	req.CallerIsAdmin = isRepoAdminCaller(ctx, be, name)
-	req.Caller = domain.IdentityFromContext(ctx)
 
-	res, err := be.PublishBranch(ctx, name, req)
+	res, err := be.PublishBranch(ctx, name, backend.PublishBranchOptions{
+		Branch:         req.Branch,
+		UpstreamBranch: req.UpstreamBranch,
+		DryRun:         req.DryRun,
+		ForceWithLease: req.ForceWithLease,
+		CallerIsAdmin:  isRepoAdminCaller(ctx, be, name),
+		Caller:         domain.IdentityFromContext(ctx),
+	})
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
