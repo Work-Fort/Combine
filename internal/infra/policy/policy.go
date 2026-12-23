@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
-	"github.com/gobwas/glob"
 	"github.com/google/uuid"
 	"github.com/tailscale/hujson"
 )
@@ -137,8 +136,8 @@ type Rule struct {
 	Branches     []string `json:"branches,omitempty"`
 	Grants       []Grant  `json:"grants,omitempty"`
 
-	repoGlob    glob.Glob
-	branchGlobs []glob.Glob
+	repoGlob    *pattern
+	branchGlobs []*pattern
 	// expanded is what Grants give, as rules of the other form. In these, grant is
 	// the index in Grants that they come from.
 	expanded []Rule
@@ -259,7 +258,7 @@ func (r *Rule) compile(i int, issues *issueList) {
 		return
 	}
 	if r.Repo != "*" {
-		g, err := glob.Compile(r.Repo)
+		g, err := compilePattern(r.Repo)
 		if err != nil {
 			issues.failf("invalid_pattern", at, "combine[%d]: invalid repo glob %q: %v", i, r.Repo, err)
 			return
@@ -295,7 +294,7 @@ func (r *Rule) compile(i int, issues *issueList) {
 			issues.failf("invalid_pattern", at, "combine[%d].branches[%d]: branch pattern must not be empty", i, j)
 			continue
 		}
-		bg, err := glob.Compile(br)
+		bg, err := compilePattern(br)
 		if err != nil {
 			issues.failf("invalid_pattern", at, "combine[%d].branches[%d]: invalid branch glob %q: %v", i, j, br, err)
 			continue

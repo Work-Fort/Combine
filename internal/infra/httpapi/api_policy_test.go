@@ -49,7 +49,13 @@ func newPolicyAPIWith(t *testing.T, st domain.Store, bootstrap policy.Bootstrap,
 // need to set headers or read response headers.
 func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) http.Handler {
 	t.Helper()
-	cfg := config.DefaultConfig()
+	return newPolicyRouterWithConfig(t, config.DefaultConfig(), st, bootstrap, beCfg, logger)
+}
+
+// newPolicyRouterWithConfig is newPolicyRouter with a server configuration,
+// whose data path it fills in.
+func newPolicyRouterWithConfig(t *testing.T, cfg *config.Config, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) http.Handler {
+	t.Helper()
 	cfg.DataPath = t.TempDir()
 
 	users := map[string]auth.Identity{}

@@ -13,7 +13,6 @@ import (
 	"charm.land/log/v2"
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/Work-Fort/Proto/wire"
-	"github.com/gobwas/glob"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -53,7 +52,7 @@ func (a BundleAssignment) equal(b BundleAssignment) bool {
 }
 
 // scopeMatcher is a compiled scope: every key must match.
-type scopeMatcher map[string]glob.Glob
+type scopeMatcher map[string]*pattern
 
 func compileScope(scope map[string]string) (scopeMatcher, error) {
 	m := make(scopeMatcher, len(scope))
@@ -61,7 +60,7 @@ func compileScope(scope map[string]string) (scopeMatcher, error) {
 		if strings.TrimSpace(scope[key]) == "" {
 			return nil, fmt.Errorf("scope %q: pattern must not be empty", key)
 		}
-		g, err := glob.Compile(scope[key])
+		g, err := compilePattern(scope[key])
 		if err != nil {
 			return nil, fmt.Errorf("scope %q: invalid pattern %q: %w", key, scope[key], err)
 		}

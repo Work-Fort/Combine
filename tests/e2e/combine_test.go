@@ -1093,8 +1093,8 @@ func TestWebhookCRUD(t *testing.T) {
 	client.CreateRepo(t, "webhook-test", false)
 
 	// Create webhook
-	wh := client.CreateWebhook(t, "webhook-test", "http://example.com/hook", []string{"push", "issue_opened"})
-	if wh["url"] != "http://example.com/hook" {
+	wh := client.CreateWebhook(t, "webhook-test", "http://8.8.8.8/hook", []string{"push", "issue_opened"})
+	if wh["url"] != "http://8.8.8.8/hook" {
 		t.Errorf("url = %v", wh["url"])
 	}
 	events, _ := wh["events"].([]any)
@@ -1109,7 +1109,7 @@ func TestWebhookCRUD(t *testing.T) {
 
 	// Get webhook
 	got := client.GetWebhook(t, "webhook-test", whID)
-	if got["url"] != "http://example.com/hook" {
+	if got["url"] != "http://8.8.8.8/hook" {
 		t.Errorf("get url = %v", got["url"])
 	}
 
@@ -1121,11 +1121,11 @@ func TestWebhookCRUD(t *testing.T) {
 
 	// Update webhook
 	updated := client.UpdateWebhook(t, "webhook-test", whID, map[string]any{
-		"url":    "http://example.com/hook2",
+		"url":    "http://8.8.8.8/hook2",
 		"events": []string{"push"},
 		"active": false,
 	})
-	if updated["url"] != "http://example.com/hook2" {
+	if updated["url"] != "http://8.8.8.8/hook2" {
 		t.Errorf("updated url = %v", updated["url"])
 	}
 	if updated["active"] != false {
@@ -1152,7 +1152,7 @@ func TestWebhookInvalidEvent(t *testing.T) {
 	client.CreateRepo(t, "webhook-invalid", false)
 
 	resp := client.DoRequest(t, "POST", "/api/v1/repos/webhook-invalid/webhooks", map[string]any{
-		"url":    "http://example.com/hook",
+		"url":    "http://8.8.8.8/hook",
 		"events": []string{"nonexistent_event"},
 	})
 	resp.Body.Close()

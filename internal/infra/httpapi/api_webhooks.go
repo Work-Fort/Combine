@@ -1,7 +1,10 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -83,6 +86,24 @@ func webhookToResponse(w *domain.Webhook, events []*domain.WebhookEvent) webhook
 	}
 }
 
+// checkWebhookURL applies the delivery rules to a URL about to be saved. It
+// answers 400 and returns false if they refuse it.
+func checkWebhookURL(w http.ResponseWriter, r *http.Request, rawURL string) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	err := webhook.ValidateWebhookURL(ctx, rawURL)
+	if err == nil {
+		return true
+	}
+	msg := err.Error()
+	// A lookup error names the DNS server, which callers need not know.
+	if dnsErr := (*net.DNSError)(nil); errors.As(err, &dnsErr) {
+		msg = webhook.ErrInvalidURL.Error() + ": cannot resolve hostname " + strconv.Quote(dnsErr.Name)
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+	return false
+}
+
 func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := domain.IdentityFromContext(ctx)
@@ -133,6 +154,10 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	repo, err := store.GetRepoByName(ctx, repoName)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "repository not found"})
+		return
+	}
+
+	if !checkWebhookURL(w, r, req.URL) {
 		return
 	}
 
@@ -280,6 +305,12 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	active := existing.Active
 	if req.Active != nil {
 		active = *req.Active
+	}
+
+	// Without a new URL, a webhook whose URL is refused by now can still be
+	// changed, for example deactivated.
+	if req.URL != nil && !checkWebhookURL(w, r, url) {
+		return
 	}
 
 	if err := store.UpdateWebhookByID(ctx, repo.ID, whID, url, ct, format, active); err != nil {
