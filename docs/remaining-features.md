@@ -79,6 +79,11 @@ already includes commit details (SHA, message, author, timestamp).
 Commit-issue linking handled by Flow's Combine adapter using push webhook
 data.
 
+Each webhook has a `format`: `legacy` (default) sends Combine's own payload,
+`standard` sends a [Standard Webhooks](https://www.standardwebhooks.com/) body
+(`type`, `timestamp`, `data`) with the `webhook-id` and `webhook-timestamp`
+headers. `standard` needs the `json` content type. Deliveries aren't signed.
+
 ## 9. MCP Bridge ✅
 
 [Design](2026-04-05-mcp-bridge-design.md) · [Plan](plans/2026-04-05-mcp-bridge-plan.md)

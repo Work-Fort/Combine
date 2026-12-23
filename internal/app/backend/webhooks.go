@@ -12,14 +12,17 @@ import (
 )
 
 // CreateWebhook creates a webhook for a repository.
-func (b *Backend) CreateWebhook(ctx context.Context, repo *domain.Repo, url string, contentType webhook.ContentType, events []webhook.Event, active bool) error {
+func (b *Backend) CreateWebhook(ctx context.Context, repo *domain.Repo, url string, contentType webhook.ContentType, format string, events []webhook.Event, active bool) error {
 	// Validate webhook URL to prevent SSRF attacks
 	if err := webhook.ValidateWebhookURL(url); err != nil {
 		return err //nolint:wrapcheck
 	}
+	if err := webhook.ValidateFormat(format, contentType); err != nil {
+		return err //nolint:wrapcheck
+	}
 
 	return b.store.Transaction(ctx, func(tx domain.Store) error {
-		lastID, err := tx.CreateWebhook(ctx, repo.ID, url, int(contentType), active)
+		lastID, err := tx.CreateWebhook(ctx, repo.ID, url, int(contentType), format, active)
 		if err != nil {
 			return err
 		}
@@ -104,14 +107,17 @@ func (b *Backend) ListWebhooks(ctx context.Context, repo *domain.Repo) ([]webhoo
 }
 
 // UpdateWebhook updates a webhook.
-func (b *Backend) UpdateWebhook(ctx context.Context, repo *domain.Repo, id int64, url string, contentType webhook.ContentType, updatedEvents []webhook.Event, active bool) error {
+func (b *Backend) UpdateWebhook(ctx context.Context, repo *domain.Repo, id int64, url string, contentType webhook.ContentType, format string, updatedEvents []webhook.Event, active bool) error {
 	// Validate webhook URL to prevent SSRF attacks
 	if err := webhook.ValidateWebhookURL(url); err != nil {
 		return err
 	}
+	if err := webhook.ValidateFormat(format, contentType); err != nil {
+		return err
+	}
 
 	return b.store.Transaction(ctx, func(tx domain.Store) error {
-		if err := tx.UpdateWebhookByID(ctx, repo.ID, id, url, int(contentType), active); err != nil {
+		if err := tx.UpdateWebhookByID(ctx, repo.ID, id, url, int(contentType), format, active); err != nil {
 			return err
 		}
 

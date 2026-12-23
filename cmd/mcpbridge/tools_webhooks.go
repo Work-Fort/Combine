@@ -11,7 +11,7 @@ import (
 func registerWebhookTools(s *server.MCPServer, client *apiClient) {
 	s.AddTool(
 		mcp.NewTool("list_webhooks",
-			mcp.WithDescription("List webhooks for a repository"),
+			mcp.WithDescription("List webhooks for a repository, with their events, content type and format"),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -34,6 +34,7 @@ func registerWebhookTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithString("url", mcp.Required(), mcp.Description("Webhook URL")),
 			mcp.WithArray("events", mcp.Description("Events to trigger on"), mcp.WithStringItems()),
 			mcp.WithString("content_type", mcp.Description("Content type (json or form)")),
+			mcp.WithString("format", mcp.Description("Body format: legacy (default, Combine's own payload) or standard (Standard Webhooks body; needs content type json)"), mcp.Enum("legacy", "standard")),
 			mcp.WithBoolean("active", mcp.Description("Whether the webhook is active")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -56,6 +57,9 @@ func registerWebhookTools(s *server.MCPServer, client *apiClient) {
 			}
 			if v := request.GetString("content_type", ""); v != "" {
 				payload["content_type"] = v
+			}
+			if v := request.GetString("format", ""); v != "" {
+				payload["format"] = v
 			}
 			body, status, err := client.do(ctx, "POST", fmt.Sprintf("/api/v1/repos/%s/webhooks", repo), payload)
 			if err != nil {

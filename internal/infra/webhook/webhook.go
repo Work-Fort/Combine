@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/google/go-querystring/query"
 	"github.com/google/uuid"
 
@@ -93,29 +95,57 @@ func do(ctx context.Context, url, method string, headers http.Header, body io.Re
 	return res, nil
 }
 
-// SendWebhook sends a webhook event.
-func SendWebhook(ctx context.Context, w domain.Webhook, event Event, payload interface{}) error {
-	var buf bytes.Buffer
-	datastore := domain.StoreFromContext(ctx)
-
+// encodeBody encodes payload as the request body of w. standard reports
+// whether the body is a Standard Webhooks body.
+func encodeBody(w domain.Webhook, payload any, at time.Time) (body []byte, standard bool, err error) {
 	contentType := ContentType(w.ContentType) //nolint:gosec
+	if err := ValidateFormat(w.Format, contentType); err != nil {
+		return nil, false, err
+	}
+	// A redelivery sends the stored body again, in the format it was stored in.
+	raw, stored := payload.(json.RawMessage)
+	if stored {
+		_, _, err := wire.PeekStandardWebhook(raw)
+		standard = err == nil
+	} else if w.Format == domain.WebhookFormatStandard {
+		event, ok := payload.(EventPayload)
+		if !ok {
+			return nil, false, fmt.Errorf("%w: no Standard Webhooks payload for %T", ErrInvalidEvent, payload)
+		}
+		body, err := MarshalStandardWebhook(event, at)
+		return body, true, err
+	}
+
+	var buf bytes.Buffer
 	switch contentType {
 	case ContentTypeJSON:
 		if err := json.NewEncoder(&buf).Encode(payload); err != nil {
-			return err
+			return nil, false, err
 		}
 	case ContentTypeForm:
 		v, err := query.Values(payload)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		buf.WriteString(v.Encode()) //nolint: errcheck
 	default:
-		return ErrInvalidContentType
+		return nil, false, ErrInvalidContentType
+	}
+	return buf.Bytes(), standard, nil
+}
+
+// SendWebhook sends a webhook event.
+func SendWebhook(ctx context.Context, w domain.Webhook, event Event, payload interface{}) error {
+	datastore := domain.StoreFromContext(ctx)
+
+	now := time.Now()
+	body, standard, err := encodeBody(w, payload, now)
+	if err != nil {
+		return err
 	}
 
 	headers := http.Header{}
-	headers.Add("Content-Type", contentType.String())
+	headers.Add("Content-Type", ContentType(w.ContentType).String()) //nolint:gosec
 	headers.Add("User-Agent", "SoftServe/"+version.Version)
 	headers.Add("X-SoftServe-Event", event.String())
 
@@ -125,9 +155,13 @@ func SendWebhook(ctx context.Context, w domain.Webhook, event Event, payload int
 	}
 
 	headers.Add("X-SoftServe-Delivery", id.String())
+	if standard {
+		headers.Add(wire.HeaderWebhookID, id.String())
+		headers.Add(wire.HeaderWebhookTimestamp, strconv.FormatInt(now.Unix(), 10))
+	}
 
-	reqBody := buf.String()
-	res, reqErr := do(ctx, w.URL, http.MethodPost, headers, bytes.NewReader([]byte(reqBody)))
+	reqBody := string(body)
+	res, reqErr := do(ctx, w.URL, http.MethodPost, headers, bytes.NewReader(body))
 	var reqHeaders string
 	for k, v := range headers {
 		reqHeaders += k + ": " + v[0] + "\n"
