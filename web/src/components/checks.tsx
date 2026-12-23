@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { api, APIError, qs, repoPath } from '../client';
-import { createResource } from '../lib/resource';
+import { createGet } from '../lib/resource';
 import type { ForgeCheck, ForgeChecks, ForgeJobLog } from '../types';
 import { describeError, EmptyState, ErrorState, LoadingRows, Time } from './common';
 
@@ -20,9 +20,8 @@ function failed(c: ForgeCheck): boolean {
 
 /** CI checks of a commit on the upstream forge, with logs and re-runs. */
 export function ChecksPanel(props: { repo: string; sha?: string }) {
-  const [checks, { refetch }] = createResource(
-    () => (props.sha ? { repo: props.repo, sha: props.sha } : null),
-    (s) => api.get<ForgeChecks>(`/repos/${repoPath(s.repo)}/ci/checks${qs({ sha: s.sha })}`),
+  const [checks, { refetch }] = createGet<ForgeChecks>(() =>
+    props.sha ? `/repos/${repoPath(props.repo)}/ci/checks${qs({ sha: props.sha })}` : null,
   );
   const [log, setLog] = createSignal<{ check: ForgeCheck; data?: ForgeJobLog; error?: unknown; full?: boolean } | null>(null);
   const [rerun, setRerun] = createSignal<{ runId: number; state: 'busy' | 'done' | 'error'; message?: string } | null>(null);

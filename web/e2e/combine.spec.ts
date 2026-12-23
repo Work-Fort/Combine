@@ -81,6 +81,67 @@ test('PR index: filters live in the URL, server pagination and empty states', as
   await expect(page.locator('void-empty')).toContainText('No closed pull requests in documentation');
 });
 
+test('PR index: CI states that are not known yet fill in without a reload, asked for once', async ({ page }) => {
+  await installMockAPI(page);
+  await page.clock.install();
+  // Combine has not read any state yet; the one of #7 is known the second time, the others never.
+  let asked = 0;
+  await page.route('**/api/v1/pulls?**', async (route) => {
+    asked++;
+    const known = asked > 1;
+    const items = [7, 8].map((number) => ({
+      repo: 'combine',
+      number,
+      title: `change ${number}`,
+      status: 'open',
+      source_branch: `b${number}`,
+      target_branch: 'master',
+      author: { id: 'u', username: 'dev' },
+      ci_state: known && number === 7 ? 'success' : 'unknown',
+    }));
+    await route.fulfill({ json: items, headers: { 'X-Total-Count': '2' } });
+  });
+  await page.goto('/combine');
+  const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
+  await expect(rows).toHaveCount(2);
+  const ci = rows.first().locator('td').nth(3);
+  await expect(ci).toHaveText('—');
+  await rows.first().evaluate((el) => ((el as HTMLElement & { kept?: boolean }).kept = true));
+  expect(asked).toBe(1);
+
+  await page.clock.runFor(5_000);
+  await expect(ci).toHaveText('passing');
+  await expect(rows.nth(1).locator('td').nth(3)).toHaveText('—');
+  // The badge filled in inside the same row.
+  expect(await rows.first().evaluate((el) => (el as HTMLElement & { kept?: boolean }).kept)).toBe(true);
+  await page.clock.runFor(60_000);
+  expect(asked).toBe(2);
+});
+
+test('pages seen before show their data at once while it is fetched again', async ({ page }) => {
+  await open(page, '/combine');
+  const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
+  const heading = (name: string) => page.getByRole('heading', { level: 1, name });
+  await expect(rows).toHaveCount(25);
+  await page.locator('void-table[aria-label="Repositories"]').getByRole('link', { name: 'combine', exact: true }).click();
+  await expect(heading('combine')).toBeVisible();
+  await expect(page.locator('.cmb-loading')).toHaveCount(0);
+
+  // From here on the API does not answer.
+  let held = 0;
+  await page.route('**/api/v1/**', () => {
+    held++;
+  });
+  await page.goBack();
+  await expect(rows).toHaveCount(25);
+  await expect(page.locator('.cmb-loading')).toHaveCount(0);
+  await page.goForward();
+  await expect(heading('combine')).toBeVisible();
+  await expect(page.getByRole('link', { name: /#42 fix\(httpapi\)/ })).toBeVisible();
+  await expect(page.locator('.cmb-loading')).toHaveCount(0);
+  expect(held).toBeGreaterThan(0);
+});
+
 for (const width of [390, 800, 1440, 1920]) {
   test(`PR index: a long title stays inside its cell at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

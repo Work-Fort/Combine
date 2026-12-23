@@ -2,14 +2,14 @@
 import { For, Show } from 'solid-js';
 import { api, qs, repoPath } from '../client';
 import { firstLine } from '../lib/format';
-import { createResource } from '../lib/resource';
+import { createGet } from '../lib/resource';
 import type { CommitDetail, DiffFile } from '../types';
 import { Breadcrumbs, ErrorState, Link, LoadingRows, Sha, Time } from './common';
 import { DiffViewer } from './diff-viewer';
 
 export function CommitView(props: { repo: string; sha: string }) {
   const path = () => `/repos/${repoPath(props.repo)}/commits/${encodeURIComponent(props.sha)}`;
-  const [detail, { refetch }] = createResource(path, (p) => api.get<CommitDetail>(p));
+  const [detail, { refetch }] = createGet<CommitDetail>(path);
   const loadFull = async (file: string): Promise<DiffFile | undefined> => {
     const d = await api.get<CommitDetail>(`${path()}${qs({ path: file, full: 'true' })}`);
     return d.diff.files.find((f) => f.path === file || f.old_path === file);

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
-import { api, qs } from '../client';
+import { api, apiURL, qs } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { FLOW_PROBLEM_TEXT } from '../lib/flow';
 import { useNav, type Query } from '../lib/nav';
-import { createResource } from '../lib/resource';
+import { createGet, createResource } from '../lib/resource';
 import type { CIState, Repo, RepoPullRequest, ReviewState } from '../types';
 import { AttentionList, createAttention } from './attention';
 import { EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Time } from './common';
@@ -49,7 +49,10 @@ export const PULLS_PAGE_SIZE = 25;
 /** How long typing in the search waits before it updates the URL (ms). */
 const SEARCH_DEBOUNCE = 300;
 
-const CI_BADGE: Record<CIState, { color: 'success' | 'error' | 'caution'; label: string }> = {
+/** How long the index waits before it asks once more for CI states that were not known yet (ms). */
+export const CI_STATE_DELAY = 4000;
+
+const CI_BADGE: Partial<Record<CIState, { color: 'success' | 'error' | 'caution'; label: string }>> = {
   success: { color: 'success', label: 'passing' },
   failing: { color: 'error', label: 'failing' },
   pending: { color: 'caution', label: 'pending' },
@@ -116,9 +119,32 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
     setPage: (n) => nav.setQuery({ page: n > 1 ? String(n) : null }, { replace: true }),
   });
 
+  const pullsPath = () =>
+    !attention.active() && `/pulls${qs({ status: status(), repo: repo(), q: q(), page: page(), limit: PULLS_PAGE_SIZE })}`;
+
+  // Combine lists pull requests without waiting for the forge, and reads the
+  // CI states it doesn't know in the background: ask for them again, once.
+  let ciTimer: ReturnType<typeof setTimeout> | undefined;
+  let ciAsked: string | undefined;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(ciTimer);
+  });
+
   const [pulls, { refetch }] = createResource(
-    () => !attention.active() && `/pulls${qs({ status: status(), repo: repo(), q: q(), page: page(), limit: PULLS_PAGE_SIZE })}`,
-    (path) => api.page<RepoPullRequest>(path),
+    pullsPath,
+    async (path: string) => {
+      clearTimeout(ciTimer);
+      if (path !== ciAsked) ciAsked = undefined;
+      const res = await api.page<RepoPullRequest>(path);
+      if (!disposed && path === pullsPath() && path !== ciAsked && res.items.some((pr) => pr.ci_state === 'unknown')) {
+        ciAsked = path;
+        ciTimer = setTimeout(() => void refetch(), CI_STATE_DELAY);
+      }
+      return res;
+    },
+    apiURL,
   );
 
   const emptyTitle = () => {
@@ -246,34 +272,34 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={res().items}>
+                    <For each={res().items} keyed={(pr: RepoPullRequest) => `${pr.repo}#${pr.number}`}>
                       {(pr) => (
                         <tr>
                           <td>
                             <void-row-text>
-                              <Link to={{ kind: 'pull', repo: pr.repo, number: pr.number }}>
-                                <span class="cmb-muted">#{pr.number}</span> {pr.title}
+                              <Link to={{ kind: 'pull', repo: pr().repo, number: pr().number }}>
+                                <span class="cmb-muted">#{pr().number}</span> {pr().title}
                               </Link>
                               <span data-void-type="caption">
-                                <code>{pr.source_branch}</code> → <code>{pr.target_branch}</code>
-                                <Show when={pr.author?.username}> · {pr.author.username}</Show>
+                                <code>{pr().source_branch}</code> → <code>{pr().target_branch}</code>
+                                <Show when={pr().author?.username}> · {pr().author.username}</Show>
                               </span>
                             </void-row-text>
                           </td>
                           <td>
-                            <Link to={{ kind: 'repo', repo: pr.repo }}>{pr.repo}</Link>
+                            <Link to={{ kind: 'repo', repo: pr().repo }}>{pr().repo}</Link>
                           </td>
                           <td>
-                            <PullStatusBadge status={pr.status} />
+                            <PullStatusBadge status={pr().status} />
                           </td>
                           <td>
-                            <CICell state={pr.ci_state} />
+                            <CICell state={pr().ci_state} />
                           </td>
                           <td>
-                            <ReviewCell state={pr.review_state} />
+                            <ReviewCell state={pr().review_state} />
                           </td>
                           <td>
-                            <Time iso={pr.updated_at} />
+                            <Time iso={pr().updated_at} />
                           </td>
                         </tr>
                       )}
@@ -292,10 +318,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
 
 export function Home() {
   const [filter, setFilter] = createSignal('');
-  const [repos, { refetch: refetchRepos }] = createResource(
-    () => true,
-    () => api.get<Repo[]>('/repos'),
-  );
+  const [repos, { refetch: refetchRepos }] = createGet<Repo[]>(() => '/repos');
 
   const filtered = createMemo(() => {
     const f = filter().trim().toLowerCase();
