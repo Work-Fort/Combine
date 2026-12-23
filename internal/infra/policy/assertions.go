@@ -167,51 +167,26 @@ func (t *Teams) callerNamed(name string) Caller {
 }
 
 // sources returns every grant in the document that lets c exercise capability on
-// resource. Unlike in Can, a grant with a scope key that resource lacks does not
-// count, so one for some branches never looks like one for all.
+// resource, as eval decides it. Unlike in Can, a grant with a scope key that
+// resource lacks does not count, so one for some branches never looks like one
+// for all.
 func (p *Policy) sources(c Caller, capability string, resource map[string]string) []*policyv1.GrantSource {
 	c = p.settle(c)
 	groups := p.groupSet(c)
-	keys := sharedCapabilityOf(capability).scopeKeys
 
 	var out []*policyv1.GrantSource
 	if !explicitOnly(capability) && p.WithBootstrap(Bootstrap{}).IsSuperAdmin(c) {
 		out = append(out, &policyv1.GrantSource{Kind: "super_admin", MatchedPrincipal: groupPrefix + SuperAdminGroup})
 	}
-	for i := range p.Combine {
-		r := &p.Combine[i]
-		matched := p.matchingPrincipal(r.Principals, c, groups)
-		if matched == "" {
+	for h := range p.hits(capability, targetOf(capability, resource)) {
+		if h.stale {
 			continue
 		}
-		for _, g := range r.sharedGrants() {
-			caps, err := Grant{Permission: g.GetPermission()}.capabilities()
-			if err != nil || !slices.Contains(caps, capability) && (g.GetPermission() != "*" || explicitOnly(capability)) {
-				continue
-			}
-			scope, err := compileScope(g.GetScope())
-			if err != nil || !scope.matchesResource(keys, resource) {
-				continue
-			}
-			out = append(out, &policyv1.GrantSource{Kind: "rule", Rule: r.sourceName(i), MatchedPrincipal: matched, Grant: g})
-		}
-	}
-	for _, s := range p.bundleGrants(c, groups, capability, resource[scopeRepo], resource[scopeBranch], false).Sources {
-		if scopeWithin(s.GetGrant().GetScope(), resource) && scopeWithin(s.GetAssignmentScope(), resource) {
-			out = append(out, s)
+		if matched := p.matchingPrincipal(h.principals, c, groups); matched != "" {
+			out = append(out, h.source(matched))
 		}
 	}
 	return out
-}
-
-// scopeWithin reports whether resource has every key of scope.
-func scopeWithin(scope, resource map[string]string) bool {
-	for key := range scope {
-		if resource[key] == "" {
-			return false
-		}
-	}
-	return true
 }
 
 // NeedsHive reports whether rules or bundle assignments of p depend on teams or

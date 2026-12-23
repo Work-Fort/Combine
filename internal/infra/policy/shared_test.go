@@ -102,6 +102,13 @@ func TestSharedGrants(t *testing.T) {
 			"web apps by suffix", `"repo": "*/app_1", "capabilities": ["bundle:upload", "repo:read"]`,
 			[]string{"combine:bundle:upload bundle=*/app_1", "combine:repo:read repo=*/app_1"},
 		},
+		{"both repositories and web apps", `"repo": "b*", "capabilities": ["repo:read", "bundle:read"]`, []string{
+			"combine:repo:read repo=b*", "combine:bundle:read bundle=*",
+		}},
+		{
+			"one of both", `"repo": "{flow,bundle:prj_2/*}", "capabilities": ["repo:write", "bundle:promote"], "branches": ["x"]`,
+			[]string{"combine:repo:write branch=x repo={flow,bundle:prj_2/*}", "combine:bundle:promote bundle=prj_2/*"},
+		},
 		{
 			"upload on a repository never applies", `"repo": "prj_1/*", "capabilities": ["bundle:upload"]`,
 			[]string{"combine:bundle:upload repo=prj_1/*"},

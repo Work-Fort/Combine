@@ -255,11 +255,11 @@ func TestEvalSources(t *testing.T) {
 		},
 		{
 			name: "unusual pattern for a web app", pol: fresh, resource: map[string]string{"bundle": "prj_1/a"}, who: "odd-b", capab: "bundle:read",
-			want: "odd-b rule/rules[12]:odd-b:combine:bundle:read{repo=b*}",
+			want: "odd-b rule/rules[12]:odd-b:combine:bundle:read{bundle=*}",
 		},
 		{
 			name: "unusual pattern anywhere", pol: fresh, anywhere: true, who: "odd-b", capab: "bundle:read",
-			want: "odd-b rule/rules[12]:odd-b:combine:bundle:read{repo=b*}",
+			want: "odd-b rule/rules[12]:odd-b:combine:bundle:read{bundle=*}",
 		},
 		{name: "central assignment", pol: fresh, who: "boss", capab: "policy:admin", want: "boss bundle/adminshive:role-admins:boss:*:policy:admin{}"},
 		{name: "stale bundles", pol: stale, who: "boss", capab: "policy:admin", want: "bossbundles_stale"},

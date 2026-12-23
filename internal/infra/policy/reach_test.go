@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gobwas/glob"
@@ -54,5 +55,56 @@ func TestReachedBy(t *testing.T) {
 				t.Errorf("%q does not match the example %q", c.pattern, k.example)
 			}
 		}
+	}
+}
+
+func TestWebAppPattern(t *testing.T) {
+	apps := []string{"p/a", "p/b", "prj_1/a", "prj_1/x-api", "prj_2/a", "u/a", "x/undle", "b/bundle", "p/a-b", "p/a.b", "q/e"}
+	for pattern, want := range map[string]string{
+		"*":                          "*",
+		"**":                         "**",
+		"b*":                         "*",
+		"bundle*":                    "*",
+		"bundle:*":                   "*",
+		"*:*":                        "*",
+		"bundle:p/a":                 "p/a",
+		"*/a":                        "*/a",
+		"*u*":                        "*",
+		"*a":                         "*a",
+		"{flow,bundle:prj_2/*}":      "prj_2/*",
+		"{bundle:p,bundle:prj_1}/a":  "{p/a,prj_1/a}",
+		"{b,c}{undle,}:{p,q}/[!b-d]": "{p,q}/[!b-d]",
+		"?undle?p/?":                 "p/?",
+		"[a-c]undle[:]p/[ab]*":       "p/[ab]*",
+		"[!f]*/a":                    "*/a",
+		"{bundle:p/*,*/a}":           "{*/a,p/*}",
+		"{b*,bundle:p/a}":            "*",
+		`bundle:p/a[\b-]b`:           "p/a[-b]b",
+		`{x\,,bundle:}p/a`:           "p/a",
+		"prj_1/*":                    "",
+		"flow":                       "",
+		"bundles*":                   "",
+		"bundle:prj_1":               "",
+		"[!b]*":                      "",
+		"[a":                         "",
+	} {
+		got := webAppPattern(pattern)
+		if got != want {
+			t.Errorf("%q: web apps %q, want %q", pattern, got, want)
+		}
+		if pattern == "[a" {
+			continue
+		}
+		whole := glob.MustCompile(pattern)
+		for _, app := range apps {
+			match := got != "" && glob.MustCompile(got).Match(app)
+			if match != whole.Match(bundleTargetPrefix+app) {
+				t.Errorf("%q as %q matches %s = %t", pattern, got, app, match)
+			}
+		}
+	}
+	// Alternatives do not multiply.
+	if got := webAppPattern(strings.Repeat("{,}", 40) + "b*"); got != "*" {
+		t.Errorf("many alternatives: %q", got)
 	}
 }

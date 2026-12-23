@@ -70,17 +70,6 @@ func compileScope(scope map[string]string) (scopeMatcher, error) {
 	return m, nil
 }
 
-// matchesResource reports whether every key of m is one of keys and matches its
-// value in resource, which must have one.
-func (m scopeMatcher) matchesResource(keys []string, resource map[string]string) bool {
-	for key, pattern := range m {
-		if value := resource[key]; value == "" || !slices.Contains(keys, key) || !pattern.Match(value) {
-			return false
-		}
-	}
-	return true
-}
-
 // matches reports whether every key of m is one of keys, those that narrow the
 // checked capability, and matches t. A key that is not supported is never ignored.
 func (m scopeMatcher) matches(keys []string, t target) bool {
