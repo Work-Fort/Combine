@@ -78,6 +78,13 @@ func TestForgeCI(t *testing.T) {
 			reruns++
 			mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
+		case r.URL.Path == "/repos/acme/app/actions/runs/901/cancel" && r.Method == http.MethodPost,
+			r.URL.Path == "/repos/acme/app/actions/runs/901/force-cancel" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/repos/acme/app/actions/runs/900/cancel" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"message":"Cannot cancel a workflow run that is completed."}`))
 		case r.URL.Path == "/repos/acme/app/actions/workflows/check.yml/dispatches" && r.Method == http.MethodPost:
 			var body struct {
 				Ref    string            `json:"ref"`
@@ -196,6 +203,23 @@ func TestForgeCI(t *testing.T) {
 		t.Errorf("GitHub got %d re-runs, want 2", reruns)
 	}
 	mu.Unlock()
+
+	// Cancelling needs repo:write and a run that has not finished.
+	if out, err := cli("flow", "cancel", "app", "--run", "901"); err == nil || !strings.Contains(out, "403") {
+		t.Fatalf("flow cancelled a run: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "cancel", "app", "--run", "901"); err != nil || out != "cancelling run 901\n" {
+		t.Fatalf("cancel: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "cancel", "app", "--run", "901", "--force"); err != nil || out != "force-cancelling run 901\n" {
+		t.Fatalf("cancel --force: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "cancel", "app", "--run", "900"); err == nil || !strings.Contains(out, "409") || !strings.Contains(out, "run already finished") {
+		t.Fatalf("cancel of a finished run: %v\n%s", err, out)
+	}
+	if out, err := cli("lead", "cancel", "app", "--run", "999"); err == nil || !strings.Contains(out, "404") {
+		t.Fatalf("cancel of an unknown run: %v\n%s", err, out)
+	}
 
 	// Starting a workflow needs repo:write and reports the run.
 	if out, err := cli("flow", "dispatch", "app", "check.yml", "--ref", "topic"); err == nil || !strings.Contains(out, "403") {

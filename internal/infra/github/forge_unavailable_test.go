@@ -166,6 +166,12 @@ func TestForgeWritesAreNotRetried(t *testing.T) {
 		{"POST", "/repos/acme/app/actions/runs/900/rerun-failed-jobs", func(f *Forge) error {
 			return f.RerunFailedJobs(t.Context(), appRef, 900)
 		}},
+		{"POST", "/repos/acme/app/actions/runs/900/cancel", func(f *Forge) error {
+			return f.CancelRun(t.Context(), appRef, 900, false)
+		}},
+		{"POST", "/repos/acme/app/actions/runs/900/force-cancel", func(f *Forge) error {
+			return f.CancelRun(t.Context(), appRef, 900, true)
+		}},
 		{"POST", "/repos/acme/app/actions/workflows/check.yml/dispatches", func(f *Forge) error {
 			_, err := f.DispatchWorkflow(t.Context(), appRef, domain.ForgeDispatch{Workflow: "check.yml", Ref: "main"})
 			return err

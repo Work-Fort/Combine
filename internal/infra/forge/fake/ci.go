@@ -10,6 +10,12 @@ import (
 
 var _ domain.ForgeCI = (*Forge)(nil)
 
+// Cancel is a cancelled workflow run.
+type Cancel struct {
+	RunID int64
+	Force bool
+}
+
 // ciState is the CI state of a repository.
 type ciState struct {
 	prs    map[int]string
@@ -21,6 +27,9 @@ type ciState struct {
 	// deny, when set, is the permission every CI call lacks.
 	deny     string
 	rerunErr error
+
+	cancels   []Cancel
+	cancelErr error
 
 	workflows   map[string]*domain.ForgeRun
 	dispatches  []domain.ForgeDispatch
@@ -96,6 +105,18 @@ func (f *Forge) SetRerunError(ref domain.ForgeRepoRef, err error) {
 func (f *Forge) Reruns(ref domain.ForgeRepoRef) []int64 {
 	var out []int64
 	f.editCI(ref, func(c *ciState) { out = clone(c.reruns) })
+	return out
+}
+
+// SetCancelError makes CancelRun fail with err; nil lets it succeed.
+func (f *Forge) SetCancelError(ref domain.ForgeRepoRef, err error) {
+	f.editCI(ref, func(c *ciState) { c.cancelErr = err })
+}
+
+// Cancels returns the workflow runs that were cancelled, in order.
+func (f *Forge) Cancels(ref domain.ForgeRepoRef) []Cancel {
+	var out []Cancel
+	f.editCI(ref, func(c *ciState) { out = clone(c.cancels) })
 	return out
 }
 
@@ -239,6 +260,29 @@ func (f *Forge) RerunFailedJobs(ctx context.Context, ref domain.ForgeRepoRef, ru
 		return c.rerunErr
 	}
 	c.reruns = append(c.reruns, runID)
+	return nil
+}
+
+// CancelRun implements domain.ForgeCI. The run keeps its state, like one that
+// has not stopped yet.
+func (f *Forge) CancelRun(ctx context.Context, ref domain.ForgeRepoRef, runID int64, force bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if c.cancelErr != nil {
+		return c.cancelErr
+	}
+	run, ok := c.runs[runID]
+	if !ok {
+		return fmt.Errorf("%w: run %d", domain.ErrForgeNotFound, runID)
+	}
+	if run.Completed() {
+		return fmt.Errorf("%w: run %d", domain.ErrForgeCIRunFinished, runID)
+	}
+	c.cancels = append(c.cancels, Cancel{RunID: runID, Force: force})
 	return nil
 }
 

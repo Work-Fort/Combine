@@ -18,18 +18,19 @@ import (
 const ciTimeout = 3 * time.Minute
 
 // NewCICmd returns the ci command, which reads check results and job logs
-// from a repository's upstream forge (GitHub), re-runs failed jobs and starts workflows.
+// from a repository's upstream forge (GitHub), re-runs failed jobs, and starts
+// workflows and cancels their runs.
 func NewCICmd() *cobra.Command {
 	opts := &cliOptions{}
 	cmd := &cobra.Command{
 		Use:   "ci",
-		Short: "Read CI checks and job logs on a repository's upstream forge (GitHub), re-run failed jobs and start workflows",
+		Short: "Read CI checks and job logs on a repository's upstream forge (GitHub), re-run failed jobs, start workflows and cancel runs",
 		Long: `Read the CI results of a commit or pull request on a repository's upstream forge,
-read the logs of failed jobs, re-run them, and start workflows by hand. Combine calls the forge with the
+read the logs of failed jobs, re-run them, start workflows by hand and cancel runs. Combine calls the forge with the
 repository's upstream token, which never leaves the daemon.`,
 	}
 	opts.bindPersistentFlags(cmd)
-	cmd.AddCommand(newCIChecksCmd(opts), newCILogsCmd(opts), newCIRerunCmd(opts), newCIDispatchCmd(opts))
+	cmd.AddCommand(newCIChecksCmd(opts), newCILogsCmd(opts), newCIRerunCmd(opts), newCICancelCmd(opts), newCIDispatchCmd(opts))
 	return cmd
 }
 
@@ -193,6 +194,54 @@ at most twice through Combine; runs still in progress are refused.`,
 		},
 	}
 	cmd.Flags().Int64Var(&run, "run", 0, "Workflow run ID (from combine ci checks)")
+	return cmd
+}
+
+func newCICancelCmd(opts *cliOptions) *cobra.Command {
+	var run int64
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "cancel <repo> --run <id> [--force]",
+		Short: "Cancel a workflow run (repo:write)",
+		Long: `Cancel a GitHub Actions workflow run that has not finished. GitHub stops it some
+time after accepting the request. If the run ignores a normal cancel, use --force,
+which also skips steps and jobs that run even when cancelled, such as those with
+if: always(). The repository's upstream token needs Actions: read and write.`,
+		Example: "  combine ci cancel org/repo --run 987654",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			if run <= 0 {
+				return fmt.Errorf("--run is required")
+			}
+			client, err := opts.ciClient()
+			if err != nil {
+				return err
+			}
+			var res struct {
+				RunID int64 `json:"run_id"`
+				Force bool  `json:"force"`
+			}
+			path := apiclient.RepoPath(args[0]) + "/ci/runs/" + strconv.FormatInt(run, 10) + "/cancel"
+			if force {
+				path += "?force=true"
+			}
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, path, nil, &res)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			verb := "cancelling"
+			if res.Force {
+				verb = "force-cancelling"
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s run %d\n", verb, res.RunID)
+			return err
+		},
+	}
+	cmd.Flags().Int64Var(&run, "run", 0, "Workflow run ID (from combine ci checks)")
+	cmd.Flags().BoolVar(&force, "force", false, "Force-cancel a run that ignores a normal cancel")
 	return cmd
 }
 

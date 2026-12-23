@@ -41,6 +41,7 @@ var noJSONBody = []string{
 	"POST /api/v1/bundles/uploads/{upload}/complete",
 	"POST /api/v1/bundles/cleanup",
 	"POST /api/v1/repos/{repo:.+}/ci/runs/{run_id:[0-9]+}/rerun-failed",
+	"POST /api/v1/repos/{repo:.+}/ci/runs/{run_id:[0-9]+}/cancel",
 	"PUT /api/v1/policy/groups/{group}/members/{principal}",
 	"DELETE /api/v1/policy/groups/{group}/members/{principal}",
 	"DELETE /api/v1/policy/groups/{group}",

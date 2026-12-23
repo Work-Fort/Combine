@@ -15,8 +15,8 @@ import (
 )
 
 // registerCITools registers the tools for CI results on a repository's
-// upstream forge (GitHub): checks, job logs, re-runs of failed jobs and
-// starting workflows.
+// upstream forge (GitHub): checks, job logs, re-runs of failed jobs,
+// starting workflows and cancelling their runs.
 func registerCITools(s *server.MCPServer, client *apiClient) {
 	s.AddTool(
 		mcp.NewTool("list_ci_checks",
@@ -97,6 +97,35 @@ func registerCITools(s *server.MCPServer, client *apiClient) {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			body, status, err := client.do(ctx, "POST", fmt.Sprintf("%s/ci/runs/%d/rerun-failed", apiclient.RepoPath(repo), run), nil)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			return toolResult(body, status), nil
+		},
+	)
+
+	s.AddTool(
+		mcp.NewTool("cancel_ci_run",
+			mcp.WithDescription("Cancel a workflow run on a repository's upstream forge (GitHub). Returns {repo, run_id, force} once the "+
+				"forge accepted it; the run stops some time later. Finished runs are refused. Needs repo:write."),
+			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
+			mcp.WithNumber("run", mcp.Required(), mcp.Description("Workflow run ID, from list_ci_checks")),
+			mcp.WithBoolean("force", mcp.Description("Force-cancel a run that ignores a normal cancel (default false)")),
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			repo, err := request.RequireString("repo")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			run, err := request.RequireInt("run")
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			path := fmt.Sprintf("%s/ci/runs/%d/cancel", apiclient.RepoPath(repo), run)
+			if request.GetBool("force", false) {
+				path += "?force=true"
+			}
+			body, status, err := client.do(ctx, "POST", path, nil)
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
