@@ -2,6 +2,8 @@ package bundles
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +148,61 @@ func TestPromoteNeedsReceipt(t *testing.T) {
 		_, err := e.svc.Promotion(e.Context(), live)
 		wantCode(e, err, CodeNotPromoted)
 	})
+}
+
+// A build whose files are gone, as after a restore, can't go live until it is
+// uploaded again. What is live already stays live.
+func TestPromoteNeedsFiles(t *testing.T) {
+	for name, damage := range map[string]func(path string) error{
+		"missing":    os.Remove,
+		"wrong size": func(path string) error { return os.Truncate(path, 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			onStores(t, func(e *env) {
+				a, b := e.build("job1", commitA, "one", "shared"), e.build("job2", commitB, "two", "shared")
+				first := e.promote(target(a, "live", 0), 1)
+				lose := func(content string) {
+					e.Helper()
+					if err := damage(e.svc.objectPath("prj_1", sum(content))); err != nil {
+						e.Fatal(err)
+					}
+				}
+				refused := func(r *combinev1.WebBundleReleaseTarget) {
+					e.Helper()
+					_, err := e.svc.Promote(e.Context(), r, "flow")
+					wantCode(e, err, CodeNoReceipt)
+					if err != nil && !strings.Contains(err.Error(), "1 of 2 files of this build are missing or damaged; upload the build again with a new job") {
+						e.Errorf("message = %v", err)
+					}
+				}
+
+				lose("two")
+				refused(target(b, "live", 1))
+				refused(target(b, "preview", 0))
+				e.live(first)
+				// A stale request still learns what is live.
+				e.stale(target(b, "live", 0), first)
+
+				// The live build lost a file too: it stays live, and repeating its
+				// promotion still succeeds.
+				lose("one")
+				if again := e.promote(target(a, "live", 0), 1); !proto.Equal(again, first) {
+					e.Errorf("repeated = %v, want %v", again, first)
+				}
+				refused(target(a, "live", 1))
+				e.live(first)
+
+				// Doing what the message says helps.
+				req := request("job3", commitB, bundle("two", "shared"))
+				req.AppId, req.GameId = "app_1", ""
+				up := e.begin(req)
+				e.missing(up, "two")
+				e.put(up.GetUploadId(), "two")
+				e.complete(up.GetUploadId())
+				e.live(e.promote(target(b, "live", 1), 2))
+			})
+		})
+	}
 }
 
 // Of several promotions that expect the same revision, one wins.

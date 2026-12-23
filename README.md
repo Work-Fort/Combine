@@ -298,7 +298,8 @@ defines the digest, the path rules and the error codes.
   `live`. It names the revision it replaces, 0 for the first one, and gets
   `409 stale_revision` if that is not the current one. Repeating the request that
   made the live revision changes nothing. Rolling back is promoting an older
-  build. Every revision is kept.
+  build. Every revision is kept. A build with missing or damaged files on disk
+  gets `422 no_receipt`: upload it again with a new job.
 - `app_id` names the app. The deprecated `game_id` still works in its place;
   if both are sent they must be equal. Receipts and promotions carry both.
 - Besides the codes in `web_bundle.proto` there are `invalid_request` (400),
@@ -411,7 +412,8 @@ To restore after losing the disk:
    `<data>/bundles`, logging `restored a web bundle file from the backup folder`.
    The live builds then open again and can be rolled back.
 4. The database still lists the other builds, but their files are gone. Upload one
-   again with a new job before promoting it.
+   again with a new job before promoting it; until then promoting it gets
+   `422 no_receipt`.
 
 A log line `failed to update the backup folder of promoted web bundles` names the
 files that the backup lacks.
