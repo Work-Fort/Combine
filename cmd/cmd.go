@@ -57,7 +57,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		AdminKeys:            cfg.AdminKeys(),
 		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,

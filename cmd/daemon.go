@@ -79,6 +79,7 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
 	cmd.Flags().String("upstream-sync-schedule", "@every 10m", "Deprecated: use `combine settings set upstream_sync_schedule`. Cron schedule for background inbound sync of repositories whose sync mode is auto (set to disabled to skip)")
 	cmd.Flags().String("upstream-token-file", "", "Deprecated: use `combine settings set upstream_token_files`. Imported once into the database, then ignored. Upstream token files: OWNER=PATH entries and at most one default PATH, comma-separated")
+	cmd.Flags().String("upstream-token-dir", "", "Directory that the files of the upstream_token_files setting must be in (default: secrets in the data path). Only a startup option, so that nobody can widen it at runtime")
 	cmd.Flags().StringSlice("upstream-allowed-hosts", []string{"github.com"}, "Allowlisted upstream hostnames permitted for sync and credential injection")
 	cmd.Flags().Bool("upstream-allow-private", false, "Allow loopback, link-local, RFC1918, and CGNAT upstream URLs")
 	cmd.Flags().String("upstream-ca-cert", "", "Optional CA PEM bundle to trust for HTTPS upstreams, in addition to the system's certificates")
@@ -178,7 +179,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		AdminKeys:            cfg.AdminKeys(),
 		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
 		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,

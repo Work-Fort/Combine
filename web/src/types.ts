@@ -21,6 +21,12 @@ export interface Repo {
   default_branch?: string;
 }
 
+/** The caller (GET /user), as far as the UI needs it. */
+export interface CurrentUser {
+  /** The caller may manage the policy and the server settings. */
+  policy_admin: boolean;
+}
+
 /** A server setting that changes at runtime (GET /settings). */
 export interface Setting {
   key: string;

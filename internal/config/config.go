@@ -151,6 +151,7 @@ func InitViper() {
 
 	// Upstream selective sync
 	viper.SetDefault("upstream.token_file", "")
+	viper.SetDefault("upstream.token_dir", "")
 	viper.SetDefault("upstream.allowed_hosts", []string{"github.com"})
 	viper.SetDefault("upstream.allow_private", false)
 	viper.SetDefault("upstream.ca_cert", "")
@@ -398,6 +399,7 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"git-maintenance-workers":  "jobs.maintenance_workers",
 		"upstream-sync-schedule":   "jobs.upstream_sync",
 		"upstream-token-file":      "upstream.token_file",
+		"upstream-token-dir":       "upstream.token_dir",
 		"upstream-allowed-hosts":   "upstream.allowed_hosts",
 		"upstream-allow-private":   "upstream.allow_private",
 		"upstream-ca-cert":         "upstream.ca_cert",
@@ -504,7 +506,11 @@ type GitConfig struct {
 type UpstreamConfig struct {
 	// TokenFiles is the deprecated --upstream-token-file. It is imported once
 	// into the database, which then wins.
-	TokenFiles   domain.UpstreamTokenFiles
+	TokenFiles domain.UpstreamTokenFiles
+	// TokenDir is the only directory that token files set at runtime may be
+	// in. It limits what an administrator can have sent as a credential, so
+	// it must stay out of the runtime settings.
+	TokenDir     string
 	AllowedHosts []string
 	AllowPrivate bool
 	CACert       string
@@ -764,6 +770,13 @@ func FromViper() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upstream token file: %w", err)
 	}
+	upstreamTokenDir := strings.TrimSpace(viper.GetString("upstream.token_dir"))
+	if upstreamTokenDir == "" {
+		upstreamTokenDir = "secrets"
+	}
+	if !filepath.IsAbs(upstreamTokenDir) {
+		upstreamTokenDir = filepath.Join(dataPath, upstreamTokenDir)
+	}
 	upstreamCACert := strings.TrimSpace(viper.GetString("upstream.ca_cert"))
 	if upstreamCACert != "" && !filepath.IsAbs(upstreamCACert) {
 		upstreamCACert = filepath.Join(dataPath, upstreamCACert)
@@ -816,6 +829,7 @@ func FromViper() (*Config, error) {
 		Webhook: WebhookConfig{InternalHosts: webhookInternalHosts},
 		Upstream: UpstreamConfig{
 			TokenFiles:   upstreamTokenFiles,
+			TokenDir:     filepath.Clean(upstreamTokenDir),
 			AllowedHosts: upstreamAllowedHosts,
 			AllowPrivate: viper.GetBool("upstream.allow_private"),
 			CACert:       upstreamCACert,

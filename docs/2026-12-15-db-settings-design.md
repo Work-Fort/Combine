@@ -17,7 +17,7 @@
 | `hive_team_stale_after` | `24h0m0s` | `1h` to `168h` |
 | `forge_drift_schedule` | `@every 1h` | schedule |
 | `forge_publish_identity` | empty | comma-separated `[owner=]type:id` (see `2026-12-16-forge-port-design.md`) |
-| `upstream_token_files` | empty | comma-separated `OWNER=PATH`, and at most one bare default `PATH`; absolute paths |
+| `upstream_token_files` | empty | comma-separated `OWNER=PATH`, and at most one bare default `PATH`; absolute paths inside `upstream.token_dir` |
 
 A schedule is a five-field cron expression, a descriptor such as `@daily`, `@every <duration>` of at least one minute, or `disabled` (`off` is accepted too). A `CRON_TZ=<zone> ` prefix is allowed. Schedules that can never run, such as 31 February, are rejected.
 
@@ -32,6 +32,8 @@ A schedule is a five-field cron expression, a descriptor such as `@daily`, `@eve
 Every response names the source. Nothing changes on upgrade: the five job and Git settings get no row until an administrator sets one, so existing flags and environment variables still apply, including values outside the bounds above. At startup the daemon warns about each one and says whether the database overrides it. The flags are deprecated, not removed.
 
 `upstream_token_files` is the exception: the first start with `--upstream-token-file` and no row imports the value, recorded in the audit as `startup-import`. The flag is ignored from then on, even if the list is cleared, so it can be dropped. The row holds paths, never tokens. If it is invalid, operations that need a token fail instead of using the startup value, which could be another owner's token.
+
+Paths must be inside `upstream.token_dir` (`--upstream-token-dir`, `COMBINE_UPSTREAM_TOKEN_DIR`; default `secrets` in the data path), also after following symlinks. Saving any other path is refused. A stored one is not used: operations for that owner fail and log an error, without falling back to the default token, and other owners are not affected. Paths in `--upstream-token-file` come from the operator, so they are allowed anywhere while the flag is set.
 
 The four event and Hive settings never had flags. Migrations `010` and `013` gave them rows, so their source is `database` even if nobody has changed them.
 
@@ -85,6 +87,7 @@ The daemon also compares the table with what it last applied every 5 seconds. Th
 | `oidc.*`, `mtls.client_ca`, `mtls.san_suffix`, `ssh.user_ca` | Static | Decide who callers are |
 | `hive.url`, `hive.cert`, `hive.key`, `hive.ca_cert` | Static | Source of team grants, and certificate paths |
 | `upstream.allowed_hosts`, `upstream.allow_private`, `upstream.ca_cert`, `upstream.github_api_url` | Static | Limit where GitHub tokens are sent; an administrator at runtime must not widen them |
+| `upstream.token_dir` | Static | Limits which files can be sent as a GitHub token; an administrator at runtime must not widen it |
 | `bootstrap_super_admin`, `bootstrap_admins`, `initial_admin_keys` | Static | The operator can always recover access |
 | `allow_keyless`, `anon_access` | Static | Decide who gets in without an account; see below |
 | `policy_file` | Static | Deprecated fallback, already replaced by the database policy |

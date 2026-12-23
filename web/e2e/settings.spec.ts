@@ -18,24 +18,31 @@ test('an administrator changes the GitHub token files', async ({ page }) => {
   const row = page.locator('tr', { hasText: KEY });
   await expect(row).toContainText('acme=/run/secrets/acme');
   await page.getByRole('button', { name: `Edit ${KEY}` }).click();
-  const input = page.getByRole('textbox', { name: KEY });
+  const file = (n: number) => row.getByRole('textbox', { name: `Token file ${n}` });
+  await expect(row.getByRole('textbox', { name: 'Owner 1' })).toHaveValue('acme');
 
   // A refused value stays in the form, with the reason.
-  await input.fill('acme=relative');
+  await file(1).fill('relative');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(row.getByRole('alert')).toContainText('must be an absolute path');
-  await expect(input).toHaveValue('acme=relative');
+  await expect(file(1)).toHaveValue('relative');
 
   const next = 'acme=/run/secrets/acme,kazw=/run/secrets/kazw';
-  await input.fill(next);
-  await input.press('Enter');
+  await file(1).fill('/run/secrets/acme');
+  await row.getByRole('button', { name: 'Add row' }).click();
+  await row.getByRole('textbox', { name: 'Owner 2' }).fill('kazw');
+  await file(2).fill('/run/secrets/kazw');
+  await file(2).press('Enter');
   await expect(row.locator('code', { hasText: next })).toBeVisible();
-  await expect(input).toHaveCount(0);
+  await expect(file(1)).toHaveCount(0);
   expect(state.settings[1].value).toBe(next);
 });
 
 test('settings are refused without policy:admin', async ({ page }) => {
   await installMockAPI(page);
+  await page.goto('/combine');
+  await expect(page.getByRole('heading', { name: 'All repositories' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Server settings' })).toHaveCount(0);
   await page.goto('/combine/settings');
   await expect(page.getByText('Permission denied')).toBeVisible();
 });

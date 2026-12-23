@@ -5,7 +5,7 @@ import { eventValue, listen } from '../lib/events';
 import { FLOW_PROBLEM_TEXT } from '../lib/flow';
 import { useNav, type Query } from '../lib/nav';
 import { createGet, createResource } from '../lib/resource';
-import type { CIState, Repo, RepoPullRequest, ReviewState } from '../types';
+import type { CIState, CurrentUser, Repo, RepoPullRequest, ReviewState } from '../types';
 import { AttentionList, createAttention } from './attention';
 import { EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Time } from './common';
 
@@ -320,6 +320,8 @@ export function Home() {
   const [filter, setFilter] = createSignal('');
   const [repos, { refetch: refetchRepos }] = createGet<Repo[]>(() => '/repos');
 
+  const [user] = createGet<CurrentUser>(() => '/user');
+
   const filtered = createMemo(() => {
     const f = filter().trim().toLowerCase();
     const list = repos() ?? [];
@@ -331,9 +333,11 @@ export function Home() {
       <void-page-head>
         <span data-void-type="label">Combine</span>
         <h1>Repositories</h1>
-        <Link to={{ kind: 'settings' }} class="cmb-small">
-          Server settings
-        </Link>
+        <Show when={user()?.policy_admin}>
+          <Link to={{ kind: 'settings' }} class="cmb-small">
+            Server settings
+          </Link>
+        </Show>
       </void-page-head>
 
       <PullIndex repos={repos()} />

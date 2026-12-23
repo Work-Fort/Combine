@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, Show, untrack } from 'solid-js';
 import { api } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { createGet } from '../lib/resource';
+import { formatTokenFiles, parseTokenFiles, TOKEN_FILES_KEY, type TokenFile } from '../lib/token-files';
 import type { Setting } from '../types';
 import { describeError, ErrorState, Link, LoadingRows } from './common';
 
@@ -13,6 +14,60 @@ const SOURCE_LABEL: Record<Setting['source'], string> = {
   config_file: 'config file',
   default: 'default',
 };
+
+/** Edits the token file list with one row per owner. It reports the setting's value on each change. */
+function TokenFileRows(props: { value: string; disabled: boolean; onChange: (value: string) => void }) {
+  let nextID = 0;
+  const row = (f: TokenFile) => ({ ...f, id: nextID++ });
+  let current = untrack(() => parseTokenFiles(props.value)).map(row);
+  if (!current.length) current = [row({ owner: '', path: '' })];
+  const [rows, setRows] = createSignal(current);
+
+  const change = (next: typeof current) => {
+    current = next;
+    setRows(next);
+    props.onChange(formatTokenFiles(next));
+  };
+  const edit = (id: number, patch: Partial<TokenFile>) => change(current.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  return (
+    <div class="cmb-token-files" role="group" aria-label={TOKEN_FILES_KEY}>
+      <For each={rows()} keyed={(r) => r.id}>
+        {(r, i) => (
+          <div class="cmb-token-file">
+            <void-input
+              size="sm"
+              aria-label={`Owner ${i() + 1}`}
+              placeholder="All other owners"
+              value={r().owner}
+              disabled={props.disabled}
+              ref={listen('void-input', (e: Event) => edit(untrack(r).id, { owner: eventValue(e) }))}
+            />
+            <void-input
+              size="sm"
+              aria-label={`Token file ${i() + 1}`}
+              placeholder="Absolute path on the server"
+              value={r().path}
+              disabled={props.disabled}
+              ref={listen('void-input', (e: Event) => edit(untrack(r).id, { path: eventValue(e) }))}
+            />
+            <void-button
+              size="sm"
+              aria-label={`Remove row ${i() + 1}`}
+              disabled={props.disabled}
+              onClick={() => change(current.filter((x) => x.id !== r().id))}
+            >
+              Remove
+            </void-button>
+          </div>
+        )}
+      </For>
+      <void-button size="sm" disabled={props.disabled} onClick={() => change([...current, row({ owner: '', path: '' })])}>
+        Add row
+      </void-button>
+    </div>
+  );
+}
 
 /** The value of a setting and the form that changes it. */
 function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }) {
@@ -60,13 +115,20 @@ function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }
           void save();
         }}
       >
-        <void-input
-          size="sm"
-          aria-label={props.setting.key}
-          value={draft()}
-          disabled={busy()}
-          ref={listen('void-input', (e: Event) => setDraft(eventValue(e)))}
-        />
+        <Show
+          when={props.setting.key === TOKEN_FILES_KEY}
+          fallback={
+            <void-input
+              size="sm"
+              aria-label={props.setting.key}
+              value={draft()}
+              disabled={busy()}
+              ref={listen('void-input', (e: Event) => setDraft(eventValue(e)))}
+            />
+          }
+        >
+          <TokenFileRows value={props.setting.value} disabled={busy()} onChange={setDraft} />
+        </Show>
         <void-button size="sm" variant="filled" disabled={busy()} onClick={() => void save()}>
           {busy() ? 'Saving…' : 'Save'}
         </void-button>

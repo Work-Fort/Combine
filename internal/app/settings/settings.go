@@ -36,6 +36,8 @@ type Service struct {
 	store  domain.Store
 	static map[string]domain.StaticSetting
 	logger *log.Logger
+	// tokenDir is where upstream token files must be. See WithUpstreamTokenDir.
+	tokenDir string
 
 	// mu serializes changes, so listeners see them in order.
 	mu        sync.Mutex
@@ -47,6 +49,71 @@ type Service struct {
 // New returns a Service. static holds the values given at startup by key.
 func New(store domain.Store, static map[string]domain.StaticSetting, logger *log.Logger) *Service {
 	return &Service{store: store, static: static, logger: logger}
+}
+
+// WithUpstreamTokenDir sets the only directory that upstream token files may be
+// in, apart from those given at startup. Without it no others are allowed. It
+// is a startup option on purpose: whoever may change settings must not be able
+// to have other files of the server sent as a credential.
+func (s *Service) WithUpstreamTokenDir(dir string) *Service {
+	s.tokenDir = dir
+	return s
+}
+
+// checkTokenPath returns an error if a token file is neither in the token
+// directory nor given at startup.
+func (s *Service) checkTokenPath(path string) error {
+	err := domain.CheckUpstreamTokenPath(path, s.tokenDir)
+	if err == nil {
+		return nil
+	}
+	static, parseErr := domain.ParseUpstreamTokenFiles(s.static[domain.SettingUpstreamTokenFiles].Value, "")
+	if parseErr == nil && slices.Contains(static.Paths(), path) {
+		return nil
+	}
+	return err
+}
+
+// checkTokenFiles checks every path of a registry.
+func (s *Service) checkTokenFiles(value string) error {
+	files, err := domain.ParseUpstreamTokenFiles(value, "")
+	if err != nil {
+		return err
+	}
+	for _, path := range files.Paths() {
+		if err := s.checkTokenPath(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpstreamTokenFile returns the token file of an upstream owner, or "" if
+// there is none. It fails if the registry is unusable or the file is not
+// allowed, rather than picking another owner's token. A file that is not
+// allowed does not affect other owners.
+func (s *Service) UpstreamTokenFile(ctx context.Context, owner string) (string, error) {
+	const key = domain.SettingUpstreamTokenFiles
+	set, err := s.Get(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if set.Invalid != nil {
+		return "", fmt.Errorf("setting %s in the database is invalid: %w", key, set.Invalid)
+	}
+	files, err := domain.ParseUpstreamTokenFiles(set.Value, "")
+	if err != nil {
+		return "", fmt.Errorf("setting %s: %w", key, err)
+	}
+	path := files.For(owner)
+	if path == "" {
+		return "", nil
+	}
+	if err := s.checkTokenPath(path); err != nil {
+		s.logger.Error("skipping upstream token file", "setting", key, "owner", owner, "err", err)
+		return "", fmt.Errorf("setting %s: %w", key, err)
+	}
+	return path, nil
 }
 
 // Get returns a managed setting, or ErrNotFound for any other key.
@@ -121,6 +188,11 @@ func (s *Service) Set(ctx context.Context, actor domain.SettingActor, values map
 		v, err := def.parse(strings.TrimSpace(raw))
 		if err != nil {
 			return fmt.Errorf("%w: %s: %w", domain.ErrInvalidSetting, key, err)
+		}
+		if key == domain.SettingUpstreamTokenFiles {
+			if err := s.checkTokenFiles(v); err != nil {
+				return fmt.Errorf("%w: %s: %w", domain.ErrInvalidSetting, key, err)
+			}
 		}
 		parsed[key] = v
 	}

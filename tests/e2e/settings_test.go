@@ -21,6 +21,7 @@ func TestSettings(t *testing.T) {
 		"COMBINE_BOOTSTRAP_ADMINS=root",
 		"COMBINE_JOBS_MAINTENANCE=@every 3h",
 		"COMBINE_GIT_REF_FORMAT=files",
+		"COMBINE_UPSTREAM_TOKEN_DIR=/run/secrets",
 		"COMBINE_UPSTREAM_TOKEN_FILE=Acme=/run/secrets/acme,/run/secrets/default",
 	})
 	root := d.APIClient(t, "root")
@@ -64,6 +65,9 @@ func TestSettings(t *testing.T) {
 	}
 	if code := put(root, "upstream_token_files", "acme=secret"); code != http.StatusBadRequest {
 		t.Errorf("relative token file = %d", code)
+	}
+	if code := put(root, "upstream_token_files", "acme=/etc/hostname"); code != http.StatusBadRequest {
+		t.Errorf("token file outside the directory = %d", code)
 	}
 	// Repositories whose sync mode is auto are synced on a schedule by default.
 	if s := get("upstream_sync_schedule"); s.Value != "@every 10m" || s.Source != "default" {

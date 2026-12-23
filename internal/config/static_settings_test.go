@@ -11,6 +11,23 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
+func TestUpstreamTokenDir(t *testing.T) {
+	reset := func() { viper.Reset(); changedFlags = nil; InitViper() }
+	reset()
+	t.Cleanup(reset)
+	t.Setenv("COMBINE_DATA_PATH", "/data")
+	for env, want := range map[string]string{"": "/data/secrets", "/run/secrets/": "/run/secrets", "tokens": "/data/tokens"} {
+		t.Setenv("COMBINE_UPSTREAM_TOKEN_DIR", env)
+		cfg, err := FromViper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Upstream.TokenDir; got != want {
+			t.Errorf("token directory for %q = %q, want %q", env, got, want)
+		}
+	}
+}
+
 func TestStaticSettings(t *testing.T) {
 	reset := func() { viper.Reset(); changedFlags = nil; InitViper() }
 	reset()

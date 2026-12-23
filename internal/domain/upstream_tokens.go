@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,6 +89,68 @@ func (f UpstreamTokenFiles) For(owner string) string {
 		return p
 	}
 	return f.Default
+}
+
+// Paths returns every token file, the default included.
+func (f UpstreamTokenFiles) Paths() []string {
+	paths := slices.Sorted(maps.Values(f.Owners))
+	if f.Default != "" {
+		paths = append(paths, f.Default)
+	}
+	return slices.Compact(paths)
+}
+
+// CheckUpstreamTokenPath returns an error unless path is absolute and inside
+// dir, both as written and after following symlinks. The file need not exist
+// yet. An empty dir allows nothing.
+func CheckUpstreamTokenPath(path, dir string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("token file %q must be an absolute path", path)
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("token file %q is not allowed: no token directory is configured", path)
+	}
+	path, dir = filepath.Clean(path), filepath.Clean(dir)
+	if !insideDir(path, dir) {
+		return fmt.Errorf("token file %q must be inside the token directory %s", path, dir)
+	}
+	realDir, err := resolveSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("resolve the token directory: %w", err)
+	}
+	realPath, err := resolveSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("resolve token file %q: %w", path, err)
+	}
+	if !insideDir(realPath, realDir) {
+		return fmt.Errorf("token file %q is a symlink out of the token directory %s", path, dir)
+	}
+	return nil
+}
+
+func insideDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+// resolveSymlinks is filepath.EvalSymlinks for paths whose last elements may
+// not exist yet. A dangling symlink is an error, since its target is unknown.
+func resolveSymlinks(path string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return real, err
+	}
+	if _, statErr := os.Lstat(path); !errors.Is(statErr, fs.ErrNotExist) {
+		return "", err
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return "", err
+	}
+	if parent, err = resolveSymlinks(parent); err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), nil
 }
 
 // String returns the form that ParseUpstreamTokenFiles accepts, with owners in
