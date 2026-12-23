@@ -668,6 +668,7 @@ func (rp *repoPoll) emit(e domain.UpstreamEvent) {
 	e.CommitSHA = cleanText(e.CommitSHA, maxPollNameLen)
 	e.Branch = cleanText(e.Branch, maxPollNameLen)
 	e.HeadRepo = cleanText(e.HeadRepo, maxPollNameLen)
+	e.TargetBranch = cleanText(e.TargetBranch, maxPollNameLen)
 	e.Tag = cleanText(e.Tag, maxPollNameLen)
 	e.URL = cleanURL(e.URL)
 	rp.batch.events = append(rp.batch.events, &e)

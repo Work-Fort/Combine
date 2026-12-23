@@ -36,13 +36,13 @@ func TestReposEventsCLI_BothFormats(t *testing.T) {
 			name: "rows",
 			plain: `{"events":[
 				{"seq":41,"id":"a","type":"workflow_run","action":"completed","result":"success","occurred_at":"2026-12-15T12:00:00Z","recorded_at":"2026-12-15T12:00:00Z","backfill":false,"actor":"octocat","title":"CI","branch":"master","number":0,"run_id":9876543210123,"run_attempt":2,"tag":""},
-				{"seq":42,"id":"b","type":"pull_request","action":"merged","result":"","occurred_at":"2026-12-15T12:00:00Z","recorded_at":"2026-12-15T12:00:00Z","backfill":false,"actor":"octocat","title":"Thing","branch":"feat/thing","number":7,"run_id":0,"run_attempt":0,"tag":""},
+				{"seq":42,"id":"b","type":"pull_request","action":"merged","result":"","occurred_at":"2026-12-15T12:00:00Z","recorded_at":"2026-12-15T12:00:00Z","backfill":false,"actor":"octocat","title":"Thing","branch":"feat/thing","target_branch":"release/1.x","number":7,"run_id":0,"run_attempt":0,"tag":""},
 				{"seq":1099511627776,"id":"c","type":"release","action":"published","result":"","occurred_at":"2026-12-15T12:00:00Z","recorded_at":"2026-12-15T12:00:00Z","backfill":false,"actor":"octocat","title":"","branch":"","number":0,"run_id":0,"run_attempt":0,"tag":"v1.2.3"}
 				],"feed_id":"f","next_after":1099511627776,"oldest_seq":1,"latest_seq":1099511627777,"has_more":true}`,
 			proto: protoJSON(&combinev1.UpstreamEventPage{
 				Events: []*combinev1.UpstreamEvent{
 					{Seq: 41, Id: "a", Type: "workflow_run", Action: "completed", Result: "success", OccurredAt: at, RecordedAt: at, Actor: "octocat", Title: "CI", Branch: "master", RunId: "9876543210123", RunAttempt: 2},
-					{Seq: 42, Id: "b", Type: "pull_request", Action: "merged", OccurredAt: at, RecordedAt: at, Actor: "octocat", Title: "Thing", Branch: "feat/thing", Number: 7},
+					{Seq: 42, Id: "b", Type: "pull_request", Action: "merged", OccurredAt: at, RecordedAt: at, Actor: "octocat", Title: "Thing", Branch: "feat/thing", TargetBranch: "release/1.x", Number: 7},
 					{Seq: 1 << 40, Id: "c", Type: "release", Action: "published", OccurredAt: at, RecordedAt: at, Actor: "octocat", Tag: "v1.2.3"},
 				},
 				FeedId: "f", NextAfter: 1 << 40, OldestSeq: 1, LatestSeq: 1<<40 + 1, HasMore: true,
@@ -52,7 +52,7 @@ func TestReposEventsCLI_BothFormats(t *testing.T) {
 			want: [][]string{
 				header,
 				{"41", "2026-12-15T12:00:00Z", "workflow_run.completed", "success", "master", "octocat", "CI"},
-				{"42", "2026-12-15T12:00:00Z", "pull_request.merged", "#7", "octocat", "Thing"},
+				{"42", "2026-12-15T12:00:00Z", "pull_request.merged", "#7 -> release/1.x", "octocat", "Thing"},
 				{"1099511627776", "2026-12-15T12:00:00Z", "release.published", "v1.2.3", "octocat"},
 				{"more", "events:", "--after", "1099511627776"},
 			},
