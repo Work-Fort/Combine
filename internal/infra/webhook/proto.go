@@ -5,11 +5,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -17,16 +19,50 @@ import (
 
 // MarshalStandardWebhook encodes payload as its Standard Webhooks body, with
 // the matching workfort.combine.v1 message as data and at as the event time.
-// It returns an error for events the contract doesn't cover.
-//
-// Webhook delivery does not use it yet: SendWebhook still sends the legacy
-// payload.
+// It returns an error for events the contract doesn't cover. Bytes that aren't
+// valid UTF-8 are replaced, as encoding/json does for the legacy payload.
 func MarshalStandardWebhook(payload EventPayload, at time.Time) ([]byte, error) {
 	typ, msg, err := eventToProto(payload)
 	if err != nil {
 		return nil, err
 	}
+	replaceInvalidUTF8(msg.ProtoReflect())
 	return wire.MarshalStandardWebhook(typ, at, msg)
+}
+
+// validUTF8 replaces every byte of s that isn't valid UTF-8 with U+FFFD. Unlike
+// strings.ToValidUTF8 it doesn't merge adjacent ones, to match encoding/json.
+func validUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
+}
+
+// replaceInvalidUTF8 applies validUTF8 to every string in m, because Proto
+// refuses to encode anything else. The contract has no map fields.
+func replaceInvalidUTF8(m protoreflect.Message) {
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		isString := fd.Kind() == protoreflect.StringKind
+		isMessage := fd.Kind() == protoreflect.MessageKind
+		switch {
+		case fd.IsMap():
+		case fd.IsList():
+			list := v.List()
+			for i := range list.Len() {
+				if isString {
+					list.Set(i, protoreflect.ValueOfString(validUTF8(list.Get(i).String())))
+				} else if isMessage {
+					replaceInvalidUTF8(list.Get(i).Message())
+				}
+			}
+		case isString:
+			m.Set(fd, protoreflect.ValueOfString(validUTF8(v.String())))
+		case isMessage:
+			replaceInvalidUTF8(v.Message())
+		}
+		return true
+	})
 }
 
 // eventToProto converts a legacy payload to its Standard Webhooks type and
@@ -126,11 +162,14 @@ func standardWebhookType(ev Event, action string) (string, error) {
 	return "", fmt.Errorf("%w: no Standard Webhooks type for event %d", ErrInvalidEvent, int(ev))
 }
 
+// ts returns nil for a time that isn't set or that Proto can't encode, such as
+// a commit date after the year 9999.
 func ts(tm time.Time) *timestamppb.Timestamp {
-	if tm.IsZero() {
+	p := timestamppb.New(tm)
+	if tm.IsZero() || !p.IsValid() {
 		return nil
 	}
-	return timestamppb.New(tm)
+	return p
 }
 
 func tsPtr(tm *time.Time) *timestamppb.Timestamp {

@@ -18,9 +18,8 @@ import (
 
 // Contract tests between Combine's native repository webhook payloads and the
 // workfort.combine.v1 Standard Webhooks payloads (github.com/Work-Fort/Proto
-// v0.2.0). Legacy webhook delivery is unchanged; these tests pin how every
-// legacy field maps onto the contract so delivery can later switch to
-// MarshalStandardWebhook without losing data.
+// v0.2.0). These tests pin how every legacy field maps onto the contract, so a
+// webhook can switch to the standard format without losing data.
 
 // --- fixtures ---------------------------------------------------------------
 

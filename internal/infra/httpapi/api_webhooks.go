@@ -16,6 +16,7 @@ type createWebhookRequest struct {
 	URL         string   `json:"url"`
 	Events      []string `json:"events"`
 	ContentType string   `json:"content_type,omitempty"`
+	Format      *string  `json:"format,omitempty"`
 	Active      *bool    `json:"active,omitempty"`
 }
 
@@ -23,6 +24,7 @@ type updateWebhookRequest struct {
 	URL         *string  `json:"url,omitempty"`
 	Events      []string `json:"events,omitempty"`
 	ContentType *string  `json:"content_type,omitempty"`
+	Format      *string  `json:"format,omitempty"`
 	Active      *bool    `json:"active,omitempty"`
 }
 
@@ -31,6 +33,7 @@ type webhookResponse struct {
 	URL         string    `json:"url"`
 	Events      []string  `json:"events"`
 	ContentType string    `json:"content_type"`
+	Format      string    `json:"format"`
 	Active      bool      `json:"active"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -73,6 +76,7 @@ func webhookToResponse(w *domain.Webhook, events []*domain.WebhookEvent) webhook
 		URL:         w.URL,
 		Events:      evStrs,
 		ContentType: contentTypeToString(w.ContentType),
+		Format:      w.Format,
 		Active:      w.Active,
 		CreatedAt:   w.CreatedAt,
 		UpdatedAt:   w.UpdatedAt,
@@ -116,6 +120,16 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		eventInts = append(eventInts, int(ev))
 	}
 
+	ct := contentTypeFromString(req.ContentType)
+	format := domain.WebhookFormatLegacy
+	if req.Format != nil {
+		format = *req.Format
+	}
+	if err := webhook.ValidateFormat(format, webhook.ContentType(ct)); err != nil { //nolint:gosec
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
 	repo, err := store.GetRepoByName(ctx, repoName)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "repository not found"})
@@ -127,8 +141,7 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		active = *req.Active
 	}
 
-	ct := contentTypeFromString(req.ContentType)
-	whID, err := store.CreateWebhook(ctx, repo.ID, req.URL, ct, active)
+	whID, err := store.CreateWebhook(ctx, repo.ID, req.URL, ct, format, active)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create webhook"})
 		return
@@ -256,12 +269,20 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	if req.ContentType != nil {
 		ct = contentTypeFromString(*req.ContentType)
 	}
+	format := existing.Format
+	if req.Format != nil {
+		format = *req.Format
+	}
+	if err := webhook.ValidateFormat(format, webhook.ContentType(ct)); err != nil { //nolint:gosec
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	active := existing.Active
 	if req.Active != nil {
 		active = *req.Active
 	}
 
-	if err := store.UpdateWebhookByID(ctx, repo.ID, whID, url, ct, active); err != nil {
+	if err := store.UpdateWebhookByID(ctx, repo.ID, whID, url, ct, format, active); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update webhook"})
 		return
 	}

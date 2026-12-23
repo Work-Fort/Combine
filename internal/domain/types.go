@@ -394,12 +394,22 @@ type IssueListOptions struct {
 	AssigneeID *string
 }
 
+// Webhook body formats.
+const (
+	// WebhookFormatLegacy is Combine's own JSON or form payload.
+	WebhookFormatLegacy = "legacy"
+	// WebhookFormatStandard is the Standard Webhooks body with a
+	// workfort.combine.v1 message as data.
+	WebhookFormatStandard = "standard"
+)
+
 // Webhook is a repository webhook.
 type Webhook struct {
 	ID          int64
 	RepoID      int64
 	URL         string
 	ContentType int
+	Format      string // WebhookFormatLegacy or WebhookFormatStandard
 	Active      bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
