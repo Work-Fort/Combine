@@ -99,7 +99,7 @@ func handleForgeCIChecks(w http.ResponseWriter, r *http.Request) {
 		writeForgeCIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeProto(w, r, http.StatusOK, ciChecksToProto(res))
 }
 
 func handleForgeCIJobLog(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +125,7 @@ func handleForgeCIJobLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
-		writeJSON(w, http.StatusOK, res)
+		writeProto(w, r, http.StatusOK, ciJobLogToProto(res))
 		return
 	}
 	body := res.Log

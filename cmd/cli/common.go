@@ -29,6 +29,28 @@ func (o *cliOptions) client() (*apiclient.Client, error) {
 	return apiclient.New(o.clientCfg)
 }
 
+// wireInt is a 64-bit integer of an answer. The Proto form of the repository
+// API writes it as a string, other routes and older servers as a number.
+type wireInt int64
+
+func (n *wireInt) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
+	text := string(data)
+	if data[0] == '"' {
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+	}
+	v, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid integer %s", data)
+	}
+	*n = wireInt(v)
+	return nil
+}
+
 func writeJSONBytes(w io.Writer, raw []byte) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

@@ -13,7 +13,7 @@ import (
 )
 
 type pullRequestItem struct {
-	Number       int64        `json:"number"`
+	Number       wireInt      `json:"number"`
 	Title        string       `json:"title"`
 	Body         string       `json:"body"`
 	SourceBranch string       `json:"source_branch"`

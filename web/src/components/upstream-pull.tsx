@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, Show } from 'solid-js';
 import { api, qs, repoPath } from '../client';
+import { readForgePR, type Wire } from '../lib/answers';
 import { eventValue, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
@@ -14,7 +15,7 @@ const TABS = ['overview', 'files', 'checks'] as const;
 export function UpstreamPull(props: { repo: string; number: number }) {
   const nav = useNav();
   const base = () => `/repos/${repoPath(props.repo)}/upstream/prs/${props.number}`;
-  const [pr, { refetch, mutate }] = createGet<ForgePR>(base);
+  const [pr, { refetch, mutate }] = createGet<ForgePR>(base, readForgePR);
   const [diff, { refetch: refetchDiff }] = createGet<StructuredDiff>(() => `${base()}/diff`);
   const loadFull = async (path: string): Promise<DiffFile | undefined> => {
     const d = await api.get<StructuredDiff>(`${base()}/diff${qs({ path, full: 'true' })}`);
@@ -148,16 +149,16 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
   const canReview = () => !busy() && (event() === 'APPROVE' || body().trim() !== '');
   const merge = () =>
     run(async () => {
-      const res = await api.post<{ merged: boolean; message: string; sha: string }>(`${props.base}/merge`, {
+      const res = await api.post<{ merged?: boolean; message?: string; sha?: string }>(`${props.base}/merge`, {
         head_sha: props.pr.head_sha,
         merge_method: method(),
       });
-      setMsg({ ok: res.merged, text: res.message || (res.merged ? 'Merged.' : 'Not merged.') });
+      setMsg({ ok: !!res.merged, text: res.message || (res.merged ? 'Merged.' : 'Not merged.') });
       if (res.merged) props.onChange({ ...props.pr, merged: true, state: 'closed', merge_sha: res.sha });
     });
   const close = () =>
     run(async () => {
-      props.onChange(await api.post<ForgePR>(`${props.base}/close`, {}));
+      props.onChange(readForgePR(await api.post<Wire<ForgePR>>(`${props.base}/close`, {})));
       setMsg({ ok: true, text: 'Closed upstream.' });
     });
 

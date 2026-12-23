@@ -371,6 +371,20 @@ const commits = [
   { sha: MB, short_sha: MB.slice(0, 7), message: 'feat(ui): scaffold the SolidJS 2 MFE', author: 'combine-dev', author_email: 'dev@example.invalid', date: ago(4), parents: [BASE] },
 ];
 
+const INT64 = ['number', 'id', 'check_id', 'run_id', 'job_id', 'pr'];
+
+/** A body in the wire form of the repository API: 64-bit integers as strings, without empty fields. */
+function wire(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(wire);
+  if (!v || typeof v !== 'object') return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (x === undefined || x === null || x === '' || x === 0 || (x === false && k !== 'mergeable') || (Array.isArray(x) && !x.length)) continue;
+    out[k] = typeof x === 'number' && INT64.includes(k) ? String(x) : wire(x);
+  }
+  return out;
+}
+
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
@@ -503,14 +517,14 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)\/merge$/))) {
       state.merged.push(body);
       Object.assign(state.pr, { status: 'merged', merged_at: ago(0), merged_by: { id: 'u1', username: 'combine-dev' }, merge_method: body?.merge_method });
-      return json(route, state.pr);
+      return json(route, wire(state.pr));
     }
     if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)$/))) {
       if (Number(m[2]) !== 7) return json(route, { error: 'pull request not found' }, 404);
       if (method === 'PATCH') Object.assign(state.pr, { status: body?.status });
-      return json(route, state.pr);
+      return json(route, wire(state.pr));
     }
-    if ((m = p.match(/^\/repos\/(.+)\/pulls$/))) return json(route, state.pr.status === 'open' ? [state.pr] : []);
+    if ((m = p.match(/^\/repos\/(.+)\/pulls$/))) return json(route, wire(state.pr.status === 'open' ? [state.pr] : []));
     if ((m = p.match(/^\/repos\/(.+)\/branches$/))) {
       return json(route, [
         { name: 'master', sha: BASE, is_default: true },
@@ -555,17 +569,17 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     }
     if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)\/(review|merge|close)$/))) {
       if (m[3] === 'close' && state.forbidClose) return json(route, { error: state.forbidClose }, 403);
-      if (m[3] === 'merge') return json(route, { sha: HEAD, merged: true, message: 'Pull Request successfully merged' });
-      if (m[3] === 'close') return json(route, { ...upstreamPR(), state: 'closed' });
-      return json(route, { id: 5, state: body?.event, body: body?.body });
+      if (m[3] === 'merge') return json(route, wire({ sha: HEAD, merged: true, message: 'Pull Request successfully merged' }));
+      if (m[3] === 'close') return json(route, wire({ ...upstreamPR(), state: 'closed' }));
+      return json(route, wire({ id: 5, state: body?.event, body: body?.body }));
     }
-    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)$/))) return json(route, upstreamPR());
+    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)$/))) return json(route, wire(upstreamPR()));
     if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs$/))) {
-      return json(route, { repo: m[1], upstream: 'Work-Fort/Combine', state: 'open', pull_requests: [upstreamPR()] });
+      return json(route, wire({ repo: m[1], upstream: 'Work-Fort/Combine', state: 'open', pull_requests: [upstreamPR()] }));
     }
     if ((m = p.match(/^\/repos\/(.+)\/ci\/checks$/))) {
       if (m[1] !== 'combine') return json(route, { error: 'repository has no upstream' }, 400);
-      return json(route, {
+      return json(route, wire({
         repo: 'combine',
         upstream: 'Work-Fort/Combine',
         sha: q.get('sha'),
@@ -575,10 +589,10 @@ export async function installMockAPI(page: Page, state: MockState = createState(
           { name: 'e2e-postgres', state: 'failure', status: 'completed', conclusion: 'failure', check_id: 2, run_id: 555, job_id: 99, app: 'github-actions', completed_at: ago(0.3) },
           { name: 'container-smoke', state: 'success', status: 'completed', conclusion: 'success', check_id: 3, run_id: 556, job_id: 100, app: 'github-actions', completed_at: ago(0.3) },
         ],
-      });
+      }));
     }
     if ((m = p.match(/^\/repos\/(.+)\/ci\/jobs\/(\d+)\/log$/))) {
-      return json(route, {
+      return json(route, wire({
         repo: 'combine',
         job: { id: Number(m[2]), run_id: 555, name: 'e2e-postgres', status: 'completed', conclusion: 'failure' },
         steps: [],
@@ -586,7 +600,7 @@ export async function installMockAPI(page: Page, state: MockState = createState(
         log: '=== RUN   TestHealth\n    combine_test.go:127: GET /ui/health: status 267, want 503\n--- FAIL: TestHealth (0.41s)\nFAIL',
         excerpt: ['--- FAIL: TestHealth (0.41s)', '    combine_test.go:127: GET /ui/health: status 267, want 503'],
         truncated: false,
-      });
+      }));
     }
     if ((m = p.match(/^\/repos\/(.+)\/ci\/runs\/(\d+)\/rerun-failed$/))) {
       state.reruns++;

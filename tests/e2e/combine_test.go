@@ -580,7 +580,7 @@ func TestIssueCreate(t *testing.T) {
 	client.CreateRepo(t, "issue-test", false)
 
 	issue := client.CreateIssue(t, "issue-test", "Bug report", "Something is broken")
-	if issue["number"] != float64(1) {
+	if issue["number"] != "1" {
 		t.Errorf("number = %v, want 1", issue["number"])
 	}
 	if issue["status"] != "open" {
@@ -599,13 +599,13 @@ func TestIssuePerRepoNumbering(t *testing.T) {
 	b1 := client.CreateIssue(t, "repo-b", "Issue B1", "")
 	a2 := client.CreateIssue(t, "repo-a", "Issue A2", "")
 
-	if a1["number"] != float64(1) {
+	if a1["number"] != "1" {
 		t.Errorf("a1 number = %v", a1["number"])
 	}
-	if b1["number"] != float64(1) {
+	if b1["number"] != "1" {
 		t.Errorf("b1 number = %v", b1["number"])
 	}
-	if a2["number"] != float64(2) {
+	if a2["number"] != "2" {
 		t.Errorf("a2 number = %v", a2["number"])
 	}
 }
@@ -714,7 +714,7 @@ func TestPullRequestCreate(t *testing.T) {
 
 	// Create PR.
 	pr := client.CreatePullRequest(t, "pr-test", "Add feature", "This adds a feature", "feature", "main")
-	if pr["number"] != float64(1) {
+	if pr["number"] != "1" {
 		t.Errorf("PR number = %v, want 1", pr["number"])
 	}
 	if pr["status"] != "open" {
@@ -757,19 +757,19 @@ func TestSharedNumberSequence(t *testing.T) {
 
 	// Issue #1
 	issue := client.CreateIssue(t, "seq-test", "Bug", "")
-	if issue["number"] != float64(1) {
+	if issue["number"] != "1" {
 		t.Errorf("issue number = %v, want 1", issue["number"])
 	}
 
 	// PR #2
 	pr := client.CreatePullRequest(t, "seq-test", "Feature", "", "feature", "main")
-	if pr["number"] != float64(2) {
+	if pr["number"] != "2" {
 		t.Errorf("PR number = %v, want 2", pr["number"])
 	}
 
 	// Issue #3
 	issue2 := client.CreateIssue(t, "seq-test", "Another bug", "")
-	if issue2["number"] != float64(3) {
+	if issue2["number"] != "3" {
 		t.Errorf("issue2 number = %v, want 3", issue2["number"])
 	}
 }

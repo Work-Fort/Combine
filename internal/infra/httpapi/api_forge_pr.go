@@ -172,7 +172,7 @@ func handleForgePRList(w http.ResponseWriter, r *http.Request) {
 		writeForgePRError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeProto(w, r, http.StatusOK, upstreamPRListToProto(res))
 }
 
 func handleForgePRGet(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +185,7 @@ func handleForgePRGet(w http.ResponseWriter, r *http.Request) {
 		writeForgePRError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pr)
+	writeProto(w, r, http.StatusOK, upstreamPRToProto(*pr))
 }
 
 func handleForgePRDiff(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +221,7 @@ func handleForgePRReview(w http.ResponseWriter, r *http.Request) {
 		writeForgePRError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeProto(w, r, http.StatusOK, upstreamReviewToProto(res))
 }
 
 func handleForgePRMerge(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +243,7 @@ func handleForgePRMerge(w http.ResponseWriter, r *http.Request) {
 		writeForgePRError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeProto(w, r, http.StatusOK, upstreamMergeToProto(res))
 }
 
 func handleForgePRClose(w http.ResponseWriter, r *http.Request) {
@@ -261,5 +261,5 @@ func handleForgePRClose(w http.ResponseWriter, r *http.Request) {
 		writeForgePRError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pr)
+	writeProto(w, r, http.StatusOK, upstreamPRToProto(*pr))
 }

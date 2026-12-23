@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { qs, repoPath } from '../client';
+import { readForgePRList, readPullRequests } from '../lib/answers';
 import { firstLine } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
@@ -48,11 +49,14 @@ export function RepoOverview(props: { repo: string }) {
   const nav = useNav();
   const path = () => `/repos/${repoPath(props.repo)}`;
   const [repo, { refetch }] = createGet<Repo>(path);
-  const [pulls] = createGet<PullRequest[]>(() => `${path()}/pulls${qs({ status: 'open' })}`);
+  const [pulls] = createGet<PullRequest[]>(() => `${path()}/pulls${qs({ status: 'open' })}`, readPullRequests);
   const [branches] = createGet<Branch[]>(() => `${path()}/branches`);
   const [tags] = createGet<Tag[]>(() => `${path()}/tags`);
   const [commits] = createGet<CommitList>(() => `${path()}/commits${qs({ limit: 15 })}`);
-  const [upstream] = createGet<ForgePRList>(() => (repo()?.upstream_url ? `${path()}/upstream/prs${qs({ state: 'open' })}` : null));
+  const [upstream] = createGet<ForgePRList>(
+    () => (repo()?.upstream_url ? `${path()}/upstream/prs${qs({ state: 'open' })}` : null),
+    readForgePRList,
+  );
 
   const [base, setBase] = createSignal('');
   const [head, setHead] = createSignal('');

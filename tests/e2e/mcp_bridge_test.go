@@ -259,7 +259,7 @@ func TestMCPBridge(t *testing.T) {
 	}
 
 	// Get issue
-	issueNumber := int(issue["number"].(float64))
+	issueNumber := issue["number"] // a string, which the tools take as a number
 	getIssueResult := bridge.callTool(t, "get_issue", map[string]any{
 		"repo":   "test-repo",
 		"number": issueNumber,

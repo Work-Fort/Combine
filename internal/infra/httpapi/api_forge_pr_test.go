@@ -3,7 +3,6 @@ package web
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"testing"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -77,16 +78,16 @@ func TestForgePRAPI(t *testing.T) {
 
 	// Reads: pr:read.
 	resp := expect(200, "ops", "GET", "/repos/org/app/upstream/prs", "", `"state":"open"`)
-	var list backend.ForgePRList
-	if err := json.Unmarshal([]byte(resp), &list); err != nil || len(list.PullRequests) != 4 || list.Upstream != "github.com/acme/app" || list.Repo != "org/app" {
+	var list combinev1.ListUpstreamPullRequestsResponse
+	if err := wire.Unmarshal([]byte(resp), &list); err != nil || len(list.PullRequests) != 4 || list.Upstream != "github.com/acme/app" || list.Repo != "org/app" {
 		t.Errorf("list = %s (%v)", resp, err)
 	}
-	expect(200, "ops", "GET", "/repos/org/app/upstream/prs?state=all", "", `"number":4`)
+	expect(200, "ops", "GET", "/repos/org/app/upstream/prs?state=all", "", `"number":"4"`)
 	expect(400, "ops", "GET", "/repos/org/app/upstream/prs?state=merged", "", `"code":"invalid_request"`)
 	expect(403, "ops", "GET", "/repos/other/app/upstream/prs", "", `"code":"forbidden"`)
 	resp = expect(200, "kazw", "GET", "/repos/org/app/upstream/prs/1", "", `"head_sha":"`+forgetest.PRHeadSHA+`"`)
-	var pr domain.ForgePR
-	if err := json.Unmarshal([]byte(resp), &pr); err != nil || pr.Number != 1 || pr.SourceBranch != "feature/a" || pr.TargetBranch != "main" || pr.HeadRepo != "acme/app" {
+	var pr combinev1.UpstreamPullRequest
+	if err := wire.Unmarshal([]byte(resp), &pr); err != nil || pr.Number != 1 || pr.SourceBranch != "feature/a" || pr.TargetBranch != "main" || pr.HeadRepo != "acme/app" {
 		t.Errorf("get = %s (%v)", resp, err)
 	}
 	expect(404, "ops", "GET", "/repos/org/app/upstream/prs/99", "", `"code":"not_found"`)
@@ -126,8 +127,8 @@ func TestForgePRAPI(t *testing.T) {
 	expect(200, "bot", "POST", "/repos/org/app/upstream/prs/4/merge", merge(forgetest.PRMergedSHA, ""), `"already_merged":true`)
 
 	w := do("bot", "POST", "/repos/org/app/upstream/prs/1/merge", merge(forgetest.PRHeadSHA, `,"delete_branch":true,"commit_title":"Bump x"`), "X-WorkFort-Actor", "  combine-lead\n")
-	var out backend.ForgePRMergeOutput
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
+	var out combinev1.MergeUpstreamPullRequestResponse
+	if err := wire.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
 		t.Fatalf("merge: %d %s", w.Code, w.Body.String())
 	}
 	if !out.Merged || out.AlreadyMerged || out.MergeMethod != "merge" || !out.BranchDeleted || out.Number != 1 || out.TargetBranch != "main" || out.Repo != "org/app" {
@@ -147,7 +148,7 @@ func TestForgePRAPI(t *testing.T) {
 
 	// Closes: pr:write on the target branch; merged ones are refused.
 	resp = expect(409, "bot", "POST", "/repos/org/app/upstream/prs/1/close", `{}`, `"code":"already_merged"`)
-	if !strings.Contains(resp, `"merge_sha":"`+out.SHA+`"`) {
+	if !strings.Contains(resp, `"merge_sha":"`+out.Sha+`"`) {
 		t.Errorf("already merged response lacks merge_sha: %s", resp)
 	}
 	expect(403, "kazw", "POST", "/repos/org/app/upstream/prs/5/close", ``, "pr:write on branch")

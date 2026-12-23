@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -251,10 +253,17 @@ func TestPullRequestDiffAPI(t *testing.T) {
 	c1, c2 := a.seed()
 
 	a.expect(201, "bot", "POST", "/repos/org/app/pulls", `{"title":"Feat","source_branch":"feat","target_branch":"main"}`, "")
-	var pr pullRequestResponse
-	a.getJSON("ops", "/repos/org/app/pulls/1", &pr)
-	if pr.BaseSHA != c1 || pr.HeadSHA != c2 || pr.MergeBaseSHA != c1 {
-		t.Errorf("open PR = %+v", pr)
+	var pr combinev1.PullRequest
+	getPR := func() {
+		t.Helper()
+		body := a.expect(200, "ops", "GET", "/repos/org/app/pulls/1", "", "")
+		if err := wire.Unmarshal([]byte(body), &pr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getPR()
+	if pr.BaseSha != c1 || pr.HeadSha != c2 || pr.MergeBaseSha != c1 {
+		t.Errorf("open PR = %v", &pr)
 	}
 
 	// Plain text stays the default.
@@ -285,9 +294,9 @@ func TestPullRequestDiffAPI(t *testing.T) {
 	// Merging persists the commits, so the diff outlives the branch.
 	a.expect(200, "bot", "POST", "/repos/org/app/pulls/1/merge", `{"merge_method":"merge"}`, `"status":"merged"`)
 	runGit(t, a.bare("org/app"), "update-ref", "-d", "refs/heads/feat")
-	a.getJSON("ops", "/repos/org/app/pulls/1", &pr)
-	if pr.BaseSHA != c1 || pr.HeadSHA != c2 || pr.MergeBaseSHA != c1 {
-		t.Errorf("merged PR = %+v", pr)
+	getPR()
+	if pr.BaseSha != c1 || pr.HeadSha != c2 || pr.MergeBaseSha != c1 {
+		t.Errorf("merged PR = %v", &pr)
 	}
 	a.getJSON("ops", "/repos/org/app/pulls/1/diff?format=json", &d)
 	if d.TotalFiles != 2 || d.HeadSHA != c2 {

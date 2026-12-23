@@ -18,7 +18,7 @@ type identityRef struct {
 }
 
 type issueItem struct {
-	Number     int64        `json:"number"`
+	Number     wireInt      `json:"number"`
 	Title      string       `json:"title"`
 	Body       string       `json:"body"`
 	Status     string       `json:"status"`
@@ -32,7 +32,7 @@ type issueItem struct {
 }
 
 type commentItem struct {
-	ID        int64       `json:"id"`
+	ID        wireInt     `json:"id"`
 	Author    identityRef `json:"author"`
 	Body      string      `json:"body"`
 	CreatedAt time.Time   `json:"created_at"`

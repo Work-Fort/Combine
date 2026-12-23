@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { api, APIError, qs, repoPath } from '../client';
+import { readForgeChecks, readForgeJobLog, type Wire } from '../lib/answers';
 import { createGet } from '../lib/resource';
 import type { ForgeCheck, ForgeChecks, ForgeJobLog } from '../types';
 import { describeError, EmptyState, ErrorState, LoadingRows, Time } from './common';
@@ -20,8 +21,9 @@ function failed(c: ForgeCheck): boolean {
 
 /** CI checks of a commit on the upstream forge, with logs and re-runs. */
 export function ChecksPanel(props: { repo: string; sha?: string }) {
-  const [checks, { refetch }] = createGet<ForgeChecks>(() =>
-    props.sha ? `/repos/${repoPath(props.repo)}/ci/checks${qs({ sha: props.sha })}` : null,
+  const [checks, { refetch }] = createGet<ForgeChecks>(
+    () => (props.sha ? `/repos/${repoPath(props.repo)}/ci/checks${qs({ sha: props.sha })}` : null),
+    readForgeChecks,
   );
   const [log, setLog] = createSignal<{ check: ForgeCheck; data?: ForgeJobLog; error?: unknown; full?: boolean } | null>(null);
   const [rerun, setRerun] = createSignal<{ runId: number; state: 'busy' | 'done' | 'error'; message?: string } | null>(null);
@@ -42,8 +44,10 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
     if (!check.job_id) return;
     setLog({ check, full });
     try {
-      const data = await api.get<ForgeJobLog>(
-        `/repos/${repoPath(props.repo)}/ci/jobs/${check.job_id}/log${qs({ full: full ? 'true' : undefined })}`,
+      const data = readForgeJobLog(
+        await api.get<Wire<ForgeJobLog>>(
+          `/repos/${repoPath(props.repo)}/ci/jobs/${check.job_id}/log${qs({ full: full ? 'true' : undefined })}`,
+        ),
       );
       setLog({ check, data, full });
     } catch (error) {

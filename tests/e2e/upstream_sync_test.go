@@ -284,9 +284,11 @@ func TestSelectiveUpstreamSyncAndPublish(t *testing.T) {
 		t.Fatalf("create PR: %d %s", code, body)
 	}
 	var prResp struct {
-		Number int64 `json:"number"`
+		Number int64 `json:"number,string"`
 	}
-	_ = json.Unmarshal(body, &prResp)
+	if err := json.Unmarshal(body, &prResp); err != nil {
+		t.Fatalf("decode PR: %v: %s", err, body)
+	}
 	code, body = doCombineAPI(t, d, tok, http.MethodPost, fmt.Sprintf("/api/v1/repos/sync-repo/pulls/%d/merge", prResp.Number), map[string]any{
 		"merge_method": "merge",
 	})

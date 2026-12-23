@@ -3,6 +3,25 @@
 Read APIs for the Combine web UI. All are additive; existing responses keep
 their fields and defaults.
 
+## Answers in wire form
+
+The routes that Flow calls answer with the messages of
+`workfort/combine/v1/repo_api.proto`, as ProtoJSON with snake_case names:
+issues, issue comments, `/repos/{repo}/pulls` (list, get, create, update,
+merge), `/upstream/publish`, `/ci/checks`, the JSON form of
+`/ci/jobs/{id}/log`, and `/upstream/prs` (list, get, review, merge, close).
+
+- 64-bit integers are strings: `number`, comment and review `id`, `check_id`,
+  `run_id`, `job_id`, `pr`, `local_pull_requests_merged`. Counts, such as
+  `summary.failed`, stay numbers.
+- Empty strings, zeros, `false` and empty lists are left out. `mergeable` is
+  sent when known, also when `false`.
+- Lists of issues, comments and pull requests are still JSON arrays, of these
+  messages. Times are in UTC.
+- Errors are unchanged, and so are the routes without a message in Proto, such
+  as `GET /pulls`, reviews, diffs, commits, files, and CI re-runs, cancels and
+  dispatches.
+
 ## Structured diff JSON
 
 Shared by local pull request diffs, compare diffs, single-commit diffs and
