@@ -163,3 +163,13 @@ func TestIssueAndPullRequestBodies(t *testing.T) {
 		t.Errorf("bad upstream_branch: %s", e)
 	}
 }
+
+// A body above the limit is refused without reading it all.
+func TestReadWireBodyTooLarge(t *testing.T) {
+	big := `{"body":"` + strings.Repeat("a", maxWireBody) + `"}`
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(big))
+	w := httptest.NewRecorder()
+	if _, ok := readWireBody(w, r, &combinev1.CreateCommentRequest{}); ok || w.Code != http.StatusBadRequest {
+		t.Fatalf("ok = %v, status %d", ok, w.Code)
+	}
+}
