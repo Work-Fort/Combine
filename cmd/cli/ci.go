@@ -18,18 +18,18 @@ import (
 const ciTimeout = 3 * time.Minute
 
 // NewCICmd returns the ci command, which reads check results and job logs
-// from a repository's upstream forge (GitHub) and re-runs failed jobs.
+// from a repository's upstream forge (GitHub), re-runs failed jobs and starts workflows.
 func NewCICmd() *cobra.Command {
 	opts := &cliOptions{}
 	cmd := &cobra.Command{
 		Use:   "ci",
-		Short: "Read CI checks and job logs on a repository's upstream forge (GitHub), and re-run failed jobs",
+		Short: "Read CI checks and job logs on a repository's upstream forge (GitHub), re-run failed jobs and start workflows",
 		Long: `Read the CI results of a commit or pull request on a repository's upstream forge,
-read the logs of failed jobs, and re-run them. Combine calls the forge with the
+read the logs of failed jobs, re-run them, and start workflows by hand. Combine calls the forge with the
 repository's upstream token, which never leaves the daemon.`,
 	}
 	opts.bindPersistentFlags(cmd)
-	cmd.AddCommand(newCIChecksCmd(opts), newCILogsCmd(opts), newCIRerunCmd(opts))
+	cmd.AddCommand(newCIChecksCmd(opts), newCILogsCmd(opts), newCIRerunCmd(opts), newCIDispatchCmd(opts))
 	return cmd
 }
 
@@ -193,6 +193,67 @@ at most twice through Combine; runs still in progress are refused.`,
 		},
 	}
 	cmd.Flags().Int64Var(&run, "run", 0, "Workflow run ID (from combine ci checks)")
+	return cmd
+}
+
+func newCIDispatchCmd(opts *cliOptions) *cobra.Command {
+	var ref string
+	var inputs []string
+	cmd := &cobra.Command{
+		Use:   "dispatch <repo> <workflow-file> [--ref <branch>] [--input k=v ...]",
+		Short: "Start a workflow that has a workflow_dispatch trigger (repo:write)",
+		Long: `Start a GitHub Actions workflow that has a workflow_dispatch trigger, and show the
+new run's ID and URL. <workflow-file> is its file name in .github/workflows, e.g.
+check.yml. The repository's upstream token needs Actions: read and write.`,
+		Example: "  combine ci dispatch org/repo check.yml --ref my-branch --input arch=arm64",
+		Args:    cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			if args[1] == "" || strings.Contains(args[1], "/") {
+				return fmt.Errorf("give the workflow's file name only, e.g. check.yml")
+			}
+			body := struct {
+				Ref    string            `json:"ref,omitempty"`
+				Inputs map[string]string `json:"inputs,omitempty"`
+			}{Ref: ref, Inputs: map[string]string{}}
+			for _, in := range inputs {
+				k, v, ok := strings.Cut(in, "=")
+				if !ok || k == "" {
+					return fmt.Errorf("--input %q is not key=value", in)
+				}
+				if _, dup := body.Inputs[k]; dup {
+					return fmt.Errorf("--input %s is given twice", k)
+				}
+				body.Inputs[k] = v
+			}
+			client, err := opts.ciClient()
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Workflow string `json:"workflow"`
+				Ref      string `json:"ref"`
+				RunID    int64  `json:"run_id"`
+				HTMLURL  string `json:"html_url"`
+				Note     string `json:"note"`
+			}
+			path := apiclient.RepoPath(args[0]) + "/ci/workflows/" + url.PathEscape(args[1]) + "/dispatch"
+			raw, err := client.DoJSON(c.Context(), http.MethodPost, path, body, &res)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			if res.RunID == 0 {
+				_, err = fmt.Fprintf(c.OutOrStdout(), "started %s on %s: %s\n", res.Workflow, res.Ref, res.Note)
+				return err
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "started %s on %s: run %d\n%s\n", res.Workflow, res.Ref, res.RunID, res.HTMLURL)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&ref, "ref", "", "Branch or tag to run on (default: the upstream's default branch)")
+	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Workflow input as key=value (repeatable)")
 	return cmd
 }
 

@@ -24,6 +24,10 @@ var (
 	// of a workflow run that has not finished.
 	ErrForgeCIRunInProgress = errors.New("workflow run is still in progress")
 
+	// ErrForgeDispatchRejected is returned when the forge refuses to start a
+	// workflow as asked, e.g. for an unknown ref or bad inputs.
+	ErrForgeDispatchRejected = errors.New("the forge refused to start the workflow")
+
 	// ErrForgeCIRerunLimit is returned when a head commit's failed jobs were
 	// already re-run as often as allowed.
 	ErrForgeCIRerunLimit = errors.New("re-run limit reached for this commit")
@@ -151,6 +155,21 @@ type ForgeCI interface {
 	GetRun(ctx context.Context, repo ForgeRepoRef, runID int64) (*ForgeRun, error)
 	// RerunFailedJobs re-runs the failed jobs of a finished workflow run.
 	RerunFailedJobs(ctx context.Context, repo ForgeRepoRef, runID int64) error
+	// DispatchWorkflow starts a run of a workflow that allows manual starts.
+	// The run is nil, without an error, when the forge started it but it
+	// could not be told which run it is; callers must not start it again.
+	// An unknown workflow, or one without a manual trigger, is
+	// ErrForgeNotFound; a bad ref or bad inputs are ErrForgeDispatchRejected.
+	DispatchWorkflow(ctx context.Context, repo ForgeRepoRef, d ForgeDispatch) (*ForgeRun, error)
+}
+
+// ForgeDispatch asks for a manual workflow run.
+type ForgeDispatch struct {
+	// Workflow is the workflow's file name, e.g. "check.yml".
+	Workflow string
+	// Ref is the branch or tag to run on.
+	Ref    string
+	Inputs map[string]string
 }
 
 // ForgeCIRerun records one re-run of failed jobs requested through Combine.
