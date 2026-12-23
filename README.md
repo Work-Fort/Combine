@@ -275,12 +275,23 @@ combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,K
 - Entries are `OWNER=PATH`; one bare `PATH` is the default for all other owners.
   Paths must be absolute as Combine sees them, without commas. The value replaces the whole list,
   and an empty one clears it.
+- Token files must be in one directory: `secrets` in the data path, or the one that
+  `--upstream-token-dir` (`COMBINE_UPSTREAM_TOKEN_DIR`, config key
+  `upstream.token_dir`) names. For the example above that is `/run/secrets`. Other
+  paths, and symlinks out of the directory, are refused when saved. One that is
+  already in the database is skipped with an error in the log: its owner has no
+  token until it is fixed, and the other owners keep working. The directory is
+  only a startup option, so nobody can have other files of the server sent as a
+  credential by changing settings.
+- **Upgrading:** move the token files into the directory and update the paths, or
+  set `COMBINE_UPSTREAM_TOKEN_DIR` to where they are.
 - The registry and the files are read on each use, so rotated tokens apply too. If
   the file of a listed owner can't be read, the operation fails; it doesn't use the
   default.
 - `--upstream-token-file` (`COMBINE_UPSTREAM_TOKEN_FILE`) is deprecated. The first
   start that finds it and no value in the database imports it; from then on it is
-  ignored and can be removed.
+  ignored and can be removed. While it is set, the paths in it are allowed outside
+  the token directory too, so set the directory before you remove it.
 - Tokens are only sent to `--upstream-allowed-hosts`, which stays a startup option.
 
 ## Web bundles

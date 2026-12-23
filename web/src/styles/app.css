@@ -386,3 +386,19 @@ void-diff-empty {
 .cmb-setting-value void-input {
   flex: 1 1 16rem;
 }
+
+.cmb-token-files {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.cmb-token-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  inline-size: 100%;
+}

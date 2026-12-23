@@ -91,7 +91,7 @@ combine prs merge org/repo 7 --method rebase
 
 combine settings list                                       # policy:admin; shows where each value comes from
 combine settings set git_maintenance_schedule "@every 30m"  # applies without a restart
-combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,/run/secrets/gh-default"  # GitHub org=token file list (paths on the server); replaces the whole list
+combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,/run/secrets/gh-default"  # GitHub org=token file list (paths on the server, inside COMBINE_UPSTREAM_TOKEN_DIR, default <data path>/secrets); replaces the whole list
 combine settings changes                                    # who changed what
 
 combine bundles cleanup --dry-run                           # policy:admin; old web bundles that would go, and the space they free

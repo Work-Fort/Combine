@@ -353,28 +353,10 @@ func upstreamOwner(rawURL string) string {
 	return strings.ToLower(owner)
 }
 
-// upstreamTokenFileFor selects the token file for an upstream URL: the
-// owner-specific file when configured, else the default token file. It fails
-// if the registry is unusable, rather than picking another owner's token.
-func (d *Backend) upstreamTokenFileFor(ctx context.Context, rawURL string) (string, error) {
-	set, err := d.cfg.Settings.Get(ctx, domain.SettingUpstreamTokenFiles)
-	if err != nil {
-		return "", err
-	}
-	if set.Invalid != nil {
-		return "", fmt.Errorf("setting %s in the database is invalid: %w", set.Key, set.Invalid)
-	}
-	files, err := domain.ParseUpstreamTokenFiles(set.Value, "")
-	if err != nil {
-		return "", fmt.Errorf("setting %s: %w", set.Key, err)
-	}
-	return files.For(upstreamOwner(rawURL)), nil
-}
-
 // readUpstreamToken reads the registry and the token for rawURL fresh on every
 // call, so changed settings and secret-sync rotations apply without a restart.
 func (d *Backend) readUpstreamToken(ctx context.Context, rawURL string) (string, error) {
-	p, err := d.upstreamTokenFileFor(ctx, rawURL)
+	p, err := d.cfg.Settings.UpstreamTokenFile(ctx, upstreamOwner(rawURL))
 	if err != nil {
 		return "", err
 	}

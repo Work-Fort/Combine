@@ -1,11 +1,13 @@
 package settings_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +59,7 @@ func eachStore(t *testing.T, fn func(t *testing.T, st domain.Store)) {
 }
 
 func newService(st domain.Store, static map[string]domain.StaticSetting) *settings.Service {
-	return settings.New(st, static, log.New(io.Discard))
+	return settings.New(st, static, log.New(io.Discard)).WithUpstreamTokenDir("/s")
 }
 
 // A default given at startup, as in local mode, is still only a default.
@@ -181,6 +183,71 @@ func TestImport(t *testing.T) {
 	})
 }
 
+// Token files must be in the token directory, unless the operator gave them at
+// startup. A stored one that is not is skipped without affecting other owners.
+func TestUpstreamTokenDir(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		ctx := t.Context()
+		const key = domain.SettingUpstreamTokenFiles
+		root := t.TempDir()
+		dir := filepath.Join(root, "secrets")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		inside, outside, startup, link := filepath.Join(dir, "a"), filepath.Join(root, "db"), filepath.Join(root, "startup"), filepath.Join(dir, "link")
+		if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		var logged bytes.Buffer
+		s := settings.New(st, map[string]domain.StaticSetting{
+			key: {Value: "boot=" + startup, Source: domain.SettingFromEnvironment, Name: "COMBINE_UPSTREAM_TOKEN_FILE"},
+		}, log.New(&logged)).WithUpstreamTokenDir(dir)
+
+		expect := func(s *settings.Service, owner, want string) {
+			t.Helper()
+			got, err := s.UpstreamTokenFile(ctx, owner)
+			if got != want || (err != nil) != (want == "") {
+				t.Errorf("token file of %s = %q, %v; want %q", owner, got, err, want)
+			}
+		}
+		expect(s, "boot", startup)
+
+		for _, path := range []string{outside, link, dir, "relative"} {
+			if err := s.Set(ctx, alice, map[string]string{key: "acme=" + path}); !errors.Is(err, domain.ErrInvalidSetting) {
+				t.Errorf("saved %s: %v", path, err)
+			}
+		}
+		if err := s.Set(ctx, alice, map[string]string{key: "Acme=" + inside + ",boot=" + startup}); err != nil {
+			t.Fatal(err)
+		}
+		expect(s, "ACME", inside)
+		expect(s, "boot", startup)
+		// Without the startup value, its path is like any other.
+		expect(newService(st, nil).WithUpstreamTokenDir(dir), "boot", "")
+		// Nothing is allowed if the directory is not set.
+		expect(newService(st, nil).WithUpstreamTokenDir(""), "acme", "")
+
+		logged.Reset()
+		if err := st.SetSetting(ctx, key, "acme="+inside+",bad="+outside+",link="+link+","+inside); err != nil {
+			t.Fatal(err)
+		}
+		expect(s, "acme", inside)
+		expect(s, "other", inside)
+		if logged.Len() != 0 {
+			t.Errorf("logged for allowed files: %s", &logged)
+		}
+		// The default token must not stand in for a refused one.
+		expect(s, "bad", "")
+		expect(s, "link", "")
+		if out := logged.String(); !strings.Contains(out, "ERRO") || !strings.Contains(out, "owner=bad") || !strings.Contains(out, "owner=link") {
+			t.Errorf("log = %s", out)
+		}
+	})
+}
+
 func TestValidation(t *testing.T) {
 	schedules := map[string]string{
 		"@every 1m": "@every 1m", "@every 1h30m": "@every 1h30m", "@daily": "@daily", "*/15 * * * *": "*/15 * * * *",
@@ -196,7 +263,7 @@ func TestValidation(t *testing.T) {
 		domain.SettingGitMaintenanceWorkers:  {"1": "1", "64": "64", "007": "7", "0": "", "-1": "", "65": "", "2.5": "", "two": "", "": "", "99999999999999999999": ""},
 		domain.SettingUpstreamTokenFiles: {
 			"/s/default, KazW=/s/kazw,Acme=/s/acme": "acme=/s/acme,kazw=/s/kazw,/s/default",
-			"acme=relative":                         "", "relative": "", "/a,/b": "", "acme=/a,ACME=/b": "", "a/b=/x": "",
+			"acme=relative":                         "", "relative": "", "/s": "", "/sx/a": "", "acme=/s/a,/etc/passwd": "", "acme=/s/../etc/passwd": "", "/a,/b": "", "acme=/a,ACME=/b": "", "a/b=/x": "",
 		},
 		domain.SettingGitRefFormat:                {"files": "files", "reftable": "reftable", "": "", "Files": "", "x": ""},
 		domain.SettingUpstreamEventsPollInterval:  {"0": "0s", "10s": "10s", "90s": "1m30s", "9s": "", "-1m": "", "60": ""},

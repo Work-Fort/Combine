@@ -17,6 +17,8 @@ type currentUserResponse struct {
 	AuthMethod string   `json:"auth_method"`
 	Scopes     []string `json:"scopes,omitempty"`
 	SuperAdmin bool     `json:"super_admin"`
+	// PolicyAdmin says whether the caller may manage the policy and settings.
+	PolicyAdmin bool `json:"policy_admin"`
 	// Teams lists the Hive teams that count for this credential.
 	Teams []string `json:"teams"`
 	// SuperAdminNote explains why a principal named as a super admin is not
@@ -43,13 +45,14 @@ func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 	}
 	pol, caller := snap.Policy, policy.CallerOf(id)
 	resp := currentUserResponse{
-		Subject:    id.Subject,
-		Username:   id.CanonicalName(),
-		Type:       id.Type,
-		AuthMethod: id.AuthMethod,
-		Scopes:     id.Scopes,
-		SuperAdmin: pol.IsSuperAdmin(caller),
-		Teams:      snap.Teams.Of(caller.Principal),
+		Subject:     id.Subject,
+		Username:    id.CanonicalName(),
+		Type:        id.Type,
+		AuthMethod:  id.AuthMethod,
+		Scopes:      id.Scopes,
+		SuperAdmin:  pol.IsSuperAdmin(caller),
+		PolicyAdmin: pol != nil && pol.Allows(caller, policy.CapPolicyAdmin, "", ""),
+		Teams:       snap.Teams.Of(caller.Principal),
 	}
 	switch {
 	case resp.SuperAdmin:

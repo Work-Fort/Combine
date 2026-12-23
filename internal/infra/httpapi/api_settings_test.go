@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,11 @@ func TestSettingsAPI(t *testing.T) {
 		{"repo": "*", "principals": ["ops"], "capabilities": ["policy:read", "policy:onboard", "repo:admin"]}
 	]}`, "")
 
+	// The web UI shows the settings to those who may use them.
+	for user, admin := range map[string]bool{"root": true, "kazw": true, "ops": false, "bot": false, "scoped": false} {
+		expect(200, user, "GET", "/user", "", fmt.Sprintf(`"policy_admin":%t`, admin))
+	}
+
 	// Only policy:admin may read or change, whatever else the caller holds.
 	const workers = "/settings/git_maintenance_workers"
 	for _, user := range []string{"ops", "bot", "scoped"} {
@@ -36,6 +42,7 @@ func TestSettingsAPI(t *testing.T) {
 	for _, bad := range []string{`{"value":"0"}`, `{"value":"65"}`, `{"value":4}`, `{}`, `{"value":null}`, `{"value":"4","x":1}`, `nope`, ""} {
 		expect(400, "kazw", "PUT", workers, bad, "error")
 	}
+	expect(400, "kazw", "PUT", "/settings/upstream_token_files", `{"value":"acme=/etc/passwd"}`, "upstream_token_files: token file")
 	expect(400, "kazw", "PUT", "/settings/git_maintenance_schedule", `{"value":"every hour"}`, "git_maintenance_schedule")
 	expect(200, "kazw", "GET", workers, "", `"value":"4","source":"database"`)
 
@@ -61,6 +68,9 @@ func TestSettingsAPI(t *testing.T) {
 // Without a policy nobody is an admin, as for the policy API.
 func TestSettingsAPI_LegacyMode(t *testing.T) {
 	call := newPolicyAPI(t, nil)
+	if code, body := call("kazw", "GET", "/user", ""); code != 200 || !strings.Contains(body, `"policy_admin":false`) {
+		t.Errorf("user = %d: %s", code, body)
+	}
 	for _, c := range [][2]string{{"GET", "/settings"}, {"PUT", "/settings/git_ref_format"}} {
 		if code, body := call("kazw", c[0], c[1], `{"value":"files"}`); code != 403 {
 			t.Errorf("%v = %d: %s", c, code, body)

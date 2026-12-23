@@ -142,7 +142,7 @@ func TestUpstreamGitEnv_RegistryChangesAtRuntime(t *testing.T) {
 	}
 	st := openTokenStore(t)
 	d := &Backend{cfg: BackendConfig{
-		Settings:             tokenFileSettings(st, one),
+		Settings:             tokenFileSettings(st, one).WithUpstreamTokenDir(dir),
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
 	expect := func(want string) {

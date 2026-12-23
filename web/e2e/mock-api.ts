@@ -462,6 +462,7 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     let m: RegExpMatchArray | null;
 
     if (p === '/repos') return json(route, state.repos);
+    if (p === '/user') return json(route, { username: 'combine-dev', policy_admin: !!state.settings });
     if (p === '/settings') return state.settings ? json(route, state.settings) : json(route, { error: 'forbidden' }, 403);
     if ((m = p.match(/^\/settings\/(\w+)$/)) && method === 'PUT') {
       const s = state.settings?.find((x) => x.key === m![1]);
