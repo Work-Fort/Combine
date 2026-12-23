@@ -932,7 +932,7 @@ on an internal network. The liveness metrics are:
 | `combine_app_state_storage_used_bytes` | With `--app-state-enabled`: app state of all users, each snapshot in full, plus the space that writes in progress reserve |
 | `combine_app_state_storage_budget_bytes` | With `--app-state-enabled`: space that app state may use (`web_app_state_budget`) |
 | `combine_access_operations_total{transport,operation,result}` | Git and LFS operations (see [Access log](#access-log)) |
-| `combine_access_refused_objects_total{reason}` | Refused LFS object IDs by `invalid` (not a SHA-256 hash), `not_found` or `mismatch` (wrong size or content) |
+| `combine_access_refused_objects_total{reason}` | Refused LFS object IDs by `invalid` (not a SHA-256 hash), `not_found`, `mismatch` (wrong size or content) or `forbidden` (an upload in a session opened for download) |
 
 [`docs/prometheus/combine.rules.yml`](docs/prometheus/combine.rules.yml) has an
 alert rules for web bundle storage and app state that are at least 80% full.
