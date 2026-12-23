@@ -124,11 +124,11 @@ func commitUpstreamPoll(ctx context.Context, q querier, c *domain.UpstreamPollCo
 	recorded := c.RecordedAt.Unix()
 	for _, e := range c.Events {
 		res, err := q.ExecContext(ctx,
-			`INSERT INTO upstream_events (repo_id, seq, event_id, source, upstream_repo, type, action, result, occurred_at, recorded_at, backfill, actor, author_association, url, title, commit_sha, branch, head_repo, number, run_id, run_attempt, tag)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+			`INSERT INTO upstream_events (repo_id, seq, event_id, source, upstream_repo, type, action, result, occurred_at, recorded_at, backfill, actor, author_association, url, title, commit_sha, branch, head_repo, number, run_id, run_attempt, tag, target_branch)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 			 ON CONFLICT (repo_id, event_id) DO NOTHING`,
 			c.Feed.RepoID, seq+1, e.ID, e.Source, e.UpstreamRepo, e.Type, e.Action, e.Result, unixOrZero(e.OccurredAt), recorded, e.Backfill,
-			e.Actor, e.AuthorAssociation, e.URL, e.Title, e.CommitSHA, e.Branch, e.HeadRepo, e.Number, e.RunID, e.RunAttempt, e.Tag)
+			e.Actor, e.AuthorAssociation, e.URL, e.Title, e.CommitSHA, e.Branch, e.HeadRepo, e.Number, e.RunID, e.RunAttempt, e.Tag, e.TargetBranch)
 		if err != nil {
 			return fmt.Errorf("insert upstream event: %w", err)
 		}
@@ -181,7 +181,7 @@ func listUpstreamEvents(ctx context.Context, q querier, repoID, after int64, lim
 	}
 
 	rows, err := q.QueryContext(ctx,
-		`SELECT e.seq, e.event_id, e.source, r.name, e.upstream_repo, e.type, e.action, e.result, e.occurred_at, e.recorded_at, e.backfill, e.actor, e.author_association, e.url, e.title, e.commit_sha, e.branch, e.head_repo, e.number, e.run_id, e.run_attempt, e.tag
+		`SELECT e.seq, e.event_id, e.source, r.name, e.upstream_repo, e.type, e.action, e.result, e.occurred_at, e.recorded_at, e.backfill, e.actor, e.author_association, e.url, e.title, e.commit_sha, e.branch, e.head_repo, e.number, e.run_id, e.run_attempt, e.tag, COALESCE(e.target_branch, '')
 		 FROM upstream_events e JOIN repos r ON r.id = e.repo_id
 		 WHERE e.repo_id = $1 AND e.seq > $2 ORDER BY e.seq LIMIT $3`, repoID, after, limit+1)
 	if err != nil {
@@ -196,7 +196,7 @@ func listUpstreamEvents(ctx context.Context, q querier, repoID, after int64, lim
 		var e domain.UpstreamEvent
 		var occurred, recorded int64
 		if err := rows.Scan(&e.Seq, &e.ID, &e.Source, &e.Repo, &e.UpstreamRepo, &e.Type, &e.Action, &e.Result, &occurred, &recorded, &e.Backfill,
-			&e.Actor, &e.AuthorAssociation, &e.URL, &e.Title, &e.CommitSHA, &e.Branch, &e.HeadRepo, &e.Number, &e.RunID, &e.RunAttempt, &e.Tag); err != nil {
+			&e.Actor, &e.AuthorAssociation, &e.URL, &e.Title, &e.CommitSHA, &e.Branch, &e.HeadRepo, &e.Number, &e.RunID, &e.RunAttempt, &e.Tag, &e.TargetBranch); err != nil {
 			return nil, fmt.Errorf("scan upstream event: %w", err)
 		}
 		e.OccurredAt, e.RecordedAt = time.Unix(occurred, 0).UTC(), time.Unix(recorded, 0).UTC()

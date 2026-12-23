@@ -61,10 +61,13 @@ type UpstreamEvent struct {
 	CommitSHA         string    `json:"commit_sha"`
 	Branch            string    `json:"branch"`
 	HeadRepo          string    `json:"head_repo"`
-	Number            int64     `json:"number"`
-	RunID             int64     `json:"run_id"`
-	RunAttempt        int64     `json:"run_attempt"`
-	Tag               string    `json:"tag"`
+	// TargetBranch is the branch a pull request merges into. It is set only
+	// on pull_request events, and empty on those stored before it was added.
+	TargetBranch string `json:"target_branch"`
+	Number       int64  `json:"number"`
+	RunID        int64  `json:"run_id"`
+	RunAttempt   int64  `json:"run_attempt"`
+	Tag          string `json:"tag"`
 }
 
 // UpstreamEventPage is one page of a repository's feed, oldest event first.
