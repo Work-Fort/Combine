@@ -3,9 +3,12 @@ package policy
 import (
 	"strings"
 	"testing"
+	"time"
 
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 const commentedDoc = `// file header
@@ -375,6 +378,38 @@ func TestAssertionSourcesMatchChecks(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestAssertions_Teams(t *testing.T) {
+	p := mustParse(t, `{
+		"combine": [{"repo": "*", "principals": ["team:flow"], "capabilities": ["repo:read"]}],
+		"tests": [
+			{"principal": "flow-lead", "allow": ["combine:repo:read"]},
+			{"principal": "ana", "allow": ["combine:repo:read"]},
+			{"principal": "sam", "deny": ["combine:repo:read"]},
+			{"principal": "eve", "deny": ["combine:repo:read"]},
+		],
+	}`)
+	teams := func(age time.Duration) *Teams {
+		member := func(kind, id, username string) domain.TeamMember {
+			return domain.TeamMember{Principal: domain.Principal{Kind: kind, ID: id}, Username: username}
+		}
+		return NewTeams(true, domain.TeamDirectory{CheckedAt: time.Now().Add(-age), Teams: []domain.Team{{Slug: "flow", Members: []domain.TeamMember{
+			member(domain.PrincipalAgent, "flow-lead", ""),
+			member(domain.PrincipalUser, "sub-ana", "ana"),
+			// Two people with one username: the test can mean neither.
+			member(domain.PrincipalUser, "sub-1", "sam"), member(domain.PrincipalUser, "sub-2", "sam"),
+		}}}}, domain.TeamSyncSettings{StaleAfter: time.Hour})
+	}
+	if err := p.WithTeams(teams(0)).CheckAssertions(); err != nil {
+		t.Error(err)
+	}
+	// Like in real checks, a team grants nothing while its members are not known.
+	for name, tm := range map[string]*Teams{"none": nil, "stale": teams(2 * time.Hour)} {
+		if err := p.WithTeams(tm).CheckAssertions(); err == nil || !strings.Contains(err.Error(), "flow-lead") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
