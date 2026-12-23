@@ -1489,3 +1489,39 @@ func TestGitHubRepoFromURL(t *testing.T) {
 		}
 	}
 }
+
+// Every pull request event names the branch the pull request merges into, so
+// that readers can tell a merge into the default branch from any other.
+func TestUpstreamEvents_PullRequestTargetBranch(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		check := func(events []*domain.UpstreamEvent, want string) {
+			t.Helper()
+			for _, ev := range events {
+				if ev.TargetBranch != want || ev.Type == "pull_request" && ev.Branch != "feat" {
+					t.Errorf("%s.%s: target branch %q (branch %q), want %q", ev.Type, ev.Action, ev.TargetBranch, ev.Branch, want)
+				}
+			}
+		}
+		check(e.step(func() { e.g.issue(1, "open", 0) }, "issue.opened #1"), "")
+
+		var pr obj
+		check(e.step(func() {
+			pr = e.g.pull(7, "sha-a", 0)
+			pr["base"].(obj)["ref"] = "release/1.x"
+		}, "pull_request.opened #7"), "release/1.x")
+		check(e.step(func() { pr["head"].(obj)["sha"], pr["updated_at"] = "sha-b", e.g.ts(0) }, "pull_request.updated #7"), "release/1.x")
+		check(e.step(func() {
+			pr["state"], pr["closed_at"], pr["updated_at"] = "closed", e.g.ts(0), e.g.ts(0)
+		}, "pull_request.closed #7"), "release/1.x")
+		check(e.step(func() { pr["state"], pr["closed_at"], pr["updated_at"] = "open", nil, e.g.ts(0) }, "pull_request.reopened #7"), "release/1.x")
+		check(e.step(func() {
+			pr["state"], pr["closed_at"], pr["merged_at"], pr["updated_at"] = "closed", e.g.ts(0), e.g.ts(0), e.g.ts(0)
+		}, "pull_request.merged #7"), "release/1.x")
+
+		check(e.step(func() {
+			p := e.g.pull(8, "sha-c", 0)
+			p["state"], p["closed_at"], p["merged_at"] = "closed", e.g.ts(0), e.g.ts(0)
+		}, "pull_request.opened #8", "pull_request.merged #8"), "master")
+	})
+}

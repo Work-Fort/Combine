@@ -49,6 +49,7 @@ Semantics worth knowing:
 - **`occurred_at`** of `updated` and `reopened` is the object's `updated_at`, because listings do not carry the exact time.
 - **`actor`** is empty where the API does not say who acted: `updated`, `reopened`, `ci`. `author_association` is empty on runs and releases, because the API has none there.
 - **`head_repo`** equals `upstream_repo` for our own branches. It is empty if the fork was deleted.
+- **`target_branch`** is the branch a pull request merges into, as of the poll that recorded the event. It is set on every `pull_request` event and empty on other types and on events recorded before the field existed.
 - **`workflow_run`:** a run waiting for approval (`action_required`) is reported by GitHub as completed, and later runs as the same attempt. It is treated as unfinished. Skipped runs have no `started`.
 - **`ci`:** one result per head repo, branch and commit, once all known runs have finished and a further poll shows nothing new. The first match decides:
   1. `failure`: any run ended in `failure`, `timed_out` or `startup_failure`.

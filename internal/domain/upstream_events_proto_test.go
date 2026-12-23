@@ -40,6 +40,7 @@ func upstreamEventToProto(e *UpstreamEvent) *combinev1.UpstreamEvent {
 		CommitSha:         e.CommitSHA,
 		Branch:            e.Branch,
 		HeadRepo:          e.HeadRepo,
+		TargetBranch:      e.TargetBranch,
 		Number:            uint32(e.Number),
 		RunAttempt:        uint32(e.RunAttempt),
 		Tag:               e.Tag,
@@ -75,6 +76,7 @@ func upstreamEventFromProto(t *testing.T, pe *combinev1.UpstreamEvent) *Upstream
 		CommitSHA:         pe.GetCommitSha(),
 		Branch:            pe.GetBranch(),
 		HeadRepo:          pe.GetHeadRepo(),
+		TargetBranch:      pe.GetTargetBranch(),
 		Number:            int64(pe.GetNumber()),
 		RunAttempt:        int64(pe.GetRunAttempt()),
 		Tag:               pe.GetTag(),
@@ -154,6 +156,7 @@ func sampleUpstreamEvents() []*UpstreamEvent {
 	pr.Title = "feat: thing"
 	pr.Branch = "feat/thing"
 	pr.HeadRepo = "someone/Combine"
+	pr.TargetBranch = "release/1.x"
 	pr.CommitSHA = "0123456789abcdef0123456789abcdef01234567"
 	pr.URL = "https://github.com/Work-Fort/Combine/pull/42"
 

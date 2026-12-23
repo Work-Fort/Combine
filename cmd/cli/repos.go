@@ -697,6 +697,7 @@ type eventPage struct {
 		Action     string      `json:"action"`
 		Result     string      `json:"result"`
 		Branch     string      `json:"branch"`
+		Target     string      `json:"target_branch"`
 		Number     int64       `json:"number"`
 		Tag        string      `json:"tag"`
 		Actor      string      `json:"actor"`
@@ -735,6 +736,9 @@ func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 				switch {
 				case e.Number != 0:
 					ref = fmt.Sprintf("#%d", e.Number)
+					if e.Target != "" {
+						ref += " -> " + e.Target
+					}
 				case e.Tag != "":
 					ref = e.Tag
 				}

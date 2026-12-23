@@ -279,6 +279,7 @@ func (rp *repoPoll) pull(ctx context.Context, pr *ghPull, floor int64) error {
 			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: actor,
 			AuthorAssociation: pr.AuthorAssociation, URL: pr.HTMLURL, Title: pr.Title, Number: pr.Number,
 			CommitSHA: sha, Branch: pr.Head.Ref, HeadRepo: rp.headRepo(pr.Head.Repo, pr.Base.Repo),
+			TargetBranch: pr.Base.Ref,
 		})
 	}
 	created := pr.CreatedAt.Unix()
