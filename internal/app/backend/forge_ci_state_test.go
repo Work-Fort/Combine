@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -24,45 +25,114 @@ func TestCIStateOf(t *testing.T) {
 	}
 }
 
-func TestForgeCIStatesCacheExpiry(t *testing.T) {
-	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	c := forgeCIStates{now: func() time.Time { return now }}
-	k := ForgeCIStateKey{Repo: "org/app", SHA: "0123456"}
-	c.put(k, ForgeCIStatePending, forgeCIStateTTL[ForgeCIStatePending])
-	if s, ok := c.get(k); !ok || s != ForgeCIStatePending {
-		t.Fatalf("get = %q %v", s, ok)
-	}
-	now = now.Add(forgeCIStateTTL[ForgeCIStatePending])
-	if _, ok := c.get(k); ok {
-		t.Fatal("expired entry served")
+// waitCI waits until no refresh is queued or running.
+func waitCI(t *testing.T, d *Backend) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		d.ciStates.init()
+		d.ciStates.mu.Lock()
+		n := len(d.ciStates.pending)
+		d.ciStates.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d CI state refreshes still pending", n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
-func TestForgeCIStatesBatch(t *testing.T) {
+func TestForgeCIStates(t *testing.T) {
 	e := newPREnv(t, nil)
-	if err := e.be.store.CreateRepo(t.Context(), &domain.Repo{Name: "org/local"}); err != nil {
+	d := e.be
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	d.ciStates.now = func() time.Time { return now }
+	if err := d.store.CreateRepo(t.Context(), &domain.Repo{Name: "org/local"}); err != nil {
 		t.Fatal(err)
 	}
 	e.f.PutChecks(prRef, "aaaaaaa", []domain.ForgeCheck{{Name: "a", State: "pending", CheckID: 1}})
-	e.f.PutChecks(prRef, "bbbbbbb", []domain.ForgeCheck{{Name: "b", State: "success", CheckID: 2}})
-	d := e.be
+	e.f.PutChecks(prRef, "bbbbbbb", nil)
 	keys := []ForgeCIStateKey{
 		{Repo: "org/app", SHA: "aaaaaaa"},
-		{Repo: "org/app", SHA: "bbbbbbb"},
+		{Repo: "org/app", SHA: "bbbbbbb"}, // no checks
 		{Repo: "org/app", SHA: "bbbbbbb"},
 		{Repo: "org/app", SHA: "ccccccc"}, // not on the forge
-		{Repo: "org/app", SHA: "main"},    // not a sha
 		{Repo: "org/local", SHA: "aaaaaaa"},
+		{Repo: "org/app", SHA: "main"}, // not a sha
 	}
-	got := d.ForgeCIStates(t.Context(), keys)
-	want := map[ForgeCIStateKey]string{keys[0]: ForgeCIStatePending, keys[1]: ForgeCIStateSuccess}
-	if len(got) != len(want) || got[keys[0]] != want[keys[0]] || got[keys[1]] != want[keys[1]] {
-		t.Errorf("states = %v, want %v", got, want)
+	check := func(step string, a, b string) {
+		t.Helper()
+		want := map[ForgeCIStateKey]string{keys[0]: a, keys[1]: b, keys[3]: ForgeCIStateUnknown, keys[4]: ForgeCIStateUnknown}
+		if got := d.ForgeCIStates(keys); !maps.Equal(got, want) {
+			t.Errorf("%s: states = %v, want %v", step, got, want)
+		}
+	}
+	check("first", ForgeCIStateUnknown, ForgeCIStateUnknown)
+	waitCI(t, d)
+	check("refreshed", ForgeCIStatePending, "")
+
+	// Fresh states and recent failures do not ask the forge again.
+	e.f.PutChecks(prRef, "aaaaaaa", []domain.ForgeCheck{{Name: "a", State: "success", CheckID: 1}})
+	calls := e.f.ChecksCalls()
+	check("fresh", ForgeCIStatePending, "")
+	waitCI(t, d)
+	if n := e.f.ChecksCalls(); n != calls {
+		t.Errorf("fresh states asked the forge %d times", n-calls)
 	}
 
-	// A changed forge does not show until the cached summary expires.
-	e.f.PutChecks(prRef, "aaaaaaa", []domain.ForgeCheck{{Name: "a", State: "success", CheckID: 1}})
-	if got := d.ForgeCIStates(t.Context(), keys[:1]); got[keys[0]] != ForgeCIStatePending {
-		t.Errorf("cached = %v", got)
+	// An outdated state is served while it is refreshed, and kept when the
+	// forge fails.
+	now = now.Add(forgeCIStateTTL[ForgeCIStatePending])
+	e.f.DenyCI(prRef, "checks:read")
+	check("outdated", ForgeCIStatePending, "")
+	waitCI(t, d)
+	check("forge failed", ForgeCIStatePending, "")
+	e.f.DenyCI(prRef, "")
+	now = now.Add(forgeCIStateErrorTTL)
+	check("outdated again", ForgeCIStatePending, "")
+	waitCI(t, d)
+	check("refreshed again", ForgeCIStateSuccess, "")
+}
+
+func TestForgeCIStatesSurviveRestart(t *testing.T) {
+	e := newPREnv(t, nil)
+	e.f.PutChecks(prRef, "aaaaaaa", []domain.ForgeCheck{{Name: "a", State: "failure", CheckID: 1}})
+	keys := []ForgeCIStateKey{{Repo: "org/app", SHA: "aaaaaaa"}}
+	e.be.ForgeCIStates(keys)
+	waitCI(t, e.be)
+	calls := e.f.ChecksCalls()
+
+	restarted := New(t.Context(), e.be.store, e.be.cfg, e.be.logger)
+	if got := restarted.ForgeCIStates(keys); got[keys[0]] != ForgeCIStateFailing {
+		t.Errorf("after restart = %v", got)
+	}
+	waitCI(t, restarted)
+	if n := e.f.ChecksCalls(); n != calls {
+		t.Errorf("restart asked the forge %d times", n-calls)
+	}
+}
+
+// A change seen while a refresh is running makes it run again.
+func TestForgeCIStatesRefreshAgainOnChange(t *testing.T) {
+	e := newPREnv(t, nil)
+	k := ForgeCIStateKey{Repo: "org/app", SHA: "aaaaaaa"}
+	e.f.PutChecks(prRef, k.SHA, []domain.ForgeCheck{{Name: "a", State: "success", CheckID: 1}})
+	release := e.f.BlockChecks()
+	defer release()
+	e.be.refreshForgeCIState(k, false)
+	for deadline := time.Now().Add(5 * time.Second); e.f.ChecksCalls() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("refresh did not start")
+		}
+	}
+	e.be.refreshForgeCIState(k, false)
+	e.be.refreshForgeCIState(k, true)
+	e.be.refreshForgeCIState(k, true)
+	release()
+	waitCI(t, e.be)
+	if n := e.f.ChecksCalls(); n != 2 {
+		t.Errorf("forge asked %d times, want 2", n)
 	}
 }

@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -93,6 +94,23 @@ func (f *Forge) Reruns(ref domain.ForgeRepoRef) []int64 {
 	return out
 }
 
+// BlockChecks makes ListChecks wait until release is called or its context
+// ends, like a forge that does not answer.
+func (f *Forge) BlockChecks() (release func()) {
+	gate := make(chan struct{})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checksGate = gate
+	return sync.OnceFunc(func() { close(gate) })
+}
+
+// ChecksCalls returns how often ListChecks was called.
+func (f *Forge) ChecksCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checksCalls
+}
+
 // PullRequestHead implements domain.ForgeCI.
 func (f *Forge) PullRequestHead(ctx context.Context, ref domain.ForgeRepoRef, number int) (string, error) {
 	f.mu.Lock()
@@ -110,6 +128,17 @@ func (f *Forge) PullRequestHead(ctx context.Context, ref domain.ForgeRepoRef, nu
 
 // ListChecks implements domain.ForgeCI.
 func (f *Forge) ListChecks(ctx context.Context, ref domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+	f.mu.Lock()
+	f.checksCalls++
+	gate := f.checksGate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, err := f.ci(ctx, ref)

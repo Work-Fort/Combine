@@ -138,6 +138,10 @@ type ReviewStore interface {
 	CreateReview(ctx context.Context, review *PullRequestReview) error
 	ListReviewsByPRID(ctx context.Context, prID int64) ([]*PullRequestReview, error)
 
+	// ListReviewVerdicts returns the reviews of several pull requests by pull
+	// request ID, oldest first, without their bodies and comments.
+	ListReviewVerdicts(ctx context.Context, prIDs []int64) (map[int64][]*PullRequestReview, error)
+
 	CreateReviewComment(ctx context.Context, comment *ReviewComment) error
 	ListReviewComments(ctx context.Context, reviewID int64) ([]*ReviewComment, error)
 }
@@ -215,6 +219,7 @@ type Store interface {
 	PolicyBundleStore
 	ForgeDesiredStore
 	ForgeCIRerunStore
+	ForgeCIStateStore
 	WebBundleStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.

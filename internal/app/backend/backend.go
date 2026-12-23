@@ -51,6 +51,8 @@ type BackendConfig struct {
 // Backend is the Combine backend that handles users, repositories, and
 // server settings management and operations.
 type Backend struct {
+	// ctx ends background work.
+	ctx       context.Context
 	store     domain.Store
 	cfg       BackendConfig
 	logger    *log.Logger
@@ -90,6 +92,7 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 		cfg.UpstreamAllowedHosts = []string{"github.com"}
 	}
 	b := &Backend{
+		ctx:     ctx,
 		store:   store,
 		cfg:     cfg,
 		logger:  logger,

@@ -22,6 +22,9 @@ type Forge struct {
 	// hideBypass makes the forge behave like a token without admin rights.
 	hideBypass bool
 	calls      int
+	// checksGate, when set, holds ListChecks until it is closed.
+	checksGate  chan struct{}
+	checksCalls int
 	// createErr, when set, is returned by CreateRepo.
 	createErr error
 	created   []domain.ForgeCreateRepoRequest

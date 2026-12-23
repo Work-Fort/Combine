@@ -65,6 +65,35 @@ func (r *Repository) ResolveCommit(ctx context.Context, rev string) (string, err
 	return strings.TrimSpace(string(out)), nil
 }
 
+// BranchTips returns the tip commits of the given branches by branch name.
+// Missing branches are left out.
+func (r *Repository) BranchTips(ctx context.Context, branches []string) (map[string]string, error) {
+	want := make(map[string]bool, len(branches))
+	args := []string{"for-each-ref", "--format=%(objectname) %(refname)", "--"}
+	for _, b := range branches {
+		if ref := "refs/heads/" + b; !want[b] && b != "" && validRev(ref) {
+			want[b] = true
+			args = append(args, ref)
+		}
+	}
+	tips := make(map[string]string, len(want))
+	if len(want) == 0 {
+		return tips, nil
+	}
+	out, err := r.command(ctx, args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("for-each-ref: %w", err)
+	}
+	for line := range strings.Lines(string(out)) {
+		sha, ref, _ := strings.Cut(strings.TrimSpace(line), " ")
+		// A pattern also matches the branches below it: a matches a/b.
+		if b := strings.TrimPrefix(ref, "refs/heads/"); want[b] {
+			tips[b] = sha
+		}
+	}
+	return tips, nil
+}
+
 // HasCommit reports whether the repository has commit id.
 func (r *Repository) HasCommit(ctx context.Context, id string) bool {
 	if !validRev(id) {
