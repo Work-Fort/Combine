@@ -114,6 +114,15 @@ function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }
           e.preventDefault();
           void save();
         }}
+        // A form with several fields and no native submit button doesn't
+        // submit on Enter by itself, so Enter in any field saves.
+        onKeyDown={(e: KeyboardEvent) => {
+          const target = e.composedPath()[0];
+          if (e.key === 'Enter' && !e.isComposing && target instanceof HTMLInputElement) {
+            e.preventDefault();
+            void save();
+          }
+        }}
       >
         <Show
           when={props.setting.key === TOKEN_FILES_KEY}
