@@ -20,6 +20,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -70,6 +71,15 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	entry := accesslog.FromContext(ctx)
+	entry.AddObjects(len(batchRequest.Objects))
+	switch batchRequest.Operation {
+	case lfs.OperationDownload:
+		entry.SetOperation(accesslog.BatchDownload)
+	case lfs.OperationUpload:
+		entry.SetOperation(accesslog.BatchUpload)
+	}
+
 	name := mux.Vars(r)["repo"]
 	repo := domain.RepoFromContext(ctx)
 	if repo == nil {
@@ -97,6 +107,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 			// The object ID becomes part of a path.
 			if !o.IsValid() {
 				logger.Error("invalid object", "oid", o.Oid, "repo", name)
+				entry.RefuseObject(o.Oid, accesslog.Invalid)
 				objects = append(objects, &lfs.ObjectResponse{
 					Pointer: o,
 					Error: &lfs.ObjectError{
@@ -140,6 +151,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 			}
 
 			if !exist {
+				entry.RefuseObject(o.Oid, accesslog.NotFound)
 				objects = append(objects, &lfs.ObjectResponse{
 					Pointer: o,
 					Error: &lfs.ObjectError{
@@ -148,6 +160,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 					},
 				})
 			} else if obj.Size != o.Size {
+				entry.RefuseObject(o.Oid, accesslog.Mismatch)
 				objects = append(objects, &lfs.ObjectResponse{
 					Pointer: o,
 					Error: &lfs.ObjectError{
@@ -185,6 +198,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 
 		for _, o := range batchRequest.Objects {
 			if !o.IsValid() {
+				entry.RefuseObject(o.Oid, accesslog.Invalid)
 				objects = append(objects, &lfs.ObjectResponse{
 					Pointer: o,
 					Error: &lfs.ObjectError{
@@ -238,9 +252,21 @@ func serviceLfsBasic(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// refuseLfsBasic answers requests for object IDs that are not SHA-256 hashes.
+func refuseLfsBasic(w http.ResponseWriter, r *http.Request) {
+	entry := accesslog.FromContext(r.Context())
+	entry.AddObjects(1)
+	entry.RefuseObject(mux.Vars(r)["oid"], accesslog.Invalid)
+	renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
+		Message: "object not found",
+	})
+}
+
 func serviceLfsBasicDownload(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	oid := mux.Vars(r)["oid"]
+	entry := accesslog.FromContext(ctx)
+	entry.AddObjects(1)
 	repo := domain.RepoFromContext(ctx)
 	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http.lfs-basic")
@@ -261,6 +287,7 @@ func serviceLfsBasicDownload(w http.ResponseWriter, r *http.Request) {
 	f, err := strg.Open(path.Join("objects", pointer.RelativePath()))
 	if err != nil {
 		logger.Error("error opening object", "oid", oid, "err", err)
+		entry.RefuseObject(oid, accesslog.NotFound)
 		renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
 			Message: "object not found",
 		})
@@ -299,6 +326,8 @@ func serviceLfsBasicUpload(w http.ResponseWriter, r *http.Request) {
 	repoID := strconv.FormatInt(repo.ID, 10)
 	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
 	name := mux.Vars(r)["repo"]
+	entry := accesslog.FromContext(ctx)
+	entry.AddObjects(1)
 
 	defer r.Body.Close() //nolint: errcheck
 	repo, err := be.Repository(ctx, name)
@@ -335,6 +364,7 @@ func serviceLfsBasicUpload(w http.ResponseWriter, r *http.Request) {
 	pointer := lfs.Pointer{Oid: oid, Size: r.ContentLength}
 	if err := lfs.StoreObject(ctx, datastore, strg, repo.ID, pointer, r.Body); errors.Is(err, lfs.ErrContentMismatch) {
 		logger.Error("rejected object", "oid", oid, "err", err)
+		entry.RefuseObject(oid, accesslog.Mismatch)
 		renderJSON(w, http.StatusUnprocessableEntity, lfs.ErrorResponse{
 			Message: err.Error(),
 		})
@@ -377,6 +407,16 @@ func serviceLfsBasicVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	entry := accesslog.FromContext(ctx)
+	entry.AddObjects(1)
+	if !(lfs.Pointer{Oid: pointer.Oid}).IsValid() {
+		entry.RefuseObject(pointer.Oid, accesslog.Invalid)
+		renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
+			Message: "object not found",
+		})
+		return
+	}
+
 	cfg := config.FromContext(ctx)
 	datastore := domain.StoreFromContext(ctx)
 	repoID := strconv.FormatInt(repo.ID, 10)
@@ -386,6 +426,7 @@ func serviceLfsBasicVerify(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				logger.Error("object not found", "oid", pointer.Oid)
+				entry.RefuseObject(pointer.Oid, accesslog.NotFound)
 				renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
 					Message: "object not found",
 				})
@@ -399,6 +440,7 @@ func serviceLfsBasicVerify(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if obj.Size != pointer.Size {
+			entry.RefuseObject(pointer.Oid, accesslog.Mismatch)
 			renderJSON(w, http.StatusBadRequest, lfs.ErrorResponse{
 				Message: "object size mismatch",
 			})
@@ -411,6 +453,7 @@ func serviceLfsBasicVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if errors.Is(err, fs.ErrNotExist) {
 		logger.Error("file not found", "oid", pointer.Oid)
+		entry.RefuseObject(pointer.Oid, accesslog.NotFound)
 		renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
 			Message: "object not found",
 		})

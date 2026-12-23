@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
@@ -25,6 +26,15 @@ import (
 
 // ErrPermissionDenied is returned when a user is not allowed connect.
 var ErrPermissionDenied = fmt.Errorf("permission denied")
+
+// deny ends a session before its command runs.
+func deny(s ssh.Session) {
+	ctx := s.Context()
+	entry := cmd.AccessEntry(ctx, s.RemoteAddr(), s.Command())
+	entry.Key = "" // the client may have offered it without owning it
+	entry.Record(log.FromContext(ctx), accesslog.Refused)
+	wish.Fatalln(s, ErrPermissionDenied)
+}
 
 // AuthenticationMiddleware handles authentication.
 func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
@@ -37,7 +47,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 		pk := s.PublicKey()
 		if pk != nil {
 			if perms == nil {
-				wish.Fatalln(s, ErrPermissionDenied)
+				deny(s)
 				return
 			}
 
@@ -46,14 +56,14 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 
 		fp := perms.Extensions["pubkey-fp"]
 		if fp != "" && fp != pkFp {
-			wish.Fatalln(s, ErrPermissionDenied)
+			deny(s)
 			return
 		}
 
 		ac := be.AllowKeyless(ctx)
 		publicKeyCounter.WithLabelValues(strconv.FormatBool(ac || pk != nil)).Inc()
 		if !ac && pk == nil {
-			wish.Fatalln(s, ErrPermissionDenied)
+			deny(s)
 			return
 		}
 
@@ -69,7 +79,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 			}
 			if err != nil {
 				log.FromContext(ctx).Error("failed to resolve identity", "err", err)
-				wish.Fatalln(s, ErrPermissionDenied)
+				deny(s)
 				return
 			}
 		}
@@ -125,10 +135,16 @@ func CommandMiddleware(sh ssh.Handler) ssh.Handler {
 			return
 		}
 
-		ctx := s.Context()
-		cfg := config.FromContext(ctx)
+		// The session context belongs to the whole connection, so the entry goes
+		// into a context of its own.
+		sctx := s.Context()
+		cfg := config.FromContext(sctx)
 
 		args := s.Command()
+		entry := cmd.AccessEntry(sctx, s.RemoteAddr(), args)
+		ctx := accesslog.WithContext(sctx, entry)
+		result := accesslog.Error // unless the command returns
+		defer func() { entry.Record(log.FromContext(sctx), result) }()
 		cliCommandCounter.WithLabelValues(cmd.CommandName(args)).Inc()
 		rootCmd := &cobra.Command{
 			Short:        "Combine is a self-hostable Git forge for the WorkFort platform.",
@@ -166,9 +182,11 @@ func CommandMiddleware(sh ssh.Handler) ssh.Handler {
 		rootCmd.SetContext(ctx)
 
 		if err := rootCmd.ExecuteContext(ctx); err != nil {
+			result = accesslog.Refused
 			s.Exit(1) //nolint: errcheck
 			return
 		}
+		result = accesslog.OK
 	}
 }
 
