@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 const (
@@ -31,6 +33,12 @@ const (
 	secondaryWait = time.Minute
 	maxWait       = time.Hour
 	maxRetryAfter = 24 * time.Hour
+
+	// readRetryWait is the pause before retrying a failed read without a
+	// Retry-After header. Reads that GitHub wants retried later than
+	// maxReadRetryWait are not retried.
+	readRetryWait    = time.Second
+	maxReadRetryWait = 3 * time.Second
 )
 
 // ErrCrossHostRedirect is returned instead of following a redirect off the API host.
@@ -40,6 +48,10 @@ var ErrCrossHostRedirect = errors.New("refusing to follow redirect to another ho
 type StatusError struct {
 	Status  int
 	Message string
+
+	// retryAfter is the wait GitHub asked for, if hasRetryAfter.
+	retryAfter    time.Duration
+	hasRetryAfter bool
 }
 
 func (e *StatusError) Error() string {
@@ -47,6 +59,14 @@ func (e *StatusError) Error() string {
 		return fmt.Sprintf("GitHub API returned %d", e.Status)
 	}
 	return fmt.Sprintf("GitHub API returned %d: %s", e.Status, e.Message)
+}
+
+// Unwrap makes every 5xx answer a *domain.ForgeUnavailableError.
+func (e *StatusError) Unwrap() error {
+	if e.Status < http.StatusInternalServerError {
+		return nil
+	}
+	return &domain.ForgeUnavailableError{Forge: "GitHub", Status: e.Status}
 }
 
 // RateLimitError means no request may be made with this token before Until.
@@ -67,6 +87,9 @@ type Config struct {
 	// DownloadTransport makes the connections of downloads from other
 	// hosts, such as job logs; nil means Transport.
 	DownloadTransport http.RoundTripper
+	// RetryReads retries a GET that GitHub answers with 502, 503 or 504
+	// once, after a short wait. Writes are never retried.
+	RetryReads bool
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -76,6 +99,8 @@ type Client struct {
 	base string
 	http *http.Client
 	now  func() time.Time
+
+	retryReads bool
 
 	// noFollow is http without following redirects; download fetches
 	// redirect targets on any https host, without credentials.
@@ -117,6 +142,9 @@ func New(cfg Config) (*Client, error) {
 	return &Client{
 		base: strings.TrimRight(base, "/"),
 		now:  now,
+
+		retryReads: cfg.RetryReads,
+
 		noFollow: &http.Client{
 			Timeout:   30 * time.Second,
 			Transport: cfg.Transport,
@@ -176,7 +204,7 @@ type Response struct {
 
 // Get performs r and decodes a 200 body into out.
 func (c *Client) Get(ctx context.Context, r Request, out any) (*Response, error) {
-	res, _, err := c.do(ctx, c.http, http.MethodGet, r, out, http.StatusOK)
+	res, _, err := c.read(ctx, c.http, r, out, http.StatusOK)
 	return res, err
 }
 
@@ -211,7 +239,7 @@ func (c *Client) Delete(ctx context.Context, r Request) (*Response, error) {
 // download URL, e.g. of a job log, and returns that URL without following it.
 // The token is only sent to the API host.
 func (c *Client) Redirect(ctx context.Context, r Request) (string, error) {
-	_, location, err := c.do(ctx, c.noFollow, http.MethodGet, r, nil, http.StatusFound, http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusSeeOther)
+	_, location, err := c.read(ctx, c.noFollow, r, nil, http.StatusFound, http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusSeeOther)
 	if err != nil {
 		return "", err
 	}
@@ -281,6 +309,45 @@ func readTail(r io.Reader, maxBytes int64) ([]byte, bool, error) {
 	return buf, truncated, nil
 }
 
+// read performs r as a GET, retrying it once if the client retries reads and
+// GitHub failed in a way that usually passes quickly.
+func (c *Client) read(ctx context.Context, hc *http.Client, r Request, out any, ok ...int) (*Response, string, error) {
+	res, location, err := c.do(ctx, hc, http.MethodGet, r, out, ok...)
+	if err == nil || !c.retryReads {
+		return res, location, err
+	}
+	wait, retry := readRetryDelay(err)
+	if deadline, ok := ctx.Deadline(); !retry || ok && time.Until(deadline) <= wait {
+		return res, location, err
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	case <-timer.C:
+	}
+	return c.do(ctx, hc, http.MethodGet, r, out, ok...)
+}
+
+// readRetryDelay returns how long to wait before retrying a read that failed
+// with err, and whether to retry it at all.
+func readRetryDelay(err error) (time.Duration, bool) {
+	var status *StatusError
+	if !errors.As(err, &status) {
+		return 0, false
+	}
+	switch status.Status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		return 0, false
+	}
+	if !status.hasRetryAfter {
+		return readRetryWait, true
+	}
+	return status.retryAfter, status.retryAfter <= maxReadRetryWait
+}
+
 func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Request, out any, ok ...int) (*Response, string, error) {
 	key := sha256.Sum256([]byte(r.Token))
 	if err := c.admit(key); err != nil {
@@ -341,7 +408,9 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method string, r Reque
 		return nil, "", err
 	}
 	if failed {
-		return nil, "", &StatusError{Status: resp.StatusCode, Message: message}
+		serr := &StatusError{Status: resp.StatusCode, Message: message}
+		serr.retryAfter, serr.hasRetryAfter = retryAfter(resp.Header.Get("Retry-After"), c.now())
+		return nil, "", serr
 	}
 
 	res := &Response{

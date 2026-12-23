@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 )
 
@@ -54,6 +56,21 @@ func (e *ForgePermissionError) Error() string {
 
 // Is makes errors.Is(err, ErrForgeAccessDenied) true.
 func (e *ForgePermissionError) Is(target error) bool { return target == ErrForgeAccessDenied }
+
+// ForgeUnavailableError means the forge itself failed (5xx) rather than
+// refusing the request. Its message is safe to show to API clients: it never
+// holds the forge's response body, a URL or a token.
+type ForgeUnavailableError struct {
+	// Forge is the forge's display name, e.g. "GitHub".
+	Forge string
+	// Status is the HTTP status the forge answered.
+	Status int
+}
+
+func (e *ForgeUnavailableError) Error() string {
+	status := strings.TrimSpace(fmt.Sprintf("%d %s", e.Status, http.StatusText(e.Status)))
+	return fmt.Sprintf("%s answered %s; try again shortly", e.Forge, status)
+}
 
 // Check states, as reported in ForgeCheck.State besides the forge's own
 // conclusions (success, failure, neutral, skipped, cancelled, timed_out,
