@@ -47,7 +47,7 @@ func eachStore(t *testing.T, fn func(t *testing.T, st domain.Store)) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		for _, q := range []string{"DELETE FROM setting_changes", "DELETE FROM settings WHERE key LIKE 'git%' OR key LIKE '%schedule'"} {
+		for _, q := range []string{"DELETE FROM setting_changes", "DELETE FROM settings WHERE key LIKE 'git%' OR key LIKE '%schedule' OR key = 'upstream_token_files'"} {
 			if _, err := db.ExecContext(t.Context(), q); err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +131,7 @@ func TestPrecedenceAndAudit(t *testing.T) {
 		}
 
 		list, err := s.List(ctx)
-		if err != nil || len(list) != 21 {
+		if err != nil || len(list) != 22 {
 			t.Fatalf("list = %v, %v", list, err)
 		}
 		for _, key := range []string{"allow_keyless", "anon_access", "nope"} {
@@ -145,6 +145,42 @@ func TestPrecedenceAndAudit(t *testing.T) {
 	})
 }
 
+// A startup value is saved once, and never replaces what the database has.
+func TestImport(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		ctx := t.Context()
+		const key = domain.SettingUpstreamTokenFiles
+		s := newService(st, nil)
+		expect := func(value string, changes int) {
+			t.Helper()
+			got, err := s.Get(ctx, key)
+			if err != nil || got.Value != value || got.Source != domain.SettingFromDatabase {
+				t.Errorf("value = %+v, %v; want %q", got, err, value)
+			}
+			if list, err := s.Changes(ctx, 10); err != nil || len(list) != changes {
+				t.Errorf("changes = %v, %v; want %d", list, err, changes)
+			}
+		}
+		for _, v := range []string{"Acme=/s/a", "acme=/s/other"} {
+			if err := s.Import(ctx, alice, key, v); err != nil {
+				t.Fatal(err)
+			}
+			expect("acme=/s/a", 1)
+		}
+		// Clearing the list is a choice that a restart must not undo.
+		if err := s.Set(ctx, alice, map[string]string{key: ""}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Import(ctx, alice, key, "acme=/s/a"); err != nil {
+			t.Fatal(err)
+		}
+		expect("", 2)
+		if err := s.Import(ctx, alice, key, "acme=relative"); !errors.Is(err, domain.ErrInvalidSetting) {
+			t.Errorf("invalid import = %v", err)
+		}
+	})
+}
+
 func TestValidation(t *testing.T) {
 	schedules := map[string]string{
 		"@every 1m": "@every 1m", "@every 1h30m": "@every 1h30m", "@daily": "@daily", "*/15 * * * *": "*/15 * * * *",
@@ -154,10 +190,14 @@ func TestValidation(t *testing.T) {
 		"TZ=Nowhere/None 0 3 * * *": "", "0 3 * * *" + strings.Repeat(" ", 200) + "1": "",
 	}
 	tests := map[string]map[string]string{
-		domain.SettingGitMaintenanceSchedule:      schedules,
-		domain.SettingUpstreamSyncSchedule:        schedules,
-		domain.SettingMirrorPullSchedule:          schedules,
-		domain.SettingGitMaintenanceWorkers:       {"1": "1", "64": "64", "007": "7", "0": "", "-1": "", "65": "", "2.5": "", "two": "", "": "", "99999999999999999999": ""},
+		domain.SettingGitMaintenanceSchedule: schedules,
+		domain.SettingUpstreamSyncSchedule:   schedules,
+		domain.SettingMirrorPullSchedule:     schedules,
+		domain.SettingGitMaintenanceWorkers:  {"1": "1", "64": "64", "007": "7", "0": "", "-1": "", "65": "", "2.5": "", "two": "", "": "", "99999999999999999999": ""},
+		domain.SettingUpstreamTokenFiles: {
+			"/s/default, KazW=/s/kazw,Acme=/s/acme": "acme=/s/acme,kazw=/s/kazw,/s/default",
+			"acme=relative":                         "", "relative": "", "/a,/b": "", "acme=/a,ACME=/b": "", "a/b=/x": "",
+		},
 		domain.SettingGitRefFormat:                {"files": "files", "reftable": "reftable", "": "", "Files": "", "x": ""},
 		domain.SettingUpstreamEventsPollInterval:  {"0": "0s", "10s": "10s", "90s": "1m30s", "9s": "", "-1m": "", "60": ""},
 		domain.SettingUpstreamEventsRetentionDays: {"0": "0", "36500": "36500", "-1": "", "36501": "", "30d": ""},

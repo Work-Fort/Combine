@@ -106,7 +106,7 @@ func (d *Backend) CreateUpstreamRepository(ctx context.Context, name string, ide
 	if err != nil {
 		return nil, nil, err
 	}
-	if tok, err := d.readUpstreamToken(canonicalURL); err != nil || tok == "" {
+	if tok, err := d.readUpstreamToken(ctx, canonicalURL); err != nil || tok == "" {
 		if err != nil {
 			// The cause names a file path, which belongs in the log only.
 			d.logger.Debug("upstream token unavailable", "owner", owner, "err", err)

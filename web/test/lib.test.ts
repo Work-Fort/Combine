@@ -20,6 +20,8 @@ describe('routes', () => {
   it('parses every locked route, with and without a fort prefix', () => {
     expect(parseLocation('/combine')?.route).toEqual({ kind: 'home' });
     expect(parseLocation('/forts/main/combine/')?.route).toEqual({ kind: 'home' });
+    expect(parseLocation('/forts/main/combine/settings')?.route).toEqual({ kind: 'settings' });
+    expect(routePath({ kind: 'settings' })).toBe('/combine/settings');
     expect(parseLocation('/combine/repos/combine')?.route).toEqual({ kind: 'repo', repo: 'combine' });
     expect(parseLocation('/forts/main/combine/repos/org/repo')?.route).toEqual({ kind: 'repo', repo: 'org/repo' });
     expect(parseLocation('/combine/repos/org/repo/pulls/12')?.route).toEqual({ kind: 'pull', repo: 'org/repo', number: 12 });

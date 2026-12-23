@@ -3,6 +3,7 @@
 //
 // Routes (all optionally prefixed with /forts/<fort>):
 //   /combine
+//   /combine/settings
 //   /combine/repos/<repo>
 //   /combine/repos/<repo>/pulls/<n>
 //   /combine/repos/<repo>/upstream/pulls/<n>
@@ -14,6 +15,7 @@
 
 export type Route =
   | { kind: 'home' }
+  | { kind: 'settings' }
   | { kind: 'repo'; repo: string }
   | { kind: 'pull'; repo: string; number: number }
   | { kind: 'upstream-pull'; repo: string; number: number }
@@ -80,6 +82,7 @@ export function parseLocation(raw: string | null | undefined): Location | null {
 
 function matchRoute(path: string): Route {
   if (path === '/combine') return { kind: 'home' };
+  if (path === '/combine/settings') return { kind: 'settings' };
   const prefix = '/combine/repos/';
   if (!path.startsWith(prefix)) return { kind: 'not-found', path };
   const rest = path.slice(prefix.length);
@@ -114,6 +117,8 @@ export function routePath(route: Route): string {
   switch (route.kind) {
     case 'home':
       return '/combine';
+    case 'settings':
+      return '/combine/settings';
     case 'repo':
       return `/combine/repos/${encodeSegments(route.repo)}`;
     case 'pull':

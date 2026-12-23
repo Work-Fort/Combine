@@ -293,7 +293,7 @@ func newPollEnv(t *testing.T, st domain.Store) *pollEnv {
 	}
 	be := New(t.Context(), st, BackendConfig{
 		RepoDir: filepath.Join(dir, "repos"), DataDir: dir,
-		UpstreamOrgTokens:    map[string]string{"work-fort": token},
+		Settings:             tokenFileSettings(st, "work-fort="+token),
 		UpstreamAllowedHosts: []string{"github.com", "127.0.0.1"},
 		UpstreamAllowPrivate: true, UpstreamCACert: ca, UpstreamGitHubAPIURL: g.srv.URL,
 	}, log.New(io.Discard))

@@ -23,6 +23,7 @@ func TestStaticSettings(t *testing.T) {
 		flags.String("git-maintenance-schedule", "@every 1h", "")
 		flags.Int("git-maintenance-workers", 2, "")
 		flags.String("upstream-sync-schedule", "@every 10m", "")
+		flags.String("upstream-token-file", "", "")
 		if err := flags.Parse(args); err != nil {
 			t.Fatal(err)
 		}
@@ -43,8 +44,10 @@ func TestStaticSettings(t *testing.T) {
 	}
 	t.Setenv("COMBINE_JOBS_MAINTENANCE_WORKERS", "5")
 	t.Setenv("COMBINE_JOBS_UPSTREAM_SYNC", "@every 9m")
-	got := load("--upstream-sync-schedule", "@hourly", "--git-maintenance-schedule", "")
+	t.Setenv("COMBINE_DATA_PATH", "/data")
+	got := load("--upstream-token-file", "/s/default,Acme=acme.tok", "--upstream-sync-schedule", "@hourly", "--git-maintenance-schedule", "")
 	want := map[string]domain.StaticSetting{
+		domain.SettingUpstreamTokenFiles:    {Value: "acme=/data/acme.tok,/s/default", Source: domain.SettingFromFlag, Name: "--upstream-token-file"},
 		domain.SettingUpstreamSyncSchedule:  {Value: "@hourly", Source: domain.SettingFromFlag, Name: "--upstream-sync-schedule"},
 		domain.SettingGitMaintenanceWorkers: {Value: "5", Source: domain.SettingFromEnvironment, Name: "COMBINE_JOBS_MAINTENANCE_WORKERS"},
 		domain.SettingGitRefFormat:          {Value: "files", Source: domain.SettingFromConfigFile, Name: "git.ref_format"},

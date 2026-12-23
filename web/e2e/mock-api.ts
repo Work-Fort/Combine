@@ -2,7 +2,7 @@
 // A stateful in-memory Combine API for Playwright (page.route). It serves the
 // same JSON shapes as internal/infra/httpapi.
 import type { Page, Route } from '@playwright/test';
-import type { DiffFile, DiffHunk, DiffLine, Review, StructuredDiff } from '../src/types';
+import type { DiffFile, DiffHunk, DiffLine, Review, Setting, StructuredDiff } from '../src/types';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const BASE = '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567';
@@ -361,7 +361,7 @@ export function createState() {
       created_at: ago(2),
     },
   ];
-  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '' };
+  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', settings: undefined as Setting[] | undefined };
 }
 
 export type MockState = ReturnType<typeof createState>;
@@ -448,6 +448,14 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     let m: RegExpMatchArray | null;
 
     if (p === '/repos') return json(route, state.repos);
+    if (p === '/settings') return state.settings ? json(route, state.settings) : json(route, { error: 'forbidden' }, 403);
+    if ((m = p.match(/^\/settings\/(\w+)$/)) && method === 'PUT') {
+      const s = state.settings?.find((x) => x.key === m![1]);
+      if (!s) return json(route, { error: 'setting not found' }, 404);
+      if (/=[^/]/.test(String(body?.value))) return json(route, { error: `invalid setting: ${s.key}: must be an absolute path` }, 400);
+      Object.assign(s, { value: body?.value, source: 'database' });
+      return json(route, s);
+    }
     if (p === '/pulls') {
       const status = q.get('status') ?? 'open';
       const repo = q.get('repo') ?? '';

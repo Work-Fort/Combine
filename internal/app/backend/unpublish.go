@@ -123,7 +123,7 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 	if err != nil {
 		return nil, err
 	}
-	env, err := d.upstreamGitEnv(os.Environ(), repo.UpstreamURL, conn)
+	env, err := d.upstreamGitEnv(ctx, os.Environ(), repo.UpstreamURL, conn)
 	if err != nil {
 		return nil, err
 	}

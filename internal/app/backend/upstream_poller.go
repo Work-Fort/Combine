@@ -409,7 +409,7 @@ func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retent
 	}
 	var token string
 	if setupErr == nil {
-		if token, err = p.be.readUpstreamToken(canonical); err != nil {
+		if token, err = p.be.readUpstreamToken(ctx, canonical); err != nil {
 			// The cause names a file path, which belongs in the log only.
 			p.logger.Debug("upstream token unavailable", "repo", repo.Name, "err", err)
 			setupErr = errors.New("upstream token is not readable")
