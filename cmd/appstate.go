@@ -15,8 +15,8 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
 
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/appstate"
-	"github.com/Work-Fort/Combine/internal/app/arcade"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -34,8 +34,8 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 		DSN:            cfg.DB.DataSource,
 		Dir:            cfg.AppStateDir(),
 		User:           signedInUser,
-		Gateway:        appGateway(arcade.FromContext(ctx)),
-		Access:         buildAccess{arcade.FromContext(ctx), builds},
+		Gateway:        appGateway(appaccess.FromContext(ctx)),
+		Access:         buildAccess{appaccess.FromContext(ctx), builds},
 		Name:           users.name,
 		Limits:         appStateLimits(set),
 		TrustedOrigins: cfg.HTTP.CORS.AllowedOrigins,
@@ -134,7 +134,7 @@ func signedInUser(r *http.Request) (string, bool) {
 
 // appGateway accepts only a service that may act for the users it names, never
 // a person.
-func appGateway(rule *arcade.Access) func(*http.Request) bool {
+func appGateway(rule *appaccess.Access) func(*http.Request) bool {
 	return func(r *http.Request) bool {
 		id, ok := infraauth.IdentityFromContext(r.Context())
 		return ok && rule.ActsForUsers(r.Context(), id)
@@ -144,15 +144,15 @@ func appGateway(rule *arcade.Access) func(*http.Request) bool {
 // buildAccess gives the module Combine's answer to who may use a build: whoever
 // may open it. A nil rule lets nobody.
 type buildAccess struct {
-	rule   *arcade.Access
+	rule   *appaccess.Access
 	builds interface {
 		Manifest(ctx context.Context, projectID, appID, digest string) (*combinev1.WebBundleManifest, error)
 	}
 }
 
 func (a buildAccess) MayUse(ctx context.Context, userID, projectID, appID, bundleDigest string) (bool, error) {
-	build := domain.GameBuild{ProjectID: projectID, GameID: appID, Digest: bundleDigest}
-	if ok, err := a.rule.MayOpen(ctx, domain.Player{Subject: userID}, build); !ok || err != nil {
+	build := domain.AppBuild{ProjectID: projectID, AppID: appID, Digest: bundleDigest}
+	if ok, err := a.rule.MayOpen(ctx, domain.AppUser{Subject: userID}, build); !ok || err != nil {
 		return false, err
 	}
 	_, err := a.builds.Manifest(ctx, projectID, appID, bundleDigest)

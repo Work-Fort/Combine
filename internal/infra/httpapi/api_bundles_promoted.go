@@ -9,7 +9,7 @@ import (
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -24,7 +24,7 @@ const maxPromotedListBody = 4 << 20
 // bundleViewer is the user that a list of promoted apps is for. If a service
 // reads for them, it only gets the apps for which it has bundle:read.
 type bundleViewer struct {
-	arcade.Viewer
+	appaccess.Viewer
 	service context.Context
 }
 
@@ -51,8 +51,8 @@ func handleListPromotedBundles(w http.ResponseWriter, r *http.Request) {
 	}
 	onBehalfOf := strings.Join(subject, "")
 	caller, _ := auth.IdentityFromContext(r.Context())
-	access := arcade.FromContext(r.Context())
-	user, err := access.Player(r.Context(), caller, onBehalfOf)
+	access := appaccess.FromContext(r.Context())
+	user, err := access.User(r.Context(), caller, onBehalfOf)
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return

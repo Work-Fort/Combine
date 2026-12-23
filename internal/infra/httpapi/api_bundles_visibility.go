@@ -10,7 +10,7 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -76,8 +76,8 @@ func handleSetBundleVisibility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller, _ := auth.IdentityFromContext(r.Context())
-	access := arcade.FromContext(r.Context())
-	user, err := access.Player(r.Context(), caller, "")
+	access := appaccess.FromContext(r.Context())
+	user, err := access.User(r.Context(), caller, "")
 	if err != nil || !access.Projects(r.Context(), user).Has(channel.ProjectID) {
 		forbidden()
 		return

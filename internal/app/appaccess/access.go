@@ -1,5 +1,5 @@
-// Package arcade holds the rules of the Arcade: who may open which game.
-package arcade
+// Package appaccess holds the rule of who may open which app.
+package appaccess
 
 import (
 	"context"
@@ -26,7 +26,7 @@ type Access struct {
 	owner    string
 }
 
-var _ domain.GameAccess = (*Access)(nil)
+var _ domain.AppAccess = (*Access)(nil)
 
 // NewAccess returns an Access that reads teams and permissions from policies,
 // and what teams opened from channels, anew for every question.
@@ -37,21 +37,21 @@ func NewAccess(policies *policy.Provider, channels Channels, localOwner string) 
 	return &Access{policies: policies, channels: channels, owner: localOwner}
 }
 
-// Player returns the player that caller acts as. That is the caller, who must
+// User returns the user that caller acts as. That is the caller, who must
 // have signed in as a person, unless onBehalfOf names the OIDC subject of
 // someone else: only a service with the capability bundle:act-for-user may do
-// that. Errors wrap domain.ErrNoPlayer.
-func (a *Access) Player(ctx context.Context, caller auth.Identity, onBehalfOf string) (domain.Player, error) {
+// that. Errors wrap domain.ErrNoUser.
+func (a *Access) User(ctx context.Context, caller auth.Identity, onBehalfOf string) (domain.AppUser, error) {
 	if onBehalfOf == "" {
 		if !caller.IsHuman() || caller.Subject == "" {
-			return domain.Player{}, fmt.Errorf("%w: sign in as a person", domain.ErrNoPlayer)
+			return domain.AppUser{}, fmt.Errorf("%w: sign in as a person", domain.ErrNoUser)
 		}
-		return domain.Player{Subject: caller.Subject}, nil
+		return domain.AppUser{Subject: caller.Subject}, nil
 	}
 	if !a.ActsForUsers(ctx, caller) {
-		return domain.Player{}, fmt.Errorf("%w: naming a user requires a service with %s", domain.ErrNoPlayer, policy.CapActForUser)
+		return domain.AppUser{}, fmt.Errorf("%w: naming a user requires a service with %s", domain.ErrNoUser, policy.CapActForUser)
 	}
-	return domain.Player{Subject: onBehalfOf}, nil
+	return domain.AppUser{Subject: onBehalfOf}, nil
 }
 
 // ActsForUsers reports whether caller is a service with the capability
@@ -62,17 +62,17 @@ func (a *Access) ActsForUsers(ctx context.Context, caller auth.Identity) bool {
 		a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForUser, "", "")
 }
 
-// MayOpen implements domain.GameAccess. A build that was never promoted is only
+// MayOpen implements domain.AppAccess. A build that was never promoted is only
 // for the team.
-func (a *Access) MayOpen(ctx context.Context, user domain.Player, build domain.GameBuild) (bool, error) {
+func (a *Access) MayOpen(ctx context.Context, user domain.AppUser, build domain.AppBuild) (bool, error) {
 	return a.allows(ctx, user, build.ProjectID, func() (bool, error) {
-		return a.channels.IsWebBundleOpen(ctx, build.ProjectID, build.GameID, build.Digest)
+		return a.channels.IsWebBundleOpen(ctx, build.ProjectID, build.AppID, build.Digest)
 	})
 }
 
 // MaySee reports whether user may see a channel and what is live on it. Like
 // MayOpen, it is false with every error.
-func (a *Access) MaySee(ctx context.Context, user domain.Player, c domain.WebBundleChannel) (bool, error) {
+func (a *Access) MaySee(ctx context.Context, user domain.AppUser, c domain.WebBundleChannel) (bool, error) {
 	return a.allows(ctx, user, c.ProjectID, func() (bool, error) {
 		v, err := a.channels.GetWebBundleVisibility(ctx, c)
 		if errors.Is(err, domain.ErrNotFound) {
@@ -84,7 +84,7 @@ func (a *Access) MaySee(ctx context.Context, user domain.Player, c domain.WebBun
 
 // allows is the rule behind MayOpen and MaySee: opened tells whether the team
 // opened the thing in question to every signed-in user.
-func (a *Access) allows(ctx context.Context, user domain.Player, projectID string, opened func() (bool, error)) (bool, error) {
+func (a *Access) allows(ctx context.Context, user domain.AppUser, projectID string, opened func() (bool, error)) (bool, error) {
 	v := a.Viewer(ctx, user)
 	switch {
 	case v.own.Has(projectID):
@@ -97,7 +97,7 @@ func (a *Access) allows(ctx context.Context, user domain.Player, projectID strin
 
 // Viewer returns what user may see, to filter a list by the rule of MaySee
 // without a query for each entry. Use it for one request only.
-func (a *Access) Viewer(ctx context.Context, user domain.Player) Viewer {
+func (a *Access) Viewer(ctx context.Context, user domain.AppUser) Viewer {
 	if a == nil || user.Subject == "" {
 		return Viewer{}
 	}
@@ -132,19 +132,19 @@ func (v Viewer) mayBeOpened(projectID string) bool {
 	return v.signedIn && projectID != "" && (v.local || v.teams.HasProject(projectID))
 }
 
-// Projects returns the projects of the teams that player is a member of: they
+// Projects returns the projects of the teams that user is a member of: they
 // may open every build of these and change who else may. It leaves out what
 // other teams opened, so a list of what a user may see needs that too.
-func (a *Access) Projects(ctx context.Context, player domain.Player) Projects {
+func (a *Access) Projects(ctx context.Context, user domain.AppUser) Projects {
 	switch {
-	case a == nil || player.Subject == "":
+	case a == nil || user.Subject == "":
 		return Projects{}
 	case a.owner != "":
-		return Projects{all: player.Subject == a.owner}
+		return Projects{all: user.Subject == a.owner}
 	}
 	return Projects{
 		teams: a.policies.Snapshot(ctx).Teams,
-		who:   domain.Principal{Kind: domain.PrincipalUser, ID: player.Subject},
+		who:   domain.Principal{Kind: domain.PrincipalUser, ID: user.Subject},
 	}
 }
 
@@ -177,7 +177,7 @@ func (a *Access) OwnsProject(ctx context.Context, who domain.Principal, projectI
 	case a == nil:
 		return false
 	case who.Kind == domain.PrincipalUser:
-		return a.Projects(ctx, domain.Player{Subject: who.ID}).Has(projectID)
+		return a.Projects(ctx, domain.AppUser{Subject: who.ID}).Has(projectID)
 	}
 	return a.policies.Snapshot(ctx).Teams.OwnsProject(who, projectID)
 }

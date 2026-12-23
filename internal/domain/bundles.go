@@ -57,9 +57,9 @@ func FormatWebBundleBudget(n int64) string {
 }
 
 // WebBundleJob names the upload of a trusted build job. A job uploads at most
-// one bundle per game.
+// one bundle per app.
 type WebBundleJob struct {
-	ProjectID, GameID, JobID string
+	ProjectID, AppID, JobID string
 }
 
 // WebBundleUploader says who uploads a bundle. It never changes after an upload

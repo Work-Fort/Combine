@@ -57,7 +57,7 @@ func TestReadNeedsReceipt(t *testing.T) {
 			{"prj_1", "app_2", digest, "f0"},
 			{"prj_1", "app_1", foreign, "f0"},
 			{"prj_2", "app_1", digest, "f0"},
-			{"prj_1", "game_1", Digest(open), "f0"},
+			{"prj_1", "app_1", Digest(open), "f0"},
 			{"prj_1", "app_1", sum("page"), "f0"},
 			{"prj_1", "", digest, "f0"},
 			{"..", "app_1", digest, "f0"},
@@ -84,16 +84,16 @@ func TestReadNeedsReceipt(t *testing.T) {
 }
 
 func TestCheckTargetAppID(t *testing.T) {
-	for _, c := range []struct{ app, game, want string }{
+	for _, c := range []struct{ app, old, want string }{
 		{"a", "", "a"}, {"", "a", "a"}, {"a", "a", "a"}, {"a", "b", ""}, {"", "", ""}, {"../x", "", ""},
 	} {
 		req := request("job", commitA, bundle("page"))
-		req.AppId, req.GameId = c.app, c.game
+		req.AppId, req.GameId = c.app, c.old
 		project, app, err := CheckTarget(req)
 		if c.want == "" {
 			wantCode(t, err, CodeInvalidRequest)
 		} else if err != nil || project != "prj_1" || app != c.want {
-			t.Errorf("app_id %q, game_id %q = %q, %q, %v", c.app, c.game, project, app, err)
+			t.Errorf("app_id %q, game_id %q = %q, %q, %v", c.app, c.old, project, app, err)
 		}
 	}
 }
@@ -118,7 +118,7 @@ func (e *env) uploadUnchecked(app, cover string, m *combinev1.WebBundleManifest,
 		e.Fatal(err)
 	}
 	if err := e.store.CreateWebBundleReceipt(e.Context(), &domain.WebBundleReceipt{
-		WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", GameID: app, JobID: "cover"},
+		WebBundleJob: domain.WebBundleJob{ProjectID: "prj_1", AppID: app, JobID: "cover"},
 		UploadID:     "upload-" + app, SourceSHA: commitA, Digest: digest, UploadedAt: e.clock,
 	}); err != nil {
 		e.Fatal(err)

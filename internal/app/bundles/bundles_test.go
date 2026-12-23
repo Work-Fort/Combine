@@ -138,7 +138,7 @@ func wantCode(t testing.TB, err error, code string) {
 // bundle describes a bundle whose files have the given contents. The first is
 // the page to open.
 func bundle(contents ...string) *combinev1.WebBundleManifest {
-	m := &combinev1.WebBundleManifest{Launch: &combinev1.WebBundleLaunch{EntryPoint: "f0", Title: "Game"}}
+	m := &combinev1.WebBundleManifest{Launch: &combinev1.WebBundleLaunch{EntryPoint: "f0", Title: "App"}}
 	for i, c := range contents {
 		m.Files = append(m.Files, &combinev1.WebBundleFile{Path: fmt.Sprintf("f%d", i), Sha256: sum(c), Size: int64(len(c)), MediaType: "text/plain"})
 	}
@@ -146,7 +146,7 @@ func bundle(contents ...string) *combinev1.WebBundleManifest {
 }
 
 func request(job, commit string, m *combinev1.WebBundleManifest) *combinev1.BeginWebBundleUploadRequest {
-	return &combinev1.BeginWebBundleUploadRequest{ProjectId: "prj_1", GameId: "game_1", JobId: job, SourceSha: commit, Manifest: m}
+	return &combinev1.BeginWebBundleUploadRequest{ProjectId: "prj_1", GameId: "app_1", JobId: job, SourceSha: commit, Manifest: m}
 }
 
 func (e *env) begin(req *combinev1.BeginWebBundleUploadRequest) *combinev1.BeginWebBundleUploadResponse {
@@ -216,7 +216,7 @@ func TestUploadAndReceipts(t *testing.T) {
 		e.missing(again, "wasm")
 		e.put(up.GetUploadId(), "wasm")
 		first := e.complete(up.GetUploadId())
-		if first.GetProjectId() != "prj_1" || first.GetGameId() != "game_1" || first.GetJobId() != "job1" || first.GetSourceSha() != commitA ||
+		if first.GetProjectId() != "prj_1" || first.GetGameId() != "app_1" || first.GetJobId() != "job1" || first.GetSourceSha() != commitA ||
 			first.GetDigest() != Digest(m) || first.GetUploadedAt().AsTime().IsZero() {
 			t.Errorf("receipt = %v", first)
 		}
@@ -245,11 +245,11 @@ func TestUploadAndReceipts(t *testing.T) {
 		e.usage(8)
 		e.files(3)
 
-		// Another game of the project too, but another project never learns
+		// Another app of the project too, but another project never learns
 		// what this one stores.
-		game := request("job1", commitA, m)
-		game.GameId = "game_2"
-		e.missing(e.begin(game))
+		second := request("job1", commitA, m)
+		second.GameId = "app_2"
+		e.missing(e.begin(second))
 		other := request("job1", commitA, m)
 		other.ProjectId = "prj_2"
 		e.missing(e.begin(other), "page", "wasm", "")
@@ -437,7 +437,7 @@ func TestAbandonedUploads(t *testing.T) {
 		if _, err := e.svc.StoreFile(e.Context(), dead, sum("never sent"), -1, strings.NewReader("never sent")); err == nil {
 			t.Error("stored a file of an expired upload")
 		}
-		e.logged("dropped an abandoned web bundle upload", `"app":"game_1"`)
+		e.logged("dropped an abandoned web bundle upload", `"app":"app_1"`)
 		e.usage(10 + 6)
 		e.files(3)
 		e.complete(active)
@@ -455,7 +455,7 @@ func TestReplaceUnfinishedUpload(t *testing.T) {
 
 		next := e.begin(request("job", commitA, bundle("common", "newer")))
 		e.missing(next, "newer")
-		e.logged("replaced an unfinished web bundle upload", `"app":"game_1"`)
+		e.logged("replaced an unfinished web bundle upload", `"app":"app_1"`)
 		e.usage(11)
 		e.files(1)
 		_, err := e.svc.StoreFile(e.Context(), old, sum("xyz"), 3, strings.NewReader("xyz"))

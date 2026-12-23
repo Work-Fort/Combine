@@ -1,4 +1,4 @@
-package arcade_test
+package appaccess_test
 
 import (
 	"cmp"
@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/app/arcade"
+	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -27,8 +27,8 @@ func service(name string) auth.Identity {
 	return auth.Identity{Subject: name, Username: name, NameTrust: auth.NameVouched, AuthMethod: "mtls", Type: domain.IdentityTypeAgent, Principal: bot(name)}
 }
 
-func build(project string) domain.GameBuild {
-	return domain.GameBuild{ProjectID: project, GameID: "game_1", Digest: "abc"}
+func build(project string) domain.AppBuild {
+	return domain.AppBuild{ProjectID: project, AppID: "app_1", Digest: "abc"}
 }
 
 // setup returns a store with teams, last synced age ago, and a policy.
@@ -65,24 +65,24 @@ var twoTeams = []domain.Team{
 	}, Projects: []domain.TeamProject{{ID: "prj_2", Name: "prj_1"}}},
 }
 
-// expect checks MayOpen and the list for one player against want.
-func expect(t *testing.T, a *arcade.Access, sub string, want ...string) {
+// expect checks MayOpen and the list for one user against want.
+func expect(t *testing.T, a *appaccess.Access, sub string, want ...string) {
 	t.Helper()
-	player := domain.Player{Subject: sub}
-	ids, all := a.Projects(t.Context(), player).IDs()
+	who := domain.AppUser{Subject: sub}
+	ids, all := a.Projects(t.Context(), who).IDs()
 	if all || !slices.Equal(ids, want) {
 		t.Errorf("%q: projects = %q, all %t, want %q", sub, ids, all, want)
 	}
 	for _, p := range []string{"prj_1", "prj_2", "prj_3", "prj_unknown", "Pong", "red", ""} {
-		if got, err := a.MayOpen(t.Context(), player, build(p)); err != nil || got != slices.Contains(want, p) {
+		if got, err := a.MayOpen(t.Context(), who, build(p)); err != nil || got != slices.Contains(want, p) {
 			t.Errorf("%q may open %q = %t, %v", sub, p, got, err)
 		}
 	}
 }
 
-func TestTeamMembersOpenGames(t *testing.T) {
+func TestTeamMembersOpenApps(t *testing.T) {
 	_, provider := setup(t, policy.Bootstrap{HiveTeams: true}, "", time.Minute, twoTeams...)
-	a := arcade.NewAccess(provider, nil, "")
+	a := appaccess.NewAccess(provider, nil, "")
 	expect(t, a, "sub-alice", "prj_1", "prj_3")
 	expect(t, a, "sub-bob", "prj_2")
 	expect(t, a, "sub-both", "prj_1", "prj_2", "prj_3")
@@ -91,7 +91,7 @@ func TestTeamMembersOpenGames(t *testing.T) {
 		expect(t, a, sub)
 	}
 	expect(t, nil, "sub-alice")
-	expect(t, arcade.FromContext(context.Background()), "sub-alice")
+	expect(t, appaccess.FromContext(context.Background()), "sub-alice")
 }
 
 func TestNoAccessWithoutCurrentTeams(t *testing.T) {
@@ -106,14 +106,14 @@ func TestNoAccessWithoutCurrentTeams(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, provider := setup(t, policy.Bootstrap{HiveTeams: c.hive}, "", c.age, c.teams...)
-			expect(t, arcade.NewAccess(provider, nil, ""), "sub-alice")
+			expect(t, appaccess.NewAccess(provider, nil, ""), "sub-alice")
 		})
 	}
 }
 
 func TestStaleSetting(t *testing.T) {
 	st, provider := setup(t, policy.Bootstrap{HiveTeams: true}, "", 2*time.Hour, twoTeams...)
-	a := arcade.NewAccess(provider, nil, "")
+	a := appaccess.NewAccess(provider, nil, "")
 	expect(t, a, "sub-bob", "prj_2")
 	if err := st.SetSetting(t.Context(), domain.SettingHiveTeamStaleAfter, "1h"); err != nil {
 		t.Fatal(err)
@@ -124,11 +124,11 @@ func TestStaleSetting(t *testing.T) {
 
 func TestLocalOwnerOpensEverything(t *testing.T) {
 	_, provider := setup(t, policy.Bootstrap{}, "", time.Minute, twoTeams...)
-	a := arcade.NewAccess(provider, nil, "owner")
-	if _, all := a.Projects(t.Context(), domain.Player{Subject: "owner"}).IDs(); !all {
+	a := appaccess.NewAccess(provider, nil, "owner")
+	if _, all := a.Projects(t.Context(), domain.AppUser{Subject: "owner"}).IDs(); !all {
 		t.Error("the owner is not in every team")
 	}
-	if ok, err := a.MayOpen(t.Context(), domain.Player{Subject: "owner"}, build("anything")); !ok || err != nil {
+	if ok, err := a.MayOpen(t.Context(), domain.AppUser{Subject: "owner"}, build("anything")); !ok || err != nil {
 		t.Errorf("the owner may open anything = %t, %v", ok, err)
 	}
 	expect(t, a, "sub-alice")
@@ -164,27 +164,27 @@ func TestOpenedChannels(t *testing.T) {
 	broken := channels{err: errors.New("database is down")}
 
 	for name, c := range map[string]struct {
-		access                  *arcade.Access
+		access                  *appaccess.Access
 		sub, project            string
 		mayOpen, seeLive, fails bool
 	}{
-		"member":                       {arcade.NewAccess(hive, never, ""), "sub-alice", "prj_1", true, true, false},
-		"stranger":                     {arcade.NewAccess(hive, open, ""), "sub-bob", "prj_1", true, true, false},
-		"in no team":                   {arcade.NewAccess(hive, open, ""), "sub-carol", "prj_1", true, true, false},
-		"never promoted":               {arcade.NewAccess(hive, never, ""), "sub-bob", "prj_1", false, true, false},
-		"promoted on closed channels":  {arcade.NewAccess(hive, onTest, ""), "sub-bob", "prj_1", false, true, false},
-		"nobody":                       {arcade.NewAccess(hive, open, ""), "", "prj_1", false, false, false},
-		"unknown project":              {arcade.NewAccess(hive, open, ""), "sub-bob", "prj_9", false, false, false},
-		"no project":                   {arcade.NewAccess(hive, open, ""), "sub-bob", "", false, false, false},
-		"stale teams":                  {arcade.NewAccess(stale, open, ""), "sub-bob", "prj_1", false, false, false},
-		"no Hive":                      {arcade.NewAccess(off, open, ""), "sub-bob", "prj_1", false, false, false},
-		"local server, not the owner":  {arcade.NewAccess(off, open, "owner"), "sub-bob", "prj_1", true, true, false},
-		"local server, never promoted": {arcade.NewAccess(off, never, "owner"), "sub-bob", "prj_1", false, true, false},
-		"failed lookup":                {arcade.NewAccess(hive, broken, ""), "sub-bob", "prj_1", false, false, true},
-		"member, failed lookup":        {arcade.NewAccess(hive, broken, ""), "sub-alice", "prj_1", true, true, false},
+		"member":                       {appaccess.NewAccess(hive, never, ""), "sub-alice", "prj_1", true, true, false},
+		"stranger":                     {appaccess.NewAccess(hive, open, ""), "sub-bob", "prj_1", true, true, false},
+		"in no team":                   {appaccess.NewAccess(hive, open, ""), "sub-carol", "prj_1", true, true, false},
+		"never promoted":               {appaccess.NewAccess(hive, never, ""), "sub-bob", "prj_1", false, true, false},
+		"promoted on closed channels":  {appaccess.NewAccess(hive, onTest, ""), "sub-bob", "prj_1", false, true, false},
+		"nobody":                       {appaccess.NewAccess(hive, open, ""), "", "prj_1", false, false, false},
+		"unknown project":              {appaccess.NewAccess(hive, open, ""), "sub-bob", "prj_9", false, false, false},
+		"no project":                   {appaccess.NewAccess(hive, open, ""), "sub-bob", "", false, false, false},
+		"stale teams":                  {appaccess.NewAccess(stale, open, ""), "sub-bob", "prj_1", false, false, false},
+		"no Hive":                      {appaccess.NewAccess(off, open, ""), "sub-bob", "prj_1", false, false, false},
+		"local server, not the owner":  {appaccess.NewAccess(off, open, "owner"), "sub-bob", "prj_1", true, true, false},
+		"local server, never promoted": {appaccess.NewAccess(off, never, "owner"), "sub-bob", "prj_1", false, true, false},
+		"failed lookup":                {appaccess.NewAccess(hive, broken, ""), "sub-bob", "prj_1", false, false, true},
+		"member, failed lookup":        {appaccess.NewAccess(hive, broken, ""), "sub-alice", "prj_1", true, true, false},
 		"no access rule":               {nil, "sub-alice", "prj_1", false, false, false},
 	} {
-		user := domain.Player{Subject: c.sub}
+		user := domain.AppUser{Subject: c.sub}
 		if got, err := c.access.MayOpen(t.Context(), user, build(c.project)); got != c.mayOpen || (err != nil) != c.fails {
 			t.Errorf("%s: may open = %t, %v", name, got, err)
 		}
@@ -203,27 +203,27 @@ func TestOpenedChannels(t *testing.T) {
 	// Each channel counts by itself, and an unknown value is as good as none.
 	for _, name := range []string{"test", "odd", "new"} {
 		channel := domain.WebBundleChannel{ProjectID: "prj_1", AppID: "app_1", Channel: name}
-		if ok, err := arcade.NewAccess(hive, open, "").MaySee(t.Context(), domain.Player{Subject: "sub-bob"}, channel); ok || err != nil {
+		if ok, err := appaccess.NewAccess(hive, open, "").MaySee(t.Context(), domain.AppUser{Subject: "sub-bob"}, channel); ok || err != nil {
 			t.Errorf("may see %s = %t, %v", name, ok, err)
 		}
-		if arcade.NewAccess(hive, open, "").Viewer(t.Context(), domain.Player{Subject: "sub-bob"}).MaySee("prj_1", open.set[name]) {
+		if appaccess.NewAccess(hive, open, "").Viewer(t.Context(), domain.AppUser{Subject: "sub-bob"}).MaySee("prj_1", open.set[name]) {
 			t.Errorf("may see %s in a list", name)
 		}
 	}
 	// Opening a channel makes nobody a member.
-	if ids, all := arcade.NewAccess(hive, open, "").Projects(t.Context(), domain.Player{Subject: "sub-carol"}).IDs(); all || len(ids) != 0 {
+	if ids, all := appaccess.NewAccess(hive, open, "").Projects(t.Context(), domain.AppUser{Subject: "sub-carol"}).IDs(); all || len(ids) != 0 {
 		t.Errorf("projects = %q, all %t", ids, all)
 	}
 }
 
-func TestPlayer(t *testing.T) {
+func TestUser(t *testing.T) {
 	_, provider := setup(t, policy.Bootstrap{HiveTeams: true, Admins: []string{"root"}}, `{
 		"groups": {"super_admin": ["sub-super"]},
 		"combine": [
 			{"repo": "*", "principals": ["pylon", "sub-alice"], "capabilities": ["bundle:act-for-user"]},
 			{"repo": "*", "principals": ["ops"], "capabilities": ["*"]}
 		]}`, time.Minute, twoTeams...)
-	a := arcade.NewAccess(provider, nil, "")
+	a := appaccess.NewAccess(provider, nil, "")
 
 	scoped := func(id auth.Identity, scopes ...string) auth.Identity {
 		id.AuthMethod, id.Scopes = "apikey", scopes
@@ -249,21 +249,21 @@ func TestPlayer(t *testing.T) {
 		"bootstrap admin":               {service("root"), "sub-alice", ""},
 		"nobody":                        {auth.Identity{}, "", ""},
 	} {
-		got, err := a.Player(t.Context(), c.caller, c.named)
-		if got.Subject != c.want || errors.Is(err, domain.ErrNoPlayer) != (c.want == "") {
-			t.Errorf("%s: player %q, %v; want %q", name, got.Subject, err, c.want)
+		got, err := a.User(t.Context(), c.caller, c.named)
+		if got.Subject != c.want || errors.Is(err, domain.ErrNoUser) != (c.want == "") {
+			t.Errorf("%s: user %q, %v; want %q", name, got.Subject, err, c.want)
 		}
 	}
 
-	// A service that names a player by username gets that of nobody.
-	player, err := a.Player(t.Context(), service("pylon"), "alice")
+	// A service that names a user by username gets that of nobody.
+	who, err := a.User(t.Context(), service("pylon"), "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(t, a, player.Subject)
+	expect(t, a, who.Subject)
 
 	_, legacy := setup(t, policy.Bootstrap{HiveTeams: true}, "", time.Minute, twoTeams...)
-	if _, err := arcade.NewAccess(legacy, nil, "").Player(t.Context(), service("pylon"), "sub-alice"); !errors.Is(err, domain.ErrNoPlayer) {
+	if _, err := appaccess.NewAccess(legacy, nil, "").User(t.Context(), service("pylon"), "sub-alice"); !errors.Is(err, domain.ErrNoUser) {
 		t.Errorf("without a policy: %v", err)
 	}
 }
@@ -288,8 +288,8 @@ func many() []domain.Team {
 
 func TestManyUsersAndProjects(t *testing.T) {
 	_, provider := setup(t, policy.Bootstrap{HiveTeams: true}, "", time.Minute, many()...)
-	a := arcade.NewAccess(provider, nil, "")
-	set := a.Projects(t.Context(), domain.Player{Subject: "u7-3"})
+	a := appaccess.NewAccess(provider, nil, "")
+	set := a.Projects(t.Context(), domain.AppUser{Subject: "u7-3"})
 	ids, _ := set.IDs()
 	if len(ids) != 1005 || !slices.IsSorted(ids) || !set.Has("p7-0") || !set.Has("b999") || set.Has("p8-0") {
 		t.Errorf("%d projects", len(ids))
