@@ -272,7 +272,7 @@ combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,K
 ```
 
 - Entries are `OWNER=PATH`; one bare `PATH` is the default for all other owners.
-  Paths must be absolute as Combine sees them. The value replaces the whole list,
+  Paths must be absolute as Combine sees them, without commas. The value replaces the whole list,
   and an empty one clears it.
 - The registry and the files are read on each use, so rotated tokens apply too. If
   the file of a listed owner can't be read, the operation fails; it doesn't use the

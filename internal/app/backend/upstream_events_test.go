@@ -626,23 +626,25 @@ func TestUpstreamEvents_CICancelled(t *testing.T) {
 		workflow         int
 	}
 	const noEvent = ""
+	// The names have no commas: they become part of the token file's path, and
+	// commas separate the entries of upstream_token_files.
 	for name, tc := range map[string]struct {
 		runs   []run // oldest first, ids from 1
 		result string
 		title  string
 		decide int // id of the run that url links to
 	}{
-		"one success, one cancelled":   {[]run{{"Screen readers", "success", 1}, {"CI", "cancelled", 2}}, "cancelled", "CI", 2},
-		"cancelled before the success": {[]run{{"CI", "cancelled", 2}, {"Screen readers", "success", 1}}, "cancelled", "CI", 1},
-		"only cancelled":               {[]run{{"CI", "cancelled", 1}}, "cancelled", "CI", 1},
-		"several cancelled":            {[]run{{"CI", "cancelled", 1}, {"Docs", "success", 2}, {"Lint", "cancelled", 3}}, "cancelled", "CI, Lint", 3},
-		"failure and cancelled":        {[]run{{"CI", "failure", 1}, {"Lint", "cancelled", 2}}, "failure", "CI", 1},
-		"replaced by a success":        {[]run{{"CI", "cancelled", 1}, {"CI", "success", 1}}, "success", "CI", 2},
-		"replaced by a skipped run":    {[]run{{"Lint", "success", 2}, {"CI", "cancelled", 1}, {"CI", "skipped", 1}}, "success", "Lint", 1},
-		"only a skipped replacement":   {[]run{{"CI", "cancelled", 1}, {"CI", "neutral", 1}}, noEvent, "", 0},
-		"cancelled after a success":    {[]run{{"CI", "success", 1}, {"CI", "cancelled", 1}}, "cancelled", "CI", 2},
-		"renamed workflow":             {[]run{{"CI", "cancelled", 1}, {"Build", "success", 1}}, "success", "Build", 2},
-		"other workflow, same name":    {[]run{{"CI", "cancelled", 1}, {"CI", "success", 2}}, "cancelled", "CI", 1},
+		"one success and one cancelled":   {[]run{{"Screen readers", "success", 1}, {"CI", "cancelled", 2}}, "cancelled", "CI", 2},
+		"cancelled before the success":    {[]run{{"CI", "cancelled", 2}, {"Screen readers", "success", 1}}, "cancelled", "CI", 1},
+		"only cancelled":                  {[]run{{"CI", "cancelled", 1}}, "cancelled", "CI", 1},
+		"several cancelled":               {[]run{{"CI", "cancelled", 1}, {"Docs", "success", 2}, {"Lint", "cancelled", 3}}, "cancelled", "CI, Lint", 3},
+		"failure and cancelled":           {[]run{{"CI", "failure", 1}, {"Lint", "cancelled", 2}}, "failure", "CI", 1},
+		"replaced by a success":           {[]run{{"CI", "cancelled", 1}, {"CI", "success", 1}}, "success", "CI", 2},
+		"replaced by a skipped run":       {[]run{{"Lint", "success", 2}, {"CI", "cancelled", 1}, {"CI", "skipped", 1}}, "success", "Lint", 1},
+		"only a skipped replacement":      {[]run{{"CI", "cancelled", 1}, {"CI", "neutral", 1}}, noEvent, "", 0},
+		"cancelled after a success":       {[]run{{"CI", "success", 1}, {"CI", "cancelled", 1}}, "cancelled", "CI", 2},
+		"renamed workflow":                {[]run{{"CI", "cancelled", 1}, {"Build", "success", 1}}, "success", "Build", 2},
+		"other workflow of the same name": {[]run{{"CI", "cancelled", 1}, {"CI", "success", 2}}, "cancelled", "CI", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachStore(t, func(t *testing.T, st domain.Store) {
