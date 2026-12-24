@@ -19,7 +19,7 @@ import (
 
 const (
 	storeTimeout = 10 * time.Second
-	// warnEvery limits how often a lasting failure is logged.
+	// warnEvery limits how often a lasting problem is logged.
 	warnEvery   = 15 * time.Minute
 	maxErrorLen = 300
 	// staleMin is the least time without a successful sync before the
@@ -51,8 +51,11 @@ type Syncer struct {
 	failing  bool
 	stopped  bool
 	lastWarn time.Time
-	wake     chan struct{}
-	beat     *health.Heartbeat
+	// shared is what the last shared-project warning listed.
+	shared         string
+	lastSharedWarn time.Time
+	wake           chan struct{}
+	beat           *health.Heartbeat
 }
 
 // NewSyncer returns a Syncer.
@@ -134,27 +137,34 @@ func (s *Syncer) sync(ctx context.Context) error {
 		if err := s.store.ConfirmTeamDirectory(ctx, etag, at); err != nil {
 			return err
 		}
-		s.warnShared(stored.Teams)
+		s.warnShared(stored.Teams, false)
 		return nil
 	}
 	if err := s.store.ReplaceTeamDirectory(ctx, dir.etag, dir.teams, at); err != nil {
 		return err
 	}
 	s.logger.Info("synced teams from Hive", "teams", len(dir.teams), "etag", dir.etag)
-	s.warnShared(dir.teams)
+	s.warnShared(dir.teams, true)
 	return nil
 }
 
-// warnShared logs one warning if several teams list the same project. Such a
-// project has no owner until Hive's directory is corrected.
-func (s *Syncer) warnShared(teams []domain.Team) {
-	if shared := sharedProjects(teams); len(shared) > 0 {
-		s.logger.Warn("several teams list the same project in Hive, so it has no owner", "projects", strings.Join(shared, "; "))
+// warnShared warns if several teams list the same project. Such a project has no
+// owner until Hive's directory is corrected. It logs at once for a newly stored
+// directory or a changed list, otherwise once every warnEvery.
+func (s *Syncer) warnShared(teams []domain.Team, stored bool) {
+	shared, now := strings.Join(sharedProjects(teams), "; "), s.now()
+	if shared != "" && !stored && shared == s.shared && now.Sub(s.lastSharedWarn) < warnEvery {
+		return
+	}
+	s.shared, s.lastSharedWarn = shared, now
+	if shared != "" {
+		s.logger.Warn("several teams list the same project in Hive, so it has no owner", "projects", shared)
 	}
 }
 
 // sharedProjects describes each project that several teams list, with the slugs
-// of all of them, sorted by project ID.
+// of all of them. Projects and slugs are sorted, so the order in Hive's answer
+// makes no difference.
 func sharedProjects(teams []domain.Team) []string {
 	slugs := map[string][]string{}
 	for _, t := range teams {
@@ -165,6 +175,7 @@ func sharedProjects(teams []domain.Team) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(slugs)) {
 		if len(slugs[id]) > 1 {
+			slices.Sort(slugs[id])
 			out = append(out, fmt.Sprintf("%s (teams %s)", id, strings.Join(slugs[id], ", ")))
 		}
 	}

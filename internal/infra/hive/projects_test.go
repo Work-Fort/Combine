@@ -133,6 +133,9 @@ func TestSyncSharedProject(t *testing.T) {
 	})
 	var logs bytes.Buffer
 	s.logger = log.New(&logs)
+	// LoadTeams uses the real time and grants nothing from a future check.
+	clock := time.Now().Add(-time.Hour)
+	s.now = func() time.Time { return clock }
 	sync := func(step string, warnings int) *policy.Teams {
 		t.Helper()
 		logs.Reset()
@@ -157,14 +160,44 @@ func TestSyncSharedProject(t *testing.T) {
 		}
 	}
 
-	serve("e1", team("a", "alice", "prj_a", "prj_x", "prj_y"), team("b", "bob", "prj_x", "prj_b"), team("c", "carol", "prj_y", "prj_x"))
-	for _, step := range []string{"new directory", "unchanged directory"} {
-		teams := sync(step, 1)
-		expect(step, teams, map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b"}, "carol": {}})
-		if want := `projects="prj_x (teams a, b, c); prj_y (teams a, c)"`; !strings.Contains(logs.String(), want) {
-			t.Errorf("%s: log %q lacks %q", step, &logs, want)
+	// Hive's order differs from the stored one, which must not count as a change.
+	shared := []*hivev1.DirectoryTeam{team("c", "carol", "prj_y", "prj_x"), team("a", "alice", "prj_a", "prj_x", "prj_y"), team("b", "bob", "prj_x", "prj_b")}
+	serve("e1", shared...)
+	for _, step := range []struct {
+		name     string
+		after    time.Duration
+		etag     string // of a new directory
+		warnings int
+	}{
+		{name: "new directory", warnings: 1},
+		{name: "unchanged", after: time.Minute},
+		{name: "just before the limit", after: warnEvery - time.Minute - time.Second},
+		{name: "at the limit", after: time.Second, warnings: 1},
+		{name: "unchanged again", after: time.Minute},
+		{name: "new directory, same projects", after: time.Minute, etag: "e1b", warnings: 1},
+		{name: "limit restarted", after: warnEvery - time.Second},
+	} {
+		clock = clock.Add(step.after)
+		if step.etag != "" {
+			serve(step.etag, shared...)
+		}
+		teams := sync(step.name, step.warnings)
+		expect(step.name, teams, map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b"}, "carol": {}})
+		if want := `projects="prj_x (teams a, b, c); prj_y (teams a, c)"`; step.warnings > 0 && !strings.Contains(logs.String(), want) {
+			t.Errorf("%s: log %q lacks %q", step.name, &logs, want)
 		}
 	}
+
+	// The list changes although Hive's ETag does not.
+	if err := st.ReplaceTeamDirectory(ctx, "e1b", []domain.Team{
+		{ID: "id-a", Slug: "a", Projects: []domain.TeamProject{{ID: "prj_x", Name: "prj_x"}}},
+		{ID: "id-b", Slug: "b", Projects: []domain.TeamProject{{ID: "prj_x", Name: "prj_x"}}},
+	}, clock); err != nil {
+		t.Fatal(err)
+	}
+	sync("changed list", 1)
+	sync("changed list, unchanged", 0)
+
 	serve("e2", team("a", "alice", "prj_a"), team("b", "bob", "prj_x", "prj_b"), team("c", "carol", "prj_y"))
 	expect("corrected", sync("corrected", 0), map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b", "prj_x"}, "carol": {"prj_y"}})
 }
