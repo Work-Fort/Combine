@@ -393,8 +393,8 @@ func TestLFSPushPull(t *testing.T) {
 		t.Fatalf("git lfs install: %v\n%s", err, out)
 	}
 
-	// Combine does not implement the LFS locking API; disable lock
-	// verification so git-lfs does not abort the push trying to reach it.
+	// This test covers objects only, so skip the lock check that git-lfs makes
+	// on push (/info/lfs/locks/verify). TestLFSOverSSH covers locks.
 	cmd = exec.Command("git", "config", "lfs.locksverify", "false")
 	cmd.Dir = repoDir
 	if out, err := cmd.CombinedOutput(); err != nil {
