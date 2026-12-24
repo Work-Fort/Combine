@@ -47,12 +47,18 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 	"DispatchCiWorkflowResponse":      {"run_id", "html_url", "note"},
 	"RedeliverWebhookResponse":        {"error"},
 	"RedeliverFailedWebhooksResponse": {"error"},
+	"CombinePolicy":                   {"warnings"},
+	"CombinePolicyRevision":           {"warnings"},
+	"CombinePolicyRuleEntry":          {"id", "description", "repo", "capabilities", "branches", "grants"},
+	"Grant":                           {"scope"},
+	"CheckCombinePolicyResponse":      {"note"},
 	"CurrentUser":                     {"type", "scopes", "super_admin_note"},
 }
 
 // nullWhenUnset lists, by message, the fields that are sent as null when unset.
 var nullWhenUnset = map[protoreflect.Name][]protoreflect.Name{
 	"ForgeDesiredSettings":        {"branch_rules"},
+	"CombinePolicyTeamSync":       {"last_success", "age_seconds", "last_attempt"},
 	"CombineApiKey":               {"expires_at"},
 	"CreateCombineApiKeyResponse": {"expires_at"},
 }

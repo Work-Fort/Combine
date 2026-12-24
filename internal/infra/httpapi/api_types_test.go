@@ -45,6 +45,11 @@ var typedBodies = map[string]proto.Message{
 	"PATCH /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}":                  &combinev1.UpdateRepoWebhookRequest{},
 	"PUT /api/v1/repos/{repo:.+}/forge/desired":                           &combinev1.SetForgeDesiredRequest{},
 	"POST /api/v1/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch": &combinev1.DispatchCiWorkflowRequest{},
+	"PUT /api/v1/policy/rules/{index:[0-9]+}":                             &combinev1.CombinePolicyRule{},
+	"POST /api/v1/policy/rules":                                           &combinev1.CombinePolicyRule{},
+	"POST /api/v1/policy/groups":                                          &combinev1.CreateCombinePolicyGroupRequest{},
+	"POST /api/v1/policy/check":                                           &combinev1.CheckCombinePolicyRequest{},
+	"POST /api/v1/policy/rollback":                                        &combinev1.RollbackCombinePolicyRequest{},
 	"PUT /api/v1/network":                                                 &combinev1.UpstreamNetworkSettings{},
 	"POST /api/v1/api-keys":                                               &combinev1.CreateCombineApiKeyRequest{},
 	"POST /api/v1/user/tokens":                                            &combinev1.CreateUserTokenRequest{},
@@ -74,12 +79,7 @@ var noJSONBody = []string{
 // untypedBodies are the routes of the web UI and the CLI that still decode a
 // hand-written struct. Don't add to it: define the body in Proto instead.
 var untypedBodies = []string{
-	"PUT /api/v1/policy",
-	"POST /api/v1/policy/rollback",
-	"POST /api/v1/policy/check",
-	"POST /api/v1/policy/groups",
-	"POST /api/v1/policy/rules",
-	"PUT /api/v1/policy/rules/{index:[0-9]+}",
+	"PUT /api/v1/policy", // HuJSON, with comments: policy.Parse reads it strictly
 	"PUT /api/v1/settings/{key}",
 }
 
