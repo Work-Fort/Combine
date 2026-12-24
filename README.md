@@ -1081,6 +1081,32 @@ role needs the `CREATEDB` privilege.
 Store and poller unit tests also run against Postgres when
 `COMBINE_TEST_POSTGRES_DSN` names a disposable database.
 
+### Build image
+
+`ghcr.io/work-fort/combine-build` is a public linux/amd64 image for running
+Combine's checks as jobs, away from your own machine. It holds the tools from
+`mise.toml`, git-lfs, PostgreSQL, Chromium for Playwright, and warm Go module
+and pnpm caches, but no Combine code and no secrets. Name it in the job's build
+profile. In a checkout, a job then runs:
+
+```bash
+combine-test-pg go test -p 1 ./internal/app/settings/...   # Go tests, with PostgreSQL
+mise run e2e:web                                           # Playwright tests of the web UI
+```
+
+`combine-test-pg` starts a throwaway PostgreSQL server, sets
+`COMBINE_TEST_POSTGRES_DSN` for the command and removes the server afterwards.
+Without it the PostgreSQL store tests skip. `-p 1` matters when you test
+several packages, because they share that one database. To keep a server for
+several commands in the same shell, run `eval "$(combine-test-pg)"`.
+
+`.github/workflows/build-image.yaml` builds the image from `Dockerfile.build`
+when the tools or dependencies change on `master`, and every Monday. It is
+tagged `latest` and with the full commit SHA. If your branch changes the
+Playwright version, first run
+`cd web && pnpm install --frozen-lockfile && pnpm exec playwright install chromium`
+in the job.
+
 ### git-lfs
 
 `TestLFSPushPull` requires `git-lfs` on the developer's PATH.

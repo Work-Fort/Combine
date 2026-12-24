@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Start a throwaway PostgreSQL server for the store tests. Installed in the
+# build image (Dockerfile.build); works anywhere PostgreSQL is installed.
+#
+#   combine-test-pg go test -p 1 ./...   run a command against a new server,
+#                                        then stop the server and delete it
+#   eval "$(combine-test-pg)"            leave the server running and export
+#                                        COMBINE_TEST_POSTGRES_DSN in this shell
+#
+# The server listens on a Unix socket in its own temporary directory only, so
+# several can run next to each other. PostgreSQL refuses to run as root; when
+# called as root, the server runs as the postgres user and the command as root.
+set -euo pipefail
+
+pg_bin="$(find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin 2>/dev/null | sort -V | tail -n1 || true)"
+[ -z "$pg_bin" ] || PATH="$pg_bin:$PATH"
+command -v initdb >/dev/null || { echo "combine-test-pg: PostgreSQL is not installed" >&2; exit 1; }
+
+as_pg=()
+if [ "$(id -u)" -eq 0 ]; then
+  as_pg=(runuser -u postgres --)
+fi
+
+# Not $TMPDIR: a Unix socket path must stay under 108 bytes.
+dir="$(mktemp -d /tmp/combine-pg.XXXXXX)"
+[ ${#as_pg[@]} -eq 0 ] || chown postgres:postgres "$dir"
+chmod 755 "$dir"
+cd "$dir"
+
+# shellcheck disable=SC2329 # called by the trap
+cleanup() {
+  "${as_pg[@]}" pg_ctl -D "$dir/data" -m immediate -w stop >/dev/null 2>&1 || true
+  rm -rf "$dir"
+}
+trap cleanup EXIT
+
+if ! {
+  "${as_pg[@]}" initdb -D "$dir/data" -U combine --auth=trust -E UTF8 --locale=C.UTF-8 --no-sync &&
+    "${as_pg[@]}" pg_ctl -D "$dir/data" -l "$dir/server.log" -w -t 60 \
+      -o "-c listen_addresses='' -c unix_socket_directories='$dir' -c fsync=off -c max_connections=200" start &&
+    "${as_pg[@]}" createdb -h "$dir" -U combine combine_test
+} >"$dir/start.log" 2>&1; then
+  cat "$dir/start.log" "$dir/server.log" >&2 2>/dev/null || true
+  echo "combine-test-pg: PostgreSQL did not start" >&2
+  exit 1
+fi
+
+export COMBINE_TEST_POSTGRES_DSN="postgres://combine@/combine_test?host=$dir&sslmode=disable"
+
+if [ $# -eq 0 ]; then
+  trap - EXIT
+  printf "export COMBINE_TEST_POSTGRES_DSN='%s'\n" "$COMBINE_TEST_POSTGRES_DSN"
+  exit 0
+fi
+
+cd "$OLDPWD"
+"$@"
