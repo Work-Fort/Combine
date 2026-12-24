@@ -961,6 +961,39 @@ func TestUpstreamEvents_TwoReleaseWorkflowsOnOneCommit(t *testing.T) {
 	})
 }
 
+// Two workflows each make a public tag on one commit. The runs do not say
+// which tag they built, so both releases are ready once every run succeeded.
+func TestUpstreamEvents_TwoPublicTagsOnOneCommit(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newPollEnv(t, st)
+		e.publicTags("v*", "witness-v*")
+		e.step(nil)
+		var witness obj
+		e.step(func() {
+			e.g.tags["v1.0.0"], e.g.tags["witness-v0.1.0"] = "sha-1", "sha-1"
+			e.g.release(100, "v1.0.0", 0)
+			e.g.release(101, "witness-v0.1.0", 0)
+			e.g.run(1, "Release", "master", "sha-1", "completed", "success")
+			witness = e.g.run(2, "Release Witness", "master", "sha-1", "in_progress", "")
+		}, "workflow_run.started", "workflow_run.completed=success", "workflow_run.started",
+			"release.published witness-v0.1.0", "release.published v1.0.0")
+		e.step(func() {
+			witness["status"], witness["conclusion"], witness["updated_at"] = "completed", "failure", e.g.ts(0)
+		},
+			"workflow_run.completed=failure")
+		e.step(nil, "ci.completed=failure")
+		if got := e.activeReleases(); len(got) != 2 {
+			t.Errorf("active releases after a failed run = %v", got)
+		}
+		e.step(func() {
+			witness["run_attempt"], witness["conclusion"], witness["run_started_at"], witness["updated_at"] = 2, "success", e.g.ts(0), e.g.ts(0)
+		}, "workflow_run.started", "workflow_run.completed=success", "release.ready v1.0.0", "release.ready witness-v0.1.0")
+		if got := e.activeReleases(); len(got) != 0 {
+			t.Errorf("active releases = %v", got)
+		}
+	})
+}
+
 // A run started by a tag is reported under that tag, even with other public
 // tags on its commit; a run from a branch there names no tag.
 func TestUpstreamEvents_TagTriggeredReleaseRun(t *testing.T) {

@@ -57,7 +57,7 @@ Semantics worth knowing:
   3. `success`: any run succeeded.
 
   Otherwise there is no event: skipped, neutral and stale runs say nothing themselves. `url` links to the newest run that decided the result, and `title` names the workflows that did. Emitted again, with a new id, only when the result changes.
-- **`release/ready`:** the release exists and the newest release workflow run on the tag's commit succeeded. Runs for pull requests or forks do not count. Watched for 7 days after publishing.
+- **`release/ready`:** the release exists and the newest release workflow run on the tag's commit succeeded. Runs for pull requests or forks do not count. If the commit has several public tags and the run does not say which one it built, each of their releases is ready once the release run and all runs started with it have succeeded; that event has no `run_id`. Watched for 7 days after publishing.
 - **`release/failed`:** the release workflow failed. This often happens before a release, or even a tag, exists; `tag` is then empty.
 - **Backfill:** the first poll records open issues and pull requests, the latest 20 runs with their CI results, and the latest 5 releases, with `backfill: true`. Older objects produce events only for things that happen after that.
 
