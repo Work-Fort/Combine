@@ -1,12 +1,11 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -22,17 +21,6 @@ const maxNetworkBody = 2 * (network.MaxCABundle + network.MaxNoProxy + 2*network
 func RegisterNetworkRoutes(r *mux.Router) {
 	r.HandleFunc("/network", handleGetNetwork).Methods("GET")
 	r.HandleFunc("/network", handlePutNetwork).Methods("PUT")
-}
-
-// networkSettings is the body of requests and responses. Responses have no
-// credentials, and requests may repeat the two flags, which are ignored.
-type networkSettings struct {
-	HTTPProxy          string `json:"http_proxy"`
-	HTTPProxyHasCreds  bool   `json:"http_proxy_has_credentials"`
-	HTTPSProxy         string `json:"https_proxy"`
-	HTTPSProxyHasCreds bool   `json:"https_proxy_has_credentials"`
-	NoProxy            string `json:"no_proxy"`
-	CABundle           string `json:"ca_bundle"`
 }
 
 // managedNetwork returns the settings service, or answers 404 outside local mode.
@@ -60,10 +48,15 @@ func writeNetwork(w http.ResponseWriter, r *http.Request, s *network.Service) {
 		writeNetworkError(w, r, err)
 		return
 	}
-	resp := networkSettings{NoProxy: n.NoProxy, CABundle: n.CABundle}
-	resp.HTTPProxy, resp.HTTPProxyHasCreds = network.Redact(n.HTTPProxy)
-	resp.HTTPSProxy, resp.HTTPSProxyHasCreds = network.Redact(n.HTTPSProxy)
-	writeJSON(w, http.StatusOK, resp)
+	writePlain(w, r, http.StatusOK, networkToProto(n))
+}
+
+// networkToProto leaves out the credentials.
+func networkToProto(n domain.NetworkSettings) *combinev1.UpstreamNetworkSettings {
+	out := &combinev1.UpstreamNetworkSettings{NoProxy: n.NoProxy, CaBundle: n.CABundle}
+	out.HttpProxy, out.HttpProxyHasCredentials = network.Redact(n.HTTPProxy)
+	out.HttpsProxy, out.HttpsProxyHasCredentials = network.Redact(n.HTTPSProxy)
+	return out
 }
 
 func handleGetNetwork(w http.ResponseWriter, r *http.Request) {
@@ -85,11 +78,10 @@ func handlePutNetwork(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// A null body would clear everything, so require an object.
-	var body *networkSettings
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxNetworkBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil || body == nil || dec.Decode(&struct{}{}) != io.EOF {
+	// Strict: a misspelled setting would be cleared, and a null body everything.
+	// The two flags of the answer may be sent back. They are ignored.
+	var body combinev1.UpstreamNetworkSettings
+	if err := decodePlainBody(w, r, maxNetworkBody, &body, true); err != nil {
 		// The decoder's error could repeat what was sent.
 		writeJSON(w, http.StatusBadRequest, map[string]string{
 			"error": "the body must be a JSON object with the strings http_proxy, https_proxy, no_proxy and ca_bundle, and not too large",
@@ -98,7 +90,7 @@ func handlePutNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := domain.SettingActor{ID: id.Subject, Name: id.CanonicalName(), AuthMethod: id.AuthMethod}
 	if err := s.Set(r.Context(), actor, domain.NetworkSettings{
-		HTTPProxy: body.HTTPProxy, HTTPSProxy: body.HTTPSProxy, NoProxy: body.NoProxy, CABundle: body.CABundle,
+		HTTPProxy: body.HttpProxy, HTTPSProxy: body.HttpsProxy, NoProxy: body.NoProxy, CABundle: body.CaBundle,
 	}); err != nil {
 		writeNetworkError(w, r, err)
 		return

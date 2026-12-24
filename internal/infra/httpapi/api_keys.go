@@ -1,27 +1,17 @@
 package web
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
-	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
-
-type addKeyRequest struct {
-	Key string `json:"key"`
-}
-
-type keyResponse struct {
-	ID        int64     `json:"id"`
-	Key       string    `json:"key"`
-	CreatedAt time.Time `json:"created_at"`
-}
 
 // RegisterKeyRoutes registers the SSH key management REST API routes.
 func RegisterKeyRoutes(r *mux.Router) {
@@ -48,15 +38,11 @@ func handleListKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]keyResponse, 0, len(keys))
-	for _, k := range keys {
-		resp = append(resp, keyResponse{
-			ID:        k.ID,
-			Key:       k.PublicKey,
-			CreatedAt: k.CreatedAt,
-		})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(keys, sshKeyToProto))
+}
+
+func sshKeyToProto(k *domain.PublicKey) *combinev1.UserSshKey {
+	return &combinev1.UserSshKey{Id: k.ID, Key: k.PublicKey, CreatedAt: timestamppb.New(k.CreatedAt)}
 }
 
 func handleAddKey(w http.ResponseWriter, r *http.Request) {
@@ -70,8 +56,8 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req addKeyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var req combinev1.AddUserSshKeyRequest
+	if err := decodePlainBody(w, r, maxWireBody, &req, false); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -99,11 +85,7 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 		ak := sshutils.MarshalAuthorizedKey(pk)
 		for _, k := range keys {
 			if k.PublicKey == ak {
-				writeJSON(w, http.StatusCreated, keyResponse{
-					ID:        k.ID,
-					Key:       k.PublicKey,
-					CreatedAt: k.CreatedAt,
-				})
+				writePlain(w, r, http.StatusCreated, sshKeyToProto(k))
 				return
 			}
 		}

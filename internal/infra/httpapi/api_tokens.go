@@ -1,41 +1,20 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
-
-type createTokenRequest struct {
-	Name          string   `json:"name"`
-	Scopes        []string `json:"scopes,omitempty"`
-	ExpiresInDays *int     `json:"expires_in_days,omitempty"`
-}
-
-type tokenResponse struct {
-	ID         int64      `json:"id"`
-	Name       string     `json:"name"`
-	KeyPrefix  string     `json:"key_prefix"`
-	Scopes     []string   `json:"scopes"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-}
-
-type createTokenResponse struct {
-	tokenResponse
-	Token string `json:"token"`
-}
 
 // RegisterTokenRoutes registers scoped cbk_ API token management routes.
 func RegisterTokenRoutes(r *mux.Router) {
@@ -44,20 +23,33 @@ func RegisterTokenRoutes(r *mux.Router) {
 	r.HandleFunc("/user/tokens/{id}", handleRevokeToken).Methods("DELETE")
 }
 
-func tokenToResponse(k *domain.APIKey) tokenResponse {
-	scopes := k.Scopes
-	if scopes == nil {
-		scopes = []string{}
-	}
-	return tokenResponse{
-		ID:         k.ID,
+func tokenToProto(k *domain.APIKey) *combinev1.UserToken {
+	return &combinev1.UserToken{
+		Id:         k.ID,
 		Name:       k.Name,
 		KeyPrefix:  k.KeyPrefix,
-		Scopes:     scopes,
-		ExpiresAt:  k.ExpiresAt,
-		LastUsedAt: k.LastUsedAt,
-		RevokedAt:  k.RevokedAt,
-		CreatedAt:  k.CreatedAt,
+		Scopes:     k.Scopes,
+		ExpiresAt:  plainTimePtr(k.ExpiresAt),
+		LastUsedAt: plainTimePtr(k.LastUsedAt),
+		RevokedAt:  plainTimePtr(k.RevokedAt),
+		CreatedAt:  timestamppb.New(k.CreatedAt),
+	}
+}
+
+// createdTokenToProto is tokenToProto with the token itself, which is returned
+// here only.
+func createdTokenToProto(k *domain.APIKey, token string) *combinev1.CreateUserTokenResponse {
+	t := tokenToProto(k)
+	return &combinev1.CreateUserTokenResponse{
+		Id:         t.Id,
+		Name:       t.Name,
+		KeyPrefix:  t.KeyPrefix,
+		Scopes:     t.Scopes,
+		ExpiresAt:  t.ExpiresAt,
+		LastUsedAt: t.LastUsedAt,
+		RevokedAt:  t.RevokedAt,
+		CreatedAt:  t.CreatedAt,
+		Token:      token,
 	}
 }
 
@@ -79,11 +71,7 @@ func handleListTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]tokenResponse, 0, len(keys))
-	for _, k := range keys {
-		resp = append(resp, tokenToResponse(k))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(keys, tokenToProto))
 }
 
 func handleCreateToken(w http.ResponseWriter, r *http.Request) {
@@ -97,8 +85,8 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req createTokenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var req combinev1.CreateUserTokenRequest
+	if err := decodePlainBody(w, r, maxWireBody, &req, false); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -145,10 +133,7 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, createTokenResponse{
-		tokenResponse: tokenToResponse(created),
-		Token:         plaintext,
-	})
+	writePlain(w, r, http.StatusCreated, createdTokenToProto(created, plaintext))
 }
 
 func handleRevokeToken(w http.ResponseWriter, r *http.Request) {

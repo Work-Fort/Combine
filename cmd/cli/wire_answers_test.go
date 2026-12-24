@@ -61,6 +61,7 @@ func TestCLIReadsWireAnswers(t *testing.T) {
 			&combinev1.MergeUpstreamPullRequestResponse{Sha: "def", Merged: true, Upstream: "acme/app", Number: 9, TargetBranch: "main", LocalPullRequestsMerged: []int64{4, 6}}, false,
 			"acme/app #9 merged into main as def marked local pull request #4 merged marked local pull request #6 merged",
 		},
+		{NewWhoamiCmd, "", &combinev1.CurrentUser{Subject: "s1", Username: "kaz", AuthMethod: "mtls"}, false, "Username: kaz Subject: s1 Auth method: mtls Super admin: false"},
 	} {
 		body, err := wire.Marshal(tc.answer)
 		if err != nil {
@@ -124,6 +125,11 @@ func TestCLIReadsPlainAnswers(t *testing.T) {
 			NewBundlesCmd, "cleanup", `{"dry_run":false,"freed_bytes":2048,"removed":[{"project_id":"p","app_id":"a","digest":"d","uploaded_at":"2026-12-24T10:00:00Z","freed_bytes":2048}]}`,
 			"p a d 2026-12-24T10:00:00Z 2.0 KiB Removed 1 web bundles, freeing 2.0 KiB.",
 		},
+		{
+			NewWhoamiCmd, "", `{"subject":"s1","username":"kaz","type":"user","auth_method":"oidc","super_admin":false,"policy_admin":true,"teams":["core","ops"],"super_admin_note":"n"}`,
+			"Username: kaz Subject: s1 Auth method: oidc Super admin: false Note: n Teams: core, ops",
+		},
+		{NewWhoamiCmd, "", `{"subject":"s1","username":"kaz","auth_method":"mtls","super_admin":true,"policy_admin":true,"teams":[]}`, "Super admin: true"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.answer)) }))
 		out, err := runCLICmd(t, tc.cmd(), "", append(strings.Fields(tc.args), "--server-url", srv.URL)...)

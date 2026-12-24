@@ -263,3 +263,23 @@ func TestHealth_BackgroundChecksReachRequests(t *testing.T) {
 		t.Errorf("body = %+v, want db ok and hive-sync warning", body)
 	}
 }
+
+// The report before it had a Proto type.
+func TestHealthStaysPlain(t *testing.T) {
+	type check struct {
+		Name     string `json:"name"`
+		Severity string `json:"severity"`
+		Message  string `json:"message,omitempty"`
+	}
+	type report struct {
+		Status string  `json:"status"`
+		Checks []check `json:"checks"`
+	}
+	var reg *health.Registry
+	samePlain(t, report{Status: "healthy", Checks: []check{}}, reg.Report(t.Context()))
+	fixed := func(severity, message string) health.CheckFunc {
+		return func(context.Context) health.Result { return health.Result{Severity: severity, Message: message} }
+	}
+	samePlain(t, report{Status: "unhealthy", Checks: []check{{"a", "ok", ""}, {"b", "warning", "m"}, {"c", "error", ""}}},
+		reg.Report(t.Context(), health.Check{Name: "c", Fn: fixed("bogus", "")}, health.Check{Name: "a", Fn: fixed("ok", "")}, health.Check{Name: "b", Fn: fixed("warning", "m")}))
+}

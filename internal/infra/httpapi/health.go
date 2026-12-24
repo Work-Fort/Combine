@@ -37,7 +37,8 @@ const dbHealthTimeout = 5 * time.Second
 // "degraded" or "unhealthy" for existing probes.
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	rep := health.FromContext(r.Context()).Report(r.Context(), health.Check{Name: "db", Fn: checkDatabase})
-	health.WriteReport(w, rep)
+	w.Header().Set("Cache-Control", "no-cache")
+	writePlain(w, r, health.StatusCode(rep), rep)
 }
 
 func checkDatabase(ctx context.Context) health.Result {

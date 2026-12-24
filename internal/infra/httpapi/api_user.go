@@ -4,27 +4,12 @@ import (
 	"fmt"
 	"net/http"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
-
-type currentUserResponse struct {
-	Subject    string   `json:"subject"`
-	Username   string   `json:"username"`
-	Type       string   `json:"type,omitempty"`
-	AuthMethod string   `json:"auth_method"`
-	Scopes     []string `json:"scopes,omitempty"`
-	SuperAdmin bool     `json:"super_admin"`
-	// PolicyAdmin says whether the caller may manage the policy and settings.
-	PolicyAdmin bool `json:"policy_admin"`
-	// Teams lists the Hive teams that count for this credential.
-	Teams []string `json:"teams"`
-	// SuperAdminNote explains why a principal named as a super admin is not
-	// one with the credential used for this request.
-	SuperAdminNote string `json:"super_admin_note,omitempty"`
-}
 
 // RegisterUserRoutes registers the route describing the caller. Every
 // authenticated caller may use it.
@@ -44,7 +29,7 @@ func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 		snap = p.Snapshot(ctx)
 	}
 	pol, caller := snap.Policy, policy.CallerOf(id)
-	resp := currentUserResponse{
+	resp := &combinev1.CurrentUser{
 		Subject:     id.Subject,
 		Username:    id.CanonicalName(),
 		Type:        id.Type,
@@ -61,5 +46,5 @@ func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 	case pol.ListedSuperAdmin(caller):
 		resp.SuperAdminNote = "listed as a super admin, but this credential does not prove a person is calling; sign in through OIDC"
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlain(w, r, http.StatusOK, resp)
 }

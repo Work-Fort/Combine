@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,8 +12,13 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
@@ -49,45 +55,39 @@ func RegisterPolicyRoutes(r *mux.Router) {
 	r.HandleFunc("/policy/rules/{index:[0-9]+}", handleDeletePolicyRule).Methods("DELETE")
 }
 
-type policyRevisionResponse struct {
-	Revision  int64           `json:"revision"`
-	SHA256    string          `json:"sha256"`
-	CreatedBy string          `json:"created_by"`
-	Note      string          `json:"note"`
-	CreatedAt time.Time       `json:"created_at"`
-	Policy    json.RawMessage `json:"policy,omitempty"`
-	// Warnings lists entries of a newly saved policy that grant nothing.
-	Warnings []string `json:"warnings,omitempty"`
-}
-
-type policyResponse struct {
-	Source   policy.Source   `json:"source"`
-	Revision int64           `json:"revision"`
-	Policy   json.RawMessage `json:"policy"`
-	Warnings []string        `json:"warnings,omitempty"`
-}
-
-type policyRuleResponse struct {
-	Index int `json:"index"`
-	policy.Rule
-}
-
-func revisionResponse(r *domain.PolicyRevision) policyRevisionResponse {
-	resp := policyRevisionResponse{
-		Revision:  r.Revision,
-		SHA256:    r.SHA256,
-		CreatedBy: r.CreatedBy,
-		Note:      r.Note,
-		CreatedAt: r.CreatedAt,
+// revisionToProto returns rev, and its document as JSON if it was loaded.
+func revisionToProto(rev *domain.PolicyRevision) (*combinev1.CombinePolicyRevision, json.RawMessage) {
+	out := &combinev1.CombinePolicyRevision{
+		Revision:  rev.Revision,
+		Sha256:    rev.SHA256,
+		CreatedBy: rev.CreatedBy,
+		Note:      rev.Note,
+		CreatedAt: timestamppb.New(rev.CreatedAt),
 	}
-	if r.PolicyJSON != "" {
-		doc, err := policy.CanonicalSource(r.PolicyJSON)
-		if err != nil {
-			log.Error("stored policy revision is unreadable", "revision", r.Revision, "err", err)
-		}
-		resp.Policy = doc
+	if rev.PolicyJSON == "" {
+		return out, nil
 	}
-	return resp
+	doc, err := policy.CanonicalSource(rev.PolicyJSON)
+	if err != nil {
+		log.Error("stored policy revision is unreadable", "revision", rev.Revision, "err", err)
+	}
+	return out, doc
+}
+
+// writePolicyDocument answers with m, a CombinePolicy or CombinePolicyRevision,
+// and doc as its policy. A stored document that is no longer valid is sent
+// whole, so doc may not fit the type of that field.
+func writePolicyDocument(w http.ResponseWriter, r *http.Request, status int, m proto.Message, doc json.RawMessage) {
+	body, err := appendPlain(nil, m.ProtoReflect())
+	if err == nil && len(doc) > 0 {
+		body, err = appendJSON(append(body[:len(body)-1], `,"policy":`...), doc)
+		body = append(body, '}')
+	}
+	if err != nil {
+		writeEncodeError(w, r, err)
+		return
+	}
+	writeJSONBody(w, status, append(body, '\n'))
 }
 
 // policyRequest is an authorized call against the policy API.
@@ -329,9 +329,9 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	if !ok {
 		return
 	}
-	resp := revisionResponse(rev)
+	resp, doc := revisionToProto(rev)
 	resp.Warnings = warnings
-	writeJSON(w, status, resp)
+	writePolicyDocument(w, r, status, resp, doc)
 }
 
 // commitEdit is commitPolicy for a change to a part of the current policy. It
@@ -370,7 +370,9 @@ func handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusInternalServerError, "failed to encode policy")
 		return
 	}
-	writeJSON(w, http.StatusOK, policyResponse{Source: req.snap.Source, Revision: req.snap.Revision, Policy: data, Warnings: policyWarnings(r, req.snap.Policy)})
+	writePolicyDocument(w, r, http.StatusOK, &combinev1.CombinePolicy{
+		Source: string(req.snap.Source), Revision: req.snap.Revision, Warnings: policyWarnings(r, req.snap.Policy),
+	}, data)
 }
 
 // policyWarnings lists the reasons why entries of pol may grant nothing.
@@ -410,11 +412,10 @@ func handleListPolicyRevisions(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusInternalServerError, "failed to list policy revisions")
 		return
 	}
-	resp := make([]policyRevisionResponse, 0, len(revs))
-	for _, rev := range revs {
-		resp = append(resp, revisionResponse(rev))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(revs, func(rev *domain.PolicyRevision) *combinev1.CombinePolicyRevision {
+		resp, _ := revisionToProto(rev)
+		return resp
+	}))
 }
 
 func lookupRevision(w http.ResponseWriter, r *http.Request, n int64) (*domain.PolicyRevision, bool) {
@@ -440,7 +441,8 @@ func handleGetPolicyRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rev, ok := lookupRevision(w, r, n); ok {
-		writeJSON(w, http.StatusOK, revisionResponse(rev))
+		resp, doc := revisionToProto(rev)
+		writePolicyDocument(w, r, http.StatusOK, resp, doc)
 	}
 }
 
@@ -449,10 +451,8 @@ func handleRollbackPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok || !expectedRevision(w, r, req, false) {
 		return
 	}
-	var body struct {
-		Revision int64 `json:"revision"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Revision <= 0 {
+	var body combinev1.RollbackCombinePolicyRequest
+	if err := decodePlainBody(w, r, maxPolicyBody, &body, false); err != nil || body.Revision <= 0 {
 		writePolicyError(w, http.StatusBadRequest, "revision is required")
 		return
 	}
@@ -473,16 +473,18 @@ func handleRollbackPolicy(w http.ResponseWriter, r *http.Request) {
 // maxPolicyAudit bounds the audit listing to the most recent records.
 const maxPolicyAudit = 500
 
-type policyAuditResponse struct {
-	ID             string    `json:"id"`
-	ActorID        string    `json:"actor_id"`
-	ActorName      string    `json:"actor_name"`
-	AuthMethod     string    `json:"auth_method"`
-	Action         string    `json:"action"`
-	Result         string    `json:"result"`
-	Detail         string    `json:"detail"`
-	PolicyRevision int64     `json:"policy_revision"`
-	CreatedAt      time.Time `json:"created_at"`
+func auditToProto(a *domain.SuperAdminAudit) *combinev1.CombinePolicyAuditRecord {
+	return &combinev1.CombinePolicyAuditRecord{
+		Id:             a.ID,
+		ActorId:        a.ActorID,
+		ActorName:      a.ActorName,
+		AuthMethod:     a.AuthMethod,
+		Action:         a.Action,
+		Result:         a.Result,
+		Detail:         a.Detail,
+		PolicyRevision: a.PolicyRevision,
+		CreatedAt:      timestamppb.New(a.CreatedAt),
+	}
 }
 
 func handleListPolicyAudit(w http.ResponseWriter, r *http.Request) {
@@ -494,11 +496,7 @@ func handleListPolicyAudit(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, http.StatusInternalServerError, "failed to list audit records")
 		return
 	}
-	resp := make([]policyAuditResponse, 0, len(records))
-	for _, a := range records {
-		resp = append(resp, policyAuditResponse(*a))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(records, auditToProto))
 }
 
 func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
@@ -506,20 +504,8 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		Subject  string   `json:"subject"`
-		Username string   `json:"username"`
-		Groups   []string `json:"groups"`
-		Scopes   []string `json:"scopes"`
-		Human    bool     `json:"human"`
-		// Kind says what Subject is for matching team members: "agent" for
-		// a certificate name or "user" for an OIDC subject.
-		Kind       string `json:"kind"`
-		Capability string `json:"capability"`
-		Repo       string `json:"repo"`
-		Branch     string `json:"branch"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	var body combinev1.CheckCombinePolicyRequest
+	if err := decodePlainBody(w, r, maxPolicyBody, &body, false); err != nil {
 		writePolicyError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -541,15 +527,14 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, err := principal.Preview(ctx, domain.StoreFromContext(ctx),
 		auth.Identity{Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes}, body.Kind, body.Human)
-	resp := map[string]any{
-		"allowed": false, "super_admin": false, "teams": []string{},
-		"subject": id.Subject, "username": id.Username,
-		"source": req.snap.Source, "revision": req.snap.Revision,
+	resp := &combinev1.CheckCombinePolicyResponse{
+		Allowed: proto.Bool(false), Subject: id.Subject, Username: id.Username,
+		Source: string(req.snap.Source), Revision: req.snap.Revision,
 	}
 	switch {
 	case errors.Is(err, principal.ErrNameTaken):
 		// The request itself would be refused.
-		resp["note"] = err.Error()
+		resp.Note = err.Error()
 	case err != nil:
 		log.FromContext(ctx).Error("failed to resolve principal", "err", err)
 		writePolicyError(w, http.StatusInternalServerError, "failed to resolve principal")
@@ -562,48 +547,27 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		// Only policy:admin holders learn who the bootstrap admins are;
 		// everyone else gets the answer of the rules alone.
 		byRules := req.snap.Policy.WithoutBootstrapAdmins().Allows(caller, body.Capability, body.Repo, body.Branch)
-		resp["allowed"] = byRules
-		resp["super_admin"] = req.snap.Policy.IsSuperAdmin(caller)
-		resp["teams"] = req.snap.Teams.Of(caller.Principal)
+		resp.Allowed = &byRules
+		resp.SuperAdmin = req.snap.Policy.IsSuperAdmin(caller)
+		resp.Teams = req.snap.Teams.Of(caller.Principal)
 		var notes []string
 		if id.NameTrust == auth.NameForeign {
 			notes = append(notes, "the username is the ID of another identity and matches nothing")
 		}
 		if req.holds(policy.CapPolicyAdmin) {
 			bootstrapAdmin := req.snap.Policy.IsBootstrap(caller)
-			resp["bootstrap_admin"] = bootstrapAdmin
-			resp["allowed_by_rules"] = byRules
+			resp.BootstrapAdmin = &bootstrapAdmin
+			resp.AllowedByRules = &byRules
 			if allowed := req.snap.Policy.Allows(caller, body.Capability, body.Repo, body.Branch); allowed && !byRules {
-				resp["allowed"] = true
+				resp.Allowed = proto.Bool(true)
 				notes = append(notes, "allowed only by --bootstrap-admin; no rule grants it")
 			}
 		}
 		if len(notes) > 0 {
-			resp["note"] = strings.Join(notes, "; ")
+			resp.Note = strings.Join(notes, "; ")
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
-type policyTeam struct {
-	Slug        string `json:"slug"`
-	DisplayName string `json:"display_name"`
-	Members     int    `json:"members"`
-}
-
-// policyTeamsResponse describes the sync of teams from Hive.
-type policyTeamsResponse struct {
-	State        policy.TeamState `json:"state"`
-	GrantsActive bool             `json:"grants_active"`
-	ETag         string           `json:"etag"`
-	LastSuccess  *time.Time       `json:"last_success"`
-	AgeSeconds   *int64           `json:"age_seconds"`
-	LastAttempt  *time.Time       `json:"last_attempt"`
-	LastError    string           `json:"last_error"`
-	Interval     string           `json:"interval"`
-	StaleAfter   string           `json:"stale_after"`
-	Teams        []policyTeam     `json:"teams"`
-	Warnings     []string         `json:"warnings"`
+	writePlain(w, r, http.StatusOK, resp)
 }
 
 func handlePolicyTeams(w http.ResponseWriter, r *http.Request) {
@@ -612,28 +576,31 @@ func handlePolicyTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir, settings := req.snap.Teams.Directory()
-	state := req.snap.Teams.State()
-	resp := policyTeamsResponse{
-		State:        state,
+	writePlain(w, r, http.StatusOK, teamSyncToProto(req.snap.Teams.State(), dir, settings, req.snap.Policy.TeamWarnings()))
+}
+
+// teamSyncToProto describes the sync of teams from Hive.
+func teamSyncToProto(state policy.TeamState, dir domain.TeamDirectory, settings domain.TeamSyncSettings, warnings []string) *combinev1.CombinePolicyTeamSync {
+	out := &combinev1.CombinePolicyTeamSync{
+		State:        string(state),
 		GrantsActive: state == policy.TeamsActive,
-		ETag:         dir.ETag,
+		Etag:         dir.ETag,
 		LastError:    dir.LastError,
 		Interval:     settings.Interval.String(),
 		StaleAfter:   settings.StaleAfter.String(),
-		Teams:        make([]policyTeam, 0, len(dir.Teams)),
-		Warnings:     append([]string{}, req.snap.Policy.TeamWarnings()...),
+		Teams: protoList(dir.Teams, func(t domain.Team) *combinev1.CombinePolicyTeam {
+			return &combinev1.CombinePolicyTeam{Slug: t.Slug, DisplayName: t.DisplayName, Members: int32(len(t.Members))} //nolint:gosec // a number of people
+		}),
+		Warnings: warnings,
 	}
 	if !dir.CheckedAt.IsZero() {
-		age := int64(time.Since(dir.CheckedAt).Seconds())
-		resp.LastSuccess, resp.AgeSeconds = &dir.CheckedAt, &age
+		age := int32(min(time.Since(dir.CheckedAt)/time.Second, math.MaxInt32)) //nolint:gosec // bounded
+		out.LastSuccess, out.AgeSeconds = timestamppb.New(dir.CheckedAt), &age
 	}
 	if !dir.LastAttemptAt.IsZero() {
-		resp.LastAttempt = &dir.LastAttemptAt
+		out.LastAttempt = timestamppb.New(dir.LastAttemptAt)
 	}
-	for _, t := range dir.Teams {
-		resp.Teams = append(resp.Teams, policyTeam{Slug: t.Slug, DisplayName: t.DisplayName, Members: len(t.Members)})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	return out
 }
 
 func handleListPolicyGroups(w http.ResponseWriter, r *http.Request) {
@@ -641,11 +608,23 @@ func handleListPolicyGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"source":   req.snap.Source,
-		"revision": req.snap.Revision,
-		"groups":   req.snap.Policy.Clone().Groups,
+	writePlain(w, r, http.StatusOK, &combinev1.ListCombinePolicyGroupsResponse{
+		Source: string(req.snap.Source), Revision: req.snap.Revision, Groups: groupsToProto(req.snap.Policy.Clone().Groups),
 	})
+}
+
+// groupsToProto keeps the null that a document may have instead of a list, as a
+// nil value, which writePlain sends as null.
+func groupsToProto(groups map[string][]string) map[string]*structpb.ListValue {
+	out := make(map[string]*structpb.ListValue, len(groups))
+	for name, members := range groups {
+		if members == nil {
+			out[name] = nil
+			continue
+		}
+		out[name] = &structpb.ListValue{Values: protoList(members, structpb.NewStringValue)}
+	}
+	return out
 }
 
 func handleCreatePolicyGroup(w http.ResponseWriter, r *http.Request) {
@@ -653,11 +632,8 @@ func handleCreatePolicyGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		Name    string   `json:"name"`
-		Members []string `json:"members"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+	var body combinev1.CreateCombinePolicyGroupRequest
+	if err := decodePlainBody(w, r, maxPolicyBody, &body, false); err != nil || strings.TrimSpace(body.Name) == "" {
 		writePolicyError(w, http.StatusBadRequest, "name is required")
 		return
 	}
@@ -727,27 +703,53 @@ func handleListPolicyRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rules := req.snap.Policy.Clone().Combine
-	resp := make([]policyRuleResponse, 0, len(rules))
-	for i, rule := range rules {
-		resp = append(resp, policyRuleResponse{Index: i, Rule: rule})
+	resp := &combinev1.ListCombinePolicyRulesResponse{
+		Source: string(req.snap.Source), Revision: req.snap.Revision, Warnings: req.snap.Policy.Warnings(),
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"source":   req.snap.Source,
-		"revision": req.snap.Revision,
-		"rules":    resp,
-		"warnings": append([]string{}, req.snap.Policy.Warnings()...),
-	})
+	for i, rule := range rules {
+		resp.Rules = append(resp.Rules, ruleEntryToProto(i, rule))
+	}
+	writePlain(w, r, http.StatusOK, resp)
 }
 
 func decodeRule(w http.ResponseWriter, r *http.Request) (policy.Rule, bool) {
-	var rule policy.Rule
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPolicyBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&rule); err != nil {
+	var rule combinev1.CombinePolicyRule
+	// Strict: a misspelled branches must not make a rule for every branch.
+	if err := decodePlainBody(w, r, maxPolicyBody, &rule, true); err != nil {
 		writePolicyError(w, http.StatusBadRequest, "invalid rule")
 		return policy.Rule{}, false
 	}
-	return rule, true
+	return ruleFromProto(&rule), true
+}
+
+func ruleFromProto(r *combinev1.CombinePolicyRule) policy.Rule {
+	out := policy.Rule{
+		ID:           r.GetId(),
+		Description:  r.GetDescription(),
+		Repo:         r.GetRepo(),
+		Principals:   r.GetPrincipals(),
+		Capabilities: r.GetCapabilities(),
+		Branches:     r.GetBranches(),
+	}
+	for _, g := range r.GetGrants() {
+		out.Grants = append(out.Grants, policy.Grant{Permission: g.GetPermission(), Scope: g.GetScope()})
+	}
+	return out
+}
+
+func ruleEntryToProto(i int, r policy.Rule) *combinev1.CombinePolicyRuleEntry {
+	return &combinev1.CombinePolicyRuleEntry{
+		Index:        proto.Int32(int32(i)), //nolint:gosec // an index in the policy
+		Id:           r.ID,
+		Description:  r.Description,
+		Repo:         r.Repo,
+		Principals:   r.Principals,
+		Capabilities: r.Capabilities,
+		Branches:     r.Branches,
+		Grants: protoList(r.Grants, func(g policy.Grant) *policyv1.Grant {
+			return &policyv1.Grant{Permission: g.Permission, Scope: g.Scope}
+		}),
+	}
 }
 
 func handleCreatePolicyRule(w http.ResponseWriter, r *http.Request) {
