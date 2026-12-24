@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/log/v2"
 	"google.golang.org/protobuf/proto"
 
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
@@ -98,19 +100,71 @@ func TestParseProjects(t *testing.T) {
 	if err != nil || !slices.Equal(dir.teams[0].Projects, []domain.TeamProject{{ID: "prj_1", Name: "Pong"}, {ID: "prj_2", Name: "Pong"}}) {
 		t.Fatalf("directory = %+v, %v", dir, err)
 	}
-	shared := marshal(t, &hivev1.TeamDirectory{Etag: "e", Teams: []*hivev1.DirectoryTeam{
-		{Id: "t1", Slug: "a", Projects: project("prj_1")}, {Id: "t2", Slug: "b", Projects: project("prj_1")},
-	}})
 	for name, body := range map[string]string{
 		"no ID": directoryJSON(t, "e", project("")), "padded ID": directoryJSON(t, "e", project(" prj_1")),
-		"twice": directoryJSON(t, "e", project("prj_1", "prj_1")), "two owners": shared,
+		"twice": directoryJSON(t, "e", project("prj_1", "prj_1")),
 	} {
 		if _, err := parseDirectory([]byte(body)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	// The sync logs this error, so it must name the project and both teams.
-	if _, err := parseDirectory([]byte(shared)); err == nil || !strings.Contains(err.Error(), `"prj_1", listed by teams "a" and "b"`) {
-		t.Errorf("two owners: %v", err)
+}
+
+// A project that several teams list loses its owner, but the teams still sync.
+func TestSyncSharedProject(t *testing.T) {
+	ctx := t.Context()
+	team := func(slug, member string, projects ...string) *hivev1.DirectoryTeam {
+		out := &hivev1.DirectoryTeam{Id: "id-" + slug, Slug: slug, Members: []*hivev1.DirectoryTeamMember{{Kind: "user", Principal: member}}}
+		for _, id := range projects {
+			out.Projects = append(out.Projects, &hivev1.DirectoryProject{Id: id, Name: id})
+		}
+		return out
 	}
+	etag, body := "", ""
+	serve := func(tag string, teams ...*hivev1.DirectoryTeam) {
+		etag, body = tag, marshal(t, &hivev1.TeamDirectory{Etag: tag, Teams: teams})
+	}
+	s, st, _ := newHive(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"`+etag+`"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	var logs bytes.Buffer
+	s.logger = log.New(&logs)
+	sync := func(step string, warnings int) *policy.Teams {
+		t.Helper()
+		logs.Reset()
+		if err := s.Sync(ctx); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got := strings.Count(logs.String(), "WARN"); got != warnings {
+			t.Errorf("%s: %d warnings, want %d: %s", step, got, warnings, &logs)
+		}
+		teams, err := policy.LoadTeams(ctx, st, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return teams
+	}
+	expect := func(step string, teams *policy.Teams, want map[string][]string) {
+		t.Helper()
+		for who, projects := range want {
+			if got := teams.ProjectsOf(domain.Principal{Kind: domain.PrincipalUser, ID: who}); !slices.Equal(got, projects) {
+				t.Errorf("%s: %s has projects %v, want %v", step, who, got, projects)
+			}
+		}
+	}
+
+	serve("e1", team("a", "alice", "prj_a", "prj_x", "prj_y"), team("b", "bob", "prj_x", "prj_b"), team("c", "carol", "prj_y", "prj_x"))
+	for _, step := range []string{"new directory", "unchanged directory"} {
+		teams := sync(step, 1)
+		expect(step, teams, map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b"}, "carol": {}})
+		if want := `projects="prj_x (teams a, b, c); prj_y (teams a, c)"`; !strings.Contains(logs.String(), want) {
+			t.Errorf("%s: log %q lacks %q", step, &logs, want)
+		}
+	}
+	serve("e2", team("a", "alice", "prj_a"), team("b", "bob", "prj_x", "prj_b"), team("c", "carol", "prj_y"))
+	expect("corrected", sync("corrected", 0), map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b", "prj_x"}, "carol": {"prj_y"}})
 }

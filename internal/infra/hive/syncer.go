@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"charm.land/log/v2"
@@ -129,13 +131,44 @@ func (s *Syncer) sync(ctx context.Context) error {
 		return err
 	}
 	if dir == nil {
-		return s.store.ConfirmTeamDirectory(ctx, etag, at)
+		if err := s.store.ConfirmTeamDirectory(ctx, etag, at); err != nil {
+			return err
+		}
+		s.warnShared(stored.Teams)
+		return nil
 	}
 	if err := s.store.ReplaceTeamDirectory(ctx, dir.etag, dir.teams, at); err != nil {
 		return err
 	}
 	s.logger.Info("synced teams from Hive", "teams", len(dir.teams), "etag", dir.etag)
+	s.warnShared(dir.teams)
 	return nil
+}
+
+// warnShared logs one warning if several teams list the same project. Such a
+// project has no owner until Hive's directory is corrected.
+func (s *Syncer) warnShared(teams []domain.Team) {
+	if shared := sharedProjects(teams); len(shared) > 0 {
+		s.logger.Warn("several teams list the same project in Hive, so it has no owner", "projects", strings.Join(shared, "; "))
+	}
+}
+
+// sharedProjects describes each project that several teams list, with the slugs
+// of all of them, sorted by project ID.
+func sharedProjects(teams []domain.Team) []string {
+	slugs := map[string][]string{}
+	for _, t := range teams {
+		for _, p := range t.Projects {
+			slugs[p.ID] = append(slugs[p.ID], t.Slug)
+		}
+	}
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(slugs)) {
+		if len(slugs[id]) > 1 {
+			out = append(out, fmt.Sprintf("%s (teams %s)", id, strings.Join(slugs[id], ", ")))
+		}
+	}
+	return out
 }
 
 // lacksProjects reports whether an older version of Combine stored teams. It

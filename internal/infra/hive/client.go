@@ -127,7 +127,8 @@ func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, erro
 // JSON leaves out empty lists, so a team's missing or null members mean an empty
 // team. A missing teams list is only an empty directory if team_count is 0:
 // without a count it must not read as "no teams". A Hive that does not send
-// projects yet looks like one whose teams own none.
+// projects yet looks like one whose teams own none. A project that several teams
+// list is no reason to stop every team update: policy.NewTeams gives it no owner.
 func parseDirectory(body []byte) (*directory, error) {
 	var doc hivev1.TeamDirectory
 	if err := wire.Unmarshal(body, &doc); err != nil {
@@ -145,7 +146,6 @@ func parseDirectory(body []byte) (*directory, error) {
 	}
 	out := &directory{etag: doc.GetEtag(), teams: make([]domain.Team, 0, len(doc.GetTeams()))}
 	slugs, ids := map[string]bool{}, map[string]bool{}
-	owners := map[string]string{} // project ID to team slug
 	for i, t := range doc.GetTeams() {
 		switch {
 		case t.GetId() == "":
@@ -161,6 +161,7 @@ func parseDirectory(body []byte) (*directory, error) {
 			Members:  make([]domain.TeamMember, 0, len(t.GetMembers())),
 			Projects: make([]domain.TeamProject, 0, len(t.GetProjects())),
 		}
+		projects := map[string]bool{}
 		for j, m := range t.GetMembers() {
 			p := domain.Principal{Kind: m.GetKind(), ID: m.GetPrincipal()}
 			if !p.Valid() || strings.TrimSpace(p.ID) != p.ID {
@@ -172,11 +173,10 @@ func parseDirectory(body []byte) (*directory, error) {
 			switch id := p.GetId(); {
 			case id == "" || strings.TrimSpace(id) != id:
 				return nil, fmt.Errorf("malformed hive response: team %q: projects[%d]: missing or invalid id", t.GetSlug(), j)
-			case owners[id] != "":
-				// A project has exactly one owner.
-				return nil, fmt.Errorf("malformed hive response: duplicate project %q, listed by teams %q and %q", id, owners[id], t.GetSlug())
+			case projects[id]:
+				return nil, fmt.Errorf("malformed hive response: team %q: duplicate project %q", t.GetSlug(), id)
 			}
-			owners[p.GetId()] = t.GetSlug()
+			projects[p.GetId()] = true
 			team.Projects = append(team.Projects, domain.TeamProject{ID: p.GetId(), Name: p.GetName()})
 		}
 		out.teams = append(out.teams, team)
