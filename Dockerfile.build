@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# ghcr.io/work-fort/combine-build: the public image Combine's checks run in as
+# jobs (README "Build image"). It holds the toolchains from mise.toml,
+# Chromium for Playwright, PostgreSQL, and warm Go module and pnpm caches. It
+# never holds the code under test or a secret.
+#
+#   docker build -f Dockerfile.build -t combine-build:local .
+
+FROM debian:trixie-slim
+
+ARG MISE_VERSION=v2026.12.16
+
+ENV MISE_DATA_DIR=/opt/mise \
+    MISE_CACHE_DIR=/opt/mise/cache \
+    MISE_TRUSTED_CONFIG_PATHS=/ \
+    MISE_YES=1 \
+    GOPATH=/opt/go \
+    GOTOOLCHAIN=local \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    pnpm_config_store_dir=/opt/pnpm-store \
+    PATH=/opt/mise/shims:/opt/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# build-essential: `go test -race` needs cgo. git-lfs: the LFS e2e tests.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates curl git git-lfs gnupg \
+      openssh-client postgresql xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*'
+
+COPY scripts/combine-test-pg /usr/local/bin/combine-test-pg
+
+RUN curl -fsSL https://mise.run | MISE_VERSION="${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh
+
+# As the system config, so the tools also resolve outside a checkout.
+COPY mise.toml /etc/mise/config.toml
+RUN mise install \
+ && mise reshim \
+ && go version \
+ && golangci-lint version \
+ && node --version \
+ && pnpm --version
+
+WORKDIR /tmp/warm
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Chromium in the version the lockfile's Playwright wants, with its system
+# libraries. The install also fills the pnpm store.
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml web/
+RUN cd web \
+ && pnpm install --frozen-lockfile \
+ && pnpm exec playwright install --with-deps chromium \
+ && rm -rf /tmp/warm /var/lib/apt/lists/*
+
+WORKDIR /workspace
+CMD ["bash"]
