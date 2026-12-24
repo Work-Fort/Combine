@@ -1003,7 +1003,10 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 			run = r
 		}
 	}
-	if run == nil || !run.finished() {
+	if run == nil {
+		return rp.sharedReady(ctx, key, st, runs)
+	}
+	if !run.finished() {
 		return false, nil
 	}
 	history := run.UpdatedAt.Unix() <= st.HistoryUntil
@@ -1025,6 +1028,64 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 		}
 	}
 	return false, nil
+}
+
+// sharedReady reports a release as ready when its commit has several public
+// tags and the release run does not say which of them it built (one workflow
+// makes v*, another witness-v*). Whichever workflow made the release, it is
+// complete once the release run and all runs started with it have succeeded.
+// The event names no run, because the right one is not known.
+func (rp *repoPoll) sharedReady(ctx context.Context, key string, st *releaseState, runs []ghRun) (done bool, err error) {
+	tags, err := rp.tagsOn(ctx, st.SHA)
+	if err != nil {
+		return false, err
+	}
+	public := 0
+	for _, t := range tags {
+		if rp.publicTag(t) {
+			public++
+		}
+	}
+	if public < 2 || !slices.Contains(tags, st.Tag) {
+		return false, nil
+	}
+
+	newer := func(a, b *ghRun) bool {
+		return b == nil || a.CreatedAt.After(b.CreatedAt) || a.CreatedAt.Equal(b.CreatedAt) && a.ID > b.ID
+	}
+	// A run started by a tag built that tag, so it says nothing about others.
+	var release *ghRun
+	for i := range runs {
+		r := &runs[i]
+		if r.HeadSHA == st.SHA && rp.isRelease(r) && r.Conclusion != "skipped" &&
+			!slices.Contains(tags, r.HeadBranch) && newer(r, release) {
+			release = r
+		}
+	}
+	if release == nil || !release.finished() || release.Conclusion != "success" {
+		return false, nil
+	}
+	// The newest run of each workflow counts, so a new run can replace a failed one.
+	newest := map[int64]*ghRun{}
+	for i := range runs {
+		r := &runs[i]
+		if r.HeadSHA == st.SHA && r.Event == release.Event && r.HeadBranch == release.HeadBranch && newer(r, newest[r.WorkflowID]) {
+			newest[r.WorkflowID] = r
+		}
+	}
+	at := max(release.UpdatedAt.Unix(), st.PublishedAt)
+	for _, r := range newest {
+		if !r.finished() || r.Conclusion != "success" && r.Conclusion != "skipped" && r.Conclusion != "neutral" {
+			return false, nil
+		}
+		at = max(at, r.UpdatedAt.Unix())
+	}
+	rp.emit(domain.UpstreamEvent{
+		ID: "github:release:" + key + ":ready", Type: "release", Action: "ready",
+		OccurredAt: fromUnix(at), Backfill: at <= st.HistoryUntil, Actor: st.Actor,
+		URL: st.URL, Title: st.Title, CommitSHA: st.SHA, Tag: st.Tag,
+	})
+	return true, nil
 }
 
 func (rp *repoPoll) releaseFailed(r *ghRun, tag string, backfill bool) {
