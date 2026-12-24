@@ -47,6 +47,7 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 	"DispatchCiWorkflowResponse":      {"run_id", "html_url", "note"},
 	"RedeliverWebhookResponse":        {"error"},
 	"RedeliverFailedWebhooksResponse": {"error"},
+	"CurrentUser":                     {"type", "scopes", "super_admin_note"},
 }
 
 // nullWhenUnset lists, by message, the fields that are sent as null when unset.
