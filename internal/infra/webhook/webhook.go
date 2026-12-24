@@ -295,7 +295,7 @@ func send(ctx context.Context, w domain.Webhook, event Event, r request) (Redeli
 	return Redelivery{ID: id, ResponseStatus: resStatus, RequestError: reqErr}, err
 }
 
-// SendEvent sends a webhook event.
+// SendEvent sends a webhook event to the active webhooks that subscribe to it.
 func SendEvent(ctx context.Context, payload EventPayload) error {
 	datastore := domain.StoreFromContext(ctx)
 	webhooks, err := datastore.ListWebhooksByRepoIDWhereEvent(ctx, payload.RepositoryID(), []int{int(payload.Event())})

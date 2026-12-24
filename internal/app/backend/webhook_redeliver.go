@@ -23,6 +23,9 @@ const (
 // would send the same deliveries.
 var ErrRedeliveryRunning = errors.New("failed deliveries of this webhook are already being sent again")
 
+// ErrWebhookInactive refuses to send deliveries to an inactive webhook.
+var ErrWebhookInactive = errors.New("this webhook is inactive; activate it to send deliveries again")
+
 // RedeliveryActor is who asks for a redelivery, for the audit log.
 type RedeliveryActor struct {
 	ID   string
@@ -43,6 +46,9 @@ func (d *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Rep
 	wh, err := d.store.GetWebhookByID(ctx, repo.ID, id)
 	if err != nil {
 		return webhook.Redelivery{}, err
+	}
+	if !wh.Active {
+		return webhook.Redelivery{}, ErrWebhookInactive
 	}
 	return d.redeliverOne(ctx, repo, wh, delID, actor)
 }
@@ -79,6 +85,9 @@ func (d *Backend) RedeliverFailedWebhookDeliveries(ctx context.Context, repo *do
 	wh, err := d.store.GetWebhookByID(ctx, repo.ID, id)
 	if err != nil {
 		return res, err
+	}
+	if !wh.Active {
+		return res, ErrWebhookInactive
 	}
 	if _, running := d.bulkRedeliveries.LoadOrStore(wh.ID, true); running {
 		return res, ErrRedeliveryRunning

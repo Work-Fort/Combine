@@ -8,6 +8,7 @@ import (
 	"charm.land/log/v2"
 	"github.com/google/uuid"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -74,4 +75,23 @@ func TestWebhookAPI_Redeliver(t *testing.T) {
 	if got["sent"] != 0.0 || got["failed"] != 2.0 || got["skipped"] != 1.0 || got["remaining"] != 0.0 {
 		t.Errorf("bulk = %v", got)
 	}
+
+	// An inactive webhook gets neither form.
+	setActive := func(active bool) {
+		t.Helper()
+		if err := st.UpdateWebhookByID(t.Context(), repo.ID, hook, "http://127.0.0.1:1/hook", 0, "legacy", active); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setActive(false)
+	for _, path := range []string{one, base + query} {
+		if got := expect(409, "root", path); got["error"] != backend.ErrWebhookInactive.Error() {
+			t.Errorf("%s to an inactive webhook = %v", path, got)
+		}
+	}
+	if ds, err := st.ListWebhookDeliveriesByWebhookID(t.Context(), hook); err != nil || len(ds) != 5 {
+		t.Errorf("%d deliveries (%v), want 5", len(ds), err)
+	}
+	setActive(true)
+	expect(200, "root", one)
 }
