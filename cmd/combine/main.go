@@ -46,6 +46,7 @@ func init() {
 		cli.NewBundlesCmd(),
 		cli.NewReposCmd(),
 		cli.NewCICmd(),
+		cli.NewWebhooksCmd(),
 		cli.NewUpstreamCmd(),
 		cli.NewIssuesCmd(),
 		cli.NewPRsCmd(),

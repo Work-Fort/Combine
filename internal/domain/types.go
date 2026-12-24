@@ -437,4 +437,13 @@ type WebhookDelivery struct {
 	ResponseHeaders string
 	ResponseBody    string
 	CreatedAt       time.Time
+	// RedeliveredFrom is the delivery that this one sent again, if any.
+	RedeliveredFrom *uuid.UUID
+}
+
+// FailedWebhookDelivery is a delivery that got no 2xx answer.
+type FailedWebhookDelivery struct {
+	ID uuid.UUID
+	// Redelivered reports whether it was sent again, whatever came of that.
+	Redelivered bool
 }

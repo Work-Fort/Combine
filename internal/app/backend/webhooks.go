@@ -2,9 +2,7 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 
-	"charm.land/log/v2"
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -191,39 +189,6 @@ func (b *Backend) ListWebhookDeliveries(ctx context.Context, id int64) ([]webhoo
 	}
 
 	return ds, nil
-}
-
-// RedeliverWebhookDelivery redelivers a webhook delivery.
-func (b *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Repo, id int64, delID uuid.UUID) error {
-	var delivery *domain.WebhookDelivery
-	var wh *domain.Webhook
-	if err := b.store.Transaction(ctx, func(tx domain.Store) error {
-		var err error
-		wh, err = tx.GetWebhookByID(ctx, repo.ID, id)
-		if err != nil {
-			log.Errorf("error getting webhook: %v", err)
-			return err
-		}
-
-		delivery, err = tx.GetWebhookDeliveryByID(ctx, id, delID)
-		if err != nil {
-			return err
-		}
-
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	log.Infof("redelivering webhook delivery %s for webhook %d\n\n%s\n\n", delID, id, delivery.RequestBody)
-
-	var payload json.RawMessage
-	if err := json.Unmarshal([]byte(delivery.RequestBody), &payload); err != nil {
-		log.Errorf("error unmarshaling webhook payload: %v", err)
-		return err
-	}
-
-	return webhook.SendWebhook(ctx, *wh, webhook.Event(delivery.Event), payload)
 }
 
 // WebhookDelivery returns a webhook delivery.

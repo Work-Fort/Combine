@@ -70,6 +70,11 @@ type Backend struct {
 	// sendEvent delivers webhook events; nil means webhook.SendEvent. Tests
 	// replace it to observe events.
 	sendEvent func(ctx context.Context, payload webhook.EventPayload) error
+	// redeliver is the same for webhook.Redeliver.
+	redeliver func(ctx context.Context, w domain.Webhook, d domain.WebhookDelivery) (webhook.Redelivery, error)
+	// bulkRedeliveries holds the IDs of the webhooks with a running
+	// RedeliverFailedWebhookDeliveries.
+	bulkRedeliveries sync.Map
 }
 
 // New returns a new Combine backend.

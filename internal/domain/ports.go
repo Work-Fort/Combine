@@ -76,7 +76,10 @@ type WebhookStore interface {
 	GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) (*WebhookDelivery, error)
 	GetWebhookDeliveriesByWebhookID(ctx context.Context, webhookID int64) ([]*WebhookDelivery, error)
 	ListWebhookDeliveriesByWebhookID(ctx context.Context, webhookID int64) ([]*WebhookDelivery, error)
-	CreateWebhookDelivery(ctx context.Context, id uuid.UUID, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string) error
+	// ListFailedWebhookDeliveries lists the failed deliveries of a webhook
+	// recorded at or after since, oldest first.
+	ListFailedWebhookDeliveries(ctx context.Context, webhookID int64, since time.Time) ([]FailedWebhookDelivery, error)
+	CreateWebhookDelivery(ctx context.Context, id uuid.UUID, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *uuid.UUID) error
 	DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) error
 }
 

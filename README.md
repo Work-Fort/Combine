@@ -872,6 +872,29 @@ or in the environment, as `COMBINE_WEBHOOK_INTERNAL_HOSTS`, separated by commas.
 This list is a security boundary. It is therefore a bootstrap setting: there is
 no database setting, API or flag for it, and changes need a restart.
 
+## Sending webhook deliveries again
+
+Combine stores every webhook delivery. Send one again, or all that failed since
+a time, with the right to manage the webhook (`webhook:admin`):
+
+```bash
+combine webhooks redeliver my/repo 3 6f1c2e9a-e04b-11f1-8a53-0242ac120002
+combine webhooks redeliver my/repo 3 --failed --since 2026-12-23T15:54:00Z
+```
+
+- A redelivery sends the stored body unchanged to the webhook's current URL,
+  with a new delivery ID and timestamp. It follows the same address rules as any
+  delivery and is stored as a delivery of its own.
+- A delivery failed if it got no 2xx answer. `--failed` goes from the oldest to
+  the newest and skips deliveries that were already sent again. If a redelivery
+  fails too, the next call can send that one again.
+- One call sends at most 500 deliveries and starts none after two minutes. The
+  answer says how many were `sent`, `skipped` and `failed`, and how many are
+  `remaining`; run it again for those.
+
+The REST endpoints are `POST /api/v1/repos/{repo}/webhooks/{id}/deliveries/{delivery_id}/redeliver`
+and `POST /api/v1/repos/{repo}/webhooks/{id}/deliveries/redeliver?failed=true&since=<RFC 3339>`.
+
 ## GitHub upstream events
 
 Combine can poll a repository's GitHub upstream and record what happens there

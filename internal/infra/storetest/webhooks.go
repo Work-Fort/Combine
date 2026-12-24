@@ -1,7 +1,12 @@
 package storetest
 
 import (
+	"errors"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -75,5 +80,75 @@ func Webhooks(t *testing.T, s domain.Store) int64 {
 		}
 		check(id, url+"/new", other, false)
 	}
+	redeliveries(t, s, repoID)
 	return repoID
+}
+
+// redeliveries tests which deliveries count as failed and as sent again.
+func redeliveries(t *testing.T, s domain.Store, repoID int64) {
+	t.Helper()
+	ctx := t.Context()
+	newHook := func(name string) int64 {
+		t.Helper()
+		id, err := s.CreateWebhook(ctx, repoID, "https://example.com/"+name, 0, domain.WebhookFormatLegacy, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	hook, other := newHook("redeliver"), newHook("other")
+	add := func(hook int64, status int, reqErr error, from *uuid.UUID) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if err := s.CreateWebhookDelivery(ctx, id, hook, 1, "https://example.com", "POST", reqErr, "h", "b", status, "", "", from); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	refused := errors.New("refused")
+	start := time.Now().Add(-time.Minute)
+	first := add(hook, 0, refused, nil)
+	add(hook, 200, nil, nil)
+	add(hook, 204, nil, nil)
+	redirect := add(hook, 302, nil, nil)
+	broken := add(hook, 500, nil, nil)
+	cut := add(hook, 200, refused, nil)
+	add(other, 500, nil, nil)
+	again := add(hook, 500, nil, &first)
+	add(hook, 200, nil, &broken)
+
+	got, err := s.ListFailedWebhookDeliveries(ctx, hook, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.FailedWebhookDelivery{
+		{ID: first, Redelivered: true}, {ID: redirect}, {ID: broken, Redelivered: true}, {ID: cut}, {ID: again},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("failed deliveries = %v, want %v", got, want)
+	}
+
+	d, err := s.GetWebhookDeliveryByID(ctx, hook, again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RedeliveredFrom == nil || *d.RedeliveredFrom != first {
+		t.Errorf("redelivered from %v, want %s", d.RedeliveredFrom, first)
+	}
+	// The time a delivery was recorded is still included, in any time zone.
+	east := time.FixedZone("east", 5*3600)
+	if got, err = s.ListFailedWebhookDeliveries(ctx, hook, d.CreatedAt.In(east)); err != nil || !slices.Contains(got, domain.FailedWebhookDelivery{ID: again}) {
+		t.Errorf("since its own time = %v (%v), want %s in it", got, err, again)
+	}
+	if got, err = s.ListFailedWebhookDeliveries(ctx, hook, time.Now().Add(time.Hour)); err != nil || len(got) != 0 {
+		t.Errorf("since later = %v (%v), want none", got, err)
+	}
+
+	all, err := s.ListWebhookDeliveriesByWebhookID(ctx, hook)
+	if err != nil || len(all) != 8 {
+		t.Fatalf("deliveries = %d (%v), want 8", len(all), err)
+	}
+	if i := slices.IndexFunc(all, func(d *domain.WebhookDelivery) bool { return d.ID == first }); i < 0 || all[i].RedeliveredFrom != nil {
+		t.Errorf("first delivery is missing or marked as a redelivery")
+	}
 }
