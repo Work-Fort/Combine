@@ -1422,6 +1422,11 @@ func TestUpstreamPoller_Wake(t *testing.T) {
 		e.g.update(func() { e.g.issue(1, "open", -time.Hour) })
 		e.poller.tick = time.Hour
 		e.poller.jitter = func() float64 { return 0 }
+		// Saving a value that is already stored wakes nobody, and on Postgres an
+		// earlier test may have stored the ones below.
+		if err := e.be.SetUpstreamEventSettings(t.Context(), domain.SettingActor{Name: "test"}, UpstreamEventSettings{PollInterval: 2 * time.Minute, RetentionDays: 30}); err != nil {
+			t.Fatal(err)
+		}
 		e.be.Settings().OnChange(e.poller.Wake)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
