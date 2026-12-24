@@ -274,3 +274,42 @@ func TestSendEvent_InvalidUTF8(t *testing.T) {
 		t.Errorf("labels = %q, want %q", ev.Issue.Labels, want)
 	}
 }
+
+// Only active webhooks get an event; an inactive one gets them again once it
+// is active.
+func TestSendEvent_Inactive(t *testing.T) {
+	url, got := newReceiver(t)
+	ctx, s, active := newHook(t, url, domain.WebhookFormatLegacy)
+	id, err := s.CreateWebhook(ctx, active.RepoID, url+"/paused", int(ContentTypeJSON), domain.WebhookFormatLegacy, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateWebhookEvents(ctx, id, []int{int(EventPush)}); err != nil {
+		t.Fatal(err)
+	}
+	// send returns how many deliveries each webhook has after another event.
+	send := func() [2]int {
+		t.Helper()
+		if err := SendEvent(ctx, pushFor(active, "x")); err != nil {
+			t.Fatal(err)
+		}
+		var n [2]int
+		for i, hook := range []int64{active.ID, id} {
+			ds, err := s.ListWebhookDeliveriesByWebhookID(ctx, hook)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n[i] = len(ds)
+		}
+		return n
+	}
+	if n := send(); n != [2]int{1, 0} || len(*got) != 1 {
+		t.Errorf("deliveries = %v with %d requests, want only the active webhook's", n, len(*got))
+	}
+	if err := s.UpdateWebhookByID(ctx, active.RepoID, id, url+"/paused", int(ContentTypeJSON), domain.WebhookFormatLegacy, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := send(); n != [2]int{2, 1} || len(*got) != 3 {
+		t.Errorf("deliveries = %v with %d requests after activation, want [2 1] and 3", n, len(*got))
+	}
+}

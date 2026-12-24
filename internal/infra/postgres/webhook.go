@@ -106,7 +106,7 @@ func listWebhooksByRepoIDWhereEvent(ctx context.Context, q querier, repoID int64
 	query := `SELECT webhooks.id, webhooks.repo_id, webhooks.url, webhooks.content_type, webhooks.format, webhooks.active, webhooks.created_at, webhooks.updated_at
 		FROM webhooks
 		INNER JOIN webhook_events ON webhooks.id = webhook_events.webhook_id
-		WHERE webhooks.repo_id = $1 AND webhook_events.event IN (` + strings.Join(placeholders, ",") + `)`
+		WHERE webhooks.repo_id = $1 AND webhooks.active AND webhook_events.event IN (` + strings.Join(placeholders, ",") + `)`
 
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {

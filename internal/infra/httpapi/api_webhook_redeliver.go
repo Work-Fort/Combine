@@ -100,6 +100,8 @@ func handleRedeliverWebhookDelivery(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "delivery not found"})
+	case errors.Is(err, backend.ErrWebhookInactive):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case err != nil:
 		log.FromContext(ctx).Error("failed to redeliver a webhook delivery", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to redeliver"})
@@ -132,7 +134,7 @@ func handleRedeliverFailedWebhookDeliveries(w http.ResponseWriter, r *http.Reque
 	ctx := r.Context()
 	res, err := backend.FromContext(ctx).RedeliverFailedWebhookDeliveries(ctx, repo, id, since, redeliveryActor(ctx))
 	switch {
-	case errors.Is(err, backend.ErrRedeliveryRunning):
+	case errors.Is(err, backend.ErrRedeliveryRunning), errors.Is(err, backend.ErrWebhookInactive):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case err != nil:
 		log.FromContext(ctx).Error("failed to redeliver failed webhook deliveries", "err", err)

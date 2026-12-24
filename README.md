@@ -891,6 +891,7 @@ combine webhooks redeliver my/repo 3 --failed --since 2026-12-23T15:54:00Z
 - One call sends at most 500 deliveries and starts none after two minutes. The
   answer says how many were `sent`, `skipped` and `failed`, and how many are
   `remaining`; run it again for those.
+- Inactive webhooks get no deliveries, and redeliveries to them are refused (409).
 
 The REST endpoints are `POST /api/v1/repos/{repo}/webhooks/{id}/deliveries/{delivery_id}/redeliver`
 and `POST /api/v1/repos/{repo}/webhooks/{id}/deliveries/redeliver?failed=true&since=<RFC 3339>`.

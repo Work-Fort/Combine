@@ -62,6 +62,8 @@ type LFSStore interface {
 type WebhookStore interface {
 	GetWebhookByID(ctx context.Context, repoID, id int64) (*Webhook, error)
 	ListWebhooksByRepoID(ctx context.Context, repoID int64) ([]*Webhook, error)
+	// ListWebhooksByRepoIDWhereEvent lists the active webhooks of a repository
+	// that subscribe to one of events.
 	ListWebhooksByRepoIDWhereEvent(ctx context.Context, repoID int64, events []int) ([]*Webhook, error)
 	CreateWebhook(ctx context.Context, repoID int64, url string, contentType int, format string, active bool) (int64, error)
 	UpdateWebhookByID(ctx context.Context, repoID, id int64, url string, contentType int, format string, active bool) error

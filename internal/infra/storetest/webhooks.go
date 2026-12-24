@@ -42,15 +42,16 @@ func Webhooks(t *testing.T, s domain.Store) int64 {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, list := range [][]*domain.Webhook{all, byEvent} {
+		for i, list := range [][]*domain.Webhook{all, byEvent} {
 			found := false
 			for _, w := range list {
 				if w.ID == id {
 					got, found = append(got, w), true
 				}
 			}
-			if !found {
-				t.Errorf("webhook %d is missing from a list", id)
+			// Only active webhooks are listed by event.
+			if want := i == 0 || active; found != want {
+				t.Errorf("webhook %d (active %v) in list %d = %v, want %v", id, active, i, found, want)
 			}
 		}
 		for _, w := range got {
@@ -79,6 +80,10 @@ func Webhooks(t *testing.T, s domain.Store) int64 {
 			t.Fatal(err)
 		}
 		check(id, url+"/new", other, false)
+		if err := s.UpdateWebhookByID(ctx, repoID, id, url, 0, format, true); err != nil {
+			t.Fatal(err)
+		}
+		check(id, url, format, true)
 	}
 	redeliveries(t, s, repoID)
 	return repoID
