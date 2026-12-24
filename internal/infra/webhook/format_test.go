@@ -156,11 +156,15 @@ func TestSendEvent_Formats(t *testing.T) {
 			// after the webhook switched to the other one.
 			for _, now := range []string{domain.WebhookFormatLegacy, domain.WebhookFormatStandard} {
 				w.Format = now
-				if err := SendWebhook(ctx, *w, EventPush, json.RawMessage(ds[0].RequestBody)); err != nil {
-					t.Fatal(err)
+				res, err := Redeliver(ctx, *w, *ds[0])
+				if err != nil || !res.Succeeded() {
+					t.Fatalf("redelivery = %+v, %v", res, err)
 				}
 				again := (*got)[len(*got)-1]
-				if strings.TrimSpace(again.body) != strings.TrimSpace(r.body) {
+				if id := again.header.Get("X-SoftServe-Delivery"); id == delivery || id != res.ID.String() {
+					t.Errorf("redelivery ID = %q, result %s, first %s", id, res.ID, delivery)
+				}
+				if again.body != r.body {
 					t.Errorf("redelivered body = %s, want %s", again.body, r.body)
 				}
 				if (again.header.Get("webhook-id") != "") != (format == domain.WebhookFormatStandard) {

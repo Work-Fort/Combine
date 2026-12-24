@@ -50,6 +50,8 @@ var noJSONBody = []string{
 	"DELETE /api/v1/user/keys/{id}",
 	"DELETE /api/v1/user/tokens/{id}",
 	"DELETE /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}",
+	"POST /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}/deliveries/redeliver",
+	"POST /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}/deliveries/{delivery_id}/redeliver",
 	"DELETE /api/v1/repos/{repo:.+}",
 }
 

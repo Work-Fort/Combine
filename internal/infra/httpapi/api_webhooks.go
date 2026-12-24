@@ -49,6 +49,8 @@ func RegisterWebhookRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/webhooks/{id:[0-9]+}", handleGetWebhook).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/webhooks/{id:[0-9]+}", handleUpdateWebhook).Methods("PATCH")
 	r.HandleFunc("/repos/{repo:.+}/webhooks/{id:[0-9]+}", handleDeleteWebhook).Methods("DELETE")
+	r.HandleFunc("/repos/{repo:.+}/webhooks/{id:[0-9]+}/deliveries/redeliver", handleRedeliverFailedWebhookDeliveries).Methods("POST")
+	r.HandleFunc("/repos/{repo:.+}/webhooks/{id:[0-9]+}/deliveries/{delivery_id}/redeliver", handleRedeliverWebhookDelivery).Methods("POST")
 }
 
 func contentTypeFromString(s string) int {

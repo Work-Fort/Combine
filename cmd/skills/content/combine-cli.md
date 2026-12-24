@@ -66,6 +66,9 @@ combine ci rerun org/repo --run 987654                       # re-run failed job
 combine ci cancel org/repo --run 987654                      # cancel a running workflow run; --force if it ignores that (repo:write)
 combine ci dispatch org/repo check.yml --ref my-branch --input arch=arm64  # start a workflow_dispatch workflow; prints the run ID and URL (repo:write)
 
+combine webhooks redeliver org/repo 3 <delivery-id>          # send a stored webhook delivery again, as a new delivery (webhook:admin)
+combine webhooks redeliver org/repo 3 --failed --since 2026-12-23T15:54:00Z  # every failed delivery since then that was not sent again yet, oldest first, max 500
+
 combine upstream prs list org/repo --state open              # PRs on the GitHub upstream, e.g. Dependabot (pr:read)
 combine upstream prs get org/repo 12                         # state, branches, head_sha, mergeable (pr:read)
 combine upstream prs review org/repo 12 --event approve --head-sha <sha>        # pr:write on the target branch
