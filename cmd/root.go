@@ -34,20 +34,14 @@ var (
 				return err
 			}
 
-			// 2. Load config file (YAML)
-			if err := config.LoadConfig(); err != nil {
-				return err
-			}
-
-			// 3. Bind daemon/serve CLI flags for active command and build Config from viper
-			config.BindDaemonFlags(cmd.Flags())
-			cfg, err := config.FromViper()
+			// 2. Build the config
+			cfg, err := loadConfig(cmd)
 			if err != nil {
-				return fmt.Errorf("load config: %w", err)
+				return err
 			}
 			cmd.SetContext(config.WithContext(cmd.Context(), cfg))
 
-			// 4. Create logger
+			// 3. Create logger
 			logger, f, err := newLogger(cfg)
 			if err != nil {
 				log.Errorf("failed to create logger: %v", err)
@@ -68,6 +62,29 @@ var (
 		},
 	}
 )
+
+// loadConfig builds the config of a command from its flags, the environment and
+// the config file. Git hooks use the daemon's instead.
+func loadConfig(cmd *cobra.Command) (*config.Config, error) {
+	if p := cmd.Parent(); p != nil && p.Name() == "hook" {
+		cfg, err := config.FromDaemon()
+		if err != nil {
+			return nil, fmt.Errorf("load config: %w", err)
+		}
+		if cfg != nil {
+			return cfg, nil
+		}
+	}
+	if err := config.LoadConfig(); err != nil {
+		return nil, err
+	}
+	config.BindDaemonFlags(cmd.Flags())
+	cfg, err := config.FromViper()
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	return cfg, nil
+}
 
 func init() {
 	config.InitViper()

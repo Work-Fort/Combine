@@ -70,7 +70,8 @@ still apply, so upgrading changes nothing. The daemon logs each value and its
 source at startup, and warns if a row holds a value other than the default or is
 overridden.
 
-Git hooks get the daemon's values. `combine admin` runs separately and sees only
+Git hooks get the daemon's values for every setting, so a changed config file
+needs a restart to reach them. `combine admin` runs separately and sees only
 the environment and config file, so prefer those over flags if you use it.
 
 ## Sign-in with a separate key URL

@@ -1032,6 +1032,8 @@ func (c *Config) Environ() []string {
 	}
 
 	envs = append(envs, []string{
+		// Combine's own hooks use only this. The others are for custom hooks.
+		fmt.Sprintf("%s=%s", hookConfigEnv, c.hookConfig()),
 		fmt.Sprintf("COMBINE_DATA_PATH=%s", c.DataPath),
 		fmt.Sprintf("COMBINE_NAME=%s", c.Name),
 		fmt.Sprintf("COMBINE_INITIAL_ADMIN_KEYS=%s", strings.Join(c.InitialAdminKeys, "\n")),
@@ -1071,15 +1073,14 @@ func (c *Config) Environ() []string {
 		fmt.Sprintf("COMBINE_UPSTREAM_GITHUB_API_URL=%s", c.Upstream.GitHubAPIURL),
 		fmt.Sprintf("COMBINE_POLICY_FILE=%s", c.PolicyFile),
 		fmt.Sprintf("COMBINE_HIVE_URL=%s", c.Hive.URL),
-		// The update hook sends push webhooks.
 		fmt.Sprintf("COMBINE_HIVE_CERT=%s", c.Hive.Cert),
 		fmt.Sprintf("COMBINE_HIVE_KEY=%s", c.Hive.Key),
 		fmt.Sprintf("COMBINE_HIVE_CA_CERT=%s", c.Hive.CACert),
-		fmt.Sprintf("COMBINE_WEBHOOK_INTERNAL_HOSTS=%s", c.Webhook.internalHostsEnv()),
+		fmt.Sprintf("COMBINE_WEBHOOK_INTERNAL_HOSTS=%s", strings.Join(c.Webhook.InternalHosts, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_ADMINS=%s", strings.Join(c.BootstrapAdmins, ",")),
 		fmt.Sprintf("COMBINE_BOOTSTRAP_SUPER_ADMIN=%s", strings.Join(c.BootstrapSuperAdmins, ",")),
 	}...)
-	// Left out if not configured, so that hooks use the database value too.
+	// Left out if not configured, because an empty value is an error.
 	if v := c.Access.AllowKeyless; v != nil {
 		envs = append(envs, fmt.Sprintf("%s=%t", envName("allow_keyless"), v.Value))
 	}
