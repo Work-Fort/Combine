@@ -62,7 +62,7 @@ combine repos forge diff org/repo                            # field by field: m
 combine repos forge history org/repo                         # revisions, newest first
 combine ci checks org/repo --pr 12                           # CI checks of a PR (or --sha <sha>), with run and job IDs (repo:read)
 combine ci logs org/repo --job 123456                        # failed steps' log, cut to the failures (--full: whole log; --json: with excerpt)
-combine ci rerun org/repo --run 987654                       # re-run failed jobs of a finished run, max 2 per commit (repo:write)
+combine ci rerun org/repo --run 987654                       # re-run failed jobs of a finished run, max 2 per commit unless the ci_max_reruns setting differs (repo:write)
 combine ci cancel org/repo --run 987654                      # cancel a running workflow run; --force if it ignores that (repo:write)
 combine ci dispatch org/repo check.yml --ref my-branch --input arch=arm64  # start a workflow_dispatch workflow; prints the run ID and URL (repo:write)
 
@@ -95,6 +95,7 @@ combine prs merge org/repo 7 --method rebase
 combine settings list                                       # policy:admin; shows where each value comes from
 combine settings set git_maintenance_schedule "@every 30m"  # applies without a restart
 combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,/run/secrets/gh-default"  # GitHub org=token file list (paths on the server, inside COMBINE_UPSTREAM_TOKEN_DIR, default <data path>/secrets); replaces the whole list
+combine settings set ci_max_reruns 4                         # CI re-runs per head commit; default 2, 0 to 10
 combine settings changes                                    # who changed what
 
 combine bundles cleanup --dry-run                           # policy:admin; old web bundles that would go, and the space they free

@@ -48,9 +48,15 @@ var (
 	ErrForgeCIRerunConflict = errors.New("forge CI re-run conflict")
 )
 
-// MaxForgeCIReruns is how often the failed jobs of one head commit may be
-// re-run through Combine.
-const MaxForgeCIReruns = 2
+// SettingCIMaxReruns is how often the failed jobs of one head commit may be
+// re-run through Combine; 0 allows no re-runs.
+const SettingCIMaxReruns = "ci_max_reruns"
+
+// Default and highest value of SettingCIMaxReruns.
+const (
+	DefaultCIMaxReruns = 2
+	MaxCIMaxReruns     = 10
+)
 
 // ForgePermissionError says which token permission a forge refused the
 // request for, e.g. "actions:read". It matches ErrForgeAccessDenied.

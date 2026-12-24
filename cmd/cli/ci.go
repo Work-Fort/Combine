@@ -163,8 +163,9 @@ func newCIRerunCmd(opts *cliOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rerun <repo> --run <id>",
 		Short: "Re-run the failed jobs of a finished workflow run (repo:write)",
-		Long: `Re-run the failed jobs of a finished workflow run. Each head commit may be re-run
-at most twice through Combine; runs still in progress are refused.`,
+		Long: `Re-run the failed jobs of a finished workflow run. How often each head
+commit may be re-run through Combine is the server setting ci_max_reruns
+(default 2); runs still in progress are refused.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			if run <= 0 {
