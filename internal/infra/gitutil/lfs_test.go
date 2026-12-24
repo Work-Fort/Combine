@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/log/v2"
 	"github.com/charmbracelet/git-lfs-transfer/transfer"
@@ -257,4 +258,83 @@ func TestLFSTransferDownloadSessionRefusesWrites(t *testing.T) {
 	if err := locks.Unlock(&LFSLock{lock: &domain.LFSLock{ID: 1}, backend: locks}); !errors.Is(err, transfer.ErrForbidden) {
 		t.Errorf("unlock in a download session: %v", err)
 	}
+}
+
+// Another user's lock can be seen but not removed.
+func TestLFSTransferLockOfAnotherUser(t *testing.T) {
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	repo, other := &domain.Repo{Name: "app"}, &domain.Repo{Name: "other"}
+	for _, r := range []*domain.Repo{repo, other} {
+		if err := st.CreateRepo(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := map[string]*domain.Identity{}
+	for _, name := range []string{"holder", "second"} {
+		if ids[name], err = st.UpsertIdentity(t.Context(), "id-"+name, name, name, domain.IdentityTypeUser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateLFSLockForIdentity(t.Context(), repo.ID, ids["holder"].ID, "big.bin", ""); err != nil {
+		t.Fatal(err)
+	}
+	held, err := st.GetLFSLockForPath(t.Context(), repo.ID, "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(held.ID, 10)
+
+	send := func(who string, repo *domain.Repo, command string, args ...string) string {
+		t.Helper()
+		var in, out bytes.Buffer
+		client := transfer.NewPktline(nil, &in, nil)
+		for _, line := range append([]string{command}, args...) {
+			if err := client.WritePacketText(line); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := client.WriteFlush(); err != nil {
+			t.Fatal(err)
+		}
+		ctx := config.WithContext(t.Context(), &config.Config{DataPath: t.TempDir()})
+		ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
+		ctx = domain.WithIdentityContext(log.WithContext(ctx, log.New(io.Discard)), ids[who])
+		if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{repo.Name, lfs.OperationUpload}}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	check := func(what, got string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q, want %q", what, got, w)
+			}
+		}
+	}
+
+	check("lock", send("second", repo, "lock", "path=big.bin", "refname=refs/heads/main"),
+		"status 409", "id="+id, "path=big.bin", "ownername=holder", "locked-at="+held.CreatedAt.Format(time.RFC3339))
+	for _, args := range [][]string{nil, {"path=big.bin"}} {
+		check("list by another user", send("second", repo, "list-lock", args...), "ownername "+id+" holder", "owner "+id+" theirs")
+		check("list by the holder", send("holder", repo, "list-lock", args...), "ownername "+id+" holder", "owner "+id+" ours")
+	}
+
+	check("unlock", send("second", repo, "unlock "+id), "status 403")
+	check("forced unlock", send("second", repo, "unlock "+id, "force=true"), "status 403")
+	// Lock IDs are shared by all repositories.
+	check("unlock through another repository", send("holder", other, "unlock "+id), "status 404")
+	if l, err := st.GetLFSLockByID(t.Context(), held.ID); err != nil || l.IdentityID != ids["holder"].ID {
+		t.Fatalf("lock after refused unlocks: %+v, %v", l, err)
+	}
+
+	check("unlock by the holder", send("holder", repo, "unlock "+id), "status 200")
+	if _, err := st.GetLFSLockByID(t.Context(), held.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("lock after unlock by the holder: %v", err)
+	}
+	check("unlock twice", send("holder", repo, "unlock "+id), "status 404")
 }
