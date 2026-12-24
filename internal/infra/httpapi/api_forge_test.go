@@ -58,6 +58,15 @@ func TestForgeAPI(t *testing.T) {
 	expect(403, "bot", "PUT", "/repos/org/app/forge/desired", desired, "repo:forge_admin")
 	expect(403, "ops", "PUT", "/repos/org/local/forge/desired", desired, "")
 	expect(400, "ops", "PUT", "/repos/org/app/forge/desired", `{"settings": {"bogus": 1}}`, "unknown field")
+	// So are unknown keys at any depth, and the camelCase names of ProtoJSON.
+	for _, body := range []string{
+		`{"settings": {}, "bogus": 1}`, `{"settings": {}, "allowLockout": true}`, `{"settings": {"branchRules": []}}`,
+		`{"settings": {"settings": {"mergeMethods": ["merge"]}}}`, `{"settings": {"branch_rules": [{"name": "x", "targets": ["a"], "blockDeletion": true}]}}`,
+		`{"settings": {"branch_rules": [{"name": "x", "targets": ["a"], "bypass_actors": [{"type": "app", "id": 1, "bogus": 1}]}]}}`,
+	} {
+		expect(400, "ops", "PUT", "/repos/org/app/forge/desired", body, "unknown field")
+	}
+	expect(400, "ops", "PUT", "/repos/org/app/forge/desired", `{"settings": null}`, "settings is required")
 	expect(400, "ops", "PUT", "/repos/org/app/forge/desired", `{"settings": {"branch_rules": [{"name": "x", "targets": []}]}}`, "targets")
 	expect(200, "ops", "PUT", "/repos/org/app/forge/desired", desired, `"revision":1`)
 	expect(200, "bot", "GET", "/repos/org/app/forge/desired", "", `"created_by":"ops"`)

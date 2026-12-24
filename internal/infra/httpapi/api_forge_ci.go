@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -55,7 +57,9 @@ func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, backend.ErrUpstreamValidation), errors.Is(err, backend.ErrInvalidCIRequest):
 		status = http.StatusBadRequest
 	case errors.As(err, &rerunLimit):
-		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "reruns": rerunLimit.Count, "max_reruns": rerunLimit.Max})
+		writePlain(w, r, http.StatusConflict, &combinev1.CiRerunLimitError{
+			Error: err.Error(), Reruns: int32(rerunLimit.Count), MaxReruns: int32(rerunLimit.Max),
+		})
 		return
 	case errors.Is(err, domain.ErrForgeDispatchRejected):
 		status = http.StatusUnprocessableEntity
@@ -159,7 +163,7 @@ func handleForgeCIRerun(w http.ResponseWriter, r *http.Request) {
 		writeForgeCIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, res)
+	writePlain(w, r, http.StatusAccepted, ciRerunToProto(res))
 }
 
 func handleForgeCICancel(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +190,7 @@ func handleForgeCICancel(w http.ResponseWriter, r *http.Request) {
 		writeForgeCIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, res)
+	writePlain(w, r, http.StatusAccepted, ciCancelToProto(res))
 }
 
 // ciActor returns the authenticated caller, for the audit trail.
@@ -209,30 +213,43 @@ func handleForgeCIDispatch(w http.ResponseWriter, r *http.Request) {
 	if !checkPolicy(w, r, "repo:write", name, "") {
 		return
 	}
-	var body struct {
-		Ref    string                   `json:"ref"`
-		Inputs map[string]dispatchInput `json:"inputs"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDispatchBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+	var body combinev1.DispatchCiWorkflowRequest
+	inputs, err := readDispatchBody(http.MaxBytesReader(w, r.Body, maxDispatchBody), &body)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body: " + err.Error()})
 		return
 	}
-	req := backend.ForgeDispatchRequest{Workflow: mux.Vars(r)["workflow"], Ref: body.Ref}
+	req := backend.ForgeDispatchRequest{Workflow: mux.Vars(r)["workflow"], Ref: body.Ref, Inputs: inputs}
 	req.ActorID, req.ActorName = ciActor(ctx)
-	if len(body.Inputs) > 0 {
-		req.Inputs = make(map[string]string, len(body.Inputs))
-		for k, v := range body.Inputs {
-			req.Inputs[k] = string(v)
-		}
-	}
 	res, err := backend.FromContext(ctx).DispatchForgeWorkflow(ctx, name, req)
 	if err != nil {
 		writeForgeCIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, res)
+	writePlain(w, r, http.StatusAccepted, ciDispatchToProto(res))
+}
+
+// readDispatchBody decodes the body, which may be missing, into m and returns
+// the inputs. A Struct holds numbers as doubles, so they are read as they were
+// written: 1.10 stays "1.10".
+func readDispatchBody(body io.Reader, m *combinev1.DispatchCiWorkflowRequest) (map[string]string, error) {
+	data, err := io.ReadAll(body)
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return nil, err
+	}
+	members, err := unmarshalStrict(data, m)
+	if err != nil || len(m.GetInputs().GetFields()) == 0 {
+		return nil, err
+	}
+	var raw map[string]dispatchInput
+	if err := json.Unmarshal(members["inputs"], &raw); err != nil {
+		return nil, err
+	}
+	inputs := make(map[string]string, len(raw))
+	for k, v := range raw {
+		inputs[k] = string(v)
+	}
+	return inputs, nil
 }
 
 // dispatchInput is a workflow input. GitHub takes strings; JSON numbers and

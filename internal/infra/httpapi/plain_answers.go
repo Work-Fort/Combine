@@ -27,22 +27,32 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 		"upstream_url", "upstream_public_branches", "upstream_public_tags", "upstream_sync_mode", "upstream_allow_trunk_push",
 		"upstream_last_sync_status", "upstream_last_sync_error", "upstream_allow_trunk_force_push", "default_branch",
 	},
-	"RepoUpstream":            {"last_sync_status", "last_sync_error"},
-	"UpstreamEventSource":     {"error"},
-	"SyncUpstreamResponse":    {"branches", "tags"},
-	"RefSyncChange":           {"old_oid", "new_oid", "reason"},
-	"UnpublishBranchResponse": {"commit", "already_gone"},
-	"RepoDiff":                {"merge_base_sha"},
-	"DiffFile":                {"old_path", "old_sha", "new_sha"},
-	"DiffLine":                {"old_line", "new_line"},
-	"CompareRefsResponse":     {"merge_base_sha"},
-	"FileLine":                {"truncated"},
-	"PullRequest":             {"base_sha", "head_sha", "merge_base_sha", "review_state", "ci_state"},
-	"PullRequestFile":         {"old_path"},
+	"RepoUpstream":                    {"last_sync_status", "last_sync_error"},
+	"UpstreamEventSource":             {"error"},
+	"SyncUpstreamResponse":            {"branches", "tags"},
+	"RefSyncChange":                   {"old_oid", "new_oid", "reason"},
+	"UnpublishBranchResponse":         {"commit", "already_gone"},
+	"RepoDiff":                        {"merge_base_sha"},
+	"DiffFile":                        {"old_path", "old_sha", "new_sha"},
+	"DiffLine":                        {"old_line", "new_line"},
+	"CompareRefsResponse":             {"merge_base_sha"},
+	"FileLine":                        {"truncated"},
+	"PullRequest":                     {"base_sha", "head_sha", "merge_base_sha", "review_state", "ci_state"},
+	"PullRequestFile":                 {"old_path"},
+	"ForgeState":                      {"unknown"},
+	"ForgeRepoSettings":               {"merge_methods", "unknown"},
+	"ForgeBranchRule":                 {"unknown", "unmodeled"},
+	"ForgeDesired":                    {"note"},
+	"ForgeDriftReport":                {"error"},
+	"DispatchCiWorkflowResponse":      {"run_id", "html_url", "note"},
+	"RedeliverWebhookResponse":        {"error"},
+	"RedeliverFailedWebhooksResponse": {"error"},
 }
 
 // nullWhenUnset lists, by message, the fields that are sent as null when unset.
-var nullWhenUnset = map[protoreflect.Name][]protoreflect.Name{}
+var nullWhenUnset = map[protoreflect.Name][]protoreflect.Name{
+	"ForgeDesiredSettings": {"branch_rules"},
+}
 
 func writePlain(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {
 	body, err := appendPlain(nil, m.ProtoReflect())

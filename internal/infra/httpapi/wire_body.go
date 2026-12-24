@@ -1,11 +1,14 @@
 package web
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -43,4 +46,23 @@ func stringList(l *structpb.ListValue) ([]string, bool) {
 		out[i] = s.StringValue
 	}
 	return out, true
+}
+
+// unmarshalStrict is wire.Unmarshal for bodies whose misspelled keys must not
+// pass unnoticed. It returns the members of the body as they were written.
+func unmarshalStrict(body []byte, m proto.Message) (map[string]json.RawMessage, error) {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(body, &members); err != nil {
+		return nil, err
+	}
+	if members == nil {
+		return nil, nil // null
+	}
+	fields := m.ProtoReflect().Descriptor().Fields()
+	for key := range members {
+		if fields.ByName(protoreflect.Name(key)) == nil {
+			return nil, fmt.Errorf("json: unknown field %q", key)
+		}
+	}
+	return members, wire.Unmarshal(body, m)
 }

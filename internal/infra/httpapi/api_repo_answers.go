@@ -187,6 +187,22 @@ func ciJobLogToProto(l *backend.ForgeJobLog) *combinev1.CiJobLog {
 	}
 }
 
+func ciRerunToProto(c *backend.ForgeRerunResult) *combinev1.RerunFailedCiJobsResponse {
+	return &combinev1.RerunFailedCiJobsResponse{
+		Repo: c.Repo, RunId: c.RunID, HeadSha: c.HeadSHA, Reruns: int32(c.Reruns), MaxReruns: int32(c.MaxReruns),
+	}
+}
+
+func ciCancelToProto(c *backend.ForgeCancelResult) *combinev1.CancelCiRunResponse {
+	return &combinev1.CancelCiRunResponse{Repo: c.Repo, RunId: c.RunID, Force: c.Force}
+}
+
+func ciDispatchToProto(c *backend.ForgeDispatchResult) *combinev1.DispatchCiWorkflowResponse {
+	return &combinev1.DispatchCiWorkflowResponse{
+		Repo: c.Repo, Workflow: c.Workflow, Ref: c.Ref, RunId: c.RunID, HtmlUrl: c.HTMLURL, Note: c.Note,
+	}
+}
+
 func upstreamPRToProto(p domain.ForgePR) *combinev1.UpstreamPullRequest {
 	return &combinev1.UpstreamPullRequest{
 		Number:            int64(p.Number),

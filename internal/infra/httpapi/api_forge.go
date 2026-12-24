@@ -9,7 +9,10 @@ import (
 	"net/http"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -73,6 +76,24 @@ func writeForgeError(w http.ResponseWriter, r *http.Request, err error) {
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 
+// writeForge answers with v, whose JSON has the fields of m. Going through JSON
+// keeps the lists that are missing apart from the empty ones.
+func writeForge(w http.ResponseWriter, r *http.Request, v any, m proto.Message) {
+	if err := forgeToProto(v, m); err != nil {
+		writeEncodeError(w, r, err)
+		return
+	}
+	writePlain(w, r, http.StatusOK, m)
+}
+
+func forgeToProto(v any, m proto.Message) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return protojson.Unmarshal(data, m) // refuses fields that m doesn't have
+}
+
 func handleGetForge(w http.ResponseWriter, r *http.Request) {
 	name := mux.Vars(r)["repo"]
 	if !checkPolicy(w, r, "repo:read", name, "") {
@@ -83,7 +104,7 @@ func handleGetForge(w http.ResponseWriter, r *http.Request) {
 		writeForgeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, state)
+	writeForge(w, r, state, &combinev1.ForgeState{})
 }
 
 func handleGetForgeDesired(w http.ResponseWriter, r *http.Request) {
@@ -96,14 +117,7 @@ func handleGetForgeDesired(w http.ResponseWriter, r *http.Request) {
 		writeForgeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, desired)
-}
-
-type setForgeDesiredRequest struct {
-	Settings *domain.ForgeDesiredSettings `json:"settings"`
-	Note     string                       `json:"note,omitempty"`
-	// AllowLockout overrides the lockout guard. Super admins only.
-	AllowLockout bool `json:"allow_lockout,omitempty"`
+	writeForge(w, r, desired, &combinev1.ForgeDesired{})
 }
 
 func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
@@ -118,10 +132,9 @@ func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request body unreadable or larger than 1 MiB"})
 		return
 	}
-	var req setForgeDesiredRequest
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	var req combinev1.SetForgeDesiredRequest
+	members, err := unmarshalStrict(data, &req)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body: " + err.Error()})
 		return
 	}
@@ -129,8 +142,17 @@ func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "settings is required"})
 		return
 	}
+	// The message holds branch rules as untyped values, whose keys nothing has
+	// checked and whose numbers are doubles, so read them as they were sent.
+	var settings domain.ForgeDesiredSettings
+	dec := json.NewDecoder(bytes.NewReader(members["settings"]))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&settings); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body: " + err.Error()})
+		return
+	}
 	change := backend.ForgeDesiredChange{
-		Settings:     *req.Settings,
+		Settings:     settings,
 		Note:         req.Note,
 		Action:       r.Method + " " + r.URL.Path,
 		AllowLockout: req.AllowLockout,
@@ -148,7 +170,7 @@ func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
 		writeForgeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, desired)
+	writeForge(w, r, desired, &combinev1.ForgeDesired{})
 }
 
 func handleForgeDiff(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +183,7 @@ func handleForgeDiff(w http.ResponseWriter, r *http.Request) {
 		writeForgeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, diff)
+	writeForge(w, r, diff, &combinev1.ForgeDiff{})
 }
 
 func handleForgeHistory(w http.ResponseWriter, r *http.Request) {
@@ -174,5 +196,5 @@ func handleForgeHistory(w http.ResponseWriter, r *http.Request) {
 		writeForgeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"revisions": revs})
+	writeForge(w, r, map[string]any{"revisions": revs}, &combinev1.ListForgeDesiredResponse{})
 }
