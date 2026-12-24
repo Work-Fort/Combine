@@ -123,7 +123,7 @@ func appendPlain(b []byte, m protoreflect.Message, skip ...protoreflect.Name) ([
 
 func appendPlainField(b []byte, fd protoreflect.FieldDescriptor, v protoreflect.Value) ([]byte, error) {
 	if fd.IsMap() {
-		return nil, fmt.Errorf("%s: maps have no plain form", fd.FullName())
+		return appendPlainMap(b, fd, v.Map())
 	}
 	if !fd.IsList() {
 		return appendPlainValue(b, fd, v)
@@ -139,6 +139,34 @@ func appendPlainField(b []byte, fd protoreflect.FieldDescriptor, v protoreflect.
 		}
 	}
 	return append(b, ']'), nil
+}
+
+// appendPlainMap appends a map with string keys, in their order.
+func appendPlainMap(b []byte, fd protoreflect.FieldDescriptor, m protoreflect.Map) ([]byte, error) {
+	if fd.MapKey().Kind() != protoreflect.StringKind {
+		return nil, fmt.Errorf("%s: %s keys have no plain form", fd.FullName(), fd.MapKey().Kind())
+	}
+	keys := make([]string, 0, m.Len())
+	m.Range(func(k protoreflect.MapKey, _ protoreflect.Value) bool {
+		keys = append(keys, k.String())
+		return true
+	})
+	slices.Sort(keys)
+	b = append(b, '{')
+	for i, key := range keys {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		var err error
+		if b, err = appendJSON(b, key); err != nil {
+			return nil, err
+		}
+		b = append(b, ':')
+		if b, err = appendPlainValue(b, fd.MapValue(), m.Get(protoreflect.ValueOfString(key).MapKey())); err != nil {
+			return nil, err
+		}
+	}
+	return append(b, '}'), nil
 }
 
 func appendPlainValue(b []byte, fd protoreflect.FieldDescriptor, v protoreflect.Value) ([]byte, error) {
