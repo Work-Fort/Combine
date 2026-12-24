@@ -47,6 +47,7 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 	"DispatchCiWorkflowResponse":      {"run_id", "html_url", "note"},
 	"RedeliverWebhookResponse":        {"error"},
 	"RedeliverFailedWebhooksResponse": {"error"},
+	"CombineHealthCheck":              {"message"},
 	"CombinePolicy":                   {"warnings"},
 	"CombinePolicyRevision":           {"warnings"},
 	"CombinePolicyRuleEntry":          {"id", "description", "repo", "capabilities", "branches", "grants"},

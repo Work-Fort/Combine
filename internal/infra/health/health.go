@@ -9,11 +9,12 @@ package health
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"sort"
 	"sync"
 	"time"
+
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 )
 
 // Overall statuses.
@@ -34,22 +35,16 @@ const (
 // WorkFort.
 const StatusCodeDegraded = 218
 
-// Result is the outcome of one check.
+// Result is the outcome of one check. Report turns it into a CombineHealthCheck.
 type Result struct {
-	Name     string `json:"name"`
-	Severity string `json:"severity"`
-	Message  string `json:"message,omitempty"`
-}
-
-// Report is the body of GET /v1/health.
-type Report struct {
-	Status string   `json:"status"`
-	Checks []Result `json:"checks"`
+	Name     string
+	Severity string
+	Message  string
 }
 
 // StatusCode is the HTTP status that goes with the report.
-func (r Report) StatusCode() int {
-	switch r.Status {
+func StatusCode(r *combinev1.CombineHealth) int {
+	switch r.GetStatus() {
 	case StatusHealthy:
 		return http.StatusOK
 	case StatusDegraded:
@@ -88,7 +83,7 @@ type Check struct {
 
 // Report runs every registered check plus extra and combines the results,
 // sorted by name. A nil registry runs only extra.
-func (r *Registry) Report(ctx context.Context, extra ...Check) Report {
+func (r *Registry) Report(ctx context.Context, extra ...Check) *combinev1.CombineHealth {
 	fns := make(map[string]CheckFunc)
 	if r != nil {
 		r.mu.RLock()
@@ -106,10 +101,9 @@ func (r *Registry) Report(ctx context.Context, extra ...Check) Report {
 	}
 	sort.Strings(names)
 
-	rep := Report{Status: StatusHealthy, Checks: make([]Result, 0, len(names))}
+	rep := &combinev1.CombineHealth{Status: StatusHealthy}
 	for _, name := range names {
 		res := fns[name](ctx)
-		res.Name = name
 		switch res.Severity {
 		case SeverityOK:
 		case SeverityWarning:
@@ -120,17 +114,9 @@ func (r *Registry) Report(ctx context.Context, extra ...Check) Report {
 			res.Severity = SeverityError
 			rep.Status = StatusUnhealthy
 		}
-		rep.Checks = append(rep.Checks, res)
+		rep.Checks = append(rep.Checks, &combinev1.CombineHealthCheck{Name: name, Severity: res.Severity, Message: res.Message})
 	}
 	return rep
-}
-
-// WriteReport writes rep as the JSON response.
-func WriteReport(w http.ResponseWriter, rep Report) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(rep.StatusCode())
-	_ = json.NewEncoder(w).Encode(rep)
 }
 
 type contextKey struct{}
