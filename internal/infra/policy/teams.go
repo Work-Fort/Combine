@@ -58,7 +58,8 @@ type Teams struct {
 	members  map[string]map[domain.Principal]bool
 	// ids holds the ID of every member of any team, and agents those of agents.
 	ids, agents map[string]bool
-	// owners maps project IDs to the owning team.
+	// owners maps project IDs to the owning team. It leaves out a project that
+	// several teams list, so nobody gets access through it.
 	owners map[string]projectOwner
 }
 
@@ -75,6 +76,7 @@ type ProjectOwner struct {
 // NewTeams indexes dir. enabled is false when no Hive is configured.
 func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSettings) *Teams {
 	t := &Teams{enabled: enabled, dir: dir, settings: settings, members: make(map[string]map[domain.Principal]bool, len(dir.Teams)), ids: map[string]bool{}, agents: map[string]bool{}, owners: map[string]projectOwner{}}
+	shared := map[string]bool{}
 	for _, team := range dir.Teams {
 		set := make(map[domain.Principal]bool, len(team.Members))
 		for _, m := range team.Members {
@@ -86,6 +88,11 @@ func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSe
 		}
 		t.members[team.Slug] = set
 		for _, p := range team.Projects {
+			if owner, ok := t.owners[p.ID]; shared[p.ID] || ok && owner.slug != team.Slug {
+				shared[p.ID] = true
+				delete(t.owners, p.ID)
+				continue
+			}
 			t.owners[p.ID] = projectOwner{team.Slug, ProjectOwner{ProjectName: p.Name, TeamID: team.ID, TeamDisplayName: team.DisplayName}}
 		}
 	}
@@ -202,7 +209,9 @@ func (t *Teams) ProjectsOf(who domain.Principal) []string {
 			continue
 		}
 		for _, p := range team.Projects {
-			out = append(out, p.ID)
+			if _, ok := t.owners[p.ID]; ok {
+				out = append(out, p.ID)
+			}
 		}
 	}
 	slices.Sort(out)

@@ -109,4 +109,8 @@ func TestParseProjects(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	// The sync logs this error, so it must name the project and both teams.
+	if _, err := parseDirectory([]byte(shared)); err == nil || !strings.Contains(err.Error(), `"prj_1", listed by teams "a" and "b"`) {
+		t.Errorf("two owners: %v", err)
+	}
 }
