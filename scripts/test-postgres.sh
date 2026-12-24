@@ -28,7 +28,8 @@ if [ "${1:-}" = in-own-database ]; then
   exit
 fi
 
-[[ "$COMBINE_TEST_POSTGRES_DSN" =~ ^postgres(ql)?://[^/]+/[^/]+$ ]] || {
+# Without the query, which holds slashes when it names a socket directory.
+[[ "${COMBINE_TEST_POSTGRES_DSN%%\?*}" =~ ^postgres(ql)?://[^/]+/[^/]+$ ]] || {
   echo "COMBINE_TEST_POSTGRES_DSN must look like postgres://user:password@host:port/database" >&2
   exit 1
 }
