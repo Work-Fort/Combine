@@ -144,7 +144,8 @@ func parseDirectory(body []byte) (*directory, error) {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
 	out := &directory{etag: doc.GetEtag(), teams: make([]domain.Team, 0, len(doc.GetTeams()))}
-	slugs, ids, projects := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	slugs, ids := map[string]bool{}, map[string]bool{}
+	owners := map[string]string{} // project ID to team slug
 	for i, t := range doc.GetTeams() {
 		switch {
 		case t.GetId() == "":
@@ -171,11 +172,11 @@ func parseDirectory(body []byte) (*directory, error) {
 			switch id := p.GetId(); {
 			case id == "" || strings.TrimSpace(id) != id:
 				return nil, fmt.Errorf("malformed hive response: team %q: projects[%d]: missing or invalid id", t.GetSlug(), j)
-			case projects[id]:
+			case owners[id] != "":
 				// A project has exactly one owner.
-				return nil, fmt.Errorf("malformed hive response: team %q: duplicate project %q", t.GetSlug(), id)
+				return nil, fmt.Errorf("malformed hive response: duplicate project %q, listed by teams %q and %q", id, owners[id], t.GetSlug())
 			}
-			projects[p.GetId()] = true
+			owners[p.GetId()] = t.GetSlug()
 			team.Projects = append(team.Projects, domain.TeamProject{ID: p.GetId(), Name: p.GetName()})
 		}
 		out.teams = append(out.teams, team)

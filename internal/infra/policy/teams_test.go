@@ -136,6 +136,43 @@ func TestTeamGrantsExpire(t *testing.T) {
 	}
 }
 
+// A project that several teams list has no owner, whatever the order.
+func TestProjectOwner(t *testing.T) {
+	owning := func(slug string, who domain.Principal, projects ...string) domain.Team {
+		tm := team(slug, who)
+		for _, id := range projects {
+			tm.Projects = append(tm.Projects, domain.TeamProject{ID: id, Name: id})
+		}
+		return tm
+	}
+	a := owning("a", person("alice"), "prj_a", "prj_shared")
+	b := owning("b", person("bob"), "prj_shared", "prj_b")
+	c := owning("c", person("carol"), "prj_shared")
+	want := map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b"}, "carol": {}}
+
+	for _, order := range [][]domain.Team{{a, b}, {b, a}, {a, b, c}, {a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}} {
+		var slugs []string
+		for _, tm := range order {
+			slugs = append(slugs, tm.Slug)
+		}
+		teams := teamsAged(0, order...)
+		for _, tm := range order {
+			who := tm.Members[0].Principal
+			if got := teams.ProjectsOf(who); !slices.Equal(got, want[who.ID]) {
+				t.Errorf("%v: ProjectsOf(%s) = %v, want %v", slugs, who.ID, got, want[who.ID])
+			}
+			for _, id := range []string{"prj_a", "prj_b", "prj_shared"} {
+				if got := teams.OwnsProject(who, id); got != slices.Contains(want[who.ID], id) {
+					t.Errorf("%v: OwnsProject(%s, %s) = %v", slugs, who.ID, id, got)
+				}
+			}
+		}
+		if teams.HasProject("prj_shared") || !teams.HasProject("prj_a") {
+			t.Errorf("%v: wrong projects have an owner", slugs)
+		}
+	}
+}
+
 func TestTeamsNeverGrantSuperAdmin(t *testing.T) {
 	if _, err := policy.Parse([]byte(`{"groups":{"super_admin":["kazw","team:eng"]}}`)); err == nil {
 		t.Error("team accepted as a super admin")
