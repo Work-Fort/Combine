@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -297,5 +298,163 @@ func TestEvalSources(t *testing.T) {
 				t.Errorf("got\n%s\nwant\n%s", got, c.want)
 			}
 		})
+	}
+}
+
+// scopes compiles one scope for each of patterns, all for key.
+func scopes(t *testing.T, key string, patterns ...string) []scopeMatcher {
+	t.Helper()
+	var out []scopeMatcher
+	for _, p := range patterns {
+		m, err := compileScope(map[string]string{key: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestSatisfiable(t *testing.T) {
+	for _, c := range []struct {
+		patterns []string
+		want     bool
+	}{
+		{[]string{"flow*", "flow*"}, true},
+		{[]string{"*", "flow*"}, true},
+		{[]string{"flow", "flow"}, true},
+		{[]string{"flow", "hive"}, false},
+		// A literal and a pattern of every kind.
+		{[]string{"flow-api", "flow*"}, true},
+		{[]string{"flow-api", "**"}, true},
+		{[]string{"flow-api", "flow?api"}, true},
+		{[]string{"flow-api", "flow[-_]api"}, true},
+		{[]string{"flow", "{flow,hive}"}, true},
+		{[]string{"flow", `fl\ow`}, true},
+		{[]string{"team/flow", "team*"}, true}, // policies have no separators
+		{[]string{"flow-api", "hive*"}, false},
+		{[]string{"flow", "flow?"}, false},
+		{[]string{"Flow", "flow*"}, false},
+		// Nothing with special syntax is a literal, even if it matches one value.
+		{[]string{"{flow,hive}", "*w"}, false},
+		{[]string{"{flow}", "flow*"}, false},
+		{[]string{"[f]low", "flow*"}, false},
+		{[]string{"flow?", "flow*"}, false},
+		{[]string{`fl\ow`, "flow*"}, false},
+		{[]string{`flow\*`, "flow*"}, false},
+		{[]string{`flow\`, "flow*"}, false},
+		// Characters that are special only in other places.
+		{[]string{"a,b}]", "a*"}, true},
+		{[]string{"flow*", "*-api"}, false},
+		{[]string{"**", "flow*"}, false},
+		// self stands for the caller's own resource.
+		{[]string{"self", "s*"}, false},
+		{[]string{"self", "{self,x}"}, false},
+		{[]string{"self", "flow"}, false},
+		{[]string{"self", "*"}, true},
+		{[]string{"self", "self"}, true},
+		// Three scopes.
+		{[]string{"flow*", "*-api", "flow-api"}, true},
+		{[]string{"flow*", "*-api", "flow"}, false},
+		{[]string{"flow*", "*", "flow-api"}, true},
+		{[]string{"flow*", "flow-api", "flow-web"}, false},
+		{[]string{"flow*", "flow*", "*-api"}, false},
+		{[]string{"flow-api", "flow-api", "*-api"}, true},
+		{[]string{"self", "s*", "self"}, false},
+	} {
+		for _, key := range []string{scopeRepo, scopeBranch} {
+			list := scopes(t, key, c.patterns...)
+			for i := range list {
+				for j := range list {
+					if i == j {
+						continue
+					}
+					order := []scopeMatcher{list[i], list[j]}
+					for k := range list {
+						if k != i && k != j {
+							order = append(order, list[k])
+						}
+					}
+					if got := satisfiable(order...); got != c.want {
+						t.Errorf("%s %q, scopes %d and %d first: %t, want %t", key, c.patterns, i, j, got, c.want)
+					}
+				}
+			}
+		}
+	}
+
+	// What a repository pattern can reach still counts, unlike for branches.
+	for key, want := range map[string]bool{scopeRepo: false, scopeBranch: true} {
+		list := scopes(t, key, "bundle:p/a", "bundle:*")
+		if satisfiable(list...) != want || satisfiable(list[1], list[0]) != want {
+			t.Errorf("%s with a colon: want %t", key, want)
+		}
+	}
+	// Each key is on its own.
+	repo, branch := scopes(t, scopeRepo, "flow", "flow*"), scopes(t, scopeBranch, "feat/a", "fix/*")
+	if !satisfiable(repo[0], branch[1], repo[1]) || satisfiable(repo[0], branch[0], repo[1], branch[1]) {
+		t.Error("keys are mixed up")
+	}
+}
+
+// TestEvalAnywhereIsSomewhere gives bundles and assignments every pair of some
+// patterns. Named resources are decided by what both patterns match, in eval as in
+// enforcement, and "anywhere" never allows what no named resource allows.
+func TestEvalAnywhereIsSomewhere(t *testing.T) {
+	patterns := []string{
+		"*", "**", "flow*", "*-api", "flow-api", "flow", "hive", "{flow,hive}", "flow?api", "[f]low", `fl\ow`, `flow\*`,
+		"self", "s*", "bundle:p/a", "bundle:*", "a:b", "b*",
+	}
+	names := []string{"flow-api", "flow", "hive", "flow*", "self", "some", "b", "x-api"}
+	for _, key := range []string{scopeRepo, scopeBranch} {
+		newly := 0
+		for _, own := range patterns {
+			for _, assigned := range patterns {
+				data, err := json.Marshal(map[string]any{
+					"version": "1", "max_age": "3600s",
+					"bundles": []any{map[string]any{"name": "b", "grants": []any{
+						map[string]any{"permission": "combine:repo:write", "scope": map[string]string{key: own}},
+					}}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, err := json.Marshal(map[string]any{"combine": []any{}, "bundle_assignments": []any{
+					map[string]any{"bundle": "b", "principals": []string{"pat"}, "scope": map[string]string{key: assigned}},
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := mustParse(t, string(doc)).WithBundles(NewBundles(true, domain.PolicyBundles{Data: string(data), CheckedAt: time.Now()}, nil))
+				people := NewPeople(nil, nil)
+
+				both := scopes(t, key, own, assigned)
+				somewhere := false
+				for _, name := range append([]string{"bundle:p/a", "a:b"}, names...) {
+					resource := map[string]string{"repo": "r", "branch": "main"}
+					if key == scopeRepo && strings.Contains(name, ":") {
+						continue // not a repository name
+					}
+					resource[key] = name
+					want := both[0][key].Match(name) && both[1][key].Match(name)
+					got := NewEvaluator(p, people, resource, false).May("pat", "repo:write").GetAllowed()
+					enforced := p.Allows(people.Lookup("pat"), "repo:write", resource["repo"], resource["branch"])
+					if got != want || enforced != want {
+						t.Errorf("%s %q and %q on %q: eval %t, enforced %t, want %t", key, own, assigned, name, got, enforced, want)
+					}
+					somewhere = somewhere || got
+				}
+				anywhere := NewEvaluator(p, people, nil, true).May("pat", "repo:write").GetAllowed()
+				if anywhere && !somewhere {
+					t.Errorf("%s %q and %q: allowed anywhere, but on no named resource", key, own, assigned)
+				}
+				if anywhere && own != assigned && own != "*" && assigned != "*" {
+					newly++
+				}
+			}
+		}
+		if newly == 0 {
+			t.Errorf("%s: no pair counts because of a literal", key)
+		}
 	}
 }

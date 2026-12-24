@@ -792,6 +792,10 @@ source. It uses the matching that Combine enforces:
   bundles have changed.
 - `resource` is taken literally: without a `branch`, a rule for some branches does
   not count. `POST /api/v1/policy/check` without a branch asks about any branch.
+- With `anywhere`, a bundle grant and its assignment that both have a pattern for
+  the same key count if the patterns are equal, one is `*`, or one is a literal
+  that the other matches (`flow-api` and `flow*`). Two different wildcard patterns
+  do not count, so ask about a named `resource` to be sure.
 - A grant to `*` is listed as `*`, not as everyone. A wildcard such as `ci-*` is
   listed as written, beside the names it matches that Combine knows.
 - People count as signed in, without the groups in their tokens, which Combine

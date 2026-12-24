@@ -20,6 +20,17 @@ func compilePattern(text string) (*pattern, error) {
 	return &pattern{text: text, matcher: g}, nil
 }
 
+// scopeSelf stands for the caller's own resource in a shared scope.
+const scopeSelf = "self"
+
+// literal reports whether p is the only value that it matches, written without
+// anything special in the pattern syntax, escapes included. scopeSelf is not one.
+func (p *pattern) literal() bool {
+	nodes, err := glob.Parse(p.text)
+	return err == nil && p.text != scopeSelf &&
+		len(nodes) == 1 && nodes[0].Kind == glob.Text && nodes[0].Text == p.text
+}
+
 // Match reports whether p matches name. If the matcher panics, which would be a
 // bug in it, p matches nothing: its rule grants nothing, and the other requests
 // go on.
