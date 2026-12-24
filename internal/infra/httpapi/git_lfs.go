@@ -522,7 +522,7 @@ func serviceLfsLocksCreate(w http.ResponseWriter, r *http.Request) {
 					Message: "lock already exists",
 				},
 			}
-			lock, err := datastore.GetLFSLockForIdentityPath(ctx, repo.ID, identity.ID, req.Path)
+			lock, err := datastore.GetLFSLockForPath(ctx, repo.ID, req.Path)
 			if err == nil {
 				errResp.Lock = lfs.Lock{
 					ID:       strconv.FormatInt(lock.ID, 10),
