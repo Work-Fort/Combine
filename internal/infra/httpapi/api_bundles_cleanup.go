@@ -2,28 +2,14 @@ package web
 
 import (
 	"net/http"
-	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/bundles"
 )
-
-type bundleCleanupResponse struct {
-	DryRun         bool                    `json:"dry_run"`
-	KeepUnpromoted int                     `json:"keep_unpromoted"`
-	FreedBytes     int64                   `json:"freed_bytes"`
-	Removed        []removedBundleResponse `json:"removed"`
-}
-
-type removedBundleResponse struct {
-	ProjectID  string    `json:"project_id"`
-	AppID      string    `json:"app_id"`
-	Digest     string    `json:"digest"`
-	UploadedAt time.Time `json:"uploaded_at"`
-	// FreedBytes leaves out files that something else still uses.
-	FreedBytes int64 `json:"freed_bytes"`
-}
 
 // handleBundleCleanup removes old web bundles with POST. GET is the dry run: it
 // lists what POST would remove.
@@ -38,14 +24,16 @@ func handleBundleCleanup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to clean up web bundles"})
 		return
 	}
-	resp := bundleCleanupResponse{
-		DryRun: done.DryRun, KeepUnpromoted: done.Keep, FreedBytes: done.Freed(),
-		Removed: make([]removedBundleResponse, 0, len(done.Removed)),
+	writePlain(w, r, http.StatusOK, bundleCleanupToProto(done))
+}
+
+func bundleCleanupToProto(done *bundles.Cleanup) *combinev1.CleanUpWebBundlesResponse {
+	return &combinev1.CleanUpWebBundlesResponse{
+		DryRun: done.DryRun, KeepUnpromoted: int32(done.Keep), FreedBytes: done.Freed(),
+		Removed: protoList(done.Removed, func(b bundles.RemovedBuild) *combinev1.RemovedWebBundle {
+			return &combinev1.RemovedWebBundle{
+				ProjectId: b.ProjectID, AppId: b.AppID, Digest: b.Digest, UploadedAt: timestamppb.New(b.UploadedAt), FreedBytes: b.Freed(),
+			}
+		}),
 	}
-	for _, b := range done.Removed {
-		resp.Removed = append(resp.Removed, removedBundleResponse{
-			ProjectID: b.ProjectID, AppID: b.AppID, Digest: b.Digest, UploadedAt: b.UploadedAt, FreedBytes: b.Freed(),
-		})
-	}
-	writeJSON(w, http.StatusOK, resp)
 }

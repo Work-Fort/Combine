@@ -93,42 +93,20 @@ func protoTimePtr(t *time.Time) *timestamppb.Timestamp {
 	return protoTime(*t)
 }
 
+// plainTimePtr also keeps a zero time, for writePlain.
+func plainTimePtr(t *time.Time) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(*t)
+}
+
 func protoList[T, M any](list []T, convert func(T) M) []M {
 	out := make([]M, len(list))
 	for i, v := range list {
 		out[i] = convert(v)
 	}
 	return out
-}
-
-func (i *identityRef) proto() *combinev1.UserRef {
-	if i == nil {
-		return nil
-	}
-	return &combinev1.UserRef{Id: i.ID, Username: i.Username}
-}
-
-func (p pullRequestResponse) proto() *combinev1.PullRequest {
-	return &combinev1.PullRequest{
-		Number:       p.Number,
-		Title:        p.Title,
-		Body:         p.Body,
-		SourceBranch: p.SourceBranch,
-		TargetBranch: p.TargetBranch,
-		Status:       p.Status,
-		MergeMethod:  p.MergeMethod,
-		Mergeable:    p.Mergeable,
-		Author:       p.Author.proto(),
-		MergedBy:     p.MergedBy.proto(),
-		Assignee:     p.Assignee.proto(),
-		CreatedAt:    protoTime(p.CreatedAt),
-		UpdatedAt:    protoTime(p.UpdatedAt),
-		MergedAt:     protoTimePtr(p.MergedAt),
-		ClosedAt:     protoTimePtr(p.ClosedAt),
-		BaseSha:      p.BaseSHA,
-		HeadSha:      p.HeadSHA,
-		MergeBaseSha: p.MergeBaseSHA,
-	}
 }
 
 func publishToProto(p *backend.PublishResult) *combinev1.PublishBranchResponse {
@@ -206,6 +184,22 @@ func ciJobLogToProto(l *backend.ForgeJobLog) *combinev1.CiJobLog {
 		Log:       l.Log,
 		Excerpt:   l.Excerpt,
 		Truncated: l.Truncated,
+	}
+}
+
+func ciRerunToProto(c *backend.ForgeRerunResult) *combinev1.RerunFailedCiJobsResponse {
+	return &combinev1.RerunFailedCiJobsResponse{
+		Repo: c.Repo, RunId: c.RunID, HeadSha: c.HeadSHA, Reruns: int32(c.Reruns), MaxReruns: int32(c.MaxReruns),
+	}
+}
+
+func ciCancelToProto(c *backend.ForgeCancelResult) *combinev1.CancelCiRunResponse {
+	return &combinev1.CancelCiRunResponse{Repo: c.Repo, RunId: c.RunID, Force: c.Force}
+}
+
+func ciDispatchToProto(c *backend.ForgeDispatchResult) *combinev1.DispatchCiWorkflowResponse {
+	return &combinev1.DispatchCiWorkflowResponse{
+		Repo: c.Repo, Workflow: c.Workflow, Ref: c.Ref, RunId: c.RunID, HtmlUrl: c.HTMLURL, Note: c.Note,
 	}
 }
 

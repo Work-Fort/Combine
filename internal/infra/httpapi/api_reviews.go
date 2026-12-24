@@ -1,46 +1,31 @@
 package web
 
 import (
-	"encoding/json"
+	"context"
 	"net/http"
 	"strconv"
-	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
-type reviewCommentRequest struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Side string `json:"side,omitempty"` // defaults to "right"
-	Body string `json:"body"`
-}
-
-type submitReviewRequest struct {
-	State    string                 `json:"state"` // "approved", "changes_requested", "commented"
-	Body     string                 `json:"body,omitempty"`
-	Comments []reviewCommentRequest `json:"comments,omitempty"`
-}
-
-type reviewCommentResponse struct {
-	ID        int64     `json:"id"`
-	Path      string    `json:"path"`
-	Line      int       `json:"line"`
-	Side      string    `json:"side"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-type reviewResponse struct {
-	ID        int64                   `json:"id"`
-	Author    identityRef             `json:"author"`
-	State     string                  `json:"state"`
-	Body      string                  `json:"body"`
-	Comments  []reviewCommentResponse `json:"comments"`
-	CreatedAt time.Time               `json:"created_at"`
+func reviewToProto(ctx context.Context, store domain.Store, rev *domain.PullRequestReview) *combinev1.PullRequestReview {
+	return &combinev1.PullRequestReview{
+		Id:        rev.ID,
+		Author:    resolveIdentity(ctx, store, rev.AuthorID),
+		State:     string(rev.State),
+		Body:      rev.Body,
+		CreatedAt: timestamppb.New(rev.CreatedAt),
+		Comments: protoList(rev.Comments, func(c *domain.ReviewComment) *combinev1.ReviewComment {
+			return &combinev1.ReviewComment{
+				Id: c.ID, Path: c.Path, Line: int32(c.Line), Side: c.Side, Body: c.Body, CreatedAt: timestamppb.New(c.CreatedAt),
+			}
+		}),
+	}
 }
 
 func handleListReviews(w http.ResponseWriter, r *http.Request) {
@@ -70,29 +55,9 @@ func handleListReviews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]reviewResponse, 0, len(reviews))
-	for _, rev := range reviews {
-		rr := reviewResponse{
-			ID:        rev.ID,
-			Author:    resolveIdentity(ctx, store, rev.AuthorID),
-			State:     string(rev.State),
-			Body:      rev.Body,
-			CreatedAt: rev.CreatedAt,
-		}
-		rr.Comments = make([]reviewCommentResponse, 0, len(rev.Comments))
-		for _, c := range rev.Comments {
-			rr.Comments = append(rr.Comments, reviewCommentResponse{
-				ID:        c.ID,
-				Path:      c.Path,
-				Line:      c.Line,
-				Side:      c.Side,
-				Body:      c.Body,
-				CreatedAt: c.CreatedAt,
-			})
-		}
-		resp = append(resp, rr)
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(reviews, func(rev *domain.PullRequestReview) *combinev1.PullRequestReview {
+		return reviewToProto(ctx, store, rev)
+	}))
 }
 
 func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
@@ -109,9 +74,8 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 	}
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
-	var req submitReviewRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.SubmitPullRequestReviewRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 
@@ -154,7 +118,7 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 		}
 		review.Comments = append(review.Comments, &domain.ReviewComment{
 			Path: c.Path,
-			Line: c.Line,
+			Line: int(c.Line),
 			Side: side,
 			Body: c.Body,
 		})
@@ -165,26 +129,7 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build response.
-	rr := reviewResponse{
-		ID:        review.ID,
-		Author:    resolveIdentity(ctx, store, review.AuthorID),
-		State:     string(review.State),
-		Body:      review.Body,
-		CreatedAt: review.CreatedAt,
-	}
-	rr.Comments = make([]reviewCommentResponse, 0, len(review.Comments))
-	for _, c := range review.Comments {
-		rr.Comments = append(rr.Comments, reviewCommentResponse{
-			ID:        c.ID,
-			Path:      c.Path,
-			Line:      c.Line,
-			Side:      c.Side,
-			Body:      c.Body,
-			CreatedAt: c.CreatedAt,
-		})
-	}
-	writeJSON(w, http.StatusCreated, rr)
+	writePlain(w, r, http.StatusCreated, reviewToProto(ctx, store, &review))
 
 	// Fire webhook.
 	if wh, err := webhook.NewPullRequestReviewEvent(ctx, identity, repo, pr, &review); err == nil {

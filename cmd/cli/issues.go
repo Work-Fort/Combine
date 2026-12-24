@@ -5,38 +5,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
 )
-
-type identityRef struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-}
-
-type issueItem struct {
-	Number     wireInt      `json:"number"`
-	Title      string       `json:"title"`
-	Body       string       `json:"body"`
-	Status     string       `json:"status"`
-	Resolution string       `json:"resolution"`
-	Author     identityRef  `json:"author"`
-	Assignee   *identityRef `json:"assignee,omitempty"`
-	Labels     []string     `json:"labels"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
-	ClosedAt   *time.Time   `json:"closed_at,omitempty"`
-}
-
-type commentItem struct {
-	ID        wireInt     `json:"id"`
-	Author    identityRef `json:"author"`
-	Body      string      `json:"body"`
-	CreatedAt time.Time   `json:"created_at"`
-}
 
 // NewIssuesCmd returns the Bash-first `combine issues` command group.
 func NewIssuesCmd() *cobra.Command {
@@ -87,7 +61,7 @@ func newIssuesListCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []issueItem
+			var items messageList[*combinev1.Issue]
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &items)
 			if err != nil {
 				return err
@@ -99,7 +73,7 @@ func newIssuesListCmd(opts *cliOptions) *cobra.Command {
 			_, _ = fmt.Fprintln(tw, "NUMBER\tSTATUS\tAUTHOR\tLABELS\tTITLE")
 			for _, it := range items {
 				_, _ = fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%s\n",
-					it.Number, it.Status, it.Author.Username, strings.Join(it.Labels, ","), oneLine(it.Title, 70))
+					it.Number, it.Status, it.Author.GetUsername(), strings.Join(it.Labels, ","), oneLine(it.Title, 70))
 			}
 			return tw.Flush()
 		},
@@ -124,7 +98,7 @@ func newIssuesGetCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item issueItem
+			var item combinev1.Issue
 			reqPath := fmt.Sprintf("%s/issues/%d", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &item)
 			if err != nil {
@@ -135,7 +109,7 @@ func newIssuesGetCmd(opts *cliOptions) *cobra.Command {
 			}
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintf(tw, "#%d %s\nstatus:\t%s\nauthor:\t%s\nlabels:\t%s\n",
-				item.Number, item.Title, item.Status, item.Author.Username, strings.Join(item.Labels, ", "))
+				item.Number, item.Title, item.Status, item.Author.GetUsername(), strings.Join(item.Labels, ", "))
 			if err := tw.Flush(); err != nil {
 				return err
 			}
@@ -181,7 +155,7 @@ func newIssuesCreateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item issueItem
+			var item combinev1.Issue
 			reqPath := apiclient.RepoPath(args[0]) + "/issues"
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, reqPath, payload, &item)
 			if err != nil {
@@ -246,7 +220,7 @@ func newIssuesUpdateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item issueItem
+			var item combinev1.Issue
 			reqPath := fmt.Sprintf("%s/issues/%d", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodPatch, reqPath, payload, &item)
 			if err != nil {
@@ -283,7 +257,7 @@ func newIssuesCommentsCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []commentItem
+			var items messageList[*combinev1.IssueComment]
 			reqPath := fmt.Sprintf("%s/issues/%d/comments", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &items)
 			if err != nil {
@@ -295,7 +269,7 @@ func newIssuesCommentsCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintln(tw, "ID\tAUTHOR\tBODY")
 			for _, it := range items {
-				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\n", it.ID, it.Author.Username, oneLine(it.Body, 80))
+				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\n", it.Id, it.Author.GetUsername(), oneLine(it.Body, 80))
 			}
 			return tw.Flush()
 		},
@@ -326,7 +300,7 @@ func newIssuesCommentCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item commentItem
+			var item combinev1.IssueComment
 			reqPath := fmt.Sprintf("%s/issues/%d/comments", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, reqPath, map[string]any{"body": resolvedBody}, &item)
 			if err != nil {
@@ -335,7 +309,7 @@ func newIssuesCommentCmd(opts *cliOptions) *cobra.Command {
 			if opts.jsonOut {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "comment #%d posted on issue #%d\n", item.ID, num)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "comment #%d posted on issue #%d\n", item.Id, num)
 			return err
 		},
 	}

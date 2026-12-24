@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
@@ -17,15 +17,6 @@ type reviewCommentPayload struct {
 	Line int    `json:"line"`
 	Side string `json:"side,omitempty"`
 	Body string `json:"body"`
-}
-
-type reviewItem struct {
-	ID        int64                  `json:"id"`
-	Author    identityRef            `json:"author"`
-	State     string                 `json:"state"`
-	Body      string                 `json:"body"`
-	Comments  []reviewCommentPayload `json:"comments"`
-	CreatedAt time.Time              `json:"created_at"`
 }
 
 // NewReviewsCmd returns the Bash-first `combine reviews` command group.
@@ -60,7 +51,7 @@ func newReviewsListCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []reviewItem
+			var items messageList[*combinev1.PullRequestReview]
 			reqPath := fmt.Sprintf("%s/pulls/%d/reviews", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &items)
 			if err != nil {
@@ -73,7 +64,7 @@ func newReviewsListCmd(opts *cliOptions) *cobra.Command {
 			_, _ = fmt.Fprintln(tw, "ID\tSTATE\tAUTHOR\tCOMMENTS\tBODY")
 			for _, it := range items {
 				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\n",
-					it.ID, it.State, it.Author.Username, len(it.Comments), oneLine(it.Body, 70))
+					it.Id, it.State, it.Author.GetUsername(), len(it.Comments), oneLine(it.Body, 70))
 			}
 			return tw.Flush()
 		},
@@ -124,7 +115,7 @@ func newReviewsSubmitCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item reviewItem
+			var item combinev1.PullRequestReview
 			reqPath := fmt.Sprintf("%s/pulls/%d/reviews", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, reqPath, payload, &item)
 			if err != nil {
@@ -133,7 +124,7 @@ func newReviewsSubmitCmd(opts *cliOptions) *cobra.Command {
 			if opts.jsonOut {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "submitted %s review #%d on PR #%d\n", item.State, item.ID, num)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "submitted %s review #%d on PR #%d\n", item.State, item.Id, num)
 			return err
 		},
 	}

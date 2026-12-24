@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
@@ -103,7 +104,7 @@ trail (combine policy audit).`,
 				return err
 			}
 			path := apiclient.RepoPath(args[0]) + "/forge/desired"
-			var desired forgeDesiredItem
+			var desired combinev1.ForgeDesired
 			var raw []byte
 			if setFile != "" {
 				settings, err := readForgeSettingsFile(setFile, c.InOrStdin())
@@ -138,12 +139,12 @@ trail (combine policy audit).`,
 				_, _ = fmt.Fprintf(out, "stored revision %d of the desired forge settings of %s\n", desired.Revision, desired.Repo)
 				return nil
 			}
-			_, _ = fmt.Fprintf(out, "revision %d by %s at %s", desired.Revision, desired.CreatedBy, desired.CreatedAt.Format(time.RFC3339))
+			_, _ = fmt.Fprintf(out, "revision %d by %s at %s", desired.Revision, desired.CreatedBy, desired.CreatedAt.AsTime().Format(time.RFC3339))
 			if desired.Note != "" {
 				_, _ = fmt.Fprintf(out, " (%s)", desired.Note)
 			}
 			_, _ = fmt.Fprintln(out)
-			data, err := yaml.Marshal(jsonToAny(desired.Settings))
+			data, err := yaml.Marshal(settingsOf(raw))
 			if err != nil {
 				return err
 			}
@@ -157,15 +158,6 @@ trail (combine policy audit).`,
 	return cmd
 }
 
-type forgeDesiredItem struct {
-	Repo      string          `json:"repo"`
-	Revision  int64           `json:"revision"`
-	Settings  json.RawMessage `json:"settings"`
-	CreatedBy string          `json:"created_by"`
-	Note      string          `json:"note"`
-	CreatedAt time.Time       `json:"created_at"`
-}
-
 func newForgeDiffCmd(opts *cliOptions) *cobra.Command {
 	return &cobra.Command{
 		Use:   "diff <repo>",
@@ -176,17 +168,7 @@ func newForgeDiffCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var diff struct {
-				Repo            string `json:"repo"`
-				DesiredRevision int64  `json:"desired_revision"`
-				Upstream        string `json:"upstream"`
-				domain.ForgeDiff
-				LastReport *struct {
-					CheckedAt time.Time `json:"checked_at"`
-					Drifted   int       `json:"drifted"`
-					Error     string    `json:"error"`
-				} `json:"last_report"`
-			}
+			var diff combinev1.ForgeDiff
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, apiclient.RepoPath(args[0])+"/forge/diff", nil, &diff)
 			if err != nil {
 				return err
@@ -211,9 +193,9 @@ func newForgeDiffCmd(opts *cliOptions) *cobra.Command {
 				diff.Repo, diff.Upstream, diff.DesiredRevision, diff.Drifted, diff.Unknown)
 			if r := diff.LastReport; r != nil {
 				if r.Error != "" {
-					_, _ = fmt.Fprintf(out, "last drift report %s failed: %s\n", r.CheckedAt.Format(time.RFC3339), r.Error)
+					_, _ = fmt.Fprintf(out, "last drift report %s failed: %s\n", r.CheckedAt.AsTime().Format(time.RFC3339), r.Error)
 				} else {
-					_, _ = fmt.Fprintf(out, "last drift report %s: %d drifted\n", r.CheckedAt.Format(time.RFC3339), r.Drifted)
+					_, _ = fmt.Fprintf(out, "last drift report %s: %d drifted\n", r.CheckedAt.AsTime().Format(time.RFC3339), r.Drifted)
 				}
 			}
 			return nil
@@ -231,9 +213,7 @@ func newForgeHistoryCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res struct {
-				Revisions []forgeDesiredItem `json:"revisions"`
-			}
+			var res combinev1.ListForgeDesiredResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, apiclient.RepoPath(args[0])+"/forge/history", nil, &res)
 			if err != nil {
 				return err
@@ -244,7 +224,7 @@ func newForgeHistoryCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintln(tw, "REVISION\tCREATED\tBY\tNOTE")
 			for _, r := range res.Revisions {
-				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", r.Revision, r.CreatedAt.Format(time.RFC3339), r.CreatedBy, oneLine(r.Note, 60))
+				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", r.Revision, r.CreatedAt.AsTime().Format(time.RFC3339), r.CreatedBy, oneLine(r.Note, 60))
 			}
 			return tw.Flush()
 		},
@@ -348,9 +328,12 @@ func compactJSON(v any) string {
 	return string(data)
 }
 
-// jsonToAny turns raw JSON into plain values, so YAML keeps the JSON keys.
-func jsonToAny(raw json.RawMessage) any {
-	var v any
+// settingsOf returns the settings of a ForgeDesired answer as plain values, so
+// YAML shows them as they were sent, with the JSON keys.
+func settingsOf(raw []byte) any {
+	var v struct {
+		Settings any `json:"settings"`
+	}
 	_ = json.Unmarshal(raw, &v)
-	return v
+	return v.Settings
 }

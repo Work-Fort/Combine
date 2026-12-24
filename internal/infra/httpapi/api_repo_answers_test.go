@@ -103,7 +103,18 @@ func TestRepoAnswersKeepEveryField(t *testing.T) {
 	checks, jobLog := filled[backend.ForgeChecksResult](), filled[backend.ForgeJobLog]()
 	pr, list := filled[domain.ForgePR](), filled[backend.ForgePRList]()
 	review, merge := filled[domain.ForgePRReviewResult](), filled[backend.ForgePRMergeOutput]()
-	publish, pull := filled[backend.PublishResult](), filled[pullRequestResponse]()
+	publish, pull := filled[backend.PublishResult](), filled[*domain.PullRequest]()
+	store, yes := openTestStore(t), true
+	oldPull, newPull := prToResponse(t.Context(), store, pull), pullRequestToProto(t.Context(), store, pull)
+	// Set by the handlers, or looked up.
+	oldPull.Mergeable, oldPull.MergeBaseSHA = &yes, "text"
+	newPull.Mergeable, newPull.MergeBaseSha = &yes, "text"
+	for _, ref := range []*identityRef{&oldPull.Author, oldPull.MergedBy, oldPull.Assignee} {
+		ref.Username = "alice"
+	}
+	for _, ref := range []*combinev1.UserRef{newPull.Author, newPull.MergedBy, newPull.Assignee} {
+		ref.Username = "alice"
+	}
 	for _, tc := range []struct {
 		plain  any
 		answer proto.Message
@@ -115,7 +126,7 @@ func TestRepoAnswersKeepEveryField(t *testing.T) {
 		{review, upstreamReviewToProto(&review)},
 		{merge, upstreamMergeToProto(&merge)},
 		{publish, publishToProto(&publish)},
-		{pull, pull.proto()},
+		{oldPull, newPull},
 	} {
 		body, err := marshalAnswer(tc.answer)
 		if err != nil {
@@ -218,7 +229,7 @@ func TestIssueAndPullRequestAnswers(t *testing.T) {
 // A mergeable of false is known, so it is sent.
 func TestPullRequestAnswerNotMergeable(t *testing.T) {
 	no := false
-	for _, m := range []proto.Message{pullRequestResponse{Mergeable: &no}.proto(), upstreamPRToProto(domain.ForgePR{Mergeable: &no})} {
+	for _, m := range []proto.Message{&combinev1.PullRequest{Mergeable: &no}, upstreamPRToProto(domain.ForgePR{Mergeable: &no})} {
 		if body, err := marshalAnswer(m); err != nil || !strings.Contains(string(body), `"mergeable":false`) || strings.Contains(string(body), "_at") {
 			t.Errorf("answer = %s (%v), want mergeable false and no times", body, err)
 		}

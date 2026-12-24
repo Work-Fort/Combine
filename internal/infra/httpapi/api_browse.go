@@ -3,12 +3,15 @@ package web
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -44,8 +47,8 @@ func RegisterAllPullRequestRoutes(r *mux.Router) {
 	r.HandleFunc("/pulls", handleListAllPullRequests).Methods("GET")
 }
 
-func writeAPIError(w http.ResponseWriter, status int, code, msg string) {
-	writeJSON(w, status, map[string]string{"code": code, "error": msg})
+func writeAPIError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	writePlain(w, r, status, &combinev1.ApiError{Code: code, Error: msg})
 }
 
 // openBrowseRepo checks repo:read and opens the repository.
@@ -53,17 +56,17 @@ func openBrowseRepo(w http.ResponseWriter, r *http.Request) (string, *gitpkg.Rep
 	ctx := r.Context()
 	name := mux.Vars(r)["repo"]
 	if !authorize(ctx, "repo:read", name, "") {
-		writeAPIError(w, http.StatusForbidden, "forbidden", "forbidden")
+		writeAPIError(w, r, http.StatusForbidden, "forbidden", "forbidden")
 		return "", nil, false
 	}
 	be := backend.FromContext(ctx)
 	if _, err := be.Repository(ctx, name); err != nil {
-		writeAPIError(w, http.StatusNotFound, "not_found", "repository not found")
+		writeAPIError(w, r, http.StatusNotFound, "not_found", "repository not found")
 		return "", nil, false
 	}
 	repo, err := be.OpenRepo(name)
 	if err != nil {
-		writeAPIError(w, http.StatusNotFound, "not_found", "repository not found")
+		writeAPIError(w, r, http.StatusNotFound, "not_found", "repository not found")
 		return "", nil, false
 	}
 	return name, repo, true
@@ -73,16 +76,16 @@ func openBrowseRepo(w http.ResponseWriter, r *http.Request) (string, *gitpkg.Rep
 func writeGitError(w http.ResponseWriter, r *http.Request, err error, what string) {
 	switch {
 	case errors.Is(err, gitpkg.ErrRevisionNotExist), errors.Is(err, gitpkg.ErrReferenceNotExist):
-		writeAPIError(w, http.StatusNotFound, "ref_not_found", what+" not found")
+		writeAPIError(w, r, http.StatusNotFound, "ref_not_found", what+" not found")
 	case errors.Is(err, gitpkg.ErrFileNotFound):
-		writeAPIError(w, http.StatusNotFound, "path_not_found", "path not found")
+		writeAPIError(w, r, http.StatusNotFound, "path_not_found", "path not found")
 	case errors.Is(err, gitpkg.ErrNotBlob):
-		writeAPIError(w, http.StatusBadRequest, "not_a_file", "path is not a file")
+		writeAPIError(w, r, http.StatusBadRequest, "not_a_file", "path is not a file")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		writeAPIError(w, http.StatusGatewayTimeout, "timeout", "request timed out")
+		writeAPIError(w, r, http.StatusGatewayTimeout, "timeout", "request timed out")
 	default:
 		log.FromContext(r.Context()).Error("git browse failed", "err", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal", "git request failed")
+		writeAPIError(w, r, http.StatusInternalServerError, "internal", "git request failed")
 	}
 }
 
@@ -104,20 +107,20 @@ func diffLimitsFromQuery(w http.ResponseWriter, r *http.Request) (domain.DiffLim
 	q := r.URL.Query()
 	path := q.Get("path")
 	if path != "" && !validRepoPath(path) {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "invalid path")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "invalid path")
 		return domain.DiffLimits{}, false
 	}
 	full := false
 	if raw := q.Get("full"); raw != "" {
 		var err error
 		if full, err = strconv.ParseBool(raw); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "invalid_request", "full must be true or false")
+			writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "full must be true or false")
 			return domain.DiffLimits{}, false
 		}
 	}
 	if full {
 		if path == "" {
-			writeAPIError(w, http.StatusBadRequest, "invalid_request", "full=true needs path")
+			writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "full=true needs path")
 			return domain.DiffLimits{}, false
 		}
 		return domain.FullFileDiffLimits(path), true
@@ -133,24 +136,13 @@ func queryInt(w http.ResponseWriter, r *http.Request, key string, def, maxVal in
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 1 {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", key+" must be a positive integer")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", key+" must be a positive integer")
 		return 0, false
 	}
 	if maxVal > 0 && n > maxVal {
 		n = maxVal
 	}
 	return n, true
-}
-
-type branchResponse struct {
-	Name      string `json:"name"`
-	SHA       string `json:"sha"`
-	IsDefault bool   `json:"is_default"`
-}
-
-type tagResponse struct {
-	Name string `json:"name"`
-	SHA  string `json:"sha"`
 }
 
 func handleListBranches(w http.ResponseWriter, r *http.Request) {
@@ -164,11 +156,9 @@ func handleListBranches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	def := repo.DefaultBranch()
-	out := make([]branchResponse, 0, len(refs))
-	for _, ref := range refs {
-		out = append(out, branchResponse{Name: ref.Name, SHA: ref.SHA, IsDefault: ref.Name == def})
-	}
-	writeJSON(w, http.StatusOK, out)
+	writePlainList(w, r, http.StatusOK, protoList(refs, func(ref gitpkg.RefInfo) *combinev1.RepoBranch {
+		return &combinev1.RepoBranch{Name: ref.Name, Sha: ref.SHA, IsDefault: ref.Name == def}
+	}))
 }
 
 func handleListTags(w http.ResponseWriter, r *http.Request) {
@@ -181,19 +171,9 @@ func handleListTags(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, r, err, "tag")
 		return
 	}
-	out := make([]tagResponse, 0, len(refs))
-	for _, ref := range refs {
-		out = append(out, tagResponse{Name: ref.Name, SHA: ref.SHA})
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-type commitListResponse struct {
-	Ref     string              `json:"ref"`
-	Page    int                 `json:"page"`
-	Limit   int                 `json:"limit"`
-	HasMore bool                `json:"has_more"`
-	Commits []gitpkg.CommitInfo `json:"commits"`
+	writePlainList(w, r, http.StatusOK, protoList(refs, func(ref gitpkg.RefInfo) *combinev1.RepoTag {
+		return &combinev1.RepoTag{Name: ref.Name, Sha: ref.SHA}
+	}))
 }
 
 func handleListCommits(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +182,7 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	page, ok := queryInt(w, r, "page", 1, 0)
+	page, ok := queryInt(w, r, "page", 1, math.MaxInt32)
 	if !ok {
 		return
 	}
@@ -215,12 +195,12 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 	if !explicit {
 		ref = repo.DefaultBranch()
 	}
-	resp := commitListResponse{Ref: ref, Page: page, Limit: limit, Commits: []gitpkg.CommitInfo{}}
+	resp := &combinev1.ListRepoCommitsResponse{Ref: ref, Page: int32(page), Limit: int32(limit)}
 	sha, err := repo.ResolveCommit(ctx, ref)
 	if err != nil {
 		if !explicit && errors.Is(err, gitpkg.ErrRevisionNotExist) {
 			// An empty repository has no commits yet.
-			writeJSON(w, http.StatusOK, resp)
+			writePlain(w, r, http.StatusOK, resp)
 			return
 		}
 		writeGitError(w, r, err, "ref")
@@ -234,13 +214,8 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 	if len(commits) > limit {
 		commits, resp.HasMore = commits[:limit], true
 	}
-	resp.Commits = commits
-	writeJSON(w, http.StatusOK, resp)
-}
-
-type commitDetailResponse struct {
-	Commit gitpkg.CommitInfo      `json:"commit"`
-	Diff   *domain.StructuredDiff `json:"diff"`
+	resp.Commits = protoList(commits, commitToProto)
+	writePlain(w, r, http.StatusOK, resp)
 }
 
 func handleGetCommit(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +255,7 @@ func handleGetCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	diff.BaseSHA, diff.HeadSHA = parent, sha
-	writeJSON(w, http.StatusOK, commitDetailResponse{Commit: c, Diff: diff})
+	writePlain(w, r, http.StatusOK, &combinev1.GetRepoCommitResponse{Commit: commitToProto(c), Diff: diffToProto(diff)})
 }
 
 // Compare modes.
@@ -288,18 +263,6 @@ const (
 	compareThreeDot = "three_dot"
 	compareTwoDot   = "two_dot"
 )
-
-type compareResponse struct {
-	BaseRef      string                 `json:"base_ref"`
-	HeadRef      string                 `json:"head_ref"`
-	Mode         string                 `json:"mode"`
-	BaseSHA      string                 `json:"base_sha"`
-	HeadSHA      string                 `json:"head_sha"`
-	MergeBaseSHA string                 `json:"merge_base_sha,omitempty"`
-	TotalCommits int                    `json:"total_commits"`
-	Commits      []gitpkg.CommitInfo    `json:"commits"`
-	Diff         *domain.StructuredDiff `json:"diff"`
-}
 
 func handleCompare(w http.ResponseWriter, r *http.Request) {
 	_, repo, ok := openBrowseRepo(w, r)
@@ -310,7 +273,7 @@ func handleCompare(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	headRef := q.Get("head")
 	if headRef == "" {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "head is required")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "head is required")
 		return
 	}
 	baseRef := q.Get("base")
@@ -322,7 +285,7 @@ func handleCompare(w http.ResponseWriter, r *http.Request) {
 		mode = compareThreeDot
 	}
 	if mode != compareThreeDot && mode != compareTwoDot {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "mode must be three_dot or two_dot")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "mode must be three_dot or two_dot")
 		return
 	}
 	lim, ok := diffLimitsFromQuery(w, r)
@@ -347,7 +310,7 @@ func handleCompare(w http.ResponseWriter, r *http.Request) {
 	from := baseSHA
 	if mode == compareThreeDot {
 		if mb == "" {
-			writeAPIError(w, http.StatusUnprocessableEntity, "no_merge_base", "base and head share no history; use mode=two_dot")
+			writeAPIError(w, r, http.StatusUnprocessableEntity, "no_merge_base", "base and head share no history; use mode=two_dot")
 			return
 		}
 		from = mb
@@ -372,20 +335,10 @@ func handleCompare(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, r, err, "head")
 		return
 	}
-	writeJSON(w, http.StatusOK, compareResponse{
-		BaseRef: baseRef, HeadRef: headRef, Mode: mode, BaseSHA: baseSHA, HeadSHA: headSHA, MergeBaseSHA: mb,
-		TotalCommits: total, Commits: commits, Diff: diff,
+	writePlain(w, r, http.StatusOK, &combinev1.CompareRefsResponse{
+		BaseRef: baseRef, HeadRef: headRef, Mode: mode, BaseSha: baseSHA, HeadSha: headSHA, MergeBaseSha: mb,
+		TotalCommits: int32(total), Commits: protoList(commits, commitToProto), Diff: diffToProto(diff),
 	})
-}
-
-type blobLinesResponse struct {
-	Ref         string            `json:"ref"`
-	ResolvedSHA string            `json:"resolved_sha"`
-	Path        string            `json:"path"`
-	TotalLines  int               `json:"total_lines"`
-	IsBinary    bool              `json:"is_binary"`
-	EOF         bool              `json:"eof"`
-	Lines       []gitpkg.BlobLine `json:"lines"`
 }
 
 func handleBlobLines(w http.ResponseWriter, r *http.Request) {
@@ -397,7 +350,7 @@ func handleBlobLines(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	path := q.Get("path")
 	if !validRepoPath(path) {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "path is required and must be a relative file path")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "path is required and must be a relative file path")
 		return
 	}
 	start, ok := queryInt(w, r, "start", 1, 0)
@@ -409,7 +362,7 @@ func handleBlobLines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if end < start {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "end must not be before start")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "end must not be before start")
 		return
 	}
 	end = min(end, start+maxBlobWindow-1)
@@ -427,27 +380,15 @@ func handleBlobLines(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, r, err, "ref")
 		return
 	}
-	writeJSON(w, http.StatusOK, blobLinesResponse{
-		Ref: ref, ResolvedSHA: sha, Path: path, TotalLines: res.TotalLines, IsBinary: res.IsBinary,
-		EOF: res.IsBinary || end >= res.TotalLines, Lines: res.Lines,
+	writePlain(w, r, http.StatusOK, &combinev1.ListFileLinesResponse{
+		Ref: ref, ResolvedSha: sha, Path: path, TotalLines: int32(res.TotalLines), IsBinary: res.IsBinary,
+		Eof: res.IsBinary || end >= res.TotalLines, Lines: protoList(res.Lines, fileLineToProto),
 	})
 }
 
-type repoPullRequestResponse struct {
-	Repo string `json:"repo"`
-	pullRequestResponse
-	// ReviewState sums up the reviews: changes_requested when a reviewer's
-	// latest verdict asks for changes, else approved when one approves, else
-	// commented when there are only comments; empty without reviews.
-	ReviewState string `json:"review_state,omitempty"`
-	// CIState sums up the upstream forge checks of an open pull request's
-	// head: success, failing or pending, or unknown while Combine has not
-	// read them; empty without checks or upstream. It is the last known
-	// state, refreshed in the background.
-	CIState string `json:"ci_state,omitempty"`
-}
-
-// reviewSummary sums up reviews (oldest first) as in repoPullRequestResponse.
+// reviewSummary sums up reviews (oldest first): changes_requested when a
+// reviewer's latest verdict asks for changes, else approved when one approves,
+// else commented when there are only comments; empty without reviews.
 func reviewSummary(reviews []*domain.PullRequestReview) string {
 	verdicts := map[string]domain.ReviewState{}
 	commented := false
@@ -489,7 +430,7 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 		opts.Status = &s
 	case "all":
 	default:
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "status must be open, closed, merged or all")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "status must be open, closed, merged or all")
 		return
 	}
 	page, ok := queryInt(w, r, "page", 1, 0)
@@ -506,7 +447,7 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 
 	repos, err := be.Repositories(ctx)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "internal", "failed to list repositories")
+		writeAPIError(w, r, http.StatusInternalServerError, "internal", "failed to list repositories")
 		return
 	}
 	names := map[int64]string{}
@@ -526,16 +467,16 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	prs, err := store.ListAllPullRequests(ctx, opts)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "internal", "failed to list pull requests")
+		writeAPIError(w, r, http.StatusInternalServerError, "internal", "failed to list pull requests")
 		return
 	}
 	total, err := store.CountAllPullRequests(ctx, opts)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "internal", "failed to count pull requests")
+		writeAPIError(w, r, http.StatusInternalServerError, "internal", "failed to count pull requests")
 		return
 	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(total))
-	out := make([]repoPullRequestResponse, 0, len(prs))
+	out := make([]*combinev1.PullRequest, 0, len(prs))
 	prIDs := make([]int64, len(prs))
 	for i, pr := range prs {
 		prIDs[i] = pr.ID
@@ -546,36 +487,70 @@ func handleListAllPullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	tips := openPullRequestTips(ctx, be, prs, names)
 	for _, pr := range prs {
-		item := repoPullRequestResponse{Repo: names[pr.RepoID], pullRequestResponse: prToResponse(ctx, store, pr)}
+		item := pullRequestToProto(ctx, store, pr)
+		item.Repo = names[pr.RepoID]
 		if pr.Status == domain.PullRequestStatusOpen {
 			// Open pull requests carry their branch tips, as GET .../pulls/{n}.
-			item.BaseSHA, item.HeadSHA = tips[pr.RepoID][pr.TargetBranch], tips[pr.RepoID][pr.SourceBranch]
+			item.BaseSha, item.HeadSha = tips[pr.RepoID][pr.TargetBranch], tips[pr.RepoID][pr.SourceBranch]
 		}
 		item.ReviewState = reviewSummary(reviews[pr.ID])
 		out = append(out, item)
 	}
 	addCIStates(be, out, ciRepos)
-	writeJSON(w, http.StatusOK, out)
+	writePlainList(w, r, http.StatusOK, out)
 }
 
 // addCIStates fills in the CI state of the open pull requests of a page in
-// one batch lookup.
-func addCIStates(be *backend.Backend, items []repoPullRequestResponse, repos map[string]bool) {
+// one batch lookup. It is the last known state, refreshed in the background.
+func addCIStates(be *backend.Backend, items []*combinev1.PullRequest, repos map[string]bool) {
 	if be == nil {
 		return
 	}
 	var keys []backend.ForgeCIStateKey
 	for _, item := range items {
-		if item.Status == string(domain.PullRequestStatusOpen) && item.HeadSHA != "" && repos[item.Repo] {
-			keys = append(keys, backend.ForgeCIStateKey{Repo: item.Repo, SHA: item.HeadSHA})
+		if item.Status == string(domain.PullRequestStatusOpen) && item.HeadSha != "" && repos[item.Repo] {
+			keys = append(keys, backend.ForgeCIStateKey{Repo: item.Repo, SHA: item.HeadSha})
 		}
 	}
 	if len(keys) == 0 {
 		return
 	}
 	states := be.ForgeCIStates(keys)
-	for i := range items {
-		items[i].CIState = states[backend.ForgeCIStateKey{Repo: items[i].Repo, SHA: items[i].HeadSHA}]
+	for _, item := range items {
+		item.CiState = states[backend.ForgeCIStateKey{Repo: item.Repo, SHA: item.HeadSha}]
+	}
+}
+
+func commitToProto(c gitpkg.CommitInfo) *combinev1.RepoCommit {
+	return &combinev1.RepoCommit{
+		Sha: c.SHA, ShortSha: c.ShortSHA, Message: c.Message, Author: c.Author, AuthorEmail: c.AuthorEmail,
+		Date: timestamppb.New(c.Date), Parents: c.Parents,
+	}
+}
+
+func fileLineToProto(l gitpkg.BlobLine) *combinev1.FileLine {
+	return &combinev1.FileLine{Line: int32(l.Line), Content: l.Content, Truncated: l.Truncated}
+}
+
+func diffToProto(d *domain.StructuredDiff) *combinev1.RepoDiff {
+	return &combinev1.RepoDiff{
+		BaseSha: d.BaseSHA, HeadSha: d.HeadSHA, MergeBaseSha: d.MergeBaseSHA, Truncated: d.Truncated, TotalFiles: int32(d.TotalFiles),
+		Files: protoList(d.Files, func(f domain.DiffFile) *combinev1.DiffFile {
+			return &combinev1.DiffFile{
+				Path: f.Path, OldPath: f.OldPath, Status: f.Status, IsBinary: f.IsBinary, IsTruncated: f.IsTruncated,
+				Additions: int32(f.Additions), Deletions: int32(f.Deletions), OldSha: f.OldSHA, NewSha: f.NewSHA,
+				Hunks: protoList(f.Hunks, hunkToProto),
+			}
+		}),
+	}
+}
+
+func hunkToProto(h domain.DiffHunk) *combinev1.DiffHunk {
+	return &combinev1.DiffHunk{
+		Header: h.Header, OldStart: int32(h.OldStart), OldLines: int32(h.OldLines), NewStart: int32(h.NewStart), NewLines: int32(h.NewLines),
+		Lines: protoList(h.Lines, func(l domain.DiffLine) *combinev1.DiffLine {
+			return &combinev1.DiffLine{Type: l.Type, OldLine: int32(l.OldLine), NewLine: int32(l.NewLine), Content: l.Content}
+		}),
 	}
 }
 

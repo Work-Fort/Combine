@@ -2,45 +2,19 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"strconv"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
-
-type createWebhookRequest struct {
-	URL         string   `json:"url"`
-	Events      []string `json:"events"`
-	ContentType string   `json:"content_type,omitempty"`
-	Format      *string  `json:"format,omitempty"`
-	Active      *bool    `json:"active,omitempty"`
-}
-
-type updateWebhookRequest struct {
-	URL         *string  `json:"url,omitempty"`
-	Events      []string `json:"events,omitempty"`
-	ContentType *string  `json:"content_type,omitempty"`
-	Format      *string  `json:"format,omitempty"`
-	Active      *bool    `json:"active,omitempty"`
-}
-
-type webhookResponse struct {
-	ID          int64     `json:"id"`
-	URL         string    `json:"url"`
-	Events      []string  `json:"events"`
-	ContentType string    `json:"content_type"`
-	Format      string    `json:"format"`
-	Active      bool      `json:"active"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
 
 // RegisterWebhookRoutes registers the webhook REST API routes on the given router.
 func RegisterWebhookRoutes(r *mux.Router) {
@@ -71,20 +45,16 @@ func contentTypeToString(ct int) string {
 	}
 }
 
-func webhookToResponse(w *domain.Webhook, events []*domain.WebhookEvent) webhookResponse {
-	evStrs := make([]string, 0, len(events))
-	for _, e := range events {
-		evStrs = append(evStrs, webhook.Event(e.Event).String())
-	}
-	return webhookResponse{
-		ID:          w.ID,
-		URL:         w.URL,
-		Events:      evStrs,
+func webhookToProto(w *domain.Webhook, events []*domain.WebhookEvent) *combinev1.RepoWebhook {
+	return &combinev1.RepoWebhook{
+		Id:          w.ID,
+		Url:         w.URL,
+		Events:      protoList(events, func(e *domain.WebhookEvent) string { return webhook.Event(e.Event).String() }),
 		ContentType: contentTypeToString(w.ContentType),
 		Format:      w.Format,
 		Active:      w.Active,
-		CreatedAt:   w.CreatedAt,
-		UpdatedAt:   w.UpdatedAt,
+		CreatedAt:   timestamppb.New(w.CreatedAt),
+		UpdatedAt:   timestamppb.New(w.UpdatedAt),
 	}
 }
 
@@ -119,12 +89,11 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req createWebhookRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.CreateRepoWebhookRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
-	if req.URL == "" {
+	if req.Url == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url is required"})
 		return
 	}
@@ -159,7 +128,7 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !checkWebhookURL(w, r, req.URL) {
+	if !checkWebhookURL(w, r, req.Url) {
 		return
 	}
 
@@ -168,7 +137,7 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		active = *req.Active
 	}
 
-	whID, err := store.CreateWebhook(ctx, repo.ID, req.URL, ct, format, active)
+	whID, err := store.CreateWebhook(ctx, repo.ID, req.Url, ct, format, active)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create webhook"})
 		return
@@ -191,7 +160,7 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, webhookToResponse(wh, events))
+	writePlain(w, r, http.StatusCreated, webhookToProto(wh, events))
 }
 
 func handleListWebhooks(w http.ResponseWriter, r *http.Request) {
@@ -214,16 +183,16 @@ func handleListWebhooks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]webhookResponse, 0, len(webhooks))
+	resp := make([]*combinev1.RepoWebhook, 0, len(webhooks))
 	for _, wh := range webhooks {
 		events, err := store.ListWebhookEventsByWebhookID(ctx, wh.ID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list webhook events"})
 			return
 		}
-		resp = append(resp, webhookToResponse(wh, events))
+		resp = append(resp, webhookToProto(wh, events))
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, resp)
 }
 
 func handleGetWebhook(w http.ResponseWriter, r *http.Request) {
@@ -253,7 +222,7 @@ func handleGetWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, webhookToResponse(wh, events))
+	writePlain(w, r, http.StatusOK, webhookToProto(wh, events))
 }
 
 func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
@@ -270,8 +239,12 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	whID, _ := strconv.ParseInt(mux.Vars(r)["id"], 10, 64)
 
-	var req updateWebhookRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var req combinev1.UpdateRepoWebhookRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
+		return
+	}
+	newEvents, ok := stringList(req.Events)
+	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -289,8 +262,8 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	url := existing.URL
-	if req.URL != nil {
-		url = *req.URL
+	if req.Url != nil {
+		url = *req.Url
 	}
 	ct := existing.ContentType
 	if req.ContentType != nil {
@@ -311,7 +284,7 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 
 	// Without a new URL, a webhook whose URL is refused by now can still be
 	// changed, for example deactivated.
-	if req.URL != nil && !checkWebhookURL(w, r, url) {
+	if req.Url != nil && !checkWebhookURL(w, r, url) {
 		return
 	}
 
@@ -320,9 +293,9 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Events != nil {
-		eventInts := make([]int, 0, len(req.Events))
-		for _, name := range req.Events {
+	if newEvents != nil {
+		eventInts := make([]int, 0, len(newEvents))
+		for _, name := range newEvents {
 			ev, err := webhook.ParseEvent(name)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event: " + name})
@@ -363,7 +336,7 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, webhookToResponse(wh, events))
+	writePlain(w, r, http.StatusOK, webhookToProto(wh, events))
 }
 
 func handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {

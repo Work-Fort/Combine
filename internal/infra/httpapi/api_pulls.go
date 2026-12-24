@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,60 +11,14 @@ import (
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
-
-type mergePullRequestRequest struct {
-	MergeMethod string `json:"merge_method"` // "merge", "squash", "rebase"
-	Message     string `json:"message,omitempty"`
-}
-
-// pullRequestResponse is a pull request of GET /pulls, which has no message in
-// Proto yet. The other pull request calls answer with its proto form.
-type pullRequestResponse struct {
-	Number       int64        `json:"number"`
-	Title        string       `json:"title"`
-	Body         string       `json:"body"`
-	SourceBranch string       `json:"source_branch"`
-	TargetBranch string       `json:"target_branch"`
-	Status       string       `json:"status"`
-	MergeMethod  *string      `json:"merge_method,omitempty"`
-	Mergeable    *bool        `json:"mergeable,omitempty"`
-	Author       identityRef  `json:"author"`
-	MergedBy     *identityRef `json:"merged_by,omitempty"`
-	Assignee     *identityRef `json:"assignee,omitempty"`
-	CreatedAt    time.Time    `json:"created_at"`
-	UpdatedAt    time.Time    `json:"updated_at"`
-	MergedAt     *time.Time   `json:"merged_at,omitempty"`
-	ClosedAt     *time.Time   `json:"closed_at,omitempty"`
-	// BaseSHA and HeadSHA are the commits the diff is between: the branch
-	// tips while open, those persisted on merge or close after.
-	BaseSHA      string `json:"base_sha,omitempty"`
-	HeadSHA      string `json:"head_sha,omitempty"`
-	MergeBaseSHA string `json:"merge_base_sha,omitempty"`
-}
-
-// changedFileResponse is a file of GET .../pulls/{number}/files.
-type changedFileResponse struct {
-	Filename    string `json:"filename"`
-	OldPath     string `json:"old_path,omitempty"`
-	Additions   int    `json:"additions"`
-	Deletions   int    `json:"deletions"`
-	Status      string `json:"status"`
-	IsBinary    bool   `json:"is_binary"`
-	IsTruncated bool   `json:"is_truncated"`
-}
-
-type commitResponse struct {
-	SHA     string    `json:"sha"`
-	Message string    `json:"message"`
-	Author  string    `json:"author"`
-	Date    time.Time `json:"date"`
-}
 
 // RegisterPullRequestRoutes registers the pull request REST API routes.
 func RegisterPullRequestRoutes(r *mux.Router) {
@@ -81,8 +34,8 @@ func RegisterPullRequestRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/pulls/{number:[0-9]+}/reviews", handleListReviews).Methods("GET")
 }
 
-func prToResponse(ctx context.Context, store domain.Store, pr *domain.PullRequest) pullRequestResponse {
-	resp := pullRequestResponse{
+func pullRequestToProto(ctx context.Context, store domain.Store, pr *domain.PullRequest) *combinev1.PullRequest {
+	out := &combinev1.PullRequest{
 		Number:       pr.Number,
 		Title:        pr.Title,
 		Body:         pr.Body,
@@ -90,26 +43,23 @@ func prToResponse(ctx context.Context, store domain.Store, pr *domain.PullReques
 		TargetBranch: pr.TargetBranch,
 		Status:       string(pr.Status),
 		Author:       resolveIdentity(ctx, store, pr.AuthorID),
-		CreatedAt:    pr.CreatedAt,
-		UpdatedAt:    pr.UpdatedAt,
-		MergedAt:     pr.MergedAt,
-		ClosedAt:     pr.ClosedAt,
-		BaseSHA:      pr.BaseSHA,
-		HeadSHA:      pr.HeadSHA,
+		CreatedAt:    protoTime(pr.CreatedAt),
+		UpdatedAt:    protoTime(pr.UpdatedAt),
+		MergedAt:     protoTimePtr(pr.MergedAt),
+		ClosedAt:     protoTimePtr(pr.ClosedAt),
+		BaseSha:      pr.BaseSHA,
+		HeadSha:      pr.HeadSHA,
 	}
 	if pr.MergeMethod != nil {
-		mm := string(*pr.MergeMethod)
-		resp.MergeMethod = &mm
+		out.MergeMethod = proto.String(string(*pr.MergeMethod))
 	}
 	if pr.MergedBy != nil {
-		ref := resolveIdentity(ctx, store, *pr.MergedBy)
-		resp.MergedBy = &ref
+		out.MergedBy = resolveIdentity(ctx, store, *pr.MergedBy)
 	}
 	if pr.AssigneeID != nil {
-		ref := resolveIdentity(ctx, store, *pr.AssigneeID)
-		resp.Assignee = &ref
+		out.Assignee = resolveIdentity(ctx, store, *pr.AssigneeID)
 	}
-	return resp
+	return out
 }
 
 func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +115,7 @@ func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeProto(w, r, http.StatusCreated, prToResponse(ctx, store, &pr).proto())
+	writeProto(w, r, http.StatusCreated, pullRequestToProto(ctx, store, &pr))
 
 	if wh, err := webhook.NewPullRequestOpenedEvent(ctx, identity, repo, &pr); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck
@@ -193,11 +143,11 @@ func handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := prToResponse(ctx, store, pr)
+	resp := pullRequestToProto(ctx, store, pr)
 	be := backend.FromContext(ctx)
 	if be != nil {
 		if c, err := be.ResolvePullRequestCommits(ctx, repoName, pr); err == nil {
-			resp.BaseSHA, resp.HeadSHA, resp.MergeBaseSHA = c.BaseSHA, c.HeadSHA, c.MergeBaseSHA
+			resp.BaseSha, resp.HeadSha, resp.MergeBaseSha = c.BaseSHA, c.HeadSHA, c.MergeBaseSHA
 		}
 	}
 	if pr.Status == domain.PullRequestStatusOpen {
@@ -208,7 +158,7 @@ func handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeProto(w, r, http.StatusOK, resp.proto())
+	writeProto(w, r, http.StatusOK, resp)
 }
 
 func handleListPullRequests(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +191,7 @@ func handleListPullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeProtoList(w, r, http.StatusOK, protoList(prs, func(pr *domain.PullRequest) *combinev1.PullRequest {
-		return prToResponse(ctx, store, pr).proto()
+		return pullRequestToProto(ctx, store, pr)
 	}))
 }
 
@@ -311,7 +261,7 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeProto(w, r, http.StatusOK, prToResponse(ctx, store, pr).proto())
+	writeProto(w, r, http.StatusOK, pullRequestToProto(ctx, store, pr))
 
 	if statusChanged && pr.Status == domain.PullRequestStatusClosed {
 		if wh, err := webhook.NewPullRequestClosedEvent(ctx, identity, repo, pr); err == nil {
@@ -332,9 +282,8 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 	repoName := mux.Vars(r)["repo"]
 	number, _ := strconv.ParseInt(mux.Vars(r)["number"], 10, 64)
 
-	var req mergePullRequestRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.MergePullRequestRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 
@@ -418,7 +367,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 
 	closeReferencedIssues(ctx, store, repo, pr.Body, identity)
 
-	writeProto(w, r, http.StatusOK, prToResponse(ctx, store, pr).proto())
+	writeProto(w, r, http.StatusOK, pullRequestToProto(ctx, store, pr))
 
 	if wh, err := webhook.NewPullRequestMergedEvent(ctx, identity, repo, pr); err == nil {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck
@@ -464,7 +413,7 @@ func handlePullRequestDiff(w http.ResponseWriter, r *http.Request) {
 			writeGitError(w, r, err, "pull request branch")
 			return
 		}
-		writeJSON(w, http.StatusOK, sd)
+		writePlain(w, r, http.StatusOK, diffToProto(sd))
 		return
 	}
 
@@ -507,16 +456,9 @@ func handlePullRequestCommits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]commitResponse, 0, len(commits))
-	for _, c := range commits {
-		resp = append(resp, commitResponse{
-			SHA:     c.ID.String(),
-			Message: c.Message,
-			Author:  c.Author.Name,
-			Date:    c.Author.When,
-		})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(commits, func(c *gitpkg.Commit) *combinev1.RepoCommit {
+		return &combinev1.RepoCommit{Sha: c.ID.String(), Message: c.Message, Author: c.Author.Name, Date: timestamppb.New(c.Author.When)}
+	}), "short_sha", "author_email", "parents")
 }
 
 func handlePullRequestFiles(w http.ResponseWriter, r *http.Request) {
@@ -547,14 +489,14 @@ func handlePullRequestFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	files := make([]changedFileResponse, 0, len(diff.Files))
-	for _, f := range diff.Files {
-		files = append(files, changedFileResponse{
-			Filename: f.Path, OldPath: f.OldPath, Additions: f.Additions, Deletions: f.Deletions,
-			Status: f.Status, IsBinary: f.IsBinary, IsTruncated: f.IsTruncated,
-		})
+	writePlainList(w, r, http.StatusOK, protoList(diff.Files, changedFileToProto))
+}
+
+func changedFileToProto(f domain.DiffFile) *combinev1.PullRequestFile {
+	return &combinev1.PullRequestFile{
+		Filename: f.Path, OldPath: f.OldPath, Additions: int32(f.Additions), Deletions: int32(f.Deletions),
+		Status: f.Status, IsBinary: f.IsBinary, IsTruncated: f.IsTruncated,
 	}
-	writeJSON(w, http.StatusOK, files)
 }
 
 // wantsJSONDiff reports whether a diff request asks for the structured
