@@ -468,7 +468,7 @@ func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 				if !slices.Contains(g.caps, capability) || !g.scope.matches(keys, t) {
 					continue
 				}
-				if t.mode == modeAnywhere && !satisfiable(a.Scope, g.grant.GetScope()) {
+				if t.mode == modeAnywhere && !satisfiable(a.scope, g.scope) {
 					continue
 				}
 				source := func(matched string) *policyv1.GrantSource {

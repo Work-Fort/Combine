@@ -62,19 +62,30 @@ func IsScopeKey(key string) bool {
 }
 
 // satisfiable reports whether scopes that all apply can match the same resource,
-// as the contract decides it: patterns for the same key must be equal, or one of
-// them "*".
-func satisfiable(scopes ...map[string]string) bool {
-	merged := map[string]string{}
+// as the contract decides it. Patterns for the same key must be equal, apart from
+// any "*", or one of them is a literal that all others match. So two different
+// wildcard patterns do not count, although some value may match both.
+func satisfiable(scopes ...scopeMatcher) bool {
+	byKey := map[string][]*pattern{}
 	for _, scope := range scopes {
-		for key, pattern := range scope {
-			if key == scopeRepo && !repoTargets.reachedBy(pattern) {
+		for key, p := range scope {
+			if key == scopeRepo && !repoTargets.reachedBy(p.text) {
 				return false
 			}
-			switch have, ok := merged[key]; {
-			case !ok, have == "*":
-				merged[key] = pattern
-			case pattern != "*" && pattern != have:
+			if p.text != "*" {
+				byKey[key] = append(byKey[key], p)
+			}
+		}
+	}
+	for _, patterns := range byKey {
+		// All are compared with one, whatever their order: a literal if there is any.
+		one := patterns[0]
+		if i := slices.IndexFunc(patterns, (*pattern).literal); i >= 0 {
+			one = patterns[i]
+		}
+		literal := one.literal()
+		for _, p := range patterns {
+			if p.text != one.text && (!literal || p.text == scopeSelf || !p.Match(one.text)) {
 				return false
 			}
 		}
