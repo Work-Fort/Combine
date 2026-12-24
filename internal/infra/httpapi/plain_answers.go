@@ -52,7 +52,9 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 
 // nullWhenUnset lists, by message, the fields that are sent as null when unset.
 var nullWhenUnset = map[protoreflect.Name][]protoreflect.Name{
-	"ForgeDesiredSettings": {"branch_rules"},
+	"ForgeDesiredSettings":        {"branch_rules"},
+	"CombineApiKey":               {"expires_at"},
+	"CreateCombineApiKeyResponse": {"expires_at"},
 }
 
 func writePlain(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {

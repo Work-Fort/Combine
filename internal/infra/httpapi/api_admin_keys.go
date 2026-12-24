@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,7 +11,9 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
@@ -56,33 +57,33 @@ func (m keyManager) sees(owner *domain.Identity) bool {
 	return !m.delegated || owner.Type == domain.IdentityTypeAgent
 }
 
-type apiKeyResponse struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Principal string     `json:"principal"`
-	KeyPrefix string     `json:"key_prefix"`
-	Scopes    []string   `json:"scopes"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	CreatedAt time.Time  `json:"created_at"`
-	RevokedAt *time.Time `json:"revoked_at,omitempty"`
-}
-
-type createAPIKeyResponse struct {
-	apiKeyResponse
-	// Key is the plaintext key. It is returned here only.
-	Key string `json:"key"`
-}
-
-func toAPIKeyResponse(k *domain.APIKey, owner *domain.Identity) apiKeyResponse {
-	return apiKeyResponse{
-		ID:        strconv.FormatInt(k.ID, 10),
+func apiKeyToProto(k *domain.APIKey, owner *domain.Identity) *combinev1.CombineApiKey {
+	return &combinev1.CombineApiKey{
+		Id:        strconv.FormatInt(k.ID, 10),
 		Name:      k.Name,
 		Principal: owner.Username,
 		KeyPrefix: k.KeyPrefix,
 		Scopes:    k.Scopes,
-		ExpiresAt: k.ExpiresAt,
-		CreatedAt: k.CreatedAt,
-		RevokedAt: k.RevokedAt,
+		ExpiresAt: plainTimePtr(k.ExpiresAt),
+		CreatedAt: timestamppb.New(k.CreatedAt),
+		RevokedAt: plainTimePtr(k.RevokedAt),
+	}
+}
+
+// createdAPIKeyToProto is apiKeyToProto with the plaintext key, which is
+// returned here only.
+func createdAPIKeyToProto(k *domain.APIKey, owner *domain.Identity, plaintext string) *combinev1.CreateCombineApiKeyResponse {
+	a := apiKeyToProto(k, owner)
+	return &combinev1.CreateCombineApiKeyResponse{
+		Id:        a.Id,
+		Name:      a.Name,
+		Principal: a.Principal,
+		KeyPrefix: a.KeyPrefix,
+		Scopes:    a.Scopes,
+		ExpiresAt: a.ExpiresAt,
+		CreatedAt: a.CreatedAt,
+		RevokedAt: a.RevokedAt,
+		Key:       plaintext,
 	}
 }
 
@@ -163,16 +164,9 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Name      string     `json:"name"`
-		Principal string     `json:"principal"`
-		Scopes    []string   `json:"scopes"`
-		ExpiresAt *time.Time `json:"expires_at"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIKeyBody))
-	// A misspelled expires_at must not create a key that never expires.
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	var req combinev1.CreateCombineApiKeyRequest
+	// Strict: a misspelled expires_at must not create a key that never expires.
+	if err := decodePlainBody(w, r, maxAPIKeyBody, &req, true); err != nil {
 		writeAPIKeyError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -194,7 +188,12 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeAPIKeyError(w, http.StatusForbidden, "policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner scopes require policy:admin")
 		return
 	}
-	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+	var expiresAt *time.Time
+	if req.ExpiresAt != nil {
+		t := req.ExpiresAt.AsTime()
+		expiresAt = &t
+	}
+	if expiresAt != nil && !expiresAt.After(time.Now()) {
 		writeAPIKeyError(w, http.StatusBadRequest, "expires_at must be in the future")
 		return
 	}
@@ -220,7 +219,7 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 			KeyPrefix:  prefix,
 			KeyHash:    hashHex,
 			Scopes:     scopes,
-			ExpiresAt:  req.ExpiresAt,
+			ExpiresAt:  expiresAt,
 		})
 		return err
 	})
@@ -233,7 +232,7 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logAPIKey(r, "API key created", caller.id, owner.Username, key.ID)
-	writeJSON(w, http.StatusCreated, createAPIKeyResponse{apiKeyResponse: toAPIKeyResponse(key, owner), Key: plaintext})
+	writePlain(w, r, http.StatusCreated, createdAPIKeyToProto(key, owner, plaintext))
 }
 
 func handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +249,7 @@ func handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	store := domain.StoreFromContext(ctx)
 	owner, err := store.GetIdentityByUsername(ctx, principal)
 	if errors.Is(err, domain.ErrIdentityNotFound) || err == nil && !caller.sees(owner) {
-		writeJSON(w, http.StatusOK, []apiKeyResponse{})
+		writePlainList(w, r, http.StatusOK, []*combinev1.CombineApiKey{})
 		return
 	}
 	if err != nil {
@@ -262,11 +261,7 @@ func handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		apiKeyFailure(w, r, "failed to list API keys", err)
 		return
 	}
-	resp := make([]apiKeyResponse, 0, len(keys))
-	for _, k := range keys {
-		resp = append(resp, toAPIKeyResponse(k, owner))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, protoList(keys, func(k *domain.APIKey) *combinev1.CombineApiKey { return apiKeyToProto(k, owner) }))
 }
 
 func handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
