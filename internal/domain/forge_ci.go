@@ -210,7 +210,8 @@ type ForgeDispatch struct {
 }
 
 // ForgeCIRerun records one re-run of failed jobs requested through Combine.
-// Seq numbers the re-runs of a head commit from 1.
+// Seq numbers the re-runs of a head commit from 1, with gaps where the forge
+// refused one.
 type ForgeCIRerun struct {
 	RepoID    int64
 	HeadSHA   string
@@ -223,8 +224,10 @@ type ForgeCIRerun struct {
 
 // ForgeCIRerunStore persists re-runs of failed jobs.
 type ForgeCIRerunStore interface {
-	// CountForgeCIReruns returns how often a head commit was re-run.
-	CountForgeCIReruns(ctx context.Context, repoID int64, headSHA string) (int, error)
+	// CountForgeCIReruns returns how often a head commit was re-run and the
+	// highest sequence number in use, 0 if none. Both come from one read, so
+	// that a re-run recorded since then conflicts with maxSeq+1.
+	CountForgeCIReruns(ctx context.Context, repoID int64, headSHA string) (count, maxSeq int, err error)
 	// CreateForgeCIRerun inserts r, returning ErrForgeCIRerunConflict if
 	// its sequence number is taken.
 	CreateForgeCIRerun(ctx context.Context, r *ForgeCIRerun) error

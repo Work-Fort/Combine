@@ -256,15 +256,19 @@ func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID i
 		return nil, err
 	}
 	rec := &domain.ForgeCIRerun{RepoID: repo.ID, HeadSHA: run.HeadSHA, RunID: runID, ActorID: req.ActorID, ActorName: req.ActorName}
+	var reruns int // of the head commit, this one included
 	for attempt := 1; ; attempt++ {
-		n, err := d.store.CountForgeCIReruns(ctx, repo.ID, run.HeadSHA)
+		n, maxSeq, err := d.store.CountForgeCIReruns(ctx, repo.ID, run.HeadSHA)
 		if err != nil {
 			return nil, err
 		}
 		if n >= maxReruns {
 			return nil, &ForgeRerunLimitError{HeadSHA: run.HeadSHA, Count: n, Max: maxReruns}
 		}
-		rec.Seq, rec.CreatedAt = n+1, time.Now().UTC()
+		// A refused re-run leaves a gap, so the count may lag behind the
+		// highest sequence number.
+		reruns = n + 1
+		rec.Seq, rec.CreatedAt = maxSeq+1, time.Now().UTC()
 		err = d.store.CreateForgeCIRerun(ctx, rec)
 		if err == nil {
 			break
@@ -287,5 +291,5 @@ func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID i
 		return nil, err
 	}
 	logger.Info("re-ran failed jobs on the forge")
-	return &ForgeRerunResult{Repo: repo.Name, RunID: runID, HeadSHA: run.HeadSHA, Reruns: rec.Seq, MaxReruns: maxReruns}, nil
+	return &ForgeRerunResult{Repo: repo.Name, RunID: runID, HeadSHA: run.HeadSHA, Reruns: reruns, MaxReruns: maxReruns}, nil
 }

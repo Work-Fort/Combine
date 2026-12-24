@@ -177,7 +177,7 @@ func TestForgeCIAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := st.CountForgeCIReruns(t.Context(), repo.ID, ciTestSHA); err != nil || n != 2 {
+	if n, _, err := st.CountForgeCIReruns(t.Context(), repo.ID, ciTestSHA); err != nil || n != 2 {
 		t.Errorf("recorded re-runs = %d, %v", n, err)
 	}
 
@@ -198,10 +198,20 @@ func TestForgeCIAPI(t *testing.T) {
 		t.Errorf("re-run with a raised limit = %s", resp)
 	}
 	expect(409, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"max_reruns":3`)
+
+	// When re-runs overlap and the forge refuses the earlier one, its sequence
+	// number is freed while the later ones stay. The next re-run still
+	// succeeds, and the limit still counts the recorded re-runs.
+	if err := st.DeleteForgeCIRerun(t.Context(), repo.ID, ciTestSHA, 1); err != nil {
+		t.Fatal(err)
+	}
+	expect(202, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"reruns":3`)
+	expect(409, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"reruns":3`)
+
 	setLimit(200, "root", "0")
 	expect(409, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"max_reruns":0`)
-	if got := f.Reruns(ref); len(got) != 3 {
-		t.Errorf("forge re-runs = %v, want 3", got)
+	if got := f.Reruns(ref); len(got) != 4 {
+		t.Errorf("forge re-runs = %v, want 4", got)
 	}
 
 	// Missing token permissions name the permission, as 424.
