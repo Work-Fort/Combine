@@ -1,14 +1,15 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
-	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/settings"
@@ -31,33 +32,32 @@ func RegisterSettingRoutes(r *mux.Router) {
 	r.HandleFunc("/settings/{key}", handlePutSetting).Methods("PUT")
 }
 
-type settingResponse struct {
-	Key         string               `json:"key"`
-	Value       string               `json:"value"`
-	Source      domain.SettingSource `json:"source"`
-	Default     string               `json:"default"`
-	Description string               `json:"description"`
-	// Error is set if the value in the database is unusable.
-	Error string `json:"error,omitempty"`
-}
+// The codes of a refused settings call, as listed in
+// workfort/combine/v1/settings.proto.
+const (
+	settingCodeInvalidRequest = "invalid_request"
+	settingCodeInvalid        = "invalid_setting"
+	settingCodeForbidden      = "forbidden"
+	settingCodeNotFound       = "setting_not_found"
+	settingCodeInternal       = "internal"
+)
 
-type settingChangeResponse struct {
-	ID         string    `json:"id"`
-	Key        string    `json:"key"`
-	OldValue   string    `json:"old_value"`
-	NewValue   string    `json:"new_value"`
-	ActorID    string    `json:"actor_id"`
-	ActorName  string    `json:"actor_name"`
-	AuthMethod string    `json:"auth_method"`
-	CreatedAt  time.Time `json:"created_at"`
-}
-
-func toSettingResponse(s settings.Setting) settingResponse {
-	resp := settingResponse{Key: s.Key, Value: s.Value, Source: s.Source, Default: s.Default, Description: s.Description}
-	if s.Invalid != nil {
-		resp.Error = "invalid value in the database: " + s.Invalid.Error()
+func settingToProto(s settings.Setting) *combinev1.Setting {
+	out := &combinev1.Setting{
+		Key: s.Key, Value: &s.Value, Source: string(s.Source), Default: &s.Default, Description: s.Description,
+		ValueType: s.Type, AllowedValues: s.AllowedValues,
 	}
-	return resp
+	if s.Invalid != nil {
+		out.Error = "invalid value in the database: " + s.Invalid.Error()
+	}
+	return out
+}
+
+func settingChangeToProto(c *domain.SettingChange) *combinev1.SettingChange {
+	return &combinev1.SettingChange{
+		Id: c.ID, Key: c.Key, OldValue: c.OldValue, NewValue: c.NewValue,
+		ActorId: c.Actor.ID, ActorName: c.Actor.Name, AuthMethod: c.Actor.AuthMethod, CreatedAt: protoTime(c.CreatedAt),
+	}
 }
 
 // authorizePolicyAdmin requires policy:admin. Like the policy API, it denies
@@ -72,6 +72,15 @@ func authorizePolicyAdmin(w http.ResponseWriter, r *http.Request) (auth.Identity
 
 // authorizeGlobal requires one of caps. It denies when no policy is active.
 func authorizeGlobal(w http.ResponseWriter, r *http.Request, caps ...string) (*policyRequest, bool) {
+	req, ok := globalRequest(r, caps...)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+	}
+	return req, ok
+}
+
+// globalRequest is authorizeGlobal without an answer for refused callers.
+func globalRequest(r *http.Request, caps ...string) (*policyRequest, bool) {
 	ctx := r.Context()
 	id, ok := auth.IdentityFromContext(ctx)
 	if provider := policy.ProviderFromContext(ctx); ok && provider != nil {
@@ -81,25 +90,37 @@ func authorizeGlobal(w http.ResponseWriter, r *http.Request, caps ...string) (*p
 			return req, true
 		}
 	}
-	writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 	return nil, false
 }
 
+// authorizeSettings is authorizePolicyAdmin with the settings API's error body.
+func authorizeSettings(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+	req, ok := globalRequest(r, policy.CapPolicyAdmin)
+	if !ok {
+		refuseSetting(w, r, http.StatusForbidden, settingCodeForbidden, "forbidden")
+		return auth.Identity{}, false
+	}
+	return req.id, true
+}
+
+func refuseSetting(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	writeProto(w, r, status, &combinev1.ApiError{Error: msg, Code: code})
+}
+
 func writeSettingError(w http.ResponseWriter, r *http.Request, err error) {
-	status, msg := http.StatusInternalServerError, "failed to access settings"
 	switch {
 	case errors.Is(err, domain.ErrInvalidSetting):
-		status, msg = http.StatusBadRequest, err.Error()
+		refuseSetting(w, r, http.StatusBadRequest, settingCodeInvalid, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
-		status, msg = http.StatusNotFound, "setting not found"
+		refuseSetting(w, r, http.StatusNotFound, settingCodeNotFound, "setting not found")
 	default:
 		log.FromContext(r.Context()).Error("failed to access settings", "err", err)
+		refuseSetting(w, r, http.StatusInternalServerError, settingCodeInternal, "failed to access settings")
 	}
-	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 func handleListSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizePolicyAdmin(w, r); !ok {
+	if _, ok := authorizeSettings(w, r); !ok {
 		return
 	}
 	list, err := backend.FromContext(r.Context()).Settings().List(r.Context())
@@ -107,11 +128,7 @@ func handleListSettings(w http.ResponseWriter, r *http.Request) {
 		writeSettingError(w, r, err)
 		return
 	}
-	resp := make([]settingResponse, 0, len(list))
-	for _, s := range list {
-		resp = append(resp, toSettingResponse(s))
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeProto(w, r, http.StatusOK, &combinev1.ListSettingsResponse{Settings: protoList(list, settingToProto)})
 }
 
 func writeSetting(w http.ResponseWriter, r *http.Request, key string) {
@@ -120,32 +137,36 @@ func writeSetting(w http.ResponseWriter, r *http.Request, key string) {
 		writeSettingError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toSettingResponse(s))
+	writeProto(w, r, http.StatusOK, settingToProto(s))
 }
 
 func handleGetSetting(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizePolicyAdmin(w, r); ok {
+	if _, ok := authorizeSettings(w, r); ok {
 		writeSetting(w, r, mux.Vars(r)["key"])
 	}
 }
 
 func handlePutSetting(w http.ResponseWriter, r *http.Request) {
-	id, ok := authorizePolicyAdmin(w, r)
+	id, ok := authorizeSettings(w, r)
 	if !ok {
 		return
 	}
-	var body struct {
-		Value *string `json:"value"`
+	var req combinev1.UpdateSettingRequest
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSettingBody))
+	if err == nil {
+		// Unlike wire.Unmarshal, this refuses unknown fields: a misspelled one
+		// must not pass for a change.
+		err = protojson.Unmarshal(body, &req)
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSettingBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil || body.Value == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "value is required and must be a string"})
+	// {} and a null value both decode as a missing value. An empty one is a
+	// real value, which clears the setting.
+	if err != nil || req.Value == nil {
+		refuseSetting(w, r, http.StatusBadRequest, settingCodeInvalidRequest, "value is required and must be a string")
 		return
 	}
 	key := mux.Vars(r)["key"]
 	actor := domain.SettingActor{ID: id.Subject, Name: id.CanonicalName(), AuthMethod: id.AuthMethod}
-	if err := backend.FromContext(r.Context()).Settings().Set(r.Context(), actor, map[string]string{key: *body.Value}); err != nil {
+	if err := backend.FromContext(r.Context()).Settings().Set(r.Context(), actor, map[string]string{key: req.GetValue()}); err != nil {
 		writeSettingError(w, r, err)
 		return
 	}
@@ -153,7 +174,7 @@ func handlePutSetting(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListSettingChanges(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizePolicyAdmin(w, r); !ok {
+	if _, ok := authorizeSettings(w, r); !ok {
 		return
 	}
 	changes, err := backend.FromContext(r.Context()).Settings().Changes(r.Context(), maxSettingChanges)
@@ -161,12 +182,5 @@ func handleListSettingChanges(w http.ResponseWriter, r *http.Request) {
 		writeSettingError(w, r, err)
 		return
 	}
-	resp := make([]settingChangeResponse, 0, len(changes))
-	for _, c := range changes {
-		resp = append(resp, settingChangeResponse{
-			ID: c.ID, Key: c.Key, OldValue: c.OldValue, NewValue: c.NewValue,
-			ActorID: c.Actor.ID, ActorName: c.Actor.Name, AuthMethod: c.Actor.AuthMethod, CreatedAt: c.CreatedAt,
-		})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeProto(w, r, http.StatusOK, &combinev1.ListSettingChangesResponse{Changes: protoList(changes, settingChangeToProto)})
 }

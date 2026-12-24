@@ -2,9 +2,11 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
+	"charm.land/log/v2"
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -43,10 +45,19 @@ func managedNetwork(w http.ResponseWriter, r *http.Request) (*network.Service, b
 	return s, true
 }
 
+func writeNetworkError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, domain.ErrInvalidSetting) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	log.FromContext(r.Context()).Error("failed to access network settings", "err", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to access settings"})
+}
+
 func writeNetwork(w http.ResponseWriter, r *http.Request, s *network.Service) {
 	n, err := s.Get(r.Context())
 	if err != nil {
-		writeSettingError(w, r, err)
+		writeNetworkError(w, r, err)
 		return
 	}
 	resp := networkSettings{NoProxy: n.NoProxy, CABundle: n.CABundle}
@@ -89,7 +100,7 @@ func handlePutNetwork(w http.ResponseWriter, r *http.Request) {
 	if err := s.Set(r.Context(), actor, domain.NetworkSettings{
 		HTTPProxy: body.HTTPProxy, HTTPSProxy: body.HTTPSProxy, NoProxy: body.NoProxy, CABundle: body.CABundle,
 	}); err != nil {
-		writeSettingError(w, r, err)
+		writeNetworkError(w, r, err)
 		return
 	}
 	writeNetwork(w, r, s)

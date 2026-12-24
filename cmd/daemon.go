@@ -78,7 +78,6 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
 	cmd.Flags().Int("git-maintenance-workers", 2, "Deprecated: use `combine settings set git_maintenance_workers`. Maximum concurrent workers for background git maintenance")
 	cmd.Flags().String("upstream-sync-schedule", "@every 10m", "Deprecated: use `combine settings set upstream_sync_schedule`. Cron schedule for background inbound sync of repositories whose sync mode is auto (set to disabled to skip)")
-	cmd.Flags().String("upstream-token-file", "", "Deprecated: use `combine settings set upstream_token_files`. Imported once into the database, then ignored. Upstream token files: OWNER=PATH entries and at most one default PATH, comma-separated")
 	cmd.Flags().String("upstream-token-dir", "", "Directory that the files of the upstream_token_files setting must be in (default: secrets in the data path). Only a startup option, so that nobody can widen it at runtime")
 	cmd.Flags().StringSlice("upstream-allowed-hosts", []string{"github.com"}, "Allowlisted upstream hostnames permitted for sync and credential injection")
 	cmd.Flags().Bool("upstream-allow-private", false, "Allow loopback, link-local, RFC1918, and CGNAT upstream URLs")
@@ -192,9 +191,6 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	ctx = backend.WithContext(ctx, be)
 	be.WarmForgeCIStates()
 	if err := be.ReportAccessSettings(ctx); err != nil {
-		return err
-	}
-	if err := importStaticSettings(ctx, cfg, be.Settings()); err != nil {
 		return err
 	}
 	if err := warnStaticSettings(ctx, cfg, be.Settings(), logger); err != nil {
@@ -602,17 +598,6 @@ func localAppOwner(ctx context.Context, cfg *config.Config, store domain.PolicyS
 		logger.Warn("nobody can open apps: the policy did not come from a seed file, and --hive-url is not set")
 	}
 	return owner, err
-}
-
-// importStaticSettings saves startup values that move to the database the first
-// time they are seen, so that the operator can drop them.
-func importStaticSettings(ctx context.Context, cfg *config.Config, s *settings.Service) error {
-	static, ok := cfg.StaticSettings[domain.SettingUpstreamTokenFiles]
-	if !ok {
-		return nil
-	}
-	actor := domain.SettingActor{ID: "startup-import", Name: static.Name, AuthMethod: "startup-import"}
-	return s.Import(ctx, actor, domain.SettingUpstreamTokenFiles, static.Value)
 }
 
 // warnStaticSettings warns about startup values of settings that live in the

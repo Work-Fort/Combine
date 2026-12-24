@@ -17,7 +17,7 @@
     "@solidjs/web": "^2.0.5",
     "@voidable/theme": "0.60.0",
     "@voidable/ui": "0.60.0",
-    "@workfort/proto": "0.15.0",
+    "@workfort/proto": "0.66.0",
     "solid-js": "^2.0.5"
   },
   "devDependencies": {

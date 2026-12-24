@@ -3,11 +3,11 @@ import { createSignal, For, Show, untrack } from 'solid-js';
 import { api } from '../client';
 import { eventValue, listen } from '../lib/events';
 import { createGet } from '../lib/resource';
+import { readSetting, readSettings, type ListSettingsResponse, type Setting } from '../lib/settings';
 import { formatTokenFiles, parseTokenFiles, TOKEN_FILES_KEY, type TokenFile } from '../lib/token-files';
-import type { Setting } from '../types';
 import { describeError, ErrorState, Link, LoadingRows } from './common';
 
-const SOURCE_LABEL: Record<Setting['source'], string> = {
+const SOURCE_LABEL: Record<string, string> = {
   database: 'database',
   flag: 'startup flag',
   environment: 'environment',
@@ -85,7 +85,7 @@ function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }
     setBusy(true);
     setError('');
     try {
-      props.onSaved(await api.put<Setting>(`/settings/${encodeURIComponent(props.setting.key)}`, { value }));
+      props.onSaved(readSetting(await api.put<unknown>(`/settings/${encodeURIComponent(props.setting.key)}`, { value })));
       close();
     } catch (err) {
       setError(describeError(err).detail);
@@ -102,7 +102,7 @@ function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }
           <Show when={props.setting.value} fallback={<span class="cmb-muted">empty</span>}>
             <code>{props.setting.value}</code>
           </Show>
-          <void-button size="sm" aria-label={`Edit ${props.setting.key}`} onClick={() => setDraft(props.setting.value)}>
+          <void-button size="sm" aria-label={`Edit ${props.setting.key}`} onClick={() => setDraft(props.setting.value ?? '')}>
             Edit
           </void-button>
         </div>
@@ -136,7 +136,7 @@ function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }
             />
           }
         >
-          <TokenFileRows value={props.setting.value} disabled={busy()} onChange={setDraft} />
+          <TokenFileRows value={props.setting.value ?? ''} disabled={busy()} onChange={setDraft} />
         </Show>
         <void-button size="sm" variant="filled" disabled={busy()} onClick={() => void save()}>
           {busy() ? 'Saving…' : 'Save'}
@@ -156,8 +156,8 @@ function SettingValue(props: { setting: Setting; onSaved: (s: Setting) => void }
 
 /** The runtime settings of the server. The API requires policy:admin. */
 export function ServerSettings() {
-  const [settings, { mutate, refetch }] = createGet<Setting[]>(() => '/settings');
-  const saved = (next: Setting) => mutate((list) => list?.map((s) => (s.key === next.key ? next : s)));
+  const [settings, { mutate, refetch }] = createGet<ListSettingsResponse>(() => '/settings', readSettings);
+  const saved = (next: Setting) => mutate((list) => list && { ...list, settings: list.settings.map((s) => (s.key === next.key ? next : s)) });
 
   return (
     <void-page width="wide">
@@ -185,7 +185,7 @@ export function ServerSettings() {
               </tr>
             </thead>
             <tbody>
-              <For each={settings()} keyed={(s: Setting) => s.key}>
+              <For each={settings()?.settings} keyed={(s: Setting) => s.key}>
                 {(s) => (
                   <tr>
                     <td>

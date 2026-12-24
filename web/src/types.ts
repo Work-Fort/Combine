@@ -27,17 +27,6 @@ export interface CurrentUser {
   policy_admin: boolean;
 }
 
-/** A server setting that changes at runtime (GET /settings). */
-export interface Setting {
-  key: string;
-  value: string;
-  source: 'database' | 'flag' | 'environment' | 'config_file' | 'default';
-  default: string;
-  description: string;
-  /** Set if the value in the database is unusable. */
-  error?: string;
-}
-
 export interface IdentityRef {
   id: string;
   username: string;

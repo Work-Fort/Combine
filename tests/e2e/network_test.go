@@ -86,7 +86,7 @@ func TestNetworkSettings(t *testing.T) {
 		"COMBINE_OIDC_ISSUER=", "COMBINE_OIDC_CLIENT_ID=", "COMBINE_DEBUG=true",
 		"COMBINE_LOCAL_MODE=true", "COMBINE_SEED_FILE=" + writeLocalSeed(t, "http://"+idp, "http://"+idp+"/jwks", nil),
 		"COMBINE_UPSTREAM_ALLOWED_HOSTS=" + strings.Join([]string{"github.com", unknown, unrouted, api}, ","),
-		"COMBINE_UPSTREAM_TOKEN_FILE=" + tokenFile,
+		"COMBINE_UPSTREAM_TOKEN_DIR=" + dir,
 		"COMBINE_UPSTREAM_GITHUB_API_URL=https://" + api,
 		"SSL_CERT_FILE=" + public.File,
 	})
@@ -100,6 +100,8 @@ func TestNetworkSettings(t *testing.T) {
 		noSecrets(method+" "+path, string(raw))
 		return string(raw)
 	}
+
+	call(200, admin, "PUT", "/settings/upstream_token_files", map[string]any{"value": tokenFile})
 
 	// Only policy:admin may use the API.
 	stranger := sign("uuid-other", "other", "Other", "user")

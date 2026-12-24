@@ -58,10 +58,11 @@ func TestForgeUnavailable(t *testing.T) {
 		"COMBINE_UPSTREAM_ALLOWED_HOSTS=github.com,127.0.0.1",
 		"COMBINE_UPSTREAM_ALLOW_PRIVATE=true",
 		"COMBINE_UPSTREAM_CA_CERT=" + ca,
-		"COMBINE_UPSTREAM_TOKEN_FILE=acme=" + tokenFile,
+		"COMBINE_UPSTREAM_TOKEN_DIR=" + dir,
 		"COMBINE_UPSTREAM_GITHUB_API_URL=" + srv.URL,
 	})
 	admin := d.APIClient(t, "kazw")
+	setTokenFiles(t, admin, "acme="+tokenFile)
 	call := func(method, path string, body any) (int, string) {
 		t.Helper()
 		resp := admin.DoRequest(t, method, path, body)

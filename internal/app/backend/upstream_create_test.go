@@ -70,7 +70,7 @@ func newCreateUpstreamEnv(t *testing.T, forgeOpts ...fake.Option) *createUpstrea
 	be := New(ctx, st, BackendConfig{
 		RepoDir:              filepath.Join(dp, "repos"),
 		DataDir:              dp,
-		Settings:             tokenFileSettings(st, tokenFile),
+		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,
 		UpstreamCACert:       caFile,

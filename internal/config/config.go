@@ -150,7 +150,6 @@ func InitViper() {
 	viper.SetDefault("git.ref_format", gitpkg.RefFormatReftable)
 
 	// Upstream selective sync
-	viper.SetDefault("upstream.token_file", "")
 	viper.SetDefault("upstream.token_dir", "")
 	viper.SetDefault("upstream.allowed_hosts", []string{"github.com"})
 	viper.SetDefault("upstream.allow_private", false)
@@ -229,7 +228,6 @@ func staticSettings(cfg *Config) map[string]domain.StaticSetting {
 		{domain.SettingUpstreamSyncSchedule, "jobs.upstream_sync", cfg.Jobs.UpstreamSync},
 		{domain.SettingMirrorPullSchedule, "jobs.mirror_pull", strings.TrimSpace(cfg.Jobs.MirrorPull)},
 		{domain.SettingGitRefFormat, "git.ref_format", cfg.Git.RefFormat},
-		{domain.SettingUpstreamTokenFiles, "upstream.token_file", cfg.Upstream.TokenFiles.String()},
 	} {
 		if s.value == "" {
 			continue // an empty value has always meant the default
@@ -398,7 +396,6 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"git-maintenance-schedule": "jobs.maintenance",
 		"git-maintenance-workers":  "jobs.maintenance_workers",
 		"upstream-sync-schedule":   "jobs.upstream_sync",
-		"upstream-token-file":      "upstream.token_file",
 		"upstream-token-dir":       "upstream.token_dir",
 		"upstream-allowed-hosts":   "upstream.allowed_hosts",
 		"upstream-allow-private":   "upstream.allow_private",
@@ -504,9 +501,6 @@ type GitConfig struct {
 
 // UpstreamConfig holds server-side upstream Git sync settings.
 type UpstreamConfig struct {
-	// TokenFiles is the deprecated --upstream-token-file. It is imported once
-	// into the database, which then wins.
-	TokenFiles domain.UpstreamTokenFiles
 	// TokenDir is the only directory that token files set at runtime may be
 	// in. It limits what an administrator can have sent as a credential, so
 	// it must stay out of the runtime settings.
@@ -766,10 +760,6 @@ func FromViper() (*Config, error) {
 		maintWorkers = 2
 	}
 
-	upstreamTokenFiles, err := domain.ParseUpstreamTokenFiles(viper.GetString("upstream.token_file"), dataPath)
-	if err != nil {
-		return nil, fmt.Errorf("upstream token file: %w", err)
-	}
 	upstreamTokenDir := strings.TrimSpace(viper.GetString("upstream.token_dir"))
 	if upstreamTokenDir == "" {
 		upstreamTokenDir = "secrets"
@@ -828,7 +818,6 @@ func FromViper() (*Config, error) {
 		Hive:    hiveCfg,
 		Webhook: WebhookConfig{InternalHosts: webhookInternalHosts},
 		Upstream: UpstreamConfig{
-			TokenFiles:   upstreamTokenFiles,
 			TokenDir:     filepath.Clean(upstreamTokenDir),
 			AllowedHosts: upstreamAllowedHosts,
 			AllowPrivate: viper.GetBool("upstream.allow_private"),

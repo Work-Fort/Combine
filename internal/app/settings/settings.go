@@ -52,36 +52,22 @@ func New(store domain.Store, static map[string]domain.StaticSetting, logger *log
 }
 
 // WithUpstreamTokenDir sets the only directory that upstream token files may be
-// in, apart from those given at startup. Without it no others are allowed. It
-// is a startup option on purpose: whoever may change settings must not be able
-// to have other files of the server sent as a credential.
+// in. Without it none are allowed. It is a startup option on purpose: whoever may
+// change settings must not be able to have other files of the server sent as a
+// credential.
 func (s *Service) WithUpstreamTokenDir(dir string) *Service {
 	s.tokenDir = dir
 	return s
 }
 
-// checkTokenPath returns an error if a token file is neither in the token
-// directory nor given at startup.
-func (s *Service) checkTokenPath(path string) error {
-	err := domain.CheckUpstreamTokenPath(path, s.tokenDir)
-	if err == nil {
-		return nil
-	}
-	static, parseErr := domain.ParseUpstreamTokenFiles(s.static[domain.SettingUpstreamTokenFiles].Value, "")
-	if parseErr == nil && slices.Contains(static.Paths(), path) {
-		return nil
-	}
-	return err
-}
-
 // checkTokenFiles checks every path of a registry.
 func (s *Service) checkTokenFiles(value string) error {
-	files, err := domain.ParseUpstreamTokenFiles(value, "")
+	files, err := domain.ParseUpstreamTokenFiles(value)
 	if err != nil {
 		return err
 	}
 	for _, path := range files.Paths() {
-		if err := s.checkTokenPath(path); err != nil {
+		if err := domain.CheckUpstreamTokenPath(path, s.tokenDir); err != nil {
 			return err
 		}
 	}
@@ -101,7 +87,7 @@ func (s *Service) UpstreamTokenFile(ctx context.Context, owner string) (string, 
 	if set.Invalid != nil {
 		return "", fmt.Errorf("setting %s in the database is invalid: %w", key, set.Invalid)
 	}
-	files, err := domain.ParseUpstreamTokenFiles(set.Value, "")
+	files, err := domain.ParseUpstreamTokenFiles(set.Value)
 	if err != nil {
 		return "", fmt.Errorf("setting %s: %w", key, err)
 	}
@@ -109,7 +95,7 @@ func (s *Service) UpstreamTokenFile(ctx context.Context, owner string) (string, 
 	if path == "" {
 		return "", nil
 	}
-	if err := s.checkTokenPath(path); err != nil {
+	if err := domain.CheckUpstreamTokenPath(path, s.tokenDir); err != nil {
 		s.logger.Error("skipping upstream token file", "setting", key, "owner", owner, "err", err)
 		return "", fmt.Errorf("setting %s: %w", key, err)
 	}
@@ -196,39 +182,21 @@ func (s *Service) Set(ctx context.Context, actor domain.SettingActor, values map
 		}
 		parsed[key] = v
 	}
-	return s.save(ctx, actor, parsed, false)
-}
-
-// Import saves a value given at startup, unless the database has one already.
-func (s *Service) Import(ctx context.Context, actor domain.SettingActor, key, value string) error {
-	def, err := definition(key)
-	if err != nil {
-		return err
-	}
-	v, err := def.parse(strings.TrimSpace(value))
-	if err != nil {
-		return fmt.Errorf("%w: %s: %w", domain.ErrInvalidSetting, key, err)
-	}
-	return s.save(ctx, actor, map[string]string{key: v}, true)
+	return s.save(ctx, actor, parsed)
 }
 
 // save stores parsed values and who changed them in one transaction, then
-// applies them. With onlyNew it leaves settings alone that have a value.
-func (s *Service) save(ctx context.Context, actor domain.SettingActor, parsed map[string]string, onlyNew bool) error {
+// applies them.
+func (s *Service) save(ctx context.Context, actor domain.SettingActor, parsed map[string]string) error {
 	keys := slices.Sorted(maps.Keys(parsed))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var saved []string
 	if err := s.store.Transaction(ctx, func(tx domain.Store) error {
-		saved = nil
 		for _, key := range keys {
 			old, err := tx.GetSetting(ctx, key)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return err
-			}
-			if onlyNew && err == nil {
-				continue
 			}
 			if err := tx.SetSetting(ctx, key, parsed[key]); err != nil {
 				return err
@@ -242,13 +210,12 @@ func (s *Service) save(ctx context.Context, actor domain.SettingActor, parsed ma
 			}); err != nil {
 				return err
 			}
-			saved = append(saved, key)
 		}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
-	for _, key := range saved {
+	for _, key := range keys {
 		s.logger.Info("setting changed", "setting", key, "value", parsed[key], "by", actor.Name)
 	}
 

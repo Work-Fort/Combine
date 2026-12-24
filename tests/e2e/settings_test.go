@@ -13,6 +13,15 @@ import (
 	"github.com/Work-Fort/combine-e2e/harness"
 )
 
+// setTokenFiles saves the token files of upstream owners. They must be in the
+// daemon's COMBINE_UPSTREAM_TOKEN_DIR.
+func setTokenFiles(t *testing.T, admin *harness.APIClient, value string) {
+	t.Helper()
+	if code := status(t, admin, "PUT", "/api/v1/settings/upstream_token_files", map[string]any{"value": value}); code != http.StatusOK {
+		t.Fatalf("set token files = %d", code)
+	}
+}
+
 // Settings change through the API, CLI and MCP, and the running daemon follows
 // without a restart.
 func TestSettings(t *testing.T) {
@@ -22,7 +31,6 @@ func TestSettings(t *testing.T) {
 		"COMBINE_JOBS_MAINTENANCE=@every 3h",
 		"COMBINE_GIT_REF_FORMAT=files",
 		"COMBINE_UPSTREAM_TOKEN_DIR=/run/secrets",
-		"COMBINE_UPSTREAM_TOKEN_FILE=Acme=/run/secrets/acme,/run/secrets/default",
 	})
 	root := d.APIClient(t, "root")
 
@@ -52,15 +60,10 @@ func TestSettings(t *testing.T) {
 	if s := get("git_maintenance_workers"); s.Value != "2" || s.Source != "default" {
 		t.Errorf("default = %+v", s)
 	}
-	// The upstream token files are imported into the database, then change there.
-	expectLog("COMBINE_UPSTREAM_TOKEN_FILE is deprecated and ignored")
-	if s := get("upstream_token_files"); s.Value != "acme=/run/secrets/acme,/run/secrets/default" || s.Source != "database" {
-		t.Errorf("imported token files = %+v", s)
-	}
 	if code := put(root, "upstream_token_files", "acme=/run/secrets/acme,KazW=/run/secrets/kazw"); code != http.StatusOK {
 		t.Errorf("change token files = %d", code)
 	}
-	if s := get("upstream_token_files"); s.Value != "acme=/run/secrets/acme,kazw=/run/secrets/kazw" {
+	if s := get("upstream_token_files"); s.Value != "acme=/run/secrets/acme,kazw=/run/secrets/kazw" || s.Source != "database" {
 		t.Errorf("changed token files = %+v", s)
 	}
 	if code := put(root, "upstream_token_files", "acme=secret"); code != http.StatusBadRequest {
@@ -148,19 +151,21 @@ func TestSettings(t *testing.T) {
 		t.Errorf("retention = %+v", s)
 	}
 
-	var changes []struct {
-		Key       string    `json:"key"`
-		NewValue  string    `json:"new_value"`
-		ActorName string    `json:"actor_name"`
-		CreatedAt time.Time `json:"created_at"`
+	var audit struct {
+		Changes []struct {
+			Key       string    `json:"key"`
+			NewValue  string    `json:"new_value"`
+			ActorName string    `json:"actor_name"`
+			CreatedAt time.Time `json:"created_at"`
+		} `json:"changes"`
 	}
-	getJSON(t, root, "/api/v1/settings/changes", &changes)
+	getJSON(t, root, "/api/v1/settings/changes", &audit)
 	by := map[string]string{}
-	for _, c := range changes {
+	for _, c := range audit.Changes {
 		by[c.Key+"="+c.NewValue] = c.ActorName
 	}
 	for change, actor := range map[string]string{
-		"upstream_token_files=acme=/run/secrets/acme,/run/secrets/default": "COMBINE_UPSTREAM_TOKEN_FILE",
+		"upstream_token_files=acme=/run/secrets/acme,kazw=/run/secrets/kazw": "root",
 		"git_ref_format=reftable": "root", "git_maintenance_schedule=@every 45m": "root",
 		"upstream_sync_schedule=@every 20m": "root", "upstream_events_retention_days=7": "offline-admin",
 	} {
