@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
@@ -16,21 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
-
-type redeliveryResponse struct {
-	DeliveryID      uuid.UUID `json:"delivery_id"`
-	RedeliveredFrom uuid.UUID `json:"redelivered_from"`
-	Success         bool      `json:"success"`
-	ResponseStatus  int       `json:"response_status"`
-	Error           string    `json:"error,omitempty"`
-}
-
-type bulkRedeliveryResponse struct {
-	Sent      int `json:"sent"`
-	Skipped   int `json:"skipped"`
-	Failed    int `json:"failed"`
-	Remaining int `json:"remaining"`
-}
 
 // webhookForRedelivery checks the caller's right to manage the webhook in the
 // path and returns its repository and ID. It answers and returns nil if the
@@ -106,11 +92,11 @@ func handleRedeliverWebhookDelivery(w http.ResponseWriter, r *http.Request) {
 		log.FromContext(ctx).Error("failed to redeliver a webhook delivery", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to redeliver"})
 	default:
-		writeJSON(w, http.StatusOK, redeliveryResponse{
-			DeliveryID:      res.ID,
-			RedeliveredFrom: delID,
+		writePlain(w, r, http.StatusOK, &combinev1.RedeliverWebhookResponse{
+			DeliveryId:      res.ID.String(),
+			RedeliveredFrom: delID.String(),
 			Success:         res.Succeeded(),
-			ResponseStatus:  res.ResponseStatus,
+			ResponseStatus:  int32(res.ResponseStatus),
 			Error:           redeliveryError(res.RequestError),
 		})
 	}
@@ -138,11 +124,16 @@ func handleRedeliverFailedWebhookDeliveries(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case err != nil:
 		log.FromContext(ctx).Error("failed to redeliver failed webhook deliveries", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": "stopped before all failed deliveries were sent again",
-			"sent":  res.Sent, "skipped": res.Skipped, "failed": res.Failed, "remaining": res.Remaining,
-		})
+		answer := bulkRedeliveryToProto(res)
+		answer.Error = "stopped before all failed deliveries were sent again"
+		writePlain(w, r, http.StatusInternalServerError, answer)
 	default:
-		writeJSON(w, http.StatusOK, bulkRedeliveryResponse(res))
+		writePlain(w, r, http.StatusOK, bulkRedeliveryToProto(res))
+	}
+}
+
+func bulkRedeliveryToProto(b backend.BulkRedelivery) *combinev1.RedeliverFailedWebhooksResponse {
+	return &combinev1.RedeliverFailedWebhooksResponse{
+		Sent: int32(b.Sent), Skipped: int32(b.Skipped), Failed: int32(b.Failed), Remaining: int32(b.Remaining),
 	}
 }
