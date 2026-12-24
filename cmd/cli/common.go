@@ -10,7 +10,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
 )
@@ -29,25 +31,23 @@ func (o *cliOptions) client() (*apiclient.Client, error) {
 	return apiclient.New(o.clientCfg)
 }
 
-// wireInt is a 64-bit integer of an answer. The Proto form of the repository
-// API writes it as a string, other routes and older servers as a number.
-type wireInt int64
+// messageList reads an answer that is a JSON array of messages.
+type messageList[M proto.Message] []M
 
-func (n *wireInt) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
-		return nil
+func (l *messageList[M]) UnmarshalJSON(data []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return err
 	}
-	text := string(data)
-	if data[0] == '"' {
-		if err := json.Unmarshal(data, &text); err != nil {
+	*l = make(messageList[M], len(items))
+	for i, item := range items {
+		var none M
+		m := none.ProtoReflect().New().Interface().(M)
+		if err := wire.Unmarshal(item, m); err != nil {
 			return err
 		}
+		(*l)[i] = m
 	}
-	v, err := strconv.ParseInt(text, 10, 64)
-	if err != nil {
-		return fmt.Errorf("invalid integer %s", data)
-	}
-	*n = wireInt(v)
 	return nil
 }
 

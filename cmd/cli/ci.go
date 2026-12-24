@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
@@ -42,14 +43,6 @@ func (o *cliOptions) ciClient() (*apiclient.Client, error) {
 	return apiclient.New(cfg)
 }
 
-type ciCheck struct {
-	Name    string  `json:"name"`
-	State   string  `json:"state"`
-	RunID   wireInt `json:"run_id"`
-	JobID   wireInt `json:"job_id"`
-	HTMLURL string  `json:"html_url"`
-}
-
 func newCIChecksCmd(opts *cliOptions) *cobra.Command {
 	var sha string
 	var pr int
@@ -71,15 +64,7 @@ func newCIChecksCmd(opts *cliOptions) *cobra.Command {
 			} else {
 				q.Set("sha", sha)
 			}
-			var res struct {
-				Repo     string `json:"repo"`
-				Upstream string `json:"upstream"`
-				SHA      string `json:"sha"`
-				Summary  struct {
-					Total, Passed, Failed, Pending, Other int
-				} `json:"summary"`
-				Checks []ciCheck `json:"checks"`
-			}
+			var res combinev1.ListCiChecksResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, apiclient.RepoPath(args[0])+"/ci/checks?"+q.Encode(), nil, &res)
 			if err != nil {
 				return err
@@ -91,14 +76,14 @@ func newCIChecksCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(out)
 			_, _ = fmt.Fprintln(tw, "NAME\tSTATE\tRUN\tJOB\tURL")
 			for _, ch := range res.Checks {
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ch.Name, ch.State, idOrDash(ch.RunID), idOrDash(ch.JobID), ch.HTMLURL)
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ch.Name, ch.State, idOrDash(ch.RunId), idOrDash(ch.JobId), ch.HtmlUrl)
 			}
 			if err := tw.Flush(); err != nil {
 				return err
 			}
-			s := res.Summary
+			s := res.GetSummary()
 			_, _ = fmt.Fprintf(out, "%s @ %s: %d checks, %d passed, %d failed, %d pending, %d other\n",
-				res.Upstream, shortSHA(res.SHA), s.Total, s.Passed, s.Failed, s.Pending, s.Other)
+				res.Upstream, shortSHA(res.Sha), s.GetTotal(), s.GetPassed(), s.GetFailed(), s.GetPending(), s.GetOther())
 			return nil
 		},
 	}
@@ -175,12 +160,7 @@ commit may be re-run through Combine is the server setting ci_max_reruns
 			if err != nil {
 				return err
 			}
-			var res struct {
-				RunID     int64  `json:"run_id"`
-				HeadSHA   string `json:"head_sha"`
-				Reruns    int    `json:"reruns"`
-				MaxReruns int    `json:"max_reruns"`
-			}
+			var res combinev1.RerunFailedCiJobsResponse
 			path := apiclient.RepoPath(args[0]) + "/ci/runs/" + strconv.FormatInt(run, 10) + "/rerun-failed"
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path, nil, &res)
 			if err != nil {
@@ -190,7 +170,7 @@ commit may be re-run through Combine is the server setting ci_max_reruns
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
 			_, err = fmt.Fprintf(c.OutOrStdout(), "re-running the failed jobs of run %d (commit %s, re-run %d of %d)\n",
-				res.RunID, shortSHA(res.HeadSHA), res.Reruns, res.MaxReruns)
+				res.RunId, shortSHA(res.HeadSha), res.Reruns, res.MaxReruns)
 			return err
 		},
 	}
@@ -218,10 +198,7 @@ if: always(). The repository's upstream token needs Actions: read and write.`,
 			if err != nil {
 				return err
 			}
-			var res struct {
-				RunID int64 `json:"run_id"`
-				Force bool  `json:"force"`
-			}
+			var res combinev1.CancelCiRunResponse
 			path := apiclient.RepoPath(args[0]) + "/ci/runs/" + strconv.FormatInt(run, 10) + "/cancel"
 			if force {
 				path += "?force=true"
@@ -237,7 +214,7 @@ if: always(). The repository's upstream token needs Actions: read and write.`,
 			if res.Force {
 				verb = "force-cancelling"
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "%s run %d\n", verb, res.RunID)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s run %d\n", verb, res.RunId)
 			return err
 		},
 	}
@@ -279,13 +256,7 @@ check.yml. The repository's upstream token needs Actions: read and write.`,
 			if err != nil {
 				return err
 			}
-			var res struct {
-				Workflow string `json:"workflow"`
-				Ref      string `json:"ref"`
-				RunID    int64  `json:"run_id"`
-				HTMLURL  string `json:"html_url"`
-				Note     string `json:"note"`
-			}
+			var res combinev1.DispatchCiWorkflowResponse
 			path := apiclient.RepoPath(args[0]) + "/ci/workflows/" + url.PathEscape(args[1]) + "/dispatch"
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path, body, &res)
 			if err != nil {
@@ -294,11 +265,11 @@ check.yml. The repository's upstream token needs Actions: read and write.`,
 			if opts.jsonOut {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
-			if res.RunID == 0 {
+			if res.RunId == 0 {
 				_, err = fmt.Fprintf(c.OutOrStdout(), "started %s on %s: %s\n", res.Workflow, res.Ref, res.Note)
 				return err
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "started %s on %s: run %d\n%s\n", res.Workflow, res.Ref, res.RunID, res.HTMLURL)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "started %s on %s: run %d\n%s\n", res.Workflow, res.Ref, res.RunId, res.HtmlUrl)
 			return err
 		},
 	}
@@ -307,11 +278,11 @@ check.yml. The repository's upstream token needs Actions: read and write.`,
 	return cmd
 }
 
-func idOrDash(id wireInt) string {
+func idOrDash(id int64) string {
 	if id == 0 {
 		return "-"
 	}
-	return strconv.FormatInt(int64(id), 10)
+	return strconv.FormatInt(id, 10)
 }
 
 func shortSHA(sha string) string {

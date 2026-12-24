@@ -6,24 +6,11 @@ import (
 	"net/http"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
 )
-
-type repoItem struct {
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	ProjectName string    `json:"project_name"`
-	Private     bool      `json:"private"`
-	Mirror      bool      `json:"mirror"`
-	Hidden      bool      `json:"hidden"`
-	AllowSquash bool      `json:"allow_squash_merge"`
-	AllowMerge  bool      `json:"allow_merge_commit"`
-	AllowRebase bool      `json:"allow_rebase_merge"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
 
 // NewReposCmd returns the Bash-first `combine repos` command group.
 func NewReposCmd() *cobra.Command {
@@ -63,7 +50,7 @@ func newReposListCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []repoItem
+			var items messageList[*combinev1.Repo]
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, "/api/v1/repos", nil, &items)
 			if err != nil {
 				return err
@@ -91,7 +78,7 @@ func newReposGetCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item repoItem
+			var item combinev1.Repo
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, apiclient.RepoPath(args[0]), nil, &item)
 			if err != nil {
 				return err
@@ -101,7 +88,7 @@ func newReposGetCmd(opts *cliOptions) *cobra.Command {
 			}
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintf(tw, "name:\t%s\nprivate:\t%t\nhidden:\t%t\nproject:\t%s\ndescription:\t%s\nallow_squash_merge:\t%t\nallow_merge_commit:\t%t\nallow_rebase_merge:\t%t\n",
-				item.Name, item.Private, item.Hidden, item.ProjectName, item.Description, item.AllowSquash, item.AllowMerge, item.AllowRebase)
+				item.Name, item.Private, item.Hidden, item.ProjectName, item.Description, item.AllowSquashMerge, item.AllowMergeCommit, item.AllowRebaseMerge)
 			return tw.Flush()
 		},
 	}
@@ -161,7 +148,7 @@ import it instead.`,
 				payload["project_name"] = projectName
 			}
 			if upstream == "" {
-				var item repoItem
+				var item combinev1.Repo
 				raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos", payload, &item)
 				if err != nil {
 					return err
@@ -191,10 +178,7 @@ import it instead.`,
 			}
 			addEventFlags(c, payload, events, releaseFlow)
 
-			var resp struct {
-				Repo repoItem               `json:"repo"`
-				Sync upstreamSyncResultItem `json:"sync"`
-			}
+			var resp combinev1.ImportRepoResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos", payload, &resp)
 			if err != nil {
 				return err
@@ -203,7 +187,7 @@ import it instead.`,
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
 			_, err = fmt.Fprintf(c.OutOrStdout(), "created %s (private=%t) tracking new GitHub repository %s (%s)\n",
-				resp.Repo.Name, resp.Repo.Private, upstream, resp.Sync.UpstreamURL)
+				resp.GetRepo().GetName(), resp.GetRepo().GetPrivate(), upstream, resp.GetSync().GetUpstreamUrl())
 			return err
 		},
 	}
@@ -261,7 +245,7 @@ func newReposUpdateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var item repoItem
+			var item combinev1.Repo
 			raw, err := client.DoJSON(c.Context(), http.MethodPatch, apiclient.RepoPath(args[0]), payload, &item)
 			if err != nil {
 				return err
@@ -307,55 +291,6 @@ func newReposDeleteCmd(opts *cliOptions) *cobra.Command {
 			return err
 		},
 	}
-}
-
-type upstreamRefChangeItem struct {
-	Ref    string `json:"ref"`
-	Action string `json:"action"`
-	OldOID string `json:"old_oid,omitempty"`
-	NewOID string `json:"new_oid,omitempty"`
-	Reason string `json:"reason,omitempty"`
-}
-
-type upstreamSyncResultItem struct {
-	Repo        string                  `json:"repo"`
-	UpstreamURL string                  `json:"upstream_url"`
-	DryRun      bool                    `json:"dry_run"`
-	Branches    []upstreamRefChangeItem `json:"branches"`
-	Tags        []upstreamRefChangeItem `json:"tags"`
-}
-
-type upstreamStatusItem struct {
-	Repo           string     `json:"repo"`
-	UpstreamURL    string     `json:"upstream_url"`
-	PublicBranches []string   `json:"public_branches"`
-	PublicTags     []string   `json:"public_tags"`
-	SyncMode       string     `json:"sync_mode"`
-	AllowTrunkPush bool       `json:"allow_trunk_push"`
-	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
-	LastSyncStatus string     `json:"last_sync_status,omitempty"`
-	LastSyncError  string     `json:"last_sync_error,omitempty"`
-
-	AllowTrunkForcePush bool `json:"allow_trunk_force_push"`
-
-	UpstreamEvents  bool   `json:"upstream_events"`
-	ReleaseWorkflow string `json:"release_workflow"`
-	EventSources    []struct {
-		Source     string     `json:"source"`
-		Status     string     `json:"status"`
-		Error      string     `json:"error"`
-		LastPollAt *time.Time `json:"last_poll_at"`
-	} `json:"event_sources"`
-}
-
-type publishBranchResultItem struct {
-	Repo           string `json:"repo"`
-	Branch         string `json:"branch"`
-	UpstreamBranch string `json:"upstream_branch"`
-	Commit         string `json:"commit"`
-	UpstreamURL    string `json:"upstream_url"`
-	DryRun         bool   `json:"dry_run"`
-	Pushed         bool   `json:"pushed"`
 }
 
 // syncModeHelp describes the sync modes for --sync-mode.
@@ -420,10 +355,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 			}
 			addEventFlags(c, payload, events, releaseFlow)
 
-			var resp struct {
-				Repo repoItem               `json:"repo"`
-				Sync upstreamSyncResultItem `json:"sync"`
-			}
+			var resp combinev1.ImportRepoResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, "/api/v1/repos/import", payload, &resp)
 			if err != nil {
 				return err
@@ -432,7 +364,7 @@ func newReposImportCmd(opts *cliOptions) *cobra.Command {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
 			_, err = fmt.Fprintf(c.OutOrStdout(), "imported %s from %s (%d branch(es), %d tag(s))\n",
-				resp.Repo.Name, upstreamURL, len(resp.Sync.Branches), len(resp.Sync.Tags))
+				resp.GetRepo().GetName(), upstreamURL, len(resp.GetSync().GetBranches()), len(resp.GetSync().GetTags()))
 			return err
 		},
 	}
@@ -498,7 +430,7 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 				body = payload
 			}
 
-			var st upstreamStatusItem
+			var st combinev1.RepoUpstream
 			raw, err := client.DoJSON(c.Context(), method, apiclient.RepoPath(args[0])+"/upstream", body, &st)
 			if err != nil {
 				return err
@@ -508,12 +440,12 @@ func newReposUpstreamCmd(opts *cliOptions) *cobra.Command {
 			}
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintf(tw, "repo:\t%s\nupstream_url:\t%s\nsync_mode:\t%s\nallow_trunk_push:\t%t\nallow_trunk_force_push:\t%t\npublic_branches:\t%v\npublic_tags:\t%v\nlast_sync_status:\t%s\n",
-				st.Repo, st.UpstreamURL, st.SyncMode, st.AllowTrunkPush, st.AllowTrunkForcePush, st.PublicBranches, st.PublicTags, st.LastSyncStatus)
+				st.Repo, st.UpstreamUrl, st.SyncMode, st.AllowTrunkPush, st.AllowTrunkForcePush, st.PublicBranches, st.PublicTags, st.LastSyncStatus)
 			_, _ = fmt.Fprintf(tw, "upstream_events:\t%t\nrelease_workflow:\t%s\n", st.UpstreamEvents, st.ReleaseWorkflow)
 			for _, src := range st.EventSources {
 				at := "never"
 				if src.LastPollAt != nil {
-					at = src.LastPollAt.Format(time.RFC3339)
+					at = src.LastPollAt.AsTime().Format(time.RFC3339)
 				}
 				_, _ = fmt.Fprintf(tw, "events[%s]:\t%s at %s %s\n", src.Source, src.Status, at, oneLine(src.Error, 100))
 			}
@@ -542,7 +474,7 @@ func newReposSyncCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res upstreamSyncResultItem
+			var res combinev1.SyncUpstreamResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/sync", map[string]any{
 				"dry_run": dryRun,
 			}, &res)
@@ -555,7 +487,7 @@ func newReposSyncCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintln(tw, "REF\tACTION\tOLD\tNEW")
 			for _, ch := range append(res.Branches, res.Tags...) {
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", ch.Ref, ch.Action, ch.OldOID, ch.NewOID)
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", ch.Ref, ch.Action, ch.OldOid, ch.NewOid)
 			}
 			return tw.Flush()
 		},
@@ -588,7 +520,7 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 			if c.Flags().Changed("force-with-lease") {
 				payload["force_with_lease"] = lease
 			}
-			var res publishBranchResultItem
+			var res combinev1.PublishBranchResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/upstream/publish", payload, &res)
 			if err != nil {
 				return err
@@ -600,7 +532,7 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 			if res.DryRun {
 				action = "dry-run"
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "%s %s:%s -> %s (%s)\n", action, res.Branch, res.Commit, res.UpstreamBranch, res.UpstreamURL)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "%s %s:%s -> %s (%s)\n", action, res.Branch, res.Commit, res.UpstreamBranch, res.UpstreamUrl)
 			return err
 		},
 	}
@@ -608,16 +540,6 @@ func newReposPublishCmd(opts *cliOptions) *cobra.Command {
 	pubCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and resolve without pushing to upstream")
 	pubCmd.Flags().StringVar(&lease, "force-with-lease", "", "Publish a rewritten branch, only if the upstream branch is still at this full commit `SHA`")
 	return pubCmd
-}
-
-type unpublishBranchResultItem struct {
-	Repo           string `json:"repo"`
-	UpstreamBranch string `json:"upstream_branch"`
-	UpstreamURL    string `json:"upstream_url"`
-	Commit         string `json:"commit"`
-	DryRun         bool   `json:"dry_run"`
-	Deleted        bool   `json:"deleted"`
-	AlreadyGone    bool   `json:"already_gone"`
 }
 
 func newReposUnpublishCmd(opts *cliOptions) *cobra.Command {
@@ -644,7 +566,7 @@ func newReposUnpublishCmd(opts *cliOptions) *cobra.Command {
 				"expected_sha":    expected,
 				"dry_run":         dryRun,
 			}
-			var res unpublishBranchResultItem
+			var res combinev1.UnpublishBranchResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, apiclient.RepoPath(args[0])+"/upstream/unpublish", payload, &res)
 			if err != nil {
 				return err
@@ -655,12 +577,12 @@ func newReposUnpublishCmd(opts *cliOptions) *cobra.Command {
 			out := c.OutOrStdout()
 			switch {
 			case res.AlreadyGone:
-				_, err = fmt.Fprintf(out, "already gone: upstream has no branch %s (%s); nothing changed\n", res.UpstreamBranch, res.UpstreamURL)
+				_, err = fmt.Fprintf(out, "already gone: upstream has no branch %s (%s); nothing changed\n", res.UpstreamBranch, res.UpstreamUrl)
 			case res.DryRun:
-				_, err = fmt.Fprintf(out, "dry-run: would delete %s at %s (%s)\n", res.UpstreamBranch, res.Commit, res.UpstreamURL)
+				_, err = fmt.Fprintf(out, "dry-run: would delete %s at %s (%s)\n", res.UpstreamBranch, res.Commit, res.UpstreamUrl)
 			default:
 				_, err = fmt.Fprintf(out, "deleted %s at %s (%s)\nrestore with: combine repos publish %s <branch> --as %s (from a Combine branch at %s)\n",
-					res.UpstreamBranch, res.Commit, res.UpstreamURL, args[0], res.UpstreamBranch, res.Commit)
+					res.UpstreamBranch, res.Commit, res.UpstreamUrl, args[0], res.UpstreamBranch, res.Commit)
 			}
 			return err
 		},

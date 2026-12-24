@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
@@ -170,6 +172,7 @@ func (c *Client) DoWithHeaders(ctx context.Context, method, reqPath string, body
 }
 
 // DoJSON executes a request, returns *APIError on status >= 400, and decodes JSON into out when non-nil.
+// A Proto message is decoded with the wire helpers.
 func (c *Client) DoJSON(ctx context.Context, method, reqPath string, body, out any) ([]byte, error) {
 	respBody, status, err := c.Do(ctx, method, reqPath, body)
 	if err != nil {
@@ -187,7 +190,12 @@ func (c *Client) DoJSON(ctx context.Context, method, reqPath string, body, out a
 		}
 	}
 	if out != nil && len(bytes.TrimSpace(respBody)) > 0 {
-		if err := json.Unmarshal(respBody, out); err != nil {
+		if m, ok := out.(proto.Message); ok {
+			err = wire.Unmarshal(respBody, m)
+		} else {
+			err = json.Unmarshal(respBody, out)
+		}
+		if err != nil {
 			return respBody, fmt.Errorf("decode response: %w", err)
 		}
 	}

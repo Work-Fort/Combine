@@ -5,44 +5,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
 )
-
-type pullRequestItem struct {
-	Number       wireInt      `json:"number"`
-	Title        string       `json:"title"`
-	Body         string       `json:"body"`
-	SourceBranch string       `json:"source_branch"`
-	TargetBranch string       `json:"target_branch"`
-	Status       string       `json:"status"`
-	MergeMethod  *string      `json:"merge_method,omitempty"`
-	Mergeable    *bool        `json:"mergeable,omitempty"`
-	Author       identityRef  `json:"author"`
-	MergedBy     *identityRef `json:"merged_by,omitempty"`
-	Assignee     *identityRef `json:"assignee,omitempty"`
-	CreatedAt    time.Time    `json:"created_at"`
-	UpdatedAt    time.Time    `json:"updated_at"`
-	MergedAt     *time.Time   `json:"merged_at,omitempty"`
-	ClosedAt     *time.Time   `json:"closed_at,omitempty"`
-}
-
-type prCommitItem struct {
-	SHA     string    `json:"sha"`
-	Message string    `json:"message"`
-	Author  string    `json:"author"`
-	Date    time.Time `json:"date"`
-}
-
-type prChangedFile struct {
-	Filename  string `json:"filename"`
-	Additions int    `json:"additions"`
-	Deletions int    `json:"deletions"`
-	Status    string `json:"status"`
-}
 
 // NewPRsCmd returns the Bash-first `combine prs` command group.
 func NewPRsCmd() *cobra.Command {
@@ -86,7 +54,7 @@ func newPRsListCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []pullRequestItem
+			var items messageList[*combinev1.PullRequest]
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &items)
 			if err != nil {
 				return err
@@ -98,7 +66,7 @@ func newPRsListCmd(opts *cliOptions) *cobra.Command {
 			_, _ = fmt.Fprintln(tw, "NUMBER\tSTATUS\tHEAD -> BASE\tAUTHOR\tTITLE")
 			for _, pr := range items {
 				_, _ = fmt.Fprintf(tw, "#%d\t%s\t%s -> %s\t%s\t%s\n",
-					pr.Number, pr.Status, pr.SourceBranch, pr.TargetBranch, pr.Author.Username, oneLine(pr.Title, 60))
+					pr.Number, pr.Status, pr.SourceBranch, pr.TargetBranch, pr.Author.GetUsername(), oneLine(pr.Title, 60))
 			}
 			return tw.Flush()
 		},
@@ -121,7 +89,7 @@ func newPRsGetCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var pr pullRequestItem
+			var pr combinev1.PullRequest
 			reqPath := fmt.Sprintf("%s/pulls/%d", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &pr)
 			if err != nil {
@@ -136,7 +104,7 @@ func newPRsGetCmd(opts *cliOptions) *cobra.Command {
 				mergeableStr = fmt.Sprintf("%t", *pr.Mergeable)
 			}
 			_, _ = fmt.Fprintf(tw, "#%d %s\nstatus:\t%s\nbranches:\t%s -> %s\nauthor:\t%s\nmergeable:\t%s\n",
-				pr.Number, pr.Title, pr.Status, pr.SourceBranch, pr.TargetBranch, pr.Author.Username, mergeableStr)
+				pr.Number, pr.Title, pr.Status, pr.SourceBranch, pr.TargetBranch, pr.Author.GetUsername(), mergeableStr)
 			if err := tw.Flush(); err != nil {
 				return err
 			}
@@ -183,7 +151,7 @@ func newPRsCreateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var pr pullRequestItem
+			var pr combinev1.PullRequest
 			reqPath := apiclient.RepoPath(args[0]) + "/pulls"
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, reqPath, payload, &pr)
 			if err != nil {
@@ -243,7 +211,7 @@ func newPRsUpdateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var pr pullRequestItem
+			var pr combinev1.PullRequest
 			reqPath := fmt.Sprintf("%s/pulls/%d", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodPatch, reqPath, payload, &pr)
 			if err != nil {
@@ -292,7 +260,7 @@ func newPRsMergeCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var pr pullRequestItem
+			var pr combinev1.PullRequest
 			reqPath := fmt.Sprintf("%s/pulls/%d/merge", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, reqPath, payload, &pr)
 			if err != nil {
@@ -352,7 +320,7 @@ func newPRsCommitsCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []prCommitItem
+			var items messageList[*combinev1.RepoCommit]
 			reqPath := fmt.Sprintf("%s/pulls/%d/commits", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &items)
 			if err != nil {
@@ -364,7 +332,7 @@ func newPRsCommitsCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintln(tw, "SHA\tAUTHOR\tMESSAGE")
 			for _, it := range items {
-				shortSHA := it.SHA
+				shortSHA := it.Sha
 				if len(shortSHA) > 12 {
 					shortSHA = shortSHA[:12]
 				}
@@ -389,7 +357,7 @@ func newPRsFilesCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var items []prChangedFile
+			var items messageList[*combinev1.PullRequestFile]
 			reqPath := fmt.Sprintf("%s/pulls/%d/files", apiclient.RepoPath(args[0]), num)
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &items)
 			if err != nil {

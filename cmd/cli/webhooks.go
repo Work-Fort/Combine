@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
@@ -80,12 +81,7 @@ func redeliverOne(c *cobra.Command, opts *cliOptions, cfg apiclient.Config, path
 	if err != nil {
 		return err
 	}
-	var res struct {
-		DeliveryID     string `json:"delivery_id"`
-		Success        bool   `json:"success"`
-		ResponseStatus int    `json:"response_status"`
-		Error          string `json:"error"`
-	}
+	var res combinev1.RedeliverWebhookResponse
 	raw, err := client.DoJSON(c.Context(), http.MethodPost, path, nil, &res)
 	if err != nil {
 		return err
@@ -100,12 +96,12 @@ func redeliverOne(c *cobra.Command, opts *cliOptions, cfg apiclient.Config, path
 		if reason == "" {
 			reason = fmt.Sprintf("the receiver answered %d", res.ResponseStatus)
 		}
-		return fmt.Errorf("delivery %s failed: %s", res.DeliveryID, reason)
+		return fmt.Errorf("delivery %s failed: %s", res.DeliveryId, reason)
 	}
 	if opts.jsonOut {
 		return nil
 	}
-	_, err = fmt.Fprintf(c.OutOrStdout(), "sent as delivery %s: the receiver answered %d\n", res.DeliveryID, res.ResponseStatus)
+	_, err = fmt.Fprintf(c.OutOrStdout(), "sent as delivery %s: the receiver answered %d\n", res.DeliveryId, res.ResponseStatus)
 	return err
 }
 
@@ -114,12 +110,7 @@ func redeliverFailed(c *cobra.Command, opts *cliOptions, cfg apiclient.Config, p
 	if err != nil {
 		return err
 	}
-	var res struct {
-		Sent      int `json:"sent"`
-		Skipped   int `json:"skipped"`
-		Failed    int `json:"failed"`
-		Remaining int `json:"remaining"`
-	}
+	var res combinev1.RedeliverFailedWebhooksResponse
 	raw, err := client.DoJSON(c.Context(), http.MethodPost, path, nil, &res)
 	if err != nil {
 		return err

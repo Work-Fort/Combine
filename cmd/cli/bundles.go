@@ -1,12 +1,13 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
 )
@@ -54,25 +55,15 @@ func NewBundlesCmd() *cobra.Command {
 }
 
 func showBundleCleanup(out io.Writer, raw []byte) error {
-	var resp struct {
-		DryRun     bool   `json:"dry_run"`
-		FreedBytes uint64 `json:"freed_bytes"`
-		Removed    []struct {
-			ProjectID  string    `json:"project_id"`
-			AppID      string    `json:"app_id"`
-			Digest     string    `json:"digest"`
-			UploadedAt time.Time `json:"uploaded_at"`
-			FreedBytes uint64    `json:"freed_bytes"`
-		} `json:"removed"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
+	var resp combinev1.CleanUpWebBundlesResponse
+	if err := wire.Unmarshal(raw, &resp); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	if len(resp.Removed) > 0 {
 		w := newTabWriter(out)
 		fmt.Fprintln(w, "PROJECT\tAPP\tDIGEST\tUPLOADED\tFREES")
 		for _, b := range resp.Removed {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", b.ProjectID, b.AppID, b.Digest, b.UploadedAt.Format(time.RFC3339), humanize.IBytes(b.FreedBytes))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", b.ProjectId, b.AppId, b.Digest, b.UploadedAt.AsTime().Format(time.RFC3339), humanize.IBytes(uint64(b.FreedBytes)))
 		}
 		if err := w.Flush(); err != nil {
 			return err
@@ -82,6 +73,6 @@ func showBundleCleanup(out io.Writer, raw []byte) error {
 	if resp.DryRun {
 		verb = "Would remove"
 	}
-	_, err := fmt.Fprintf(out, "%s %d web bundles, freeing %s.\n", verb, len(resp.Removed), humanize.IBytes(resp.FreedBytes))
+	_, err := fmt.Fprintf(out, "%s %d web bundles, freeing %s.\n", verb, len(resp.Removed), humanize.IBytes(uint64(resp.FreedBytes)))
 	return err
 }

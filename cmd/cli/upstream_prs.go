@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
@@ -44,25 +45,7 @@ merging pr:merge, on the pull request's target branch.`,
 	return cmd
 }
 
-type upstreamPR struct {
-	Number         wireInt `json:"number"`
-	Title          string  `json:"title"`
-	State          string  `json:"state"`
-	Merged         bool    `json:"merged"`
-	Draft          bool    `json:"draft"`
-	Author         string  `json:"author"`
-	SourceBranch   string  `json:"source_branch"`
-	TargetBranch   string  `json:"target_branch"`
-	HeadSHA        string  `json:"head_sha"`
-	MergeSHA       string  `json:"merge_sha"`
-	URL            string  `json:"url"`
-	HeadRepo       string  `json:"head_repo"`
-	Mergeable      *bool   `json:"mergeable"`
-	MergeableState string  `json:"mergeable_state"`
-	Body           string  `json:"body"`
-}
-
-func (p upstreamPR) status() string {
+func upstreamPRStatus(p *combinev1.UpstreamPullRequest) string {
 	switch {
 	case p.Merged:
 		return "merged"
@@ -91,11 +74,7 @@ func newUpstreamPRsListCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var res struct {
-				Upstream     string       `json:"upstream"`
-				State        string       `json:"state"`
-				PullRequests []upstreamPR `json:"pull_requests"`
-			}
+			var res combinev1.ListUpstreamPullRequestsResponse
 			path := apiclient.RepoPath(args[0]) + "/upstream/prs"
 			if state != "" {
 				path += "?" + url.Values{"state": {state}}.Encode()
@@ -110,7 +89,7 @@ func newUpstreamPRsListCmd(opts *cliOptions) *cobra.Command {
 			tw := newTabWriter(c.OutOrStdout())
 			_, _ = fmt.Fprintln(tw, "NUMBER\tSTATE\tAUTHOR\tBRANCH\tHEAD\tTITLE")
 			for _, p := range res.PullRequests {
-				_, _ = fmt.Fprintf(tw, "#%d\t%s\t%s\t%s -> %s\t%s\t%s\n", p.Number, p.status(), p.Author, p.SourceBranch, p.TargetBranch, shortSHA(p.HeadSHA), p.Title)
+				_, _ = fmt.Fprintf(tw, "#%d\t%s\t%s\t%s -> %s\t%s\t%s\n", p.Number, upstreamPRStatus(p), p.Author, p.SourceBranch, p.TargetBranch, shortSHA(p.HeadSha), p.Title)
 			}
 			return tw.Flush()
 		},
@@ -133,7 +112,7 @@ func newUpstreamPRsGetCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var p upstreamPR
+			var p combinev1.UpstreamPullRequest
 			raw, err := client.DoJSON(c.Context(), http.MethodGet, path, nil, &p)
 			if err != nil {
 				return err
@@ -143,16 +122,16 @@ func newUpstreamPRsGetCmd(opts *cliOptions) *cobra.Command {
 			}
 			out := c.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "#%d %s\n", p.Number, p.Title)
-			_, _ = fmt.Fprintf(out, "State:   %s\n", p.status())
+			_, _ = fmt.Fprintf(out, "State:   %s\n", upstreamPRStatus(&p))
 			_, _ = fmt.Fprintf(out, "Author:  %s\n", p.Author)
 			from := p.SourceBranch
 			if p.HeadRepo != "" {
 				from = p.HeadRepo + ":" + p.SourceBranch
 			}
 			_, _ = fmt.Fprintf(out, "Branch:  %s -> %s\n", from, p.TargetBranch)
-			_, _ = fmt.Fprintf(out, "Head:    %s\n", p.HeadSHA)
-			if p.MergeSHA != "" {
-				_, _ = fmt.Fprintf(out, "Merge:   %s\n", p.MergeSHA)
+			_, _ = fmt.Fprintf(out, "Head:    %s\n", p.HeadSha)
+			if p.MergeSha != "" {
+				_, _ = fmt.Fprintf(out, "Merge:   %s\n", p.MergeSha)
 			}
 			if p.Mergeable != nil || p.MergeableState != "" {
 				m := "unknown"
@@ -161,7 +140,7 @@ func newUpstreamPRsGetCmd(opts *cliOptions) *cobra.Command {
 				}
 				_, _ = fmt.Fprintf(out, "Mergeable: %s (%s)\n", m, p.MergeableState)
 			}
-			_, _ = fmt.Fprintf(out, "URL:     %s\n", p.URL)
+			_, _ = fmt.Fprintf(out, "URL:     %s\n", p.Url)
 			if p.Body != "" {
 				_, _ = fmt.Fprintf(out, "\n%s\n", p.Body)
 			}
@@ -202,11 +181,7 @@ Combine's audit log only, never on the forge.`,
 			setIf(payload, "body", body)
 			setIf(payload, "head_sha", headSHA)
 			setIf(payload, "on_behalf_of", onBehalfOf)
-			var res struct {
-				ID    wireInt `json:"id"`
-				State string  `json:"state"`
-				URL   string  `json:"url"`
-			}
+			var res combinev1.ReviewUpstreamPullRequestResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path+"/review", payload, &res)
 			if err != nil {
 				return err
@@ -214,7 +189,7 @@ Combine's audit log only, never on the forge.`,
 			if opts.jsonOut {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "review %d on #%s: %s %s\n", res.ID, args[1], res.State, res.URL)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "review %d on #%s: %s %s\n", res.Id, args[1], res.State, res.Url)
 			return err
 		},
 	}
@@ -259,18 +234,7 @@ Combine's audit log only, never on the forge.`,
 			if deleteBranch {
 				payload["delete_branch"] = true
 			}
-			var res struct {
-				SHA                 string    `json:"sha"`
-				AlreadyMerged       bool      `json:"already_merged"`
-				Upstream            string    `json:"upstream"`
-				MergeMethod         string    `json:"merge_method"`
-				TargetBranch        string    `json:"target_branch"`
-				BaseSynced          bool      `json:"base_synced"`
-				BranchDeleted       bool      `json:"branch_deleted"`
-				BranchDeleteWarning string    `json:"branch_delete_warning"`
-				LocalPRsMerged      []wireInt `json:"local_pull_requests_merged"`
-				LocalBranchDeleted  bool      `json:"local_branch_deleted"`
-			}
+			var res combinev1.MergeUpstreamPullRequestResponse
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path+"/merge", payload, &res)
 			if err != nil {
 				return err
@@ -287,7 +251,7 @@ Combine's audit log only, never on the forge.`,
 			if res.MergeMethod != "" {
 				how = " (" + res.MergeMethod + ")"
 			}
-			_, _ = fmt.Fprintf(out, "%s #%s %s into %s%s as %s\n", res.Upstream, args[1], verb, res.TargetBranch, how, shortSHA(res.SHA))
+			_, _ = fmt.Fprintf(out, "%s #%s %s into %s%s as %s\n", res.Upstream, args[1], verb, res.TargetBranch, how, shortSHA(res.Sha))
 			if res.BaseSynced {
 				_, _ = fmt.Fprintf(out, "synced %s from upstream\n", res.TargetBranch)
 			}
@@ -300,7 +264,7 @@ Combine's audit log only, never on the forge.`,
 			if res.LocalBranchDeleted {
 				_, _ = fmt.Fprintln(out, "deleted the local source branch")
 			}
-			for _, n := range res.LocalPRsMerged {
+			for _, n := range res.LocalPullRequestsMerged {
 				_, _ = fmt.Fprintf(out, "marked local pull request #%d merged\n", n)
 			}
 			return nil
@@ -333,7 +297,7 @@ func newUpstreamPRsCloseCmd(opts *cliOptions) *cobra.Command {
 			payload := map[string]any{}
 			setIf(payload, "comment", comment)
 			setIf(payload, "on_behalf_of", onBehalfOf)
-			var p upstreamPR
+			var p combinev1.UpstreamPullRequest
 			raw, err := client.DoJSON(c.Context(), http.MethodPost, path+"/close", payload, &p)
 			if err != nil {
 				return err
@@ -341,7 +305,7 @@ func newUpstreamPRsCloseCmd(opts *cliOptions) *cobra.Command {
 			if opts.jsonOut {
 				return writeJSONBytes(c.OutOrStdout(), raw)
 			}
-			_, err = fmt.Fprintf(c.OutOrStdout(), "#%d %s: %s\n", p.Number, p.status(), p.URL)
+			_, err = fmt.Fprintf(c.OutOrStdout(), "#%d %s: %s\n", p.Number, upstreamPRStatus(&p), p.Url)
 			return err
 		},
 	}
