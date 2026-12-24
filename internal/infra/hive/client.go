@@ -64,6 +64,9 @@ func NewClient(cfg Config) (*Client, error) {
 type directory struct {
 	etag  string
 	teams []domain.Team
+	// repeated describes the projects that one team lists more than once.
+	// teams has each of them once.
+	repeated []string
 }
 
 // fetch returns the current directory, or nil if it still has the given ETag.
@@ -129,6 +132,7 @@ func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, erro
 // without a count it must not read as "no teams". A Hive that does not send
 // projects yet looks like one whose teams own none. A project that several teams
 // list is no reason to stop every team update: policy.NewTeams gives it no owner.
+// Neither is one that a team lists more than once: only its first entry is kept.
 func parseDirectory(body []byte) (*directory, error) {
 	var doc hivev1.TeamDirectory
 	if err := wire.Unmarshal(body, &doc); err != nil {
@@ -161,7 +165,7 @@ func parseDirectory(body []byte) (*directory, error) {
 			Members:  make([]domain.TeamMember, 0, len(t.GetMembers())),
 			Projects: make([]domain.TeamProject, 0, len(t.GetProjects())),
 		}
-		projects := map[string]bool{}
+		projects := map[string]int{} // project ID to number of entries
 		for j, m := range t.GetMembers() {
 			p := domain.Principal{Kind: m.GetKind(), ID: m.GetPrincipal()}
 			if !p.Valid() || strings.TrimSpace(p.ID) != p.ID {
@@ -170,14 +174,17 @@ func parseDirectory(body []byte) (*directory, error) {
 			team.Members = append(team.Members, domain.TeamMember{Principal: p, Username: m.GetUsername()})
 		}
 		for j, p := range t.GetProjects() {
-			switch id := p.GetId(); {
-			case id == "" || strings.TrimSpace(id) != id:
+			id := p.GetId()
+			if id == "" || strings.TrimSpace(id) != id {
 				return nil, fmt.Errorf("malformed hive response: team %q: projects[%d]: missing or invalid id", t.GetSlug(), j)
-			case projects[id]:
-				return nil, fmt.Errorf("malformed hive response: team %q: duplicate project %q", t.GetSlug(), id)
 			}
-			projects[p.GetId()] = true
-			team.Projects = append(team.Projects, domain.TeamProject{ID: p.GetId(), Name: p.GetName()})
+			projects[id]++
+			switch projects[id] {
+			case 1:
+				team.Projects = append(team.Projects, domain.TeamProject{ID: id, Name: p.GetName()})
+			case 2:
+				out.repeated = append(out.repeated, fmt.Sprintf("%s (team %s)", id, t.GetSlug()))
+			}
 		}
 		out.teams = append(out.teams, team)
 	}
