@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -58,9 +61,9 @@ func TestNetworkAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := expect(200, "kazw", "PUT", string(body))
-	var got networkSettings
-	if err := json.Unmarshal([]byte(saved), &got); err != nil || got != (networkSettings{
-		HTTPProxy: "http://proxy:3128", HTTPSProxy: "http://proxy:3128", HTTPSProxyHasCreds: true, NoProxy: "corp.example", CABundle: cert,
+	var got combinev1.UpstreamNetworkSettings
+	if err := wire.Unmarshal([]byte(saved), &got); err != nil || !proto.Equal(&got, &combinev1.UpstreamNetworkSettings{
+		HttpProxy: "http://proxy:3128", HttpsProxy: "http://proxy:3128", HttpsProxyHasCredentials: true, NoProxy: "corp.example", CaBundle: cert,
 	}) {
 		t.Errorf("saved = %s, %v", saved, err)
 	}

@@ -45,6 +45,7 @@ var typedBodies = map[string]proto.Message{
 	"PATCH /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}":                  &combinev1.UpdateRepoWebhookRequest{},
 	"PUT /api/v1/repos/{repo:.+}/forge/desired":                           &combinev1.SetForgeDesiredRequest{},
 	"POST /api/v1/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch": &combinev1.DispatchCiWorkflowRequest{},
+	"PUT /api/v1/network":                                                 &combinev1.UpstreamNetworkSettings{},
 	"POST /api/v1/api-keys":                                               &combinev1.CreateCombineApiKeyRequest{},
 	"POST /api/v1/user/tokens":                                            &combinev1.CreateUserTokenRequest{},
 	"POST /api/v1/user/keys":                                              &combinev1.AddUserSshKeyRequest{},
@@ -80,7 +81,6 @@ var untypedBodies = []string{
 	"POST /api/v1/policy/rules",
 	"PUT /api/v1/policy/rules/{index:[0-9]+}",
 	"PUT /api/v1/settings/{key}",
-	"PUT /api/v1/network",
 }
 
 // apiRoutes lists the routes under /api/v1/ as "METHOD path", without GET and
