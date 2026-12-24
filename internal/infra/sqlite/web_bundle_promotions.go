@@ -69,6 +69,9 @@ func listLiveWebBundlesOfAll(ctx context.Context, q querier, channel string) ([]
 		   b.manifest -> '$.launch',
 		   COALESCE((SELECT v.visibility FROM web_bundle_visibility v
 		     WHERE v.project_id = p.project_id AND v.app_id = p.app_id AND v.channel = p.channel
+		     ORDER BY v.revision DESC LIMIT 1), ''),
+		   COALESCE((SELECT v.kind FROM web_bundle_visibility v
+		     WHERE v.project_id = p.project_id AND v.app_id = p.app_id AND v.channel = p.channel
 		     ORDER BY v.revision DESC LIMIT 1), '')
 		 FROM web_bundle_promotions p
 		 JOIN web_bundles b ON b.project_id = p.project_id AND b.digest = p.digest
@@ -84,7 +87,7 @@ func listLiveWebBundlesOfAll(ctx context.Context, q querier, channel string) ([]
 		var b domain.LiveWebBundle
 		var at int64
 		if err := rows.Scan(&b.ProjectID, &b.AppID, &b.Channel, &b.Revision, &b.SourceSHA, &b.Digest, &b.PromotedBy, &at,
-			&b.Launch, &b.Visibility); err != nil {
+			&b.Launch, &b.Visibility, &b.Kind); err != nil {
 			return nil, fmt.Errorf("scan live web bundle: %w", err)
 		}
 		b.PromotedAt = time.Unix(at, 0).UTC()

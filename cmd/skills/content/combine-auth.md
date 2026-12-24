@@ -204,7 +204,7 @@ The `hive-bundles` check of `GET /v1/health` shows the age of the copy. The log 
 
 A person who signed in through OIDC may open an app if they are a member of the Hive team that owns the app's project. Policy rules, super admin rights and API keys do not count.
 
-- The team can open a channel of an app to every signed-in user: `POST /api/v1/bundles/visibility` with `visibility` set to `signed_in`, or `team` (the default) to close it. That covers the builds that are or were promoted on that channel, never other builds or channels. Any member can change it, only with their own sign-in.
+- The team can open a channel of an app to every signed-in user: `POST /api/v1/bundles/visibility` with `visibility` set to `signed_in`, or `team` (the default) to close it. That covers the builds that are or were promoted on that channel, never other builds or channels. Only a release channel can be `signed_in`: `live` is one, any other channel is a test channel until the team sends `kind` (`WEB_BUNDLE_CHANNEL_KIND_RELEASE` or `WEB_BUNDLE_CHANNEL_KIND_TEST`; left out, it stays) in the same call. What would leave a test channel open gets `409 test_channel`. Any member can change it, only with their own sign-in.
 - Projects are matched by Hive project ID, never by name. A project that Hive does not list looks the same as one the user has no access to.
 - Access follows the team sync above: a removed member loses it at the next sync, and a copy older than `hive_team_stale_after` gives none. Without `--hive-url` nobody may open an app.
 - With `--local-mode` and no `--hive-url`, `human.sub` from the seed counts as a member of every team, and nobody else as a member of any.
