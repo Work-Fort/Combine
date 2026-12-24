@@ -450,9 +450,6 @@ interface FileDiffProps {
 /** How long the copy button shows whether the path was copied. */
 const COPY_RESULT_MS = 2000;
 
-/** Pointer travel, in pixels, from which a press on the title is a text selection. */
-const DRAG_DISTANCE = 4;
-
 function FileDiff(props: FileDiffProps) {
   const [copyResult, setCopyResult] = createSignal<'Copied' | 'Copy failed' | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -461,14 +458,6 @@ function FileDiff(props: FileDiffProps) {
     disposed = true;
     clearTimeout(copyTimer);
   });
-  // Selecting the path by dragging ends in a click, which must not toggle the file.
-  let pressed = { x: 0, y: 0 };
-  const onTitlePress = (e: MouseEvent) => {
-    pressed = { x: e.clientX, y: e.clientY };
-  };
-  const onTitleClick = (e: MouseEvent) => {
-    if (e.detail > 0 && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) >= DRAG_DISTANCE) e.stopPropagation();
-  };
   const copyPath = async () => {
     // Nothing may be awaited before copyText: webviews only allow the
     // clipboard while the click is being handled.
@@ -575,12 +564,7 @@ function FileDiff(props: FileDiffProps) {
         }, { descendants: true }),
       ]}
     >
-      <void-diff-title
-        ref={[
-          listen('mousedown', onTitlePress, { descendants: true }),
-          listen('click', onTitleClick, { descendants: true }),
-        ]}
-      >
+      <void-diff-title>
         <Show when={props.file.old_path && props.file.old_path !== props.file.path}>
           <span class="cmb-muted">{props.file.old_path} → </span>
         </Show>
