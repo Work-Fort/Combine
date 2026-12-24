@@ -102,7 +102,6 @@ func TestParseProjects(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"no ID": directoryJSON(t, "e", project("")), "padded ID": directoryJSON(t, "e", project(" prj_1")),
-		"twice": directoryJSON(t, "e", project("prj_1", "prj_1")),
 	} {
 		if _, err := parseDirectory([]byte(body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -167,4 +166,67 @@ func TestSyncSharedProject(t *testing.T) {
 	}
 	serve("e2", team("a", "alice", "prj_a"), team("b", "bob", "prj_x", "prj_b"), team("c", "carol", "prj_y"))
 	expect("corrected", sync("corrected", 0), map[string][]string{"alice": {"prj_a"}, "bob": {"prj_b", "prj_x"}, "carol": {"prj_y"}})
+}
+
+// A project that one team lists more than once still belongs to that team, and
+// the warning about it is limited while the directory stays the same.
+func TestSyncRepeatedProject(t *testing.T) {
+	ctx := t.Context()
+	project := func(id, name string) *hivev1.DirectoryProject { return &hivev1.DirectoryProject{Id: id, Name: name} }
+	etag, body := "", ""
+	serve := func(tag string, projects ...*hivev1.DirectoryProject) {
+		etag, body = tag, marshal(t, &hivev1.TeamDirectory{Etag: tag, Teams: []*hivev1.DirectoryTeam{
+			{Id: "t1", Slug: "a", Projects: projects}, {Id: "t2", Slug: "b", Projects: []*hivev1.DirectoryProject{project("prj_b", "B")}},
+		}})
+	}
+	s, st, _ := newHive(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"`+etag+`"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	var logs bytes.Buffer
+	s.logger = log.New(&logs)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	sync := func(step string, warnings int) {
+		t.Helper()
+		logs.Reset()
+		if err := s.Sync(ctx); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got := strings.Count(logs.String(), "WARN"); got != warnings {
+			t.Errorf("%s: %d warnings, want %d: %s", step, got, warnings, &logs)
+		}
+		if want := `projects="prj_x (team a)"`; warnings > 0 && !strings.Contains(logs.String(), want) {
+			t.Errorf("%s: log %q lacks %q", step, &logs, want)
+		}
+		dir, err := st.GetTeamDirectory(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []domain.TeamProject
+		for _, team := range dir.Teams {
+			got = append(got, team.Projects...)
+		}
+		if want := []domain.TeamProject{{ID: "prj_x", Name: "X"}, {ID: "prj_b", Name: "B"}}; !slices.Equal(got, want) {
+			t.Errorf("%s: projects = %v, want %v", step, got, want)
+		}
+	}
+
+	x := project("prj_x", "X")
+	serve("e1", x, project("prj_x", "Other"), x)
+	sync("new directory", 1)
+	now = now.Add(warnEvery - time.Second)
+	sync("unchanged", 0)
+	now = now.Add(time.Second)
+	sync("unchanged after warnEvery", 1)
+	sync("unchanged again", 0)
+	serve("e2", x, x)
+	sync("changed directory", 1)
+	serve("e3", x)
+	sync("corrected", 0)
+	now = now.Add(warnEvery)
+	sync("still corrected", 0)
 }

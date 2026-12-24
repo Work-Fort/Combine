@@ -51,8 +51,12 @@ type Syncer struct {
 	failing  bool
 	stopped  bool
 	lastWarn time.Time
-	wake     chan struct{}
-	beat     *health.Heartbeat
+	// repeated is from the last directory this process stored. The stored
+	// teams no longer show it.
+	repeated         []string
+	lastRepeatedWarn time.Time
+	wake             chan struct{}
+	beat             *health.Heartbeat
 }
 
 // NewSyncer returns a Syncer.
@@ -135,6 +139,9 @@ func (s *Syncer) sync(ctx context.Context) error {
 			return err
 		}
 		s.warnShared(stored.Teams)
+		if s.now().Sub(s.lastRepeatedWarn) >= warnEvery {
+			s.warnRepeated()
+		}
 		return nil
 	}
 	if err := s.store.ReplaceTeamDirectory(ctx, dir.etag, dir.teams, at); err != nil {
@@ -142,7 +149,17 @@ func (s *Syncer) sync(ctx context.Context) error {
 	}
 	s.logger.Info("synced teams from Hive", "teams", len(dir.teams), "etag", dir.etag)
 	s.warnShared(dir.teams)
+	s.repeated = dir.repeated
+	s.warnRepeated()
 	return nil
+}
+
+// warnRepeated logs one warning if a team lists the same project more than once.
+func (s *Syncer) warnRepeated() {
+	if len(s.repeated) > 0 {
+		s.lastRepeatedWarn = s.now()
+		s.logger.Warn("a team lists the same project more than once in Hive, so only the first entry is used", "projects", strings.Join(s.repeated, "; "))
+	}
 }
 
 // warnShared logs one warning if several teams list the same project. Such a
