@@ -3,10 +3,44 @@ package web
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/Work-Fort/Combine/internal/app/bundles"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
+
+// The answer of api_bundles_cleanup.go before it had a Proto type.
+
+type bundleCleanupResponse struct {
+	DryRun         bool                    `json:"dry_run"`
+	KeepUnpromoted int                     `json:"keep_unpromoted"`
+	FreedBytes     int64                   `json:"freed_bytes"`
+	Removed        []removedBundleResponse `json:"removed"`
+}
+
+type removedBundleResponse struct {
+	ProjectID  string    `json:"project_id"`
+	AppID      string    `json:"app_id"`
+	Digest     string    `json:"digest"`
+	UploadedAt time.Time `json:"uploaded_at"`
+	// FreedBytes leaves out files that something else still uses.
+	FreedBytes int64 `json:"freed_bytes"`
+}
+
+func TestBundleCleanupAnswerStaysPlain(t *testing.T) {
+	samePlain(t, bundleCleanupResponse{Removed: []removedBundleResponse{}}, bundleCleanupToProto(&bundles.Cleanup{}))
+	build := filled[domain.WebBundleBuild]()
+	samePlain(t, bundleCleanupResponse{
+		DryRun: true, KeepUnpromoted: 3,
+		Removed: []removedBundleResponse{{ProjectID: build.ProjectID, AppID: build.AppID, Digest: build.Digest, UploadedAt: build.UploadedAt}},
+	}, bundleCleanupToProto(&bundles.Cleanup{DryRun: true, Keep: 3, Removed: []bundles.RemovedBuild{{WebBundleBuild: build}}}))
+	samePlain(t, bundleCleanupResponse{FreedBytes: 1 << 60, Removed: []removedBundleResponse{{FreedBytes: 1 << 60}}},
+		&combinev1.CleanUpWebBundlesResponse{FreedBytes: 1 << 60, Removed: []*combinev1.RemovedWebBundle{{FreedBytes: 1 << 60, UploadedAt: timestamppb.New(time.Time{})}}})
+}
 
 func TestBundleCleanupAPI(t *testing.T) {
 	call := newPolicyAPI(t, []string{"root"})
