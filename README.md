@@ -1078,8 +1078,29 @@ The harness creates a database next to that one for each daemon it
 starts and drops it afterwards, so tests can run in parallel. The
 role needs the `CREATEDB` privilege.
 
-Store and poller unit tests also run against Postgres when
-`COMBINE_TEST_POSTGRES_DSN` names a disposable database.
+### Unit tests against Postgres
+
+Store, migration and many service tests also run against Postgres when
+`COMBINE_TEST_POSTGRES_DSN` names a database, and skip Postgres when it is
+unset. To run all of them:
+
+```bash
+COMBINE_TEST_POSTGRES_DSN="postgres://combine:combine@localhost:5432/combine_test?sslmode=disable" \
+  mise run test:postgres
+```
+
+The task finds every package that uses the variable, leaves out the `sqlite`
+subtests (`mise run test` runs those) and gives each one a
+new, empty database on that server, which it drops afterwards. The role needs
+the `CREATEDB` privilege, and `psql` must be installed. The task fails if a
+test skips itself because the variable is missing.
+
+If you run `go test` with the variable yourself, use a disposable database
+and `-p 1`: the tests change and delete what is in it.
+
+On every pull request CI runs `mise run test:postgres` in its `unit-postgres`
+job and the e2e suite in `e2e-postgres`, both on Postgres 17. The `ci` job runs
+the unit tests and the e2e suite on SQLite.
 
 ### git-lfs
 
