@@ -159,13 +159,14 @@ func TestLFSOverSSH(t *testing.T) {
 	admin := d.APIClient(t, "kazw")
 	admin.CreateRepo(t, "app", false)
 	if got := status(t, admin, "PUT", "/api/v1/policy", policyDoc(
-		map[string]any{"repo": "app", "principals": []string{"writer"}, "capabilities": []string{"repo:read", "repo:write"}},
+		map[string]any{"repo": "app", "principals": []string{"writer", "second"}, "capabilities": []string{"repo:read", "repo:write"}},
 		map[string]any{"repo": "app", "principals": []string{"reader"}, "capabilities": []string{"repo:read"}},
-		map[string]any{"repo": "*", "principals": []string{"writer", "reader"}, "capabilities": []string{"key:manage"}},
+		map[string]any{"repo": "*", "principals": []string{"writer", "second", "reader"}, "capabilities": []string{"key:manage"}},
 	)); got != http.StatusOK {
 		t.Fatalf("policy import = %d", got)
 	}
 	writer, reader := newLFSSSHUser(t, d, "writer"), newLFSSSHUser(t, d, "reader")
+	second := newLFSSSHUser(t, d, "second")
 	url := fmt.Sprintf("ssh://127.0.0.1:%s/app", sshPort(d.SSHAddr))
 
 	commit := func(u *lfsSSHUser, dir, name string, content []byte) {
@@ -257,4 +258,38 @@ func TestLFSOverSSH(t *testing.T) {
 	if got := writer.locks(t, work); len(got) != 1 || got[0] != "data.bin" {
 		t.Errorf("locks with write access = %v, want data.bin", got)
 	}
+
+	// A second writer sees who holds the lock, and can't remove it.
+	secondClone := clone(second)
+	if out := second.transfer(t, d, "app", "upload", lock+quit); !strings.Contains(out, "status 409") ||
+		!strings.Contains(out, "path=data.bin") || !strings.Contains(out, "ownername=writer") || !strings.Contains(out, "locked-at=") {
+		t.Errorf("lock held by another user: %q, want status 409 with the lock of writer", out)
+	}
+	second.refused(t, secondClone, "lfs", "lock", "data.bin")
+	var verified struct {
+		Ours, Theirs []struct {
+			ID    string `json:"id"`
+			Owner struct {
+				Name string `json:"name"`
+			} `json:"owner"`
+		}
+	}
+	out := second.git(t, secondClone, "lfs", "locks", "--verify", "--json")
+	if err := json.Unmarshal([]byte(out), &verified); err != nil {
+		t.Fatalf("git lfs locks --verify: %v\n%s", err, out)
+	}
+	if len(verified.Ours) != 0 || len(verified.Theirs) != 1 || verified.Theirs[0].Owner.Name != "writer" {
+		t.Fatalf("locks seen by the second writer: %s, want one of writer", out)
+	}
+	unlock := pkt("unlock "+verified.Theirs[0].ID+"\n") + pktFlush
+	if out := second.transfer(t, d, "app", "upload", unlock+quit); !strings.Contains(out, "status 403") {
+		t.Errorf("unlock by the second writer: %q, want status 403", out)
+	}
+	second.refused(t, secondClone, "lfs", "unlock", "data.bin")
+	second.refused(t, secondClone, "lfs", "unlock", "--force", "data.bin")
+	if got := writer.locks(t, work); len(got) != 1 || got[0] != "data.bin" {
+		t.Errorf("locks after the second writer tried to unlock = %v, want data.bin", got)
+	}
+	writer.git(t, work, "lfs", "unlock", "data.bin")
+	second.git(t, secondClone, "lfs", "lock", "data.bin")
 }

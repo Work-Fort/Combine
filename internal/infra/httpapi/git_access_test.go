@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -122,6 +123,30 @@ func TestGitRouteAccess(t *testing.T) {
 		}
 		if code, _ := call("", "GET", "/open.git/info/refs?service=git-receive-pack", ""); code != http.StatusUnauthorized {
 			t.Errorf("anonymous push: %d", code)
+		}
+	})
+
+	t.Run("a lock conflict names the holder", func(t *testing.T) {
+		if err := st.CreateLFSLockForIdentity(t.Context(), repos["mine"].ID, ids["owner"].ID, "big.bin", ""); err != nil {
+			t.Fatal(err)
+		}
+		held, err := st.GetLFSLockForPath(t.Context(), repos["mine"].ID, "big.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, body := call("guest", "POST", "/mine.git/info/lfs/locks", `{"path":"big.bin"}`)
+		var resp lfs.LockResponse
+		if err := json.Unmarshal([]byte(body), &resp); err != nil {
+			t.Fatalf("%d %s: %v", code, body, err)
+		}
+		if code != http.StatusConflict || resp.Lock.Path != "big.bin" || resp.Lock.Owner.Name != "owner" || !resp.Lock.LockedAt.Equal(held.CreatedAt) {
+			t.Errorf("%d %s", code, body)
+		}
+		if code, body := call("guest", "POST", "/mine.git/info/lfs/locks/"+resp.Lock.ID+"/unlock", `{}`); code != http.StatusForbidden {
+			t.Errorf("unlock: %d %s", code, body)
+		}
+		if _, err := st.GetLFSLockByID(t.Context(), held.ID); err != nil {
+			t.Errorf("lock after a refused unlock: %v", err)
 		}
 	})
 

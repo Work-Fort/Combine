@@ -272,57 +272,35 @@ func (l *lfsLockBackend) Create(path, refname string) (transfer.Lock, error) {
 	return &lock, nil
 }
 
-// FromID implements transfer.LockBackend.
+// FromID implements transfer.LockBackend. The lock can be another user's:
+// Unlock checks the owner.
 func (l *lfsLockBackend) FromID(id string) (transfer.Lock, error) {
-	var lock LFSLock
 	iid, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return nil, err
 	}
-
-	if err := l.store.Transaction(l.ctx, func(tx domain.Store) error {
-		lk, err := tx.GetLFSLockForIdentityByID(l.ctx, l.repo.ID, l.identity.ID, iid)
-		if err != nil {
-			return err
-		}
-		lock.lock = lk
-
-		owner, err := tx.GetIdentityByID(l.ctx, lk.IdentityID)
-		if err != nil {
-			return err
-		}
-		lock.owner = owner
-		return nil
-	}); err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil, transfer.ErrNotFound
-		}
-		l.logger.Errorf("error getting lock: %v", err)
-		return nil, err
-	}
-
-	lock.backend = l
-
-	return &lock, nil
+	return l.find(func(tx domain.Store) (*domain.LFSLock, error) {
+		return l.lockInRepo(tx, iid)
+	})
 }
 
-// FromPath implements transfer.LockBackend.
+// FromPath implements transfer.LockBackend. The lock can be another user's.
 func (l *lfsLockBackend) FromPath(path string) (transfer.Lock, error) {
-	var lock LFSLock
+	return l.find(func(tx domain.Store) (*domain.LFSLock, error) {
+		return tx.GetLFSLockForPath(l.ctx, l.repo.ID, path)
+	})
+}
 
+// find returns the lock that get finds, with its owner.
+func (l *lfsLockBackend) find(get func(tx domain.Store) (*domain.LFSLock, error)) (transfer.Lock, error) {
+	lock := &LFSLock{backend: l}
 	if err := l.store.Transaction(l.ctx, func(tx domain.Store) error {
-		lk, err := tx.GetLFSLockForIdentityPath(l.ctx, l.repo.ID, l.identity.ID, path)
-		if err != nil {
+		var err error
+		if lock.lock, err = get(tx); err != nil {
 			return err
 		}
-		lock.lock = lk
-
-		owner, err := tx.GetIdentityByID(l.ctx, lk.IdentityID)
-		if err != nil {
-			return err
-		}
-		lock.owner = owner
-		return nil
+		lock.owner, err = tx.GetIdentityByID(l.ctx, lock.lock.IdentityID)
+		return err
 	}); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, transfer.ErrNotFound
@@ -330,10 +308,20 @@ func (l *lfsLockBackend) FromPath(path string) (transfer.Lock, error) {
 		l.logger.Errorf("error getting lock: %v", err)
 		return nil, err
 	}
+	return lock, nil
+}
 
-	lock.backend = l
-
-	return &lock, nil
+// lockInRepo returns a lock of this repository. IDs are shared by all
+// repositories, and the caller's access was only checked for this one.
+func (l *lfsLockBackend) lockInRepo(tx domain.Store, id int64) (*domain.LFSLock, error) {
+	lock, err := tx.GetLFSLockByID(l.ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if lock.RepoID != l.repo.ID {
+		return nil, domain.ErrNotFound
+	}
+	return lock, nil
 }
 
 // Range implements transfer.LockBackend.
@@ -403,11 +391,23 @@ func (l *lfsLockBackend) Unlock(lock transfer.Lock) error {
 	}
 
 	err = l.store.Transaction(l.ctx, func(tx domain.Store) error {
+		held, err := l.lockInRepo(tx, id)
+		if err != nil {
+			return err
+		}
+		// Deleting another user's lock would remove nothing and report success.
+		if held.IdentityID != l.identity.ID {
+			return fs.ErrPermission
+		}
 		return tx.DeleteLFSLockForIdentityByID(l.ctx, l.repo.ID, l.identity.ID, id)
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return transfer.ErrNotFound
+		}
+		// The transfer library answers 403 "not owned by you" to this error.
+		if errors.Is(err, fs.ErrPermission) {
+			return err
 		}
 		l.logger.Error("error unlocking lock", "err", err)
 		return err
@@ -448,7 +448,7 @@ func (l *LFSLock) AsLockSpec(ownerID bool) ([]string, error) {
 
 	if ownerID {
 		who := "theirs"
-		if l.lock.IdentityID == l.owner.ID {
+		if l.lock.IdentityID == l.backend.identity.ID {
 			who = "ours"
 		}
 
