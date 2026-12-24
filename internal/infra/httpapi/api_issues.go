@@ -14,11 +14,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
-type identityRef struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-}
-
 // RegisterIssueRoutes registers the issue REST API routes on the given router.
 func RegisterIssueRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/issues", handleListIssues).Methods("GET")
@@ -29,12 +24,12 @@ func RegisterIssueRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/issues/{number:[0-9]+}/comments", handleCreateComment).Methods("POST")
 }
 
-func resolveIdentity(ctx context.Context, store domain.Store, id string) identityRef {
+func resolveIdentity(ctx context.Context, store domain.Store, id string) *combinev1.UserRef {
 	ident, err := store.GetIdentityByID(ctx, id)
 	if err != nil {
-		return identityRef{ID: id}
+		return &combinev1.UserRef{Id: id}
 	}
-	return identityRef{ID: ident.ID, Username: ident.Username}
+	return &combinev1.UserRef{Id: ident.ID, Username: ident.Username}
 }
 
 func issueToProto(ctx context.Context, store domain.Store, issue *domain.Issue) *combinev1.Issue {
@@ -45,15 +40,14 @@ func issueToProto(ctx context.Context, store domain.Store, issue *domain.Issue) 
 		Body:       issue.Body,
 		Status:     string(issue.Status),
 		Resolution: string(issue.Resolution),
-		Author:     author.proto(),
+		Author:     author,
 		Labels:     issue.Labels,
 		CreatedAt:  protoTime(issue.CreatedAt),
 		UpdatedAt:  protoTime(issue.UpdatedAt),
 		ClosedAt:   protoTimePtr(issue.ClosedAt),
 	}
 	if issue.AssigneeID != nil {
-		assignee := resolveIdentity(ctx, store, *issue.AssigneeID)
-		resp.Assignee = assignee.proto()
+		resp.Assignee = resolveIdentity(ctx, store, *issue.AssigneeID)
 	}
 	return resp
 }
@@ -61,7 +55,7 @@ func issueToProto(ctx context.Context, store domain.Store, issue *domain.Issue) 
 func commentToProto(ctx context.Context, store domain.Store, c *domain.IssueComment) *combinev1.IssueComment {
 	author := resolveIdentity(ctx, store, c.AuthorID)
 	return &combinev1.IssueComment{
-		Id: c.ID, Author: author.proto(), Body: c.Body, CreatedAt: protoTime(c.CreatedAt), UpdatedAt: protoTime(c.UpdatedAt),
+		Id: c.ID, Author: author, Body: c.Body, CreatedAt: protoTime(c.CreatedAt), UpdatedAt: protoTime(c.UpdatedAt),
 	}
 }
 

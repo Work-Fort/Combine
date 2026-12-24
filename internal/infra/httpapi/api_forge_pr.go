@@ -202,7 +202,7 @@ func handleForgePRDiff(w http.ResponseWriter, r *http.Request) {
 		writeForgePRError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, diff)
+	writePlain(w, r, http.StatusOK, diffToProto(diff))
 }
 
 func handleForgePRReview(w http.ResponseWriter, r *http.Request) {

@@ -39,6 +39,8 @@ var typedBodies = map[string]proto.Message{
 	"PATCH /api/v1/repos/{repo:.+}/upstream":                           &combinev1.UpdateRepoUpstreamRequest{},
 	"POST /api/v1/repos/{repo:.+}/upstream/unpublish":                  &combinev1.UnpublishBranchRequest{},
 	"POST /api/v1/repos/{repo:.+}/sync":                                &combinev1.SyncUpstreamRequest{},
+	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/merge":         &combinev1.MergePullRequestRequest{},
+	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/reviews":       &combinev1.SubmitPullRequestReviewRequest{},
 }
 
 // noJSONBody are the routes that take no body, or a file.
@@ -77,8 +79,6 @@ var untypedBodies = []string{
 	"POST /api/v1/api-keys",
 	"PUT /api/v1/repos/{repo:.+}/forge/desired",
 	"POST /api/v1/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch",
-	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/merge",
-	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/reviews",
 	"POST /api/v1/repos/{repo:.+}/webhooks",
 	"PATCH /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}",
 }

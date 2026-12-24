@@ -109,36 +109,6 @@ func protoList[T, M any](list []T, convert func(T) M) []M {
 	return out
 }
 
-func (i *identityRef) proto() *combinev1.UserRef {
-	if i == nil {
-		return nil
-	}
-	return &combinev1.UserRef{Id: i.ID, Username: i.Username}
-}
-
-func (p pullRequestResponse) proto() *combinev1.PullRequest {
-	return &combinev1.PullRequest{
-		Number:       p.Number,
-		Title:        p.Title,
-		Body:         p.Body,
-		SourceBranch: p.SourceBranch,
-		TargetBranch: p.TargetBranch,
-		Status:       p.Status,
-		MergeMethod:  p.MergeMethod,
-		Mergeable:    p.Mergeable,
-		Author:       p.Author.proto(),
-		MergedBy:     p.MergedBy.proto(),
-		Assignee:     p.Assignee.proto(),
-		CreatedAt:    protoTime(p.CreatedAt),
-		UpdatedAt:    protoTime(p.UpdatedAt),
-		MergedAt:     protoTimePtr(p.MergedAt),
-		ClosedAt:     protoTimePtr(p.ClosedAt),
-		BaseSha:      p.BaseSHA,
-		HeadSha:      p.HeadSHA,
-		MergeBaseSha: p.MergeBaseSHA,
-	}
-}
-
 func publishToProto(p *backend.PublishResult) *combinev1.PublishBranchResponse {
 	return &combinev1.PublishBranchResponse{
 		Repo:           p.Repo,

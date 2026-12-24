@@ -32,6 +32,13 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 	"SyncUpstreamResponse":    {"branches", "tags"},
 	"RefSyncChange":           {"old_oid", "new_oid", "reason"},
 	"UnpublishBranchResponse": {"commit", "already_gone"},
+	"RepoDiff":                {"merge_base_sha"},
+	"DiffFile":                {"old_path", "old_sha", "new_sha"},
+	"DiffLine":                {"old_line", "new_line"},
+	"CompareRefsResponse":     {"merge_base_sha"},
+	"FileLine":                {"truncated"},
+	"PullRequest":             {"base_sha", "head_sha", "merge_base_sha", "review_state", "ci_state"},
+	"PullRequestFile":         {"old_path"},
 }
 
 // nullWhenUnset lists, by message, the fields that are sent as null when unset.
@@ -46,15 +53,16 @@ func writePlain(w http.ResponseWriter, r *http.Request, status int, m proto.Mess
 	writeJSONBody(w, status, append(body, '\n'))
 }
 
-// writePlainList answers with a JSON array of messages.
-func writePlainList[M proto.Message](w http.ResponseWriter, r *http.Request, status int, list []M) {
+// writePlainList answers with a JSON array of messages, without their fields
+// skip.
+func writePlainList[M proto.Message](w http.ResponseWriter, r *http.Request, status int, list []M, skip ...protoreflect.Name) {
 	body := []byte{'['}
 	for i, m := range list {
 		if i > 0 {
 			body = append(body, ',')
 		}
 		var err error
-		if body, err = appendPlain(body, m.ProtoReflect()); err != nil {
+		if body, err = appendPlain(body, m.ProtoReflect(), skip...); err != nil {
 			writeEncodeError(w, r, err)
 			return
 		}
@@ -62,7 +70,8 @@ func writePlainList[M proto.Message](w http.ResponseWriter, r *http.Request, sta
 	writeJSONBody(w, status, append(body, ']', '\n'))
 }
 
-func appendPlain(b []byte, m protoreflect.Message) ([]byte, error) {
+// appendPlain appends the plain form of m, without the fields skip.
+func appendPlain(b []byte, m protoreflect.Message, skip ...protoreflect.Name) ([]byte, error) {
 	switch v := m.Interface().(type) {
 	case *timestamppb.Timestamp:
 		return v.AsTime().AppendFormat(append(b, '"'), time.RFC3339Nano+`"`), nil
@@ -75,6 +84,9 @@ func appendPlain(b []byte, m protoreflect.Message) ([]byte, error) {
 	first := true
 	for i := range desc.Fields().Len() {
 		fd := desc.Fields().Get(i)
+		if slices.Contains(skip, fd.Name()) {
+			continue
+		}
 		isNull := false
 		if !m.Has(fd) {
 			isNull = slices.Contains(null, fd.Name())
