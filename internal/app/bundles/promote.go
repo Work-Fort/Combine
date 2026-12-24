@@ -62,6 +62,7 @@ func channelOf(t *combinev1.WebBundleReleaseTarget) domain.WebBundleChannel {
 func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleaseTarget, by string) (*combinev1.WebBundlePromotion, error) {
 	channel, prior := channelOf(target), target.GetExpectedPriorRevision()
 	var live *domain.WebBundlePromotion
+	var kind string
 	promoted := false
 	err := s.locked(ctx, func(tx domain.Store) error {
 		ok, err := tx.HasWebBundleReceipt(ctx, channel.ProjectID, channel.AppID, target.GetSourceSha(), target.GetDigest())
@@ -71,6 +72,11 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 		if !ok {
 			return refuse(CodeNoReceipt, "this app has no uploaded build with this source SHA and digest")
 		}
+		setting, err := visibility(ctx, tx, channel)
+		if err != nil {
+			return err
+		}
+		kind = setting.Kind
 		live, err = tx.GetWebBundlePromotion(ctx, channel)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
@@ -85,7 +91,7 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 		if revision != prior {
 			refused := &Error{Code: CodeStaleRevision, Message: fmt.Sprintf("the channel is at revision %d, not %d", revision, prior)}
 			if live != nil {
-				refused.Current = promotionToProto(live)
+				refused.Current = promotionToProto(live, kind)
 			}
 			return refused
 		}
@@ -107,7 +113,7 @@ func (s *Service) Promote(ctx context.Context, target *combinev1.WebBundleReleas
 		s.logger.Info("promoted a web bundle", "project", live.ProjectID, "app", live.AppID, "channel", live.Channel,
 			"revision", live.Revision, "source_sha", live.SourceSHA, "digest", live.Digest, "principal", by)
 	}
-	return promotionToProto(live), nil
+	return promotionToProto(live, kind), nil
 }
 
 // checkFiles refuses a build that lacks files on disk, as it does after a restore
@@ -147,12 +153,16 @@ func (s *Service) Promotion(ctx context.Context, c domain.WebBundleChannel) (*co
 	if err != nil {
 		return nil, err
 	}
-	return promotionToProto(p), nil
+	setting, err := s.Visibility(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return promotionToProto(p, setting.Kind), nil
 }
 
-func promotionToProto(p *domain.WebBundlePromotion) *combinev1.WebBundlePromotion {
+func promotionToProto(p *domain.WebBundlePromotion, kind string) *combinev1.WebBundlePromotion {
 	return &combinev1.WebBundlePromotion{
 		ProjectId: p.ProjectID, AppId: p.AppID, GameId: p.AppID, Channel: p.Channel, Digest: p.Digest, Revision: p.Revision,
-		SourceSha: p.SourceSHA, PromotedAt: timestamppb.New(p.PromotedAt),
+		SourceSha: p.SourceSHA, PromotedAt: timestamppb.New(p.PromotedAt), Kind: KindToProto(kind),
 	}
 }

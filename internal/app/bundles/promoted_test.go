@@ -162,6 +162,7 @@ func TestPromotedFilters(t *testing.T) {
 		want := &combinev1.PromotedWebBundle{
 			Promotion: &combinev1.WebBundlePromotion{
 				ProjectId: "prj_1", AppId: "app_1", GameId: "app_1", Channel: "live", Revision: 2, SourceSha: commitA,
+				Kind: combinev1.WebBundleChannelKind_WEB_BUNDLE_CHANNEL_KIND_RELEASE,
 			},
 			Launch: bundle("page").GetLaunch(), Visibility: "team", ProjectName: "One", TeamId: "t_red", TeamDisplayName: "Red Größe",
 		}

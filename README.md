@@ -388,6 +388,17 @@ For everyone else, each channel of an app has a visibility:
 | `team` (default) | Only the team |
 | `signed_in` | Every signed-in user |
 
+Each channel also has a kind, `release` or `test`. `live` is a release channel
+and any other a test channel until the team changes it. Only a release channel
+can be `signed_in`.
+
+- The same call changes both: `kind` is `WEB_BUNDLE_CHANNEL_KIND_RELEASE` or
+  `WEB_BUNDLE_CHANNEL_KIND_TEST`, and without it the kind stays. `visibility` is
+  always required. A change that would leave a test channel open to every
+  signed-in user gets `409 test_channel` and changes nothing: set an open channel
+  to `team` before or while making it a test channel.
+- Every promotion and visibility in an answer carries the `kind`.
+- Channels that were `signed_in` before Combine had kinds are release channels.
 - Each channel counts by itself, so opening `live` leaves a test channel closed.
   A build that was never promoted on an open channel stays with the team.
 - Builds that were live before stay open, so a new promotion cuts nobody off.

@@ -61,6 +61,7 @@ var bundleErrorStatus = map[string]int{
 	bundles.CodeUnknownFile:    http.StatusNotFound,
 	bundles.CodeNoReceipt:      http.StatusUnprocessableEntity,
 	bundles.CodeStaleRevision:  http.StatusConflict,
+	bundles.CodeTestChannel:    http.StatusConflict,
 	bundles.CodeNotPromoted:    http.StatusNotFound,
 	bundles.CodeNotFound:       http.StatusNotFound,
 }

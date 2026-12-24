@@ -141,13 +141,32 @@ const (
 	VisibilitySignedIn = "signed_in"
 )
 
-// WebBundleVisibility is one change of who may open the builds of a channel. The
-// highest revision applies; the others are its history.
+// What a channel is for.
+const (
+	// ChannelRelease has builds for the users of the app.
+	ChannelRelease = "release"
+	// ChannelTest has builds to try out. It can't have VisibilitySignedIn.
+	ChannelTest = "test"
+)
+
+// KindOr returns what the channel is for, given the stored value: that value,
+// or the default of the channel if it is empty. An unknown value is ChannelTest.
+func (c WebBundleChannel) KindOr(stored string) string {
+	if stored == ChannelRelease || stored == "" && c.Channel == "live" {
+		return ChannelRelease
+	}
+	return ChannelTest
+}
+
+// WebBundleVisibility is one change of who may open the builds of a channel, or
+// of what the channel is for. The highest revision applies; the others are its history.
 type WebBundleVisibility struct {
 	WebBundleChannel
 	// Revision starts at 1 and goes up by 1.
 	Revision   int64
 	Visibility string
+	// Kind is empty in the store if nobody ever set it; see KindOr.
+	Kind string
 	// ChangedBy is the OIDC subject of the person, and ChangedByName their
 	// username at the time, for display only.
 	ChangedBy, ChangedByName string
@@ -159,8 +178,8 @@ type LiveWebBundle struct {
 	WebBundlePromotion
 	// Launch is the ProtoJSON of the WebBundleLaunch.
 	Launch string
-	// Visibility is empty if nobody ever set it.
-	Visibility string
+	// Visibility and Kind are empty if nobody ever set them.
+	Visibility, Kind string
 }
 
 // WebBundleBuild is a bundle as a build of one app. Apps of a project that

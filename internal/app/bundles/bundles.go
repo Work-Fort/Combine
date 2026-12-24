@@ -48,6 +48,7 @@ const (
 	CodeUnknownFile    = "unknown_file"
 	CodeNoReceipt      = "no_receipt"
 	CodeStaleRevision  = "stale_revision"
+	CodeTestChannel    = "test_channel"
 	CodeNotPromoted    = "not_promoted"
 	CodeNotFound       = "not_found"
 )

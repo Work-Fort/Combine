@@ -125,7 +125,7 @@ func (s *Service) Promoted(ctx context.Context, l PromotedList, viewer Viewer) (
 			visibility = domain.VisibilitySignedIn
 		}
 		resp.Bundles = append(resp.Bundles, &combinev1.PromotedWebBundle{
-			Promotion: promotionToProto(&e.bundle.WebBundlePromotion), Launch: e.launch, Visibility: visibility,
+			Promotion: promotionToProto(&e.bundle.WebBundlePromotion, e.bundle.KindOr(e.bundle.Kind)), Launch: e.launch, Visibility: visibility,
 			ProjectName: e.names.Project, TeamId: e.names.TeamID, TeamDisplayName: e.names.Team,
 		})
 	}

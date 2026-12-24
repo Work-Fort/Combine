@@ -82,3 +82,50 @@ func TestWebBundleUploaderMigration(t *testing.T) {
 		}
 	}
 }
+
+// A channel that was open to everyone signed in before migration 29 becomes a
+// release channel. Others keep the default for their name.
+func TestWebBundleChannelKindMigration(t *testing.T) {
+	dsn := os.Getenv("COMBINE_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("COMBINE_TEST_POSTGRES_DSN not set")
+	}
+	st, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.db.ExecContext(t.Context(), "DELETE FROM web_bundle_visibility"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.DownTo(st.db, "migrations", 28); err != nil {
+		t.Fatal(err)
+	}
+	// Leave the schema complete for other tests, whatever happens here.
+	defer func() {
+		if err := goose.Up(st.db, "migrations"); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := st.db.ExecContext(t.Context(), `INSERT INTO web_bundle_visibility
+		(project_id, app_id, channel, revision, visibility, changed_by, changed_by_name, changed_at) VALUES
+		('prj', 'app', 'open', 1, 'team', 's', 'n', 1), ('prj', 'app', 'open', 2, 'signed_in', 's', 'n', 2),
+		('prj', 'app', 'closed', 1, 'signed_in', 's', 'n', 1), ('prj', 'app', 'closed', 2, 'team', 's', 'n', 2),
+		('prj', 'app', 'live', 1, 'team', 's', 'n', 1), ('prj', 'app2', 'closed', 1, 'signed_in', 's', 'n', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.Up(st.db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ app, channel, visibility, kind string }{
+		{"app", "open", domain.VisibilitySignedIn, domain.ChannelRelease},
+		{"app", "closed", domain.VisibilityTeam, domain.ChannelTest},
+		{"app", "live", domain.VisibilityTeam, domain.ChannelRelease},
+		{"app2", "closed", domain.VisibilitySignedIn, domain.ChannelRelease},
+	} {
+		c := domain.WebBundleChannel{ProjectID: "prj", AppID: want.app, Channel: want.channel}
+		if v, err := st.GetWebBundleVisibility(t.Context(), c); err != nil || v.Visibility != want.visibility || c.KindOr(v.Kind) != want.kind {
+			t.Errorf("%s of %s = %+v, %v; want %s, %s", want.channel, want.app, v, err, want.visibility, want.kind)
+		}
+	}
+}

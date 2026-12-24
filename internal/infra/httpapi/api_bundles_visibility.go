@@ -26,6 +26,7 @@ func visibilityToProto(v *domain.WebBundleVisibility, member, canChange bool) *c
 	out := &combinev1.WebBundleVisibility{
 		ProjectId: v.ProjectID, AppId: v.AppID, GameId: v.AppID, Channel: v.Channel,
 		Visibility: domain.VisibilityTeam, CanChange: canChange,
+		Kind: bundles.KindToProto(v.Kind),
 	}
 	if v.Visibility == domain.VisibilitySignedIn {
 		out.Visibility = domain.VisibilitySignedIn
@@ -75,6 +76,11 @@ func handleSetBundleVisibility(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
+	kind, err := bundles.CheckKind(body, &req)
+	if err != nil {
+		writeBundleError(w, r, err)
+		return
+	}
 	caller, _ := auth.IdentityFromContext(r.Context())
 	access := appaccess.FromContext(r.Context())
 	user, err := access.User(r.Context(), caller, "")
@@ -82,7 +88,7 @@ func handleSetBundleVisibility(w http.ResponseWriter, r *http.Request) {
 		forbidden()
 		return
 	}
-	v, err := backend.FromContext(r.Context()).Bundles().SetVisibility(r.Context(), channel, req.GetVisibility(), user.Subject, caller.Username)
+	v, err := backend.FromContext(r.Context()).Bundles().SetVisibility(r.Context(), channel, req.GetVisibility(), kind, user.Subject, caller.Username)
 	if err != nil {
 		writeBundleError(w, r, err)
 		return

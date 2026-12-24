@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -115,7 +116,29 @@ func TestBundleVisibilityAPI(t *testing.T) {
 	body := func(channel, value string) string {
 		return mustWire(t, &combinev1.SetWebBundleVisibilityRequest{ProjectId: "prj_1", AppId: "app_1", Channel: channel, Visibility: value})
 	}
+	const release, test = combinev1.WebBundleChannelKind_WEB_BUNDLE_CHANNEL_KIND_RELEASE, combinev1.WebBundleChannelKind_WEB_BUNDLE_CHANNEL_KIND_TEST
+	kindBody := func(channel, value, kind string) string {
+		return fmt.Sprintf(`{"project_id": "prj_1", "app_id": "app_1", "channel": %q, "visibility": %q, "kind": %q}`, channel, value, kind)
+	}
+	// kinds checks the kind in every answer about a channel that has one.
+	kinds := func(path string, want combinev1.WebBundleChannelKind) {
+		t.Helper()
+		var v combinev1.GetWebBundleVisibilityResponse
+		var p combinev1.WebBundlePromotion
+		var list combinev1.ListPromotedWebBundlesResponse
+		do(200, "adm", "GET", visibility+path, "", &v)
+		do(200, "adm", "GET", "/bundles/promotions"+path, "", &p)
+		do(200, "adm", "POST", "/bundles/promoted", mustWire(t, &combinev1.ListPromotedWebBundlesRequest{AllProjects: true, Channel: p.GetChannel()}), &list)
+		if len(list.GetBundles()) != 1 {
+			t.Fatalf("list of %s = %v", path, &list)
+		}
+		if a, b, c := v.GetVisibility().GetKind(), p.GetKind(), list.GetBundles()[0].GetPromotion().GetKind(); a != want || b != want || c != want {
+			t.Errorf("kind of %s = %v, %v, %v; want %v", path, a, b, c, want)
+		}
+	}
 	opens("nothing set", nil)
+	kinds(live, release)
+	kinds(beta, test)
 
 	// By default only the team sees a channel. Whoever promotes sees it too.
 	var got combinev1.GetWebBundleVisibilityResponse
@@ -136,12 +159,13 @@ func TestBundleVisibilityAPI(t *testing.T) {
 	// Only people in the team change it, by their own sign-in.
 	for _, caller := range []string{"boss", "ops", "root", "bot", "kazw", "scoped"} {
 		do(403, caller, "POST", visibility, body("live", "signed_in"), nil)
+		do(403, caller, "POST", visibility, kindBody("live", "team", test.String()), nil)
 		do(403, caller, "POST", visibility, body("live", "signed_in"), nil, userSubjectHeader, "sub-adm")
 	}
 	do(401, "nobody", "POST", visibility, body("live", "signed_in"), nil)
 	do(403, "adm", "POST", visibility, body("live", "signed_in"), nil, "Sec-Fetch-Site", "same-site")
 	do(403, "adm", "POST", visibility, body("live", "signed_in"), nil, "Origin", "https://app.example.com")
-	for _, bad := range []string{"nope", body("live", ""), body("live", "everyone"), body("Live", "team")} {
+	for _, bad := range []string{"nope", body("live", ""), body("live", "everyone"), body("Live", "team"), kindBody("live", "signed_in", "WEB_BUNDLE_CHANNEL_KIND_TSET")} {
 		var e combinev1.WebBundleError
 		if do(400, "adm", "POST", visibility, bad, &e); e.GetCode() != "invalid_request" {
 			t.Errorf("%s: %v", bad, &e)
@@ -184,9 +208,24 @@ func TestBundleVisibilityAPI(t *testing.T) {
 	do(403, "boss", "GET", "/bundles/promotions"+beta, "", nil)
 	do(403, "boss", "POST", visibility, body("live", "team"), nil)
 
-	do(200, "adm", "POST", visibility, body("beta", "signed_in"), nil)
+	// Only a release channel can be open, whichever of the two changes.
+	for _, bad := range []string{body("beta", "signed_in"), kindBody("live", "signed_in", test.String())} {
+		var e combinev1.WebBundleError
+		if do(409, "adm", "POST", visibility, bad, &e); e.GetCode() != "test_channel" {
+			t.Errorf("%s: %v", bad, &e)
+		}
+	}
+	opens("refused kinds", map[string]bool{"older": true, "newer": true})
+	kinds(live, release)
+	kinds(beta, test)
+	if do(200, "adm", "POST", visibility, kindBody("beta", "signed_in", release.String()), &set); set.GetVisibility().GetKind() != release {
+		t.Errorf("after the change of kind = %v", set.GetVisibility())
+	}
+	kinds(beta, release)
 	opens("both are open", map[string]bool{"older": true, "newer": true, "tested": true})
 	do(200, "adm", "POST", visibility, body("live", "team"), nil)
 	opens("live is closed again", map[string]bool{"tested": true})
 	do(403, "boss", "GET", "/bundles/promotions"+live, "", nil)
+	do(200, "adm", "POST", visibility, kindBody("live", "team", test.String()), nil)
+	kinds(live, test)
 }

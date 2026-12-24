@@ -10,7 +10,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-const webBundleVisibilityColumns = `project_id, app_id, channel, revision, visibility, changed_by, changed_by_name, changed_at`
+const webBundleVisibilityColumns = `project_id, app_id, channel, revision, visibility, changed_by, changed_by_name, changed_at, kind`
 
 func getWebBundleVisibility(ctx context.Context, q querier, c domain.WebBundleChannel) (*domain.WebBundleVisibility, error) {
 	var v domain.WebBundleVisibility
@@ -19,7 +19,7 @@ func getWebBundleVisibility(ctx context.Context, q querier, c domain.WebBundleCh
 		`SELECT `+webBundleVisibilityColumns+` FROM web_bundle_visibility
 		 WHERE project_id = $1 AND app_id = $2 AND channel = $3 ORDER BY revision DESC LIMIT 1`,
 		c.ProjectID, c.AppID, c.Channel).
-		Scan(&v.ProjectID, &v.AppID, &v.Channel, &v.Revision, &v.Visibility, &v.ChangedBy, &v.ChangedByName, &at)
+		Scan(&v.ProjectID, &v.AppID, &v.Channel, &v.Revision, &v.Visibility, &v.ChangedBy, &v.ChangedByName, &at, &v.Kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -32,8 +32,8 @@ func getWebBundleVisibility(ctx context.Context, q querier, c domain.WebBundleCh
 
 func createWebBundleVisibility(ctx context.Context, q querier, v *domain.WebBundleVisibility) error {
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO web_bundle_visibility (`+webBundleVisibilityColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		v.ProjectID, v.AppID, v.Channel, v.Revision, v.Visibility, v.ChangedBy, v.ChangedByName, v.ChangedAt.Unix())
+		`INSERT INTO web_bundle_visibility (`+webBundleVisibilityColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		v.ProjectID, v.AppID, v.Channel, v.Revision, v.Visibility, v.ChangedBy, v.ChangedByName, v.ChangedAt.Unix(), v.Kind)
 	if isUniqueViolation(err) {
 		return domain.ErrAlreadyExists
 	}
