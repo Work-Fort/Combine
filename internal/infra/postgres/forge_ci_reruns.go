@@ -7,13 +7,12 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-func countForgeCIReruns(ctx context.Context, q querier, repoID int64, headSHA string) (int, error) {
-	var n int
+func countForgeCIReruns(ctx context.Context, q querier, repoID int64, headSHA string) (count, maxSeq int, err error) {
 	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM forge_ci_reruns WHERE repo_id = $1 AND head_sha = $2`, repoID, headSHA).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count forge CI re-runs: %w", err)
+		`SELECT COUNT(*), COALESCE(MAX(seq), 0) FROM forge_ci_reruns WHERE repo_id = $1 AND head_sha = $2`, repoID, headSHA).Scan(&count, &maxSeq); err != nil {
+		return 0, 0, fmt.Errorf("count forge CI re-runs: %w", err)
 	}
-	return n, nil
+	return count, maxSeq, nil
 }
 
 func createForgeCIRerun(ctx context.Context, q querier, r *domain.ForgeCIRerun) error {
@@ -39,7 +38,7 @@ func deleteForgeCIRerun(ctx context.Context, q querier, repoID int64, headSHA st
 
 // Store methods.
 
-func (s *Store) CountForgeCIReruns(ctx context.Context, repoID int64, headSHA string) (int, error) {
+func (s *Store) CountForgeCIReruns(ctx context.Context, repoID int64, headSHA string) (count, maxSeq int, err error) {
 	return countForgeCIReruns(ctx, s.q(), repoID, headSHA)
 }
 
@@ -53,7 +52,7 @@ func (s *Store) DeleteForgeCIRerun(ctx context.Context, repoID int64, headSHA st
 
 // txStore methods.
 
-func (ts *txStore) CountForgeCIReruns(ctx context.Context, repoID int64, headSHA string) (int, error) {
+func (ts *txStore) CountForgeCIReruns(ctx context.Context, repoID int64, headSHA string) (count, maxSeq int, err error) {
 	return countForgeCIReruns(ctx, ts.q(), repoID, headSHA)
 }
 
