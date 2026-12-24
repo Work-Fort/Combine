@@ -40,18 +40,15 @@ func TestUpstreamEvents(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	ca, tokenFile := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "token")
+	ca := filepath.Join(dir, "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tokenFile, []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
 		"COMBINE_UPSTREAM_ALLOWED_HOSTS=github.com,127.0.0.1",
 		"COMBINE_UPSTREAM_ALLOW_PRIVATE=true",
 		"COMBINE_UPSTREAM_CA_CERT=" + ca,
-		"COMBINE_UPSTREAM_TOKEN_FILE=acme=" + tokenFile,
+		"COMBINE_UPSTREAM_TOKEN=" + token,
 		"COMBINE_UPSTREAM_GITHUB_API_URL=" + srv.URL,
 	})
 	cli := exec.Command(combineBin, "admin", "upstream-events", "--poll-interval", "10s")

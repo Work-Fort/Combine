@@ -16,11 +16,15 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
-// tokenFileSettings returns settings with the token files given at startup.
-func tokenFileSettings(st domain.Store, files string) *settings.Service {
-	return settings.New(st, map[string]domain.StaticSetting{
-		domain.SettingUpstreamTokenFiles: {Value: files, Source: domain.SettingFromFlag},
-	}, log.New(io.Discard))
+// tokenFileSettings returns settings with files saved as the token files, all in
+// dir.
+func tokenFileSettings(t *testing.T, st domain.Store, dir, files string) *settings.Service {
+	t.Helper()
+	s := settings.New(st, nil, log.New(io.Discard)).WithUpstreamTokenDir(dir)
+	if err := s.Set(t.Context(), domain.SettingActor{Name: "kazw"}, map[string]string{domain.SettingUpstreamTokenFiles: files}); err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 func openTokenStore(t *testing.T) domain.Store {
@@ -67,7 +71,7 @@ func TestUpstreamGitEnv_MultiOrgTokenRouting(t *testing.T) {
 
 	st := openTokenStore(t)
 	d := &Backend{cfg: BackendConfig{
-		Settings: tokenFileSettings(st, "Work-Fort="+workFort+",Kazatronics="+kazatronics+
+		Settings: tokenFileSettings(t, st, dir, "Work-Fort="+workFort+",Kazatronics="+kazatronics+
 			",kazw="+kazw+",VoidableUI="+voidable+","+def),
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
@@ -117,7 +121,7 @@ func TestUpstreamGitEnv_OrgTokensWithoutDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &Backend{cfg: BackendConfig{
-		Settings:             tokenFileSettings(openTokenStore(t), "work-fort="+p),
+		Settings:             tokenFileSettings(t, openTokenStore(t), filepath.Dir(p), "work-fort="+p),
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
 	env, err := d.upstreamGitEnv(t.Context(), nil, "https://github.com/other/repo", githubConn)
@@ -142,7 +146,7 @@ func TestUpstreamGitEnv_RegistryChangesAtRuntime(t *testing.T) {
 	}
 	st := openTokenStore(t)
 	d := &Backend{cfg: BackendConfig{
-		Settings:             tokenFileSettings(st, one).WithUpstreamTokenDir(dir),
+		Settings:             tokenFileSettings(t, st, dir, one),
 		UpstreamAllowedHosts: []string{"github.com"},
 	}}
 	expect := func(want string) {
@@ -167,7 +171,7 @@ func TestUpstreamGitEnv_RegistryChangesAtRuntime(t *testing.T) {
 	set("")
 	expect("")
 
-	// An unusable registry fails instead of using the startup value.
+	// An unusable registry fails instead of using no token.
 	if err := st.SetSetting(ctx, domain.SettingUpstreamTokenFiles, "acme=relative"); err != nil {
 		t.Fatal(err)
 	}

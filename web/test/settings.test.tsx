@@ -60,9 +60,9 @@ describe('token file rows', () => {
 
   it('edits one row per owner and sends the same list as before', async () => {
     const sent: string[] = [];
-    const setting = { key: KEY, value: 'acme=/s/acme,kazw=/s/kazw,/s/default', source: 'database', default: '', description: '' };
+    const setting = { key: KEY, value: 'acme=/s/acme,kazw=/s/kazw,/s/default', source: 'database', default: '', description: '', value_type: 'SETTING_VALUE_TYPE_TEXT' };
     await open('/combine/settings', (path, init) => {
-      if (path === '/settings') return reply([setting]);
+      if (path === '/settings') return reply({ settings: [setting] });
       if (path !== `/settings/${KEY}`) return undefined;
       const { value } = JSON.parse(String(init?.body)) as { value: string };
       sent.push(value);

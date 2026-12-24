@@ -11,7 +11,7 @@ import (
 func registerSettingTools(s *server.MCPServer, client *apiClient) {
 	s.AddTool(
 		mcp.NewTool("list_settings",
-			mcp.WithDescription("List the server settings with their values and where each comes from: database, flag, environment, config_file or default. Requires policy:admin"),
+			mcp.WithDescription("List the server settings, under \"settings\", with their values, types and where each value comes from: database, flag, environment, config_file or default. Requires policy:admin"),
 		),
 		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			body, status, err := client.do(ctx, "GET", "/api/v1/settings", nil)
@@ -47,7 +47,7 @@ func registerSettingTools(s *server.MCPServer, client *apiClient) {
 
 	s.AddTool(
 		mcp.NewTool("list_setting_changes",
-			mcp.WithDescription("List server setting changes and who made them, newest first. Requires policy:admin"),
+			mcp.WithDescription("List server setting changes, under \"changes\", and who made them, newest first. Requires policy:admin"),
 		),
 		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			body, status, err := client.do(ctx, "GET", "/api/v1/settings/changes", nil)

@@ -7,8 +7,8 @@ const KEY = 'upstream_token_files';
 test('an administrator changes the GitHub token files', async ({ page }) => {
   const state = createState();
   state.settings = [
-    { key: 'git_maintenance_workers', value: '2', source: 'default', default: '2', description: 'Repositories maintained at once' },
-    { key: KEY, value: 'acme=/run/secrets/acme', source: 'database', default: '', description: 'Token files of upstream owners' },
+    { key: 'git_maintenance_workers', value: '2', source: 'default', default: '2', description: 'Repositories maintained at once', value_type: 'SETTING_VALUE_TYPE_INTEGER' },
+    { key: KEY, value: 'acme=/run/secrets/acme', source: 'database', default: '', description: 'Token files of upstream owners', value_type: 'SETTING_VALUE_TYPE_TEXT' },
   ];
   await installMockAPI(page, state);
   await page.goto('/combine');

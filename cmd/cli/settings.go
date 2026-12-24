@@ -1,26 +1,18 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/spf13/cobra"
 )
 
 const apiSettings = "/api/v1/settings"
-
-type settingView struct {
-	Key         string `json:"key"`
-	Value       string `json:"value"`
-	Source      string `json:"source"`
-	Default     string `json:"default"`
-	Description string `json:"description"`
-	Error       string `json:"error"`
-}
 
 // NewSettingsCmd creates the command managing the daemon's settings.
 func NewSettingsCmd() *cobra.Command {
@@ -88,55 +80,48 @@ func NewSettingsCmd() *cobra.Command {
 }
 
 func showSettings(out io.Writer, raw []byte) error {
-	var list []settingView
-	if err := json.Unmarshal(raw, &list); err != nil {
+	var list combinev1.ListSettingsResponse
+	if err := wire.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	w := newTabWriter(out)
 	fmt.Fprintln(w, "SETTING\tVALUE\tSOURCE\tDEFAULT")
-	for _, s := range list {
-		value := s.Value
-		if s.Error != "" {
+	for _, s := range list.GetSettings() {
+		value := s.GetValue()
+		if s.GetError() != "" {
 			value += " (invalid)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Key, value, s.Source, s.Default)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.GetKey(), value, s.GetSource(), s.GetDefault())
 	}
 	return w.Flush()
 }
 
 func showSetting(out io.Writer, raw []byte) error {
-	var s settingView
-	if err := json.Unmarshal(raw, &s); err != nil {
+	var s combinev1.Setting
+	if err := wire.Unmarshal(raw, &s); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	w := newTabWriter(out)
-	fmt.Fprintf(w, "Setting:\t%s\nValue:\t%s\nSource:\t%s\nDefault:\t%s\nDescription:\t%s\n", s.Key, s.Value, s.Source, s.Default, s.Description)
-	if s.Error != "" {
-		fmt.Fprintf(w, "Error:\t%s\n", s.Error)
+	fmt.Fprintf(w, "Setting:\t%s\nValue:\t%s\nSource:\t%s\nDefault:\t%s\nDescription:\t%s\n", s.GetKey(), s.GetValue(), s.GetSource(), s.GetDefault(), s.GetDescription())
+	if s.GetError() != "" {
+		fmt.Fprintf(w, "Error:\t%s\n", s.GetError())
 	}
 	return w.Flush()
 }
 
 func showSettingChanges(out io.Writer, raw []byte) error {
-	var changes []struct {
-		Key        string    `json:"key"`
-		OldValue   string    `json:"old_value"`
-		NewValue   string    `json:"new_value"`
-		ActorName  string    `json:"actor_name"`
-		AuthMethod string    `json:"auth_method"`
-		CreatedAt  time.Time `json:"created_at"`
-	}
-	if err := json.Unmarshal(raw, &changes); err != nil {
+	var list combinev1.ListSettingChangesResponse
+	if err := wire.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	w := newTabWriter(out)
 	fmt.Fprintln(w, "TIME\tSETTING\tOLD\tNEW\tBY\tAUTH")
-	for _, c := range changes {
-		old := c.OldValue
+	for _, c := range list.GetChanges() {
+		old := c.GetOldValue()
 		if old == "" {
 			old = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c.CreatedAt.Format(time.RFC3339), c.Key, old, c.NewValue, c.ActorName, c.AuthMethod)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c.GetCreatedAt().AsTime().Format(time.RFC3339), c.GetKey(), old, c.GetNewValue(), c.GetActorName(), c.GetAuthMethod())
 	}
 	return w.Flush()
 }

@@ -30,11 +30,11 @@ A schedule is a five-field cron expression, a descriptor such as `@daily`, `@eve
 4. `config_file`
 5. `default`
 
-Every response names the source. Nothing changes on upgrade: the five job and Git settings get no row until an administrator sets one, so existing flags and environment variables still apply, including values outside the bounds above. At startup the daemon warns about each one and says whether the database overrides it. The flags are deprecated, not removed.
+Every response names the source. Nothing changes on upgrade: the five job and Git settings get no row until an administrator sets one, so existing flags and environment variables still apply, including values outside the bounds above. At startup the daemon warns about each one and says whether the database overrides it. These flags are deprecated, not removed.
 
-`upstream_token_files` is the exception: the first start with `--upstream-token-file` and no row imports the value, recorded in the audit as `startup-import`. The flag is ignored from then on, even if the list is cleared, so it can be dropped. The row holds paths, never tokens. If it is invalid, operations that need a token fail instead of using the startup value, which could be another owner's token.
+`upstream_token_files` has no startup option. Its flag, `--upstream-token-file`, was imported into the database once, recorded in the audit as `startup-import`, and has been removed. The row holds paths, never tokens. If it is invalid, operations that need a token fail.
 
-Paths must be inside `upstream.token_dir` (`--upstream-token-dir`, `COMBINE_UPSTREAM_TOKEN_DIR`; default `secrets` in the data path), also after following symlinks. Saving any other path is refused. A stored one is not used: operations for that owner fail and log an error, without falling back to the default token, and other owners are not affected. Paths in `--upstream-token-file` come from the operator, so they are allowed anywhere while the flag is set.
+Paths must be inside `upstream.token_dir` (`--upstream-token-dir`, `COMBINE_UPSTREAM_TOKEN_DIR`; default `secrets` in the data path), also after following symlinks. Saving any other path is refused. A stored one is not used: operations for that owner fail and log an error, without falling back to the default token, and other owners are not affected.
 
 The four event and Hive settings never had flags. Migrations `010` and `013` gave them rows, so their source is `database` even if nobody has changed them.
 
@@ -53,7 +53,9 @@ All of it needs `policy:admin` (super admins have it). As with the policy API, n
 | `PUT /api/v1/settings/{key}` with `{"value": "..."}` | `combine settings set <key> <value>` | `update_setting` |
 | `GET /api/v1/settings/changes` | `combine settings changes` | `list_setting_changes` |
 
-Values are always strings. An invalid value gives `400` and saves nothing; an unknown key gives `404`.
+The bodies are the Proto types in `workfort/combine/v1/settings.proto`: the lists are `{"settings": [...]}` and `{"changes": [...]}`, and each setting has a `value_type` and, for a choice, its `allowed_values`. Values are always strings. An empty one is a value; a missing or `null` one is refused.
+
+A refused call answers `ApiError` with a `code`: `invalid_request` or `invalid_setting` (`400`, nothing is saved), `forbidden` (`403`), `setting_not_found` (`404`) or `internal` (`500`).
 
 `combine admin upstream-events` and `combine admin team-sync` still work on the server host and go through the same validation and audit, recorded as `offline-admin`.
 

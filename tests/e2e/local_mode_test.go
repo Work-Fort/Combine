@@ -190,9 +190,12 @@ func TestLocalMode(t *testing.T) {
 	// The saved sign-in values are not settings.
 	expect(404, "person", person, "GET", "/settings/local_oidc_issuer", nil)
 	expect(404, "person", person, "PUT", "/settings/local_oidc_issuer", map[string]any{"value": "http://evil"})
-	var listed []struct{ Key string }
+	var listed struct{ Settings []struct{ Key string } }
 	getJSON(t, person, "/api/v1/settings", &listed)
-	for _, s := range listed {
+	if len(listed.Settings) == 0 {
+		t.Error("no settings are listed")
+	}
+	for _, s := range listed.Settings {
 		if strings.HasPrefix(s.Key, "local_oidc") {
 			t.Errorf("%s is listed", s.Key)
 		}

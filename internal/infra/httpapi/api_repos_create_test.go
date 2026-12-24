@@ -23,9 +23,10 @@ func TestCreateRepoWithUpstreamAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openTestStore(t)
-	tokens := settings.New(st, map[string]domain.StaticSetting{
-		domain.SettingUpstreamTokenFiles: {Value: "acme=" + tokenFile, Source: domain.SettingFromFlag},
-	}, log.Default())
+	if err := st.SetSetting(t.Context(), domain.SettingUpstreamTokenFiles, "acme="+tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	tokens := settings.New(st, nil, log.Default()).WithUpstreamTokenDir(filepath.Dir(tokenFile))
 	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}},
 		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Settings: tokens}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) {

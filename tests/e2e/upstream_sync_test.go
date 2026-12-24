@@ -175,11 +175,7 @@ func TestSelectiveUpstreamSyncAndPublish(t *testing.T) {
 	}
 	_, _ = runGitE2E(t, upstreamBare, nil, "symbolic-ref", "HEAD", "refs/heads/main")
 
-	tokenFile := filepath.Join(t.TempDir(), "gh-token")
 	const serverTok = "ghp_e2e_server_token"
-	if err := os.WriteFile(tokenFile, []byte(serverTok+"\n"), 0o600); err != nil {
-		t.Fatalf("write token file: %v", err)
-	}
 	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+serverTok))
 	upstreamURL, caPath, seenAuth := startE2EUpstreamServer(t, upstreamBare, wantAuth)
 
@@ -187,7 +183,7 @@ func TestSelectiveUpstreamSyncAndPublish(t *testing.T) {
 		"COMBINE_UPSTREAM_ALLOWED_HOSTS=127.0.0.1",
 		"COMBINE_UPSTREAM_ALLOW_PRIVATE=true",
 		"COMBINE_UPSTREAM_CA_CERT=" + caPath,
-		"COMBINE_UPSTREAM_TOKEN_FILE=" + tokenFile,
+		"COMBINE_UPSTREAM_TOKEN=" + serverTok,
 	})
 	tok := d.SignJWT("user-alice", "alice", "Alice", "user")
 

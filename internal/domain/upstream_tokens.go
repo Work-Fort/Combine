@@ -26,18 +26,14 @@ type UpstreamTokenFiles struct {
 
 // ParseUpstreamTokenFiles parses a comma-separated list where each entry is
 // OWNER=PATH, matched case-insensitively, or a bare PATH for the default.
-// Relative paths resolve against baseDir; without one they are refused.
-// For example:
+// Relative paths are refused. For example:
 //
 //	Work-Fort=/run/secrets/gh-work-fort,/run/secrets/gh-default
-func ParseUpstreamTokenFiles(raw, baseDir string) (UpstreamTokenFiles, error) {
+func ParseUpstreamTokenFiles(raw string) (UpstreamTokenFiles, error) {
 	var out UpstreamTokenFiles
 	resolve := func(p string) (string, error) {
 		if !filepath.IsAbs(p) {
-			if baseDir == "" {
-				return "", fmt.Errorf("token file %q must be an absolute path", p)
-			}
-			p = filepath.Join(baseDir, p)
+			return "", fmt.Errorf("token file %q must be an absolute path", p)
 		}
 		return filepath.Clean(p), nil
 	}

@@ -289,10 +289,10 @@ combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,K
 - The registry and the files are read on each use, so rotated tokens apply too. If
   the file of a listed owner can't be read, the operation fails; it doesn't use the
   default.
-- `--upstream-token-file` (`COMBINE_UPSTREAM_TOKEN_FILE`) is deprecated. The first
-  start that finds it and no value in the database imports it; from then on it is
-  ignored and can be removed. While it is set, the paths in it are allowed outside
-  the token directory too, so set the directory before you remove it.
+- `--upstream-token-file` is gone: a start with it fails, and
+  `COMBINE_UPSTREAM_TOKEN_FILE` and the config key `upstream.token_file` are
+  ignored. When upgrading from a release before v0.64.0, which kept the list only
+  there, save it with the command above.
 - Tokens are only sent to `--upstream-allowed-hosts`, which stays a startup option.
 
 ## Web bundles

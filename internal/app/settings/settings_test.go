@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/Work-Fort/Combine/internal/app/settings"
@@ -147,44 +148,35 @@ func TestPrecedenceAndAudit(t *testing.T) {
 	})
 }
 
-// A startup value is saved once, and never replaces what the database has.
-func TestImport(t *testing.T) {
-	eachStore(t, func(t *testing.T, st domain.Store) {
-		ctx := t.Context()
-		const key = domain.SettingUpstreamTokenFiles
-		s := newService(st, nil)
-		expect := func(value string, changes int) {
-			t.Helper()
-			got, err := s.Get(ctx, key)
-			if err != nil || got.Value != value || got.Source != domain.SettingFromDatabase {
-				t.Errorf("value = %+v, %v; want %q", got, err, value)
+// Clients pick an editor by type, so every setting has one.
+func TestValueTypes(t *testing.T) {
+	st, err := infra.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := newService(st, nil)
+	list, err := s.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, set := range list {
+		if set.Type == combinev1.SettingValueType_SETTING_VALUE_TYPE_UNSPECIFIED {
+			t.Errorf("%s has no type", set.Key)
+		}
+		if choice := set.Type == combinev1.SettingValueType_SETTING_VALUE_TYPE_CHOICE; choice != (len(set.AllowedValues) > 0) {
+			t.Errorf("%s: type %s with allowed values %v", set.Key, set.Type, set.AllowedValues)
+		}
+		for _, v := range set.AllowedValues {
+			if err := s.Set(t.Context(), alice, map[string]string{set.Key: v}); err != nil {
+				t.Errorf("allowed value refused: %v", err)
 			}
-			if list, err := s.Changes(ctx, 10); err != nil || len(list) != changes {
-				t.Errorf("changes = %v, %v; want %d", list, err, changes)
-			}
 		}
-		for _, v := range []string{"Acme=/s/a", "acme=/s/other"} {
-			if err := s.Import(ctx, alice, key, v); err != nil {
-				t.Fatal(err)
-			}
-			expect("acme=/s/a", 1)
-		}
-		// Clearing the list is a choice that a restart must not undo.
-		if err := s.Set(ctx, alice, map[string]string{key: ""}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Import(ctx, alice, key, "acme=/s/a"); err != nil {
-			t.Fatal(err)
-		}
-		expect("", 2)
-		if err := s.Import(ctx, alice, key, "acme=relative"); !errors.Is(err, domain.ErrInvalidSetting) {
-			t.Errorf("invalid import = %v", err)
-		}
-	})
+	}
 }
 
-// Token files must be in the token directory, unless the operator gave them at
-// startup. A stored one that is not is skipped without affecting other owners.
+// Token files must be in the token directory. A stored one that is not is
+// skipped without affecting other owners.
 func TestUpstreamTokenDir(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		ctx := t.Context()
@@ -194,7 +186,7 @@ func TestUpstreamTokenDir(t *testing.T) {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		inside, outside, startup, link := filepath.Join(dir, "a"), filepath.Join(root, "db"), filepath.Join(root, "startup"), filepath.Join(dir, "link")
+		inside, outside, link := filepath.Join(dir, "a"), filepath.Join(root, "db"), filepath.Join(dir, "link")
 		if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -202,9 +194,7 @@ func TestUpstreamTokenDir(t *testing.T) {
 			t.Fatal(err)
 		}
 		var logged bytes.Buffer
-		s := settings.New(st, map[string]domain.StaticSetting{
-			key: {Value: "boot=" + startup, Source: domain.SettingFromEnvironment, Name: "COMBINE_UPSTREAM_TOKEN_FILE"},
-		}, log.New(&logged)).WithUpstreamTokenDir(dir)
+		s := settings.New(st, nil, log.New(&logged)).WithUpstreamTokenDir(dir)
 
 		expect := func(s *settings.Service, owner, want string) {
 			t.Helper()
@@ -213,20 +203,16 @@ func TestUpstreamTokenDir(t *testing.T) {
 				t.Errorf("token file of %s = %q, %v; want %q", owner, got, err, want)
 			}
 		}
-		expect(s, "boot", startup)
 
 		for _, path := range []string{outside, link, dir, "relative"} {
 			if err := s.Set(ctx, alice, map[string]string{key: "acme=" + path}); !errors.Is(err, domain.ErrInvalidSetting) {
 				t.Errorf("saved %s: %v", path, err)
 			}
 		}
-		if err := s.Set(ctx, alice, map[string]string{key: "Acme=" + inside + ",boot=" + startup}); err != nil {
+		if err := s.Set(ctx, alice, map[string]string{key: "Acme=" + inside}); err != nil {
 			t.Fatal(err)
 		}
 		expect(s, "ACME", inside)
-		expect(s, "boot", startup)
-		// Without the startup value, its path is like any other.
-		expect(newService(st, nil).WithUpstreamTokenDir(dir), "boot", "")
 		// Nothing is allowed if the directory is not set.
 		expect(newService(st, nil).WithUpstreamTokenDir(""), "acme", "")
 
