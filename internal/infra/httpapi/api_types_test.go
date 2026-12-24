@@ -33,6 +33,12 @@ var typedBodies = map[string]proto.Message{
 	"POST /api/v1/policy/shared/validate":                              &policyv1.ValidatePolicyRequest{},
 	"POST /api/v1/policy/shared/rollback":                              &policyv1.RollbackPolicyRequest{},
 	"POST /api/v1/policy/shared/eval":                                  &policyv1.EvalPolicyRequest{},
+	"POST /api/v1/repos":                                               &combinev1.CreateRepoRequest{},
+	"POST /api/v1/repos/import":                                        &combinev1.ImportRepoRequest{},
+	"PATCH /api/v1/repos/{repo:.+}":                                    &combinev1.UpdateRepoRequest{},
+	"PATCH /api/v1/repos/{repo:.+}/upstream":                           &combinev1.UpdateRepoUpstreamRequest{},
+	"POST /api/v1/repos/{repo:.+}/upstream/unpublish":                  &combinev1.UnpublishBranchRequest{},
+	"POST /api/v1/repos/{repo:.+}/sync":                                &combinev1.SyncUpstreamRequest{},
 }
 
 // noJSONBody are the routes that take no body, or a file.
@@ -69,12 +75,6 @@ var untypedBodies = []string{
 	"POST /api/v1/user/keys",
 	"POST /api/v1/user/tokens",
 	"POST /api/v1/api-keys",
-	"POST /api/v1/repos",
-	"POST /api/v1/repos/import",
-	"PATCH /api/v1/repos/{repo:.+}",
-	"PATCH /api/v1/repos/{repo:.+}/upstream",
-	"POST /api/v1/repos/{repo:.+}/upstream/unpublish",
-	"POST /api/v1/repos/{repo:.+}/sync",
 	"PUT /api/v1/repos/{repo:.+}/forge/desired",
 	"POST /api/v1/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch",
 	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/merge",

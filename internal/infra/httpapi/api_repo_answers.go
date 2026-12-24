@@ -93,6 +93,14 @@ func protoTimePtr(t *time.Time) *timestamppb.Timestamp {
 	return protoTime(*t)
 }
 
+// plainTimePtr also keeps a zero time, for writePlain.
+func plainTimePtr(t *time.Time) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(*t)
+}
+
 func protoList[T, M any](list []T, convert func(T) M) []M {
 	out := make([]M, len(list))
 	for i, v := range list {

@@ -2,15 +2,14 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -20,26 +19,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
-type createRepoRequest struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Private     bool   `json:"private,omitempty"`
-	ProjectName string `json:"project_name,omitempty"`
-
-	// Upstream (OWNER/REPO) creates the repository on GitHub too and
-	// tracks it; the fields below configure the tracking and need it.
-	Upstream            string   `json:"upstream,omitempty"`
-	PublicBranches      []string `json:"public_branches,omitempty"`
-	PublicTags          []string `json:"public_tags,omitempty"`
-	SyncMode            string   `json:"sync_mode,omitempty"`
-	AllowTrunkPush      bool     `json:"allow_trunk_push,omitempty"`
-	AllowTrunkForcePush bool     `json:"allow_trunk_force_push,omitempty"`
-	UpstreamEvents      bool     `json:"upstream_events,omitempty"`
-	ReleaseWorkflow     string   `json:"release_workflow,omitempty"`
-}
-
 // upstreamOnlyField names a set field that needs upstream, if any.
-func (req *createRepoRequest) upstreamOnlyField() string {
+func upstreamOnlyField(req *combinev1.CreateRepoRequest) string {
 	switch {
 	case len(req.PublicBranches) > 0:
 		return "public_branches"
@@ -59,72 +40,34 @@ func (req *createRepoRequest) upstreamOnlyField() string {
 	return ""
 }
 
-type updateRepoRequest struct {
-	Description *string `json:"description,omitempty"`
-	Private     *bool   `json:"private,omitempty"`
-	Hidden      *bool   `json:"hidden,omitempty"`
-	ProjectName *string `json:"project_name,omitempty"`
-
-	AllowSquashMerge *bool `json:"allow_squash_merge,omitempty"`
-	AllowMergeCommit *bool `json:"allow_merge_commit,omitempty"`
-	AllowRebaseMerge *bool `json:"allow_rebase_merge,omitempty"`
-}
-
-type repoResponse struct {
-	Name                   string     `json:"name"`
-	Description            string     `json:"description"`
-	ProjectName            string     `json:"project_name"`
-	Private                bool       `json:"private"`
-	Mirror                 bool       `json:"mirror"`
-	Hidden                 bool       `json:"hidden"`
-	UpstreamURL            string     `json:"upstream_url,omitempty"`
-	UpstreamPublicBranches []string   `json:"upstream_public_branches,omitempty"`
-	UpstreamPublicTags     []string   `json:"upstream_public_tags,omitempty"`
-	UpstreamSyncMode       string     `json:"upstream_sync_mode,omitempty"`
-	UpstreamAllowTrunkPush bool       `json:"upstream_allow_trunk_push,omitempty"`
-	UpstreamLastSyncAt     *time.Time `json:"upstream_last_sync_at,omitempty"`
-	UpstreamLastSyncStatus string     `json:"upstream_last_sync_status,omitempty"`
-	UpstreamLastSyncError  string     `json:"upstream_last_sync_error,omitempty"`
-	UpstreamEvents         bool       `json:"upstream_events"`
-	AllowSquashMerge       bool       `json:"allow_squash_merge"`
-	AllowMergeCommit       bool       `json:"allow_merge_commit"`
-	AllowRebaseMerge       bool       `json:"allow_rebase_merge"`
-	CreatedAt              time.Time  `json:"created_at"`
-	UpdatedAt              time.Time  `json:"updated_at"`
-
-	UpstreamAllowTrunkForcePush bool `json:"upstream_allow_trunk_force_push,omitempty"`
-
-	DefaultBranch string `json:"default_branch,omitempty"`
-}
-
-func repoToResponse(r *domain.Repo) repoResponse {
-	resp := repoResponse{
+func repoToProto(r *domain.Repo) *combinev1.Repo {
+	out := &combinev1.Repo{
 		Name:                   r.Name,
 		Description:            r.Description,
 		ProjectName:            r.ProjectName,
 		Private:                r.Private,
 		Mirror:                 r.Mirror,
 		Hidden:                 r.Hidden,
-		UpstreamURL:            r.UpstreamURL,
+		UpstreamUrl:            r.UpstreamURL,
 		UpstreamPublicBranches: r.UpstreamPublicBranches,
 		UpstreamPublicTags:     r.UpstreamPublicTags,
 		UpstreamAllowTrunkPush: r.UpstreamAllowTrunkPush,
-		UpstreamLastSyncAt:     r.UpstreamLastSyncAt,
+		UpstreamLastSyncAt:     plainTimePtr(r.UpstreamLastSyncAt),
 		UpstreamLastSyncStatus: r.UpstreamLastSyncStatus,
 		UpstreamLastSyncError:  r.UpstreamLastSyncError,
 		UpstreamEvents:         r.UpstreamEvents,
 		AllowSquashMerge:       r.AllowSquashMerge,
 		AllowMergeCommit:       r.AllowMergeCommit,
 		AllowRebaseMerge:       r.AllowRebaseMerge,
-		CreatedAt:              r.CreatedAt,
-		UpdatedAt:              r.UpdatedAt,
+		CreatedAt:              timestamppb.New(r.CreatedAt),
+		UpdatedAt:              timestamppb.New(r.UpdatedAt),
 
 		UpstreamAllowTrunkForcePush: r.UpstreamAllowTrunkForcePush,
 	}
 	if r.UpstreamURL != "" {
-		resp.UpstreamSyncMode = r.UpstreamSyncMode
+		out.UpstreamSyncMode = r.UpstreamSyncMode
 	}
-	return resp
+	return out
 }
 
 // RegisterRepoRoutes registers the repo CRUD and upstream sync REST API routes on the given router.
@@ -157,25 +100,24 @@ func handleListRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := make([]repoResponse, 0, len(repos))
+	resp := make([]*combinev1.Repo, 0, len(repos))
 	for _, repo := range repos {
 		if !authorize(ctx, "repo:read", repo.Name, "") {
 			continue
 		}
-		rr := repoToResponse(repo)
+		rr := repoToProto(repo)
 		rr.DefaultBranch = repoDefaultBranch(be, repo.Name)
 		resp = append(resp, rr)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlainList(w, r, http.StatusOK, resp)
 }
 
 func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 
-	var req createRepoRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.CreateRepoRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 	if req.Name == "" {
@@ -183,7 +125,7 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Upstream == "" {
-		if field := req.upstreamOnlyField(); field != "" {
+		if field := upstreamOnlyField(&req); field != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": field + " needs upstream"})
 			return
 		}
@@ -208,12 +150,12 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, repoToResponse(repo))
+	writePlain(w, r, http.StatusCreated, repoToProto(repo))
 }
 
 // createUpstreamRepo creates the repository on GitHub and a Combine
 // repository tracking it. Creating forge repositories needs repo:forge_admin.
-func createUpstreamRepo(w http.ResponseWriter, r *http.Request, be *backend.Backend, req *createRepoRequest) {
+func createUpstreamRepo(w http.ResponseWriter, r *http.Request, be *backend.Backend, req *combinev1.CreateRepoRequest) {
 	ctx := r.Context()
 	if !authorizeForgeAdmin(ctx, req.Name) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: creating an upstream repository needs " + policy.CapRepoForgeAdmin})
@@ -237,10 +179,7 @@ func createUpstreamRepo(w http.ResponseWriter, r *http.Request, be *backend.Back
 		writeCreateUpstreamError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"repo": repoToResponse(repo),
-		"sync": syncRes,
-	})
+	writePlain(w, r, http.StatusCreated, &combinev1.ImportRepoResponse{Repo: repoToProto(repo), Sync: syncToProto(syncRes)})
 }
 
 func writeCreateUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
@@ -276,9 +215,9 @@ func handleGetRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := repoToResponse(repo)
+	resp := repoToProto(repo)
 	resp.DefaultBranch = repoDefaultBranch(be, repo.Name)
-	writeJSON(w, http.StatusOK, resp)
+	writePlain(w, r, http.StatusOK, resp)
 }
 
 func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
@@ -289,9 +228,8 @@ func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req updateRepoRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.UpdateRepoRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 
@@ -342,7 +280,7 @@ func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, repoToResponse(repo))
+	writePlain(w, r, http.StatusOK, repoToProto(repo))
 }
 
 func handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
@@ -361,82 +299,29 @@ func handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type upstreamStatusResponse struct {
-	Repo           string     `json:"repo"`
-	UpstreamURL    string     `json:"upstream_url"`
-	PublicBranches []string   `json:"public_branches"`
-	PublicTags     []string   `json:"public_tags"`
-	SyncMode       string     `json:"sync_mode"`
-	AllowTrunkPush bool       `json:"allow_trunk_push"`
-	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
-	LastSyncStatus string     `json:"last_sync_status,omitempty"`
-	LastSyncError  string     `json:"last_sync_error,omitempty"`
-
-	AllowTrunkForcePush bool `json:"allow_trunk_force_push"`
-
-	UpstreamEvents  bool                     `json:"upstream_events"`
-	ReleaseWorkflow string                   `json:"release_workflow"`
-	EventSources    []upstreamSourceResponse `json:"event_sources"`
-}
-
-// upstreamSourceResponse is the last poll status of one upstream event source.
-type upstreamSourceResponse struct {
-	Source        string     `json:"source"`
-	Status        string     `json:"status"`
-	Error         string     `json:"error,omitempty"`
-	LastPollAt    *time.Time `json:"last_poll_at,omitempty"`
-	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
-}
-
-func timePtr(t time.Time) *time.Time {
-	if t.IsZero() {
-		return nil
-	}
-	return &t
-}
-
 // writeUpstreamStatus responds with the repo's upstream settings and status.
-func writeUpstreamStatus(ctx context.Context, w http.ResponseWriter, be *backend.Backend, repo *domain.Repo) {
-	resp := upstreamFromRepo(repo)
-	states, err := be.UpstreamPollStates(ctx, repo)
+func writeUpstreamStatus(w http.ResponseWriter, r *http.Request, be *backend.Backend, repo *domain.Repo) {
+	states, err := be.UpstreamPollStates(r.Context(), repo)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to read upstream poll status"})
 		return
 	}
-	for _, s := range states {
-		resp.EventSources = append(resp.EventSources, upstreamSourceResponse{
-			Source: s.Source, Status: s.Status, Error: s.Error,
-			LastPollAt: timePtr(s.LastPollAt), LastSuccessAt: timePtr(s.LastSuccessAt),
-		})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writePlain(w, r, http.StatusOK, upstreamToProto(repo, states))
 }
 
-type syncUpstreamRequest struct {
-	DryRun bool `json:"dry_run,omitempty"`
-}
-
-func upstreamFromRepo(r *domain.Repo) upstreamStatusResponse {
-	branches := r.UpstreamPublicBranches
-	if branches == nil {
-		branches = []string{}
-	}
-	tags := r.UpstreamPublicTags
-	if tags == nil {
-		tags = []string{}
-	}
+func upstreamToProto(r *domain.Repo, states []*domain.UpstreamPollState) *combinev1.RepoUpstream {
 	mode := r.UpstreamSyncMode
 	if mode == "" {
 		mode = domain.UpstreamSyncOff
 	}
-	return upstreamStatusResponse{
+	return &combinev1.RepoUpstream{
 		Repo:           r.Name,
-		UpstreamURL:    r.UpstreamURL,
-		PublicBranches: branches,
-		PublicTags:     tags,
+		UpstreamUrl:    r.UpstreamURL,
+		PublicBranches: r.UpstreamPublicBranches,
+		PublicTags:     r.UpstreamPublicTags,
 		SyncMode:       mode,
 		AllowTrunkPush: r.UpstreamAllowTrunkPush,
-		LastSyncAt:     r.UpstreamLastSyncAt,
+		LastSyncAt:     plainTimePtr(r.UpstreamLastSyncAt),
 		LastSyncStatus: r.UpstreamLastSyncStatus,
 		LastSyncError:  r.UpstreamLastSyncError,
 
@@ -444,7 +329,29 @@ func upstreamFromRepo(r *domain.Repo) upstreamStatusResponse {
 
 		UpstreamEvents:  r.UpstreamEvents,
 		ReleaseWorkflow: r.UpstreamReleaseWorkflow,
-		EventSources:    []upstreamSourceResponse{},
+		EventSources: protoList(states, func(s *domain.UpstreamPollState) *combinev1.UpstreamEventSource {
+			return &combinev1.UpstreamEventSource{
+				Source: s.Source, Status: s.Status, Error: s.Error,
+				LastPollAt: protoTime(s.LastPollAt), LastSuccessAt: protoTime(s.LastSuccessAt),
+			}
+		}),
+	}
+}
+
+func syncToProto(s *backend.SyncResult) *combinev1.SyncUpstreamResponse {
+	change := func(c backend.RefSyncChange) *combinev1.RefSyncChange {
+		return &combinev1.RefSyncChange{Ref: c.Ref, Action: c.Action, OldOid: c.OldOID, NewOid: c.NewOID, Reason: c.Reason}
+	}
+	return &combinev1.SyncUpstreamResponse{
+		Repo: s.Repo, UpstreamUrl: s.UpstreamURL, DryRun: s.DryRun,
+		Branches: protoList(s.Branches, change), Tags: protoList(s.Tags, change),
+	}
+}
+
+func unpublishToProto(u *backend.UnpublishResult) *combinev1.UnpublishBranchResponse {
+	return &combinev1.UnpublishBranchResponse{
+		Repo: u.Repo, UpstreamBranch: u.UpstreamBranch, UpstreamUrl: u.UpstreamURL, Commit: u.Commit,
+		DryRun: u.DryRun, Deleted: u.Deleted, AlreadyGone: u.AlreadyGone,
 	}
 }
 
@@ -483,9 +390,8 @@ func handleImportRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 
-	var req backend.ImportUpstreamRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.ImportRepoRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
 	if req.Name == "" {
@@ -496,16 +402,27 @@ func handleImportRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	repo, syncRes, err := be.ImportUpstreamRepository(ctx, req.Name, domain.IdentityFromContext(ctx), req)
+	repo, syncRes, err := be.ImportUpstreamRepository(ctx, req.Name, domain.IdentityFromContext(ctx), backend.ImportUpstreamRequest{
+		Name:                req.Name,
+		UpstreamURL:         req.UpstreamUrl,
+		Description:         req.Description,
+		ProjectName:         req.ProjectName,
+		Private:             req.Private,
+		Hidden:              req.Hidden,
+		PublicBranches:      req.PublicBranches,
+		PublicTags:          req.PublicTags,
+		SyncMode:            req.SyncMode,
+		AllowTrunkPush:      req.AllowTrunkPush,
+		AllowTrunkForcePush: req.AllowTrunkForcePush,
+		UpstreamEvents:      req.UpstreamEvents,
+		ReleaseWorkflow:     req.ReleaseWorkflow,
+	})
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"repo": repoToResponse(repo),
-		"sync": syncRes,
-	})
+	writePlain(w, r, http.StatusCreated, &combinev1.ImportRepoResponse{Repo: repoToProto(repo), Sync: syncToProto(syncRes)})
 }
 
 func handleGetRepoUpstream(w http.ResponseWriter, r *http.Request) {
@@ -522,7 +439,7 @@ func handleGetRepoUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeUpstreamStatus(ctx, w, be, repo)
+	writeUpstreamStatus(w, r, be, repo)
 }
 
 func handleUpdateRepoUpstream(w http.ResponseWriter, r *http.Request) {
@@ -533,19 +450,33 @@ func handleUpdateRepoUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req backend.UpdateUpstreamRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var req combinev1.UpdateRepoUpstreamRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
+		return
+	}
+	branches, okBranches := stringList(req.PublicBranches)
+	tags, okTags := stringList(req.PublicTags)
+	if !okBranches || !okTags {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
 
-	repo, err := be.UpdateRepoUpstream(ctx, name, req)
+	repo, err := be.UpdateRepoUpstream(ctx, name, backend.UpdateUpstreamRequest{
+		UpstreamURL:         req.UpstreamUrl,
+		PublicBranches:      branches,
+		PublicTags:          tags,
+		SyncMode:            req.SyncMode,
+		AllowTrunkPush:      req.AllowTrunkPush,
+		AllowTrunkForcePush: req.AllowTrunkForcePush,
+		UpstreamEvents:      req.UpstreamEvents,
+		ReleaseWorkflow:     req.ReleaseWorkflow,
+	})
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
 	}
 
-	writeUpstreamStatus(ctx, w, be, repo)
+	writeUpstreamStatus(w, r, be, repo)
 }
 
 func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
@@ -557,10 +488,9 @@ func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req syncUpstreamRequest
+	var req combinev1.SyncUpstreamRequest
 	if r.ContentLength > 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		if _, ok := readWireBody(w, r, &req); !ok {
 			return
 		}
 	}
@@ -568,17 +498,14 @@ func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
 	res, err := be.SyncUpstream(ctx, name, backend.SyncOptions{DryRun: req.DryRun})
 	if err != nil {
 		if errors.Is(err, backend.ErrUpstreamConflict) && res != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"error": err.Error(),
-				"sync":  res,
-			})
+			writePlain(w, r, http.StatusConflict, &combinev1.SyncUpstreamConflict{Error: err.Error(), Sync: syncToProto(res)})
 			return
 		}
 		writeUpstreamError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, res)
+	writePlain(w, r, http.StatusOK, syncToProto(res))
 }
 
 func handlePublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
@@ -622,20 +549,23 @@ func handleUnpublishUpstreamBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req backend.UnpublishBranchOptions
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	var req combinev1.UnpublishBranchRequest
+	if _, ok := readWireBody(w, r, &req); !ok {
 		return
 	}
-	req.Caller = domain.IdentityFromContext(ctx)
 
-	res, err := be.UnpublishBranch(ctx, name, req)
+	res, err := be.UnpublishBranch(ctx, name, backend.UnpublishBranchOptions{
+		UpstreamBranch: req.UpstreamBranch,
+		ExpectedSHA:    req.ExpectedSha,
+		DryRun:         req.DryRun,
+		Caller:         domain.IdentityFromContext(ctx),
+	})
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, res)
+	writePlain(w, r, http.StatusOK, unpublishToProto(res))
 }
 
 const (
