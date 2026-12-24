@@ -15,6 +15,7 @@
 | `upstream_events_retention_days` | `30` | 0 (forever) to 36500 |
 | `hive_sync_interval` | `30s` | `5s` to `15m` |
 | `hive_team_stale_after` | `24h0m0s` | `1h` to `168h` |
+| `ci_max_reruns` | `2` | 0 (no re-runs) to 10 (see `2026-12-16-forge-ci.md`) |
 | `forge_drift_schedule` | `@every 1h` | schedule |
 | `forge_publish_identity` | empty | comma-separated `[owner=]type:id` (see `2026-12-16-forge-port-design.md`) |
 | `upstream_token_files` | empty | comma-separated `OWNER=PATH`, and at most one bare default `PATH`; absolute paths inside `upstream.token_dir` |

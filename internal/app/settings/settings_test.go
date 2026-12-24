@@ -133,7 +133,7 @@ func TestPrecedenceAndAudit(t *testing.T) {
 		}
 
 		list, err := s.List(ctx)
-		if err != nil || len(list) != 22 {
+		if err != nil || len(list) != 23 {
 			t.Fatalf("list = %v, %v", list, err)
 		}
 		for _, key := range []string{"allow_keyless", "anon_access", "nope"} {
@@ -268,6 +268,7 @@ func TestValidation(t *testing.T) {
 		domain.SettingGitRefFormat:                {"files": "files", "reftable": "reftable", "": "", "Files": "", "x": ""},
 		domain.SettingUpstreamEventsPollInterval:  {"0": "0s", "10s": "10s", "90s": "1m30s", "9s": "", "-1m": "", "60": ""},
 		domain.SettingUpstreamEventsRetentionDays: {"0": "0", "36500": "36500", "-1": "", "36501": "", "30d": ""},
+		domain.SettingCIMaxReruns:                 {"0": "0", "3": "3", "10": "10", "11": "", "-1": "", "2.5": "", "": ""},
 		domain.SettingWebBundleBudget: {
 			"100GiB": "100GiB", "102400 MiB": "100GiB", "1024": "1024", "1000": "1000", "100GB": "100000000000", "0": "0", "0.5TiB": "512GiB",
 			"": "", "-1": "", "lots": "", "2EiB": "",

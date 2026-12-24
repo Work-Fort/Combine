@@ -157,7 +157,7 @@ func TestForgeCIAPI(t *testing.T) {
 	expect(404, "ops", "GET", "/repos/org/app/ci/jobs/99/log", "not found on the forge")
 	expect(400, "ops", "GET", "/repos/org/app/ci/jobs/2/log?full=maybe", "full")
 
-	// Re-runs: repo:write, refused while running, at most two per commit.
+	// Re-runs: repo:write, refused while running, at most two per commit by default.
 	expect(403, "ops", "POST", "/repos/org/app/ci/runs/900/rerun-failed", "forbidden")
 	expect(403, "kazw", "POST", "/repos/org/app/ci/runs/900/rerun-failed", "forbidden")
 	expect(409, "bot", "POST", "/repos/org/app/ci/runs/901/rerun-failed", "in progress")
@@ -179,6 +179,29 @@ func TestForgeCIAPI(t *testing.T) {
 	}
 	if n, err := st.CountForgeCIReruns(t.Context(), repo.ID, ciTestSHA); err != nil || n != 2 {
 		t.Errorf("recorded re-runs = %d, %v", n, err)
+	}
+
+	// Administrators change the limit, which applies at once.
+	setLimit := func(want int, user, value string) {
+		t.Helper()
+		if w := do(user, "PUT", "/settings/ci_max_reruns", `{"value":"`+value+`"}`, ""); w.Code != want {
+			t.Errorf("%s sets ci_max_reruns to %s = %d, want %d: %s", user, value, w.Code, want, w.Body.String())
+		}
+	}
+	setLimit(403, "bot", "3")
+	setLimit(400, "root", "11")
+	setLimit(400, "root", "-1")
+	expect(409, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"max_reruns":2`)
+	setLimit(200, "root", "3")
+	resp = expect(202, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"reruns":3`)
+	if !strings.Contains(resp, `"max_reruns":3`) {
+		t.Errorf("re-run with a raised limit = %s", resp)
+	}
+	expect(409, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"max_reruns":3`)
+	setLimit(200, "root", "0")
+	expect(409, "bot", "POST", "/repos/org/app/ci/runs/900/rerun-failed", `"max_reruns":0`)
+	if got := f.Reruns(ref); len(got) != 3 {
+		t.Errorf("forge re-runs = %v, want 3", got)
 	}
 
 	// Missing token permissions name the permission, as 424.

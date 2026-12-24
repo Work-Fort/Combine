@@ -62,6 +62,10 @@ var definitions = []Definition{
 		domain.SettingWebBundleBudget, "Space for all web bundles together, counting uploads in progress (e.g. 100GiB). Uploads over it are refused; nothing is deleted to make room", domain.DefaultWebBundleBudget,
 		parseWebBundleBudget,
 	},
+	{
+		domain.SettingCIMaxReruns, fmt.Sprintf("How often the failed CI jobs of one head commit may be re-run through Combine (0 to %d; 0 allows none)", domain.MaxCIMaxReruns),
+		strconv.Itoa(domain.DefaultCIMaxReruns), intParser(0, domain.MaxCIMaxReruns),
+	},
 	{domain.SettingWebBundleCleanupSchedule, "Cron schedule of the removal of web bundles that are no longer needed, or disabled", "@every 1h", parseSchedule},
 	{
 		domain.SettingWebBundleKeepUnpromoted, fmt.Sprintf("Newest never promoted web bundles to keep per app (1 to %d). Those ever promoted are always kept", domain.MaxWebBundleKeepUnpromoted),

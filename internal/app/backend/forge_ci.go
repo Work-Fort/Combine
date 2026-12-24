@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/app/cilog"
@@ -78,7 +79,8 @@ type ForgeRerunResult struct {
 }
 
 // ForgeRerunLimitError is returned when a commit's failed jobs were re-run
-// MaxForgeCIReruns times. It matches domain.ErrForgeCIRerunLimit.
+// as often as the ci_max_reruns setting allows. It matches
+// domain.ErrForgeCIRerunLimit.
 type ForgeRerunLimitError struct {
 	HeadSHA string
 	Count   int
@@ -208,9 +210,22 @@ func (d *Backend) ForgeJobLog(ctx context.Context, name string, jobID int64, ful
 	return res, nil
 }
 
+// ciMaxReruns returns how often a head commit's failed jobs may be re-run.
+func (d *Backend) ciMaxReruns(ctx context.Context) (int, error) {
+	v, err := d.Settings().Usable(ctx, domain.SettingCIMaxReruns)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("setting %s: %w", domain.SettingCIMaxReruns, err)
+	}
+	return n, nil
+}
+
 // RerunForgeFailedJobs re-runs the failed jobs of a finished workflow run, at
-// most MaxForgeCIReruns times per head commit. Each re-run is recorded with
-// who asked for it.
+// most as often per head commit as the ci_max_reruns setting allows. Each re-run
+// is recorded with who asked for it.
 func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID int64, req ForgeRerunRequest) (*ForgeRerunResult, error) {
 	if runID <= 0 {
 		return nil, fmt.Errorf("%w: invalid run id %d", ErrInvalidCIRequest, runID)
@@ -236,14 +251,18 @@ func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID i
 		return nil, fmt.Errorf("forge reported no head commit for run %d", runID)
 	}
 
+	maxReruns, err := d.ciMaxReruns(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rec := &domain.ForgeCIRerun{RepoID: repo.ID, HeadSHA: run.HeadSHA, RunID: runID, ActorID: req.ActorID, ActorName: req.ActorName}
 	for attempt := 1; ; attempt++ {
 		n, err := d.store.CountForgeCIReruns(ctx, repo.ID, run.HeadSHA)
 		if err != nil {
 			return nil, err
 		}
-		if n >= domain.MaxForgeCIReruns {
-			return nil, &ForgeRerunLimitError{HeadSHA: run.HeadSHA, Count: n, Max: domain.MaxForgeCIReruns}
+		if n >= maxReruns {
+			return nil, &ForgeRerunLimitError{HeadSHA: run.HeadSHA, Count: n, Max: maxReruns}
 		}
 		rec.Seq, rec.CreatedAt = n+1, time.Now().UTC()
 		err = d.store.CreateForgeCIRerun(ctx, rec)
@@ -268,5 +287,5 @@ func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID i
 		return nil, err
 	}
 	logger.Info("re-ran failed jobs on the forge")
-	return &ForgeRerunResult{Repo: repo.Name, RunID: runID, HeadSHA: run.HeadSHA, Reruns: rec.Seq, MaxReruns: domain.MaxForgeCIReruns}, nil
+	return &ForgeRerunResult{Repo: repo.Name, RunID: runID, HeadSHA: run.HeadSHA, Reruns: rec.Seq, MaxReruns: maxReruns}, nil
 }

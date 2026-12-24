@@ -83,7 +83,7 @@ func registerCITools(s *server.MCPServer, client *apiClient) {
 	s.AddTool(
 		mcp.NewTool("rerun_ci_failed_jobs",
 			mcp.WithDescription("Re-run the failed jobs of a finished workflow run on a repository's upstream forge (GitHub). "+
-				"At most 2 re-runs per head commit; runs in progress are refused. Needs repo:write."),
+				"The server setting ci_max_reruns limits the re-runs per head commit (default 2); runs in progress are refused. Needs repo:write."),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithNumber("run", mcp.Required(), mcp.Description("Workflow run ID, from list_ci_checks")),
 		),
