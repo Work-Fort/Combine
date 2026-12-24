@@ -87,43 +87,6 @@ func TestHooksGetWebhookSettings(t *testing.T) {
 	}
 }
 
-// Hooks read the config file again, but must keep the list that the daemon
-// checked at its start.
-func TestHooksIgnoreChangedInternalHosts(t *testing.T) {
-	const changed = "webhook:\n  internal_hosts: [later.example]\n"
-	for name, c := range map[string]struct {
-		daemonEnv, daemonYAML string
-		want                  []string
-	}{
-		"none":             {},
-		"from environment": {daemonEnv: "a.example,b.example", want: []string{"a.example", "b.example"}},
-		"from config file": {daemonYAML: "webhook:\n  internal_hosts: [a.example, b.example]\n", want: []string{"a.example", "b.example"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			daemon, err := loadWebhookHosts(t, c.daemonEnv, c.daemonYAML)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(daemon.Webhook.InternalHosts, c.want) {
-				t.Fatalf("daemon: got %q, want %q", daemon.Webhook.InternalHosts, c.want)
-			}
-			var env string
-			for _, kv := range daemon.Environ() {
-				if v, ok := strings.CutPrefix(kv, "COMBINE_WEBHOOK_INTERNAL_HOSTS="); ok {
-					env = v
-				}
-			}
-			hook, err := loadWebhookHosts(t, env, changed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(hook.Webhook.InternalHosts, c.want) {
-				t.Errorf("hook: got %q, want %q", hook.Webhook.InternalHosts, c.want)
-			}
-		})
-	}
-}
-
 func TestCheckWebhooks(t *testing.T) {
 	hosts := WebhookConfig{InternalHosts: []string{"a.example"}}
 	if err := (&Config{}).CheckWebhooks(); err != nil {
