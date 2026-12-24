@@ -32,7 +32,17 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 		return err
 	}
 
-	go lfs.SearchPointerBlobs(ctx, r, pointerChan, errChan)
+	// Stop the scan and wait for its goroutines, also when returning early.
+	scanCtx, stopScan := context.WithCancel(ctx)
+	scanDone := make(chan struct{})
+	go func() {
+		defer close(scanDone)
+		lfs.SearchPointerBlobs(scanCtx, r, pointerChan, errChan)
+	}()
+	defer func() {
+		stopScan()
+		<-scanDone
+	}()
 
 	download := func(pointers []lfs.Pointer) error {
 		return lfsClient.Download(ctx, pointers, func(p lfs.Pointer, content io.ReadCloser, objectError error) error {

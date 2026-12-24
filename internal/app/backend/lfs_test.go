@@ -9,10 +9,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/log/v2"
 
@@ -120,6 +122,43 @@ func TestStoreRepoMissingLFSObjects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// scanGoroutines returns the stacks of the goroutines that belong to an LFS scan.
+func scanGoroutines() []string {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	var scans []string
+	for stack := range strings.SplitSeq(string(buf), "\n\n") {
+		if strings.Contains(stack, "lfs.SearchPointerBlobs") {
+			scans = append(scans, stack)
+		}
+	}
+	return scans
+}
+
+// A failed download ends the scan, which still has pointers to deliver.
+func TestStoreRepoMissingLFSObjectsStopsScan(t *testing.T) {
+	be, _, _, _, bad := newLFSTestRepo(t, 60)
+	if err := be.StoreRepoMissingLFSObjects(t.Context(), "app", bad); !errors.Is(err, lfs.ErrContentMismatch) {
+		t.Fatalf("wrong content: %v", err)
+	}
+	// A goroutine can show up for a moment after its last statement.
+	var left []string
+	for range 100 {
+		if left = scanGoroutines(); len(left) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("%d goroutines left:\n%s", len(left), strings.Join(left, "\n\n"))
 }
 
 // A file without a row is recorded only if its content is right. A bad one moves
