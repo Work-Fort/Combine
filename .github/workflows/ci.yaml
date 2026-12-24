@@ -63,6 +63,31 @@ jobs:
       # build:web) before the Go e2e suite, which embeds it with -tags ui.
       - run: mise run ci
 
+  unit-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: combine_test
+          POSTGRES_USER: combine
+          POSTGRES_PASSWORD: combine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v3
+      # Finds the packages itself, and fails if a test skips PostgreSQL.
+      - name: Run the unit tests that use PostgreSQL
+        run: mise run test:postgres
+        env:
+          COMBINE_TEST_POSTGRES_DSN: postgres://combine:combine@localhost:5432/combine_test?sslmode=disable
+
   e2e-postgres:
     runs-on: ubuntu-latest
     services:
@@ -84,10 +109,6 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: sudo apt-get update && sudo apt-get install -y git-lfs
       - run: mise run build:dev
-      - name: Test the app state module on PostgreSQL
-        run: go test -race ./internal/app/appstate/...
-        env:
-          COMBINE_TEST_POSTGRES_DSN: postgres://combine:combine@localhost:5432/combine_test?sslmode=disable
       - run: mise run e2e
         env:
           COMBINE_DB_DRIVER: postgres

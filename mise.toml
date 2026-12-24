@@ -21,6 +21,10 @@ depends = ["web:install"]
 dir = "web"
 run = ["pnpm typecheck", "pnpm test"]
 
+[tasks."test:postgres"]
+description = "Run the unit tests that use PostgreSQL on the server in COMBINE_TEST_POSTGRES_DSN"
+run = "scripts/test-postgres.sh"
+
 [tasks."e2e:web"]
 description = "Playwright E2E tests of the web UI against a mocked API (needs a Playwright browser)"
 depends = ["web:install"]
