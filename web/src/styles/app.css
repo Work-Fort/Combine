@@ -243,6 +243,21 @@ void-diff-actions {
   gap: var(--void-space-2, 0.5rem);
 }
 
+/* The title toggles the file and is not selectable; its path is. */
+.cmb-diff-path {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.cmb-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 void-diff-expand {
   display: flex;
   justify-content: center;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The diff & review workspace: a <void-splitter> with the changed-file
 // <void-tree> on the left and one <void-diff> per file on the right.
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { api, qs, repoPath } from '../client';
 import {
@@ -447,8 +447,37 @@ interface FileDiffProps {
   onCloseComposer: () => void;
 }
 
+/** How long the copy button shows whether the path was copied. */
+const COPY_RESULT_MS = 2000;
+
+/** Pointer travel, in pixels, from which a press on the title is a text selection. */
+const DRAG_DISTANCE = 4;
+
 function FileDiff(props: FileDiffProps) {
-  const [copied, setCopied] = createSignal(false);
+  const [copyResult, setCopyResult] = createSignal<'Copied' | 'Copy failed' | null>(null);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(copyTimer);
+  });
+  // Selecting the path by dragging ends in a click, which must not toggle the file.
+  let pressed = { x: 0, y: 0 };
+  const onTitlePress = (e: MouseEvent) => {
+    pressed = { x: e.clientX, y: e.clientY };
+  };
+  const onTitleClick = (e: MouseEvent) => {
+    if (e.detail > 0 && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) >= DRAG_DISTANCE) e.stopPropagation();
+  };
+  const copyPath = async () => {
+    // Nothing may be awaited before copyText: webviews only allow the
+    // clipboard while the click is being handled.
+    const ok = await copyText(props.file.path);
+    if (disposed) return;
+    clearTimeout(copyTimer);
+    setCopyResult(ok ? 'Copied' : 'Copy failed');
+    copyTimer = setTimeout(() => setCopyResult(null), COPY_RESULT_MS);
+  };
   const hunks = () => props.file.hunks ?? [];
   const empty = createMemo(() => {
     const f = props.file;
@@ -546,11 +575,16 @@ function FileDiff(props: FileDiffProps) {
         }, { descendants: true }),
       ]}
     >
-      <void-diff-title>
+      <void-diff-title
+        ref={[
+          listen('mousedown', onTitlePress, { descendants: true }),
+          listen('click', onTitleClick, { descendants: true }),
+        ]}
+      >
         <Show when={props.file.old_path && props.file.old_path !== props.file.path}>
           <span class="cmb-muted">{props.file.old_path} → </span>
         </Show>
-        {props.file.path}
+        <span class="cmb-diff-path">{props.file.path}</span>
       </void-diff-title>
       <void-diff-actions>
         <void-badge size="sm" color={STATUS_COLOR[props.file.status]} variant="outline">
@@ -562,15 +596,14 @@ function FileDiff(props: FileDiffProps) {
           size="sm"
           variant="ghost"
           aria-label={`Copy path ${props.file.path}`}
-          onClick={async () => {
-            if (await copyText(props.file.path)) {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }
-          }}
+          onClick={copyPath}
         >
-          {copied() ? 'Copied' : 'Copy path'}
+          {copyResult() ?? 'Copy path'}
         </void-button>
+        {/* The button's name stays the same, so the result is announced here. */}
+        <span class="cmb-sr-only" role="status">
+          {copyResult()}
+        </span>
         <Show when={props.showViewed}>
           <void-checkbox
             size="sm"
