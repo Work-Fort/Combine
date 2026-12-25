@@ -140,6 +140,17 @@ A rule principal or group member may end in `*`. `local-worker-*` matches every 
 - A stored policy that already has a malformed entry still loads. The entry matches nothing, the policy API and `combine policy check` warn about it, and other edits still work.
 - Before wildcards were supported, an entry such as `ci-*` matched only that literal name. If a stored policy has one, it takes effect on upgrade.
 
+## Branch Limits
+
+`branches` in a rule, or a `branch` scope in a grant, a bundle or its assignment, limits `repo:write` to matching branches:
+
+- **Push:** only matching branches. Creating, moving or deleting a tag, or any other ref outside `refs/heads/`, is refused.
+- **CI:** `combine ci dispatch` works on matching branches; without `--ref` that is the upstream's default branch. A tag, a commit or an unclear ref is refused. `rerun` and `cancel` work for runs of matching branches, not for runs of a tag, a fork, a deleted branch, or a branch that shares its name with a tag.
+
+To allow tags, add a rule that gives `repo:write` without `branches`, or with the pattern `*`. No other pattern includes tags, not even `v*` or `**`. `"*"` capabilities follow the same rule; super admins and bootstrap admins are not limited.
+
+`combine policy check-live` without `--branch` asks about any branch, so its answer says nothing about tags.
+
 ## Teams
 
 Rules may name a Hive team as `team:<slug>` wherever they may name `group:<name>`. Hive owns the teams; Combine keeps a copy and gives each member what the rules grant the team.

@@ -52,6 +52,8 @@ func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
 	var rerunLimit *backend.ForgeRerunLimitError
 	status := http.StatusBadGateway
 	switch {
+	case errors.Is(err, backend.ErrForgeCIForbidden):
+		status = http.StatusForbidden
 	case errors.Is(err, domain.ErrRepoNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, backend.ErrUpstreamValidation), errors.Is(err, backend.ErrInvalidCIRequest):
@@ -158,6 +160,7 @@ func handleForgeCIRerun(w http.ResponseWriter, r *http.Request) {
 	}
 	var req backend.ForgeRerunRequest
 	req.ActorID, req.ActorName = ciActor(ctx)
+	req.Authorize = ciAuthorizer(ctx, name)
 	res, err := backend.FromContext(ctx).RerunForgeFailedJobs(ctx, name, runID, req)
 	if err != nil {
 		writeForgeCIError(w, r, err)
@@ -185,12 +188,19 @@ func handleForgeCICancel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req.ActorID, req.ActorName = ciActor(ctx)
+	req.Authorize = ciAuthorizer(ctx, name)
 	res, err := backend.FromContext(ctx).CancelForgeRun(ctx, name, runID, req)
 	if err != nil {
 		writeForgeCIError(w, r, err)
 		return
 	}
 	writePlain(w, r, http.StatusAccepted, ciCancelToProto(res))
+}
+
+// ciAuthorizer checks which refs of name the caller may start, re-run and
+// cancel CI for.
+func ciAuthorizer(ctx context.Context, name string) backend.ForgeCIAuthorizer {
+	return func(ref string) bool { return authorizeRef(ctx, name, ref) }
 }
 
 // ciActor returns the authenticated caller, for the audit trail.
@@ -221,6 +231,7 @@ func handleForgeCIDispatch(w http.ResponseWriter, r *http.Request) {
 	}
 	req := backend.ForgeDispatchRequest{Workflow: mux.Vars(r)["workflow"], Ref: body.Ref, Inputs: inputs}
 	req.ActorID, req.ActorName = ciActor(ctx)
+	req.Authorize = ciAuthorizer(ctx, name)
 	res, err := backend.FromContext(ctx).DispatchForgeWorkflow(ctx, name, req)
 	if err != nil {
 		writeForgeCIError(w, r, err)

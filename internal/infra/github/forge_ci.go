@@ -24,6 +24,7 @@ const (
 	permChecksRead       = "checks:read"
 	permActionsRead      = "actions:read"
 	permActionsWrite     = "actions:write"
+	permContentsRead     = "contents:read"
 )
 
 // actionsJobURL matches the html_url of a GitHub Actions check run.
@@ -176,12 +177,25 @@ type ghRun struct {
 	Conclusion *string `json:"conclusion"`
 	RunAttempt int     `json:"run_attempt"`
 	HTMLURL    string  `json:"html_url"`
+	// HeadBranch is a branch or a tag.
+	HeadBranch     *string   `json:"head_branch"`
+	Repository     *ghRepoID `json:"repository"`
+	HeadRepository *ghRepoID `json:"head_repository"`
+}
+
+type ghRepoID struct {
+	ID int64 `json:"id"`
 }
 
 func (r ghRun) domain() *domain.ForgeRun {
 	out := &domain.ForgeRun{ID: r.ID, Name: r.Name, HeadSHA: r.HeadSHA, Status: r.Status, Attempt: r.RunAttempt, HTMLURL: r.HTMLURL}
 	if r.Conclusion != nil {
 		out.Conclusion = *r.Conclusion
+	}
+	// A deleted fork is null.
+	if r.HeadBranch != nil && r.Repository != nil && r.HeadRepository != nil &&
+		r.Repository.ID != 0 && r.Repository.ID == r.HeadRepository.ID {
+		out.HeadRef = *r.HeadBranch
 	}
 	return out
 }
@@ -319,6 +333,46 @@ func (f *Forge) GetRun(ctx context.Context, repo domain.ForgeRepoRef, runID int6
 		return nil, ciError(err, permActionsRead, fmt.Sprintf("workflow run %d of %s", runID, repo))
 	}
 	return r.domain(), nil
+}
+
+// IsBranch implements domain.ForgeCI.
+func (f *Forge) IsBranch(ctx context.Context, repo domain.ForgeRepoRef, name string) (bool, error) {
+	// The branch comes first: a token that cannot see refs gets 404 for it, too.
+	branch, err := f.hasRef(ctx, repo, "heads/", name)
+	if err != nil || !branch {
+		return false, err
+	}
+	tag, err := f.hasRef(ctx, repo, "tags/", name)
+	return err == nil && !tag, err
+}
+
+// hasRef reports whether the repository has a ref, where kind is "heads/" or
+// "tags/".
+func (f *Forge) hasRef(ctx context.Context, repo domain.ForgeRepoRef, kind, name string) (bool, error) {
+	if name == "" {
+		return false, nil
+	}
+	var got struct {
+		Ref string `json:"ref"`
+	}
+	_, err := f.get(ctx, repo, repoPath(repo)+"/git/ref/"+kind+escapeRef(name), nil, &got)
+	var status *StatusError
+	if errors.As(err, &status) && status.Status == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, ciError(err, permContentsRead, fmt.Sprintf("ref %s%s of %s", kind, name, repo))
+	}
+	return got.Ref == "refs/"+kind+name, nil
+}
+
+// escapeRef escapes the name of a branch or tag for a URL path.
+func escapeRef(name string) string {
+	segments := strings.Split(name, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return strings.Join(segments, "/")
 }
 
 // RerunFailedJobs implements domain.ForgeCI.

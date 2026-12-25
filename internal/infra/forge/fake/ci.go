@@ -24,6 +24,8 @@ type ciState struct {
 	logs   map[int64][]byte
 	runs   map[int64]domain.ForgeRun
 	reruns []int64
+	// refs are full names.
+	refs map[string]bool
 	// deny, when set, is the permission every CI call lacks.
 	deny     string
 	rerunErr error
@@ -44,7 +46,7 @@ func (f *Forge) ci(ctx context.Context, ref domain.ForgeRepoRef) (*ciState, erro
 	if st.ci == nil {
 		st.ci = &ciState{
 			prs: map[int]string{}, checks: map[string][]domain.ForgeCheck{}, jobs: map[int64]domain.ForgeJob{},
-			logs: map[int64][]byte{}, runs: map[int64]domain.ForgeRun{},
+			logs: map[int64][]byte{}, runs: map[int64]domain.ForgeRun{}, refs: map[string]bool{},
 			workflows: map[string]*domain.ForgeRun{},
 		}
 	}
@@ -89,6 +91,15 @@ func (f *Forge) PutJob(ref domain.ForgeRepoRef, job domain.ForgeJob, log []byte)
 // PutRun sets a workflow run.
 func (f *Forge) PutRun(ref domain.ForgeRepoRef, run domain.ForgeRun) {
 	f.editCI(ref, func(c *ciState) { c.runs[run.ID] = run })
+}
+
+// PutRefs adds branches and tags, by their full names.
+func (f *Forge) PutRefs(ref domain.ForgeRepoRef, names ...string) {
+	f.editCI(ref, func(c *ciState) {
+		for _, name := range names {
+			c.refs[name] = true
+		}
+	})
 }
 
 // DenyCI makes every CI call fail for lack of permission; "" allows them.
@@ -243,6 +254,17 @@ func (f *Forge) GetRun(ctx context.Context, ref domain.ForgeRepoRef, runID int64
 		return nil, fmt.Errorf("%w: run %d", domain.ErrForgeNotFound, runID)
 	}
 	return &run, nil
+}
+
+// IsBranch implements domain.ForgeCI.
+func (f *Forge) IsBranch(ctx context.Context, ref domain.ForgeRepoRef, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, err := f.ci(ctx, ref)
+	if err != nil {
+		return false, err
+	}
+	return c.refs["refs/heads/"+name] && !c.refs["refs/tags/"+name], nil
 }
 
 // RerunFailedJobs implements domain.ForgeCI.

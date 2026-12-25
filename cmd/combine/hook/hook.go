@@ -212,12 +212,12 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	caller.Human = os.Getenv("COMBINE_AUTH_HUMAN") == "true"
 
 	for _, opt := range opts {
-		branch := ""
-		if strings.HasPrefix(opt.RefName, "refs/heads/") {
-			branch = strings.TrimPrefix(opt.RefName, "refs/heads/")
-		}
-		if !pol.Allows(caller, "repo:write", repoName, branch) {
-			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s\n", username, opt.RefName, repoName)
+		if !pol.AllowsRef(caller, repoName, opt.RefName) {
+			reason := ""
+			if !strings.HasPrefix(opt.RefName, "refs/heads/") && pol.Allows(caller, "repo:write", repoName, "") {
+				reason = ": the rules that give repo:write are limited to branches and do not cover tags or other refs"
+			}
+			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s%s\n", username, opt.RefName, repoName, reason)
 			return fmt.Errorf("policy denied push to %s", opt.RefName)
 		}
 	}

@@ -158,9 +158,13 @@ type ForgeJob struct {
 
 // ForgeRun is a CI workflow run.
 type ForgeRun struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name,omitempty"`
-	HeadSHA    string `json:"head_sha"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name,omitempty"`
+	HeadSHA string `json:"head_sha"`
+	// HeadRef is the short name of the branch or tag that the run is for. It is
+	// empty if the forge does not say, or if it is in another repository, such as
+	// a fork.
+	HeadRef    string `json:"head_ref,omitempty"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion,omitempty"`
 	Attempt    int    `json:"attempt,omitempty"`
@@ -185,6 +189,9 @@ type ForgeCI interface {
 	JobLog(ctx context.Context, repo ForgeRepoRef, jobID, maxBytes int64) (log []byte, truncated bool, err error)
 	// GetRun returns a workflow run.
 	GetRun(ctx context.Context, repo ForgeRepoRef, runID int64) (*ForgeRun, error)
+	// IsBranch reports whether name can only mean a branch of the repository: it
+	// has such a branch, and no tag with the same name.
+	IsBranch(ctx context.Context, repo ForgeRepoRef, name string) (bool, error)
 	// RerunFailedJobs re-runs the failed jobs of a finished workflow run.
 	RerunFailedJobs(ctx context.Context, repo ForgeRepoRef, runID int64) error
 	// CancelRun asks the forge to cancel a workflow run, which stops some time
@@ -204,7 +211,7 @@ type ForgeCI interface {
 type ForgeDispatch struct {
 	// Workflow is the workflow's file name, e.g. "check.yml".
 	Workflow string
-	// Ref is the branch or tag to run on.
+	// Ref is the branch or tag to run on, by its short or full name.
 	Ref    string
 	Inputs map[string]string
 }

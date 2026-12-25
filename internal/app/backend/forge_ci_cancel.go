@@ -11,6 +11,7 @@ type ForgeCancelRequest struct {
 	// Force skips the steps and jobs that would still run after a normal
 	// cancel, for runs that do not react to one.
 	Force     bool
+	Authorize ForgeCIAuthorizer
 	ActorID   string
 	ActorName string
 }
@@ -38,6 +39,15 @@ func (d *Backend) CancelForgeRun(ctx context.Context, name string, runID int64, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, forgeReadTimeout)
 	defer cancel()
+	if !req.Authorize.outsideBranches() {
+		run, err := ci.GetRun(ctx, ref, runID)
+		if err != nil {
+			return nil, err
+		}
+		if err := authorizeRun(ctx, ci, ref, run, req.Authorize); err != nil {
+			return nil, err
+		}
+	}
 
 	logger := d.logger.With("audit", "forge_run_cancel", "actor", req.ActorName, "actor_id", req.ActorID,
 		"repo", repo.Name, "upstream", ref.String(), "run_id", runID, "force", req.Force)

@@ -43,7 +43,7 @@ var (
 // the editor shows them.
 var sharedCapabilities = []sharedCapability{
 	{"repo:read", "Repositories", "Read repositories", "Clone and fetch repositories, browse their files and history, and see their upstream and CI status.", false, byRepo},
-	{"repo:write", "Repositories", "Push to repositories", "Push commits, and create, update or delete branches and tags. Also re-run CI.", false, byRepoBranch},
+	{"repo:write", "Repositories", "Push to repositories", "Push commits, and create, update or delete branches and tags. Also start, re-run and cancel CI. A branch limits all of this to matching branches, without tags, unless it is \"*\".", false, byRepoBranch},
 	{"repo:admin", "Repositories", "Administer repositories", "Create, change, rename and delete repositories, and manage how they sync with their upstream.", false, byRepo},
 	{CapRepoForgeAdmin, "Repositories", "Manage forge settings", "Change a repository's settings on its upstream forge (GitHub), and create repositories there.", true, byRepo},
 
@@ -78,7 +78,7 @@ var sharedScopeKeys = []*policyv1.ScopeKey{
 	},
 	{
 		Key: scopeBranch, Label: "Branch", ValueSyntax: "glob",
-		Description: "Branch name pattern. \"*\" stands for any text, also with a \"/\".",
+		Description: "Branch name pattern. \"*\" stands for any text, also with a \"/\". Tags are not branches: only \"*\" alone includes them.",
 		Examples:    []string{"master", "release/*"},
 	},
 	{

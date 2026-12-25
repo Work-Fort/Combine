@@ -62,8 +62,9 @@ type ForgeJobLog struct {
 	Truncated bool `json:"truncated"`
 }
 
-// ForgeRerunRequest names who asks for a re-run, for the audit trail.
+// ForgeRerunRequest asks to re-run failed jobs. The actor is for the audit trail.
 type ForgeRerunRequest struct {
+	Authorize ForgeCIAuthorizer
 	ActorID   string
 	ActorName string
 }
@@ -242,6 +243,9 @@ func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID i
 	defer cancel()
 	run, err := ci.GetRun(ctx, ref, runID)
 	if err != nil {
+		return nil, err
+	}
+	if err := authorizeRun(ctx, ci, ref, run, req.Authorize); err != nil {
 		return nil, err
 	}
 	if !run.Completed() {

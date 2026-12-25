@@ -79,6 +79,12 @@ func (m scopeMatcher) matches(keys []string, t target) bool {
 		if t.mode == modeAnywhere {
 			continue
 		}
+		if key == scopeBranch && t.mode == modeOutsideBranches {
+			if !pattern.everything() {
+				return false
+			}
+			continue
+		}
 		value := ""
 		switch key {
 		case scopeRepo:
@@ -426,13 +432,13 @@ func (p *Policy) BundleGrants(c Caller, capability, repo, branch string) BundleD
 		return BundleDecision{}
 	}
 	c = p.settle(c)
-	return p.bundleGrants(c, p.groupSet(c), capability, repo, branch, false)
+	return p.bundleGrants(c, p.groupSet(c), capability, target{repo: repo, branch: branch}, false)
 }
 
 // bundleGrants is BundleGrants for a settled caller and its groups. With first
 // set, it stops at the first source.
-func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability, repo, branch string, first bool) (d BundleDecision) {
-	for h := range p.bundleHits(capability, target{repo: repo, branch: branch}) {
+func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability string, t target, first bool) (d BundleDecision) {
+	for h := range p.bundleHits(capability, t) {
 		matched := p.matchingPrincipal(h.principals, c, groups)
 		switch {
 		case matched == "":
