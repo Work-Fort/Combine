@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,7 +18,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
@@ -337,4 +340,131 @@ func TestLFSTransferLockOfAnotherUser(t *testing.T) {
 		t.Errorf("lock after unlock by the holder: %v", err)
 	}
 	check("unlock twice", send("holder", repo, "unlock "+id), "status 404")
+}
+
+// Rules that limit repo:write to branches also limit locks, but not uploads.
+func TestLFSTransferLocksFollowBranchLimits(t *testing.T) {
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	repo := &domain.Repo{Name: "app"}
+	if err := st.CreateRepo(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	pol, err := policy.Parse([]byte(`{"combine": [
+		{"repo": "app", "principals": ["limited"], "capabilities": ["repo:write"], "branches": ["feat/*"]},
+		{"repo": "app", "principals": ["free"], "capabilities": ["repo:write"]},
+		{"repo": "app", "principals": ["star"], "capabilities": ["repo:write"], "branches": ["*"]}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Save(t.Context(), st, pol, 0, "t", ""); err != nil {
+		t.Fatal(err)
+	}
+	provider := policy.NewProvider(st, nil, policy.Bootstrap{})
+	dir := t.TempDir()
+
+	const feature, master, tag = "refs/heads/feat/x", "refs/heads/master", "refs/tags/v1"
+	for _, who := range []string{"limited", "free", "star", "no policy"} {
+		id, err := st.UpsertIdentity(t.Context(), who, who, who, domain.IdentityTypeUser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		send := func(content, command string, args ...string) string {
+			t.Helper()
+			var in, out bytes.Buffer
+			client := transfer.NewPktline(nil, &in, nil)
+			for _, line := range append([]string{command}, args...) {
+				if err := client.WritePacketText(line); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if content != "" {
+				if err := client.WriteDelim(); err != nil {
+					t.Fatal(err)
+				}
+				if err := client.WritePacketText(content); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := client.WriteFlush(); err != nil {
+				t.Fatal(err)
+			}
+			ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+			ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
+			ctx = domain.WithIdentityContext(log.WithContext(ctx, log.New(io.Discard)), id)
+			if who != "no policy" {
+				ctx = auth.ContextWithIdentity(policy.WithProviderContext(ctx, provider), auth.Identity{Subject: who, Username: who})
+			}
+			if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{repo.Name, lfs.OperationUpload}}); err != nil {
+				t.Fatal(err)
+			}
+			return out.String()
+		}
+		check := func(what, got string, allowed bool, success string) {
+			t.Helper()
+			want := []string{success}
+			if !allowed {
+				want = []string{"status 403", "repo:write"}
+			}
+			for _, w := range want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%s %s: %q, want %q", who, what, got, w)
+				}
+			}
+		}
+
+		for i, ref := range []string{feature, master, tag, ""} {
+			allowed := who != "limited" || ref == feature
+			var args []string
+			if ref != "" {
+				args = []string{"refname=" + ref}
+			}
+			path := fmt.Sprintf("%s-%d.bin", who, i)
+			check("locks for "+ref, send("", "lock", append([]string{"path=" + path}, args...)...), allowed, "status 201")
+			if _, err := st.GetLFSLockForPath(t.Context(), repo.ID, path); (err == nil) != allowed {
+				t.Errorf("%s: lock for %q stored = %t", who, ref, err == nil)
+			}
+
+			// One lock was made for a branch that everybody may write to and removed
+			// for ref, the other the other way round.
+			for _, c := range []struct {
+				made    string
+				args    []string
+				allowed bool
+			}{
+				{feature, args, allowed},
+				{ref, []string{"refname=" + feature}, allowed || ref == ""},
+			} {
+				path := path + c.made + ".held"
+				if len(c.args) == 1 {
+					path += c.args[0]
+				}
+				if err := st.CreateLFSLockForIdentity(t.Context(), repo.ID, id.ID, path, c.made); errors.Is(err, domain.ErrAlreadyExists) {
+					continue
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				lock, err := st.GetLFSLockForPath(t.Context(), repo.ID, path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				what := fmt.Sprintf("unlocks with %q, made for %q", c.args, c.made)
+				check(what, send("", "unlock "+strconv.FormatInt(lock.ID, 10), c.args...), c.allowed, "status 200")
+				if _, err := st.GetLFSLockByID(t.Context(), lock.ID); (err == nil) == c.allowed {
+					t.Errorf("%s %s: lock exists = %t", who, what, err == nil)
+				}
+			}
+		}
+
+		content := "content of " + who
+		p, err := lfs.GeneratePointer(strings.NewReader(content + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("uploads", send(content, "put-object "+p.Oid, fmt.Sprintf("size=%d", p.Size)), true, "status 200")
+	}
 }
