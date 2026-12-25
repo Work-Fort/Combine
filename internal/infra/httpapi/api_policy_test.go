@@ -121,7 +121,7 @@ func TestPolicyAPI_TwoTierBoundary(t *testing.T) {
 	expect(403, "bot", "GET", "/policy", "")
 	expect(201, "ops", "POST", "/policy/groups", `{"name":"team"}`)
 	expect(200, "ops", "PUT", "/policy/groups/team/members/new-agent", "")
-	expect(201, "ops", "POST", "/policy/rules", `{"repo":"work/*","principals":["group:team"],"capabilities":["repo:write"]}`)
+	expect(201, "ops", "POST", "/policy/rules", `{"repo":"work/*","principals":["group:team"],"capabilities":["repo:write"],"branches":["feat/*"]}`)
 	expect(200, "ops", "DELETE", "/policy/groups/team/members/new-agent", "")
 
 	// Every escalation is refused.

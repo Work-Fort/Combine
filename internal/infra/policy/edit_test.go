@@ -295,7 +295,7 @@ func TestCheckDelegated_GrantRules(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(p *Policy){
-		"ordinary":          grant("combine:repo:write"),
+		"ordinary":          grant("combine:pr:write"),
 		"ordinary wildcard": grant("combine:*:read"),
 		"remove ordinary":   func(p *Policy) { p.Combine = p.Combine[:1] },
 	} {

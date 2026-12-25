@@ -236,8 +236,11 @@ func groupNames(principal string) []string {
 // CheckDelegated verifies that every difference between old and proposed is one
 // a policy:onboard caller may make. They may not change a group, rule or bundle
 // assignment that applies to an admin before or after the change, nor anything
-// that is privileged. Of the rest of the document, they may only add tests and
-// change comments.
+// that is privileged, or gives pr:merge, repo:admin, or repo:write or
+// webhook:admin without the limits of checkDelegable. Adding a member to a group
+// counts as giving what the group has; removing one does not. Of the rest of the
+// document, they may only add tests and change comments. CheckDelegatedBranches
+// checks what depends on the repositories.
 //
 // old must carry the bootstrap principals, teams and bundles, and proposed the
 // bundles. store finds the other names of an identity; without it, names are
@@ -350,6 +353,15 @@ func checkDelegated(names *aliases, old, proposed *Policy, caller Caller) error 
 			if guarded.covers(pr) {
 				return deny("rules for principal %q are protected", pr)
 			}
+		}
+	}
+	given, err := changedRights(old, proposed)
+	if err != nil {
+		return err
+	}
+	for _, r := range given {
+		if err := r.checkDelegable(); err != nil {
+			return err
 		}
 	}
 	return nil

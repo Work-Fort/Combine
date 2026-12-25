@@ -276,11 +276,25 @@ A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`,
 - change a protected group, any membership of themselves, of a bootstrap principal, of a protected principal or of a protected group's member;
 - change a rule or bundle assignment that names one of those principals or groups, `"*"`, or a group or team that the caller is in;
 - change a rule that grants `*`, `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or an assignment of a bundle that may give any of these;
+- change a rule or bundle assignment that gives one of the rights in the table below without its limits;
+- add a member to a group that has one of these rights without its limits, or create a group with members under a name that such a rule or assignment already uses;
 - change anything about a group that applies to an admin, other members included, or a rule or assignment for such a group or for a team with an admin in it;
 - add, change or remove a wildcard;
 - change or remove a policy test (adding one is allowed), or change a key of the document that Combine does not know. Comments may change.
 
-Adding and deleting count as changes. Admins are the caller, bootstrap and super admins, and everyone who gets `*` (even for one repository), `policy:admin`, `policy:onboard` or `agent-key:manage` from a rule or bundle, by name, group, team or wildcard. A group applies to them before or after the change, also through a wildcard member. A rule that gives one of these to `"*"` makes nobody an admin here. Usernames and IDs of the same stored identity count as one. Combine knows the members of a sign-in (OIDC) group only for the caller, so for other admins it protects the group that the rule names.
+| Right | A delegated admin may grant it |
+|---|---|
+| `pr:merge`, `repo:admin` | Never |
+| `repo:write` | Only for named repositories **and** work branches |
+| `webhook:admin` | Only for named repositories |
+
+- **Named repositories:** the pattern starts with a letter or digit, such as `flow`, `flow*` or `work/*`. `*`, `**`, `?*`, `{flow,scope}` and no repository at all don't count.
+- **Work branches:** there is at least one branch pattern, and every one starts with `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `perf/`, `ci/`, `build/`, `agent/` or `wip/`, such as `feat/*` or `fix/login`. `*`, `master` and `{feat/*,master}` don't count.
+- **Never a work branch:** the default branch and the protected branches (`upstream_public_branches`) of any existing repository that the rule matches. Two patterns with wildcards are compared by how they start, so a change can be refused although no branch matches both. It is also refused if Combine cannot read the default branch.
+
+For a bundle assignment, its scope and the scope of the bundle's grant count together. Existing rules keep working, but only `policy:admin` can change or remove those without these limits. Adding a member to a group counts as granting everything that rules and bundle assignments, central ones included, give the group after the change, and the same limits apply. Removing members from such a group and deleting it stay allowed, but adding them again, or creating the group again with members, needs `policy:admin`. Holding one of these rights doesn't make anyone a protected principal: `policy:onboard` callers can still add them to and remove them from other ordinary groups, and `agent-key:manage` callers can still create keys for them.
+
+Otherwise, adding and deleting count as changes. Admins are the caller, bootstrap and super admins, and everyone who gets `*` (even for one repository), `policy:admin`, `policy:onboard` or `agent-key:manage` from a rule or bundle, by name, group, team or wildcard. A group applies to them before or after the change, also through a wildcard member. A rule that gives one of these to `"*"` makes nobody an admin here. Usernames and IDs of the same stored identity count as one. Combine knows the members of a sign-in (OIDC) group only for the caller, so for other admins it protects the group that the rule names.
 
 To save the shared policy, `policy:onboard` callers must send `base_revision` (`400` without, `409` if it is not current), and the policy must already be in the database (`409`). A refused save stores nothing and is audited. Rollback and `PUT /api/v1/policy` need `policy:admin`.
 

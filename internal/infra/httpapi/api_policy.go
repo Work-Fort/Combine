@@ -1,8 +1,10 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -20,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -195,7 +198,13 @@ func checkChange(r *http.Request, req *policyRequest, proposed *policy.Policy) (
 	isAdmin := req.holds(policy.CapPolicyAdmin)
 	var checks []error
 	if !isAdmin {
-		checks = append(checks, policy.CheckDelegated(ctx, store, req.snap.Policy, proposed, caller))
+		err := policy.CheckDelegated(ctx, store, req.snap.Policy, proposed, caller)
+		if err == nil {
+			err = policy.CheckDelegatedBranches(req.snap.Policy, proposed, func(matches func(string) bool) ([]policy.RepoBranches, error) {
+				return repoBranches(ctx, matches)
+			})
+		}
+		checks = append(checks, err)
 	}
 	checks = append(checks,
 		policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller),
@@ -226,6 +235,30 @@ func checkChange(r *http.Request, req *policyRequest, proposed *policy.Policy) (
 		}
 	}
 	return problems, nil
+}
+
+// repoBranches returns the default and protected branches of the repositories
+// whose names match.
+func repoBranches(ctx context.Context, matches func(name string) bool) ([]policy.RepoBranches, error) {
+	repos, err := domain.StoreFromContext(ctx).ListRepos(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories: %w", err)
+	}
+	be := backend.FromContext(ctx)
+	var out []policy.RepoBranches
+	for _, repo := range repos {
+		if !matches(repo.Name) {
+			continue
+		}
+		b := policy.RepoBranches{Repo: repo.Name, Protected: repo.UpstreamPublicBranches}
+		if r, err := be.OpenRepo(repo.Name); err != nil {
+			log.FromContext(ctx).Error("failed to read the default branch", "repo", repo.Name, "err", err)
+		} else {
+			b.Default = r.DefaultBranch()
+		}
+		out = append(out, b)
+	}
+	return out, nil
 }
 
 // storePolicy saves source, the document of proposed, as the revision following
