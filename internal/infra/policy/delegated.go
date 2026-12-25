@@ -45,7 +45,8 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 		slices.ContainsFunc(p.privilegedAssignments(), func(a BundleAssignment) bool { return names(a.Principals) })
 }
 
-// protectingCapabilities protect the groups and teams that a rule gives them to.
+// protectingCapabilities protect the principals, groups and teams that a rule
+// gives them to.
 var protectingCapabilities = []string{
 	"*", CapPolicyAdmin, CapPolicyOnboard, CapAgentKeyManage, CapActForUser, CapBundleUploadForOwner,
 	CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote,
@@ -56,15 +57,21 @@ var protectingCapabilities = []string{
 // policy:onboard, agent-key:manage, bundle:act-for-user,
 // bundle:upload-for-owner, repo:forge_admin, bundle:upload, bundle:read or
 // bundle:promote, or by an assignment of a bundle that may give any of these.
-func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
+// direct are the other principals that those rules and assignments name,
+// including wildcards but not "*".
+func protectedPrincipals(policies ...*Policy) (groups, teams, direct map[string]bool) {
+	direct = map[string]bool{}
 	teams = map[string]bool{}
 	groups = map[string]bool{adminGroup: true, SuperAdminGroup: true}
 	protect := func(principals []string) {
 		for _, pr := range principals {
-			if g, ok := strings.CutPrefix(strings.TrimSpace(pr), "group:"); ok {
+			pr = strings.TrimSpace(pr)
+			if g, ok := strings.CutPrefix(pr, groupPrefix); ok {
 				groups[g] = true
 			} else if slug, ok := teamSlug(pr); ok {
 				teams[slug] = true
+			} else if pr != "*" {
+				direct[pr] = true
 			}
 		}
 	}
@@ -79,7 +86,7 @@ func protectedPrincipals(policies ...*Policy) (groups, teams map[string]bool) {
 			protect(r.Principals)
 		}
 	}
-	return groups, teams
+	return groups, teams, direct
 }
 
 // CheckDelegated verifies that every difference between old and proposed is one
@@ -91,13 +98,18 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrProtected}, args...)...)
 	}
 
-	protected, protectedTeams := protectedPrincipals(old, proposed)
+	protected, protectedTeams, protectedDirect := protectedPrincipals(old, proposed)
 
 	// Principals that a delegated admin may not add to or remove from anything.
 	guarded := func(principal string) bool {
 		if caller.is(principal) || slices.Contains(old.bootstrap.Admins, principal) ||
 			slices.Contains(old.bootstrap.SuperAdmins, principal) {
 			return true
+		}
+		for entry := range protectedDirect {
+			if entry == principal || wildcardMatches(entry, principal) {
+				return true
+			}
 		}
 		for g := range protected {
 			if slices.ContainsFunc(old.Groups[g], func(m string) bool {
@@ -136,7 +148,7 @@ func CheckDelegated(old, proposed *Policy, caller Caller) error {
 				return deny("wildcard member %q is protected", m)
 			}
 			if guarded(m) {
-				return deny("membership of %q is protected (yourself, a bootstrap admin, or a member of a protected group)", m)
+				return deny("membership of %q is protected (yourself, a bootstrap admin, a member of a protected group or team, or named by a privileged rule)", m)
 			}
 		}
 	}
