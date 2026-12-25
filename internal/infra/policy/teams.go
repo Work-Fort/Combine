@@ -221,17 +221,22 @@ func (t *Teams) ProjectsOf(who domain.Principal) []string {
 // names reports whether principal, a subject or username in a policy, may refer
 // to a member of the team. It only serves to protect members.
 func (t *Teams) names(slug, principal string) bool {
+	return slices.ContainsFunc(t.membersOf(slug), func(m domain.TeamMember) bool {
+		return m.ID == principal || m.Username == principal
+	})
+}
+
+// membersOf returns the members of a team in the last synced copy, however old.
+func (t *Teams) membersOf(slug string) []domain.TeamMember {
 	if t == nil {
-		return false
+		return nil
 	}
 	for _, team := range t.dir.Teams {
 		if team.Slug == slug {
-			return slices.ContainsFunc(team.Members, func(m domain.TeamMember) bool {
-				return m.ID == principal || m.Username == principal
-			})
+			return team.Members
 		}
 	}
-	return false
+	return nil
 }
 
 // hasMember reports whether id is the certificate name or OIDC subject of a

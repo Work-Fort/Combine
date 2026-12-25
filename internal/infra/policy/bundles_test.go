@@ -287,7 +287,7 @@ func TestDelegatedBundleChanges(t *testing.T) {
 		{"oneself", parse(`"ann"`, `, {"bundle": "reader", "principals": ["onboarder"]}`), false},
 		{"own group", parse(`"ann"`, `, {"bundle": "reader", "principals": ["group:mine"]}`), false},
 	} {
-		if err := CheckDelegated(old, c.next, onboarder); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrProtected) {
+		if err := CheckDelegated(t.Context(), nil, old, c.next, onboarder); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrProtected) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}

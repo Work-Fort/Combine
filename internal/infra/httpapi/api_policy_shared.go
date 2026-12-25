@@ -51,7 +51,9 @@ func handleGetSharedPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp := &policyv1.GetPolicyResponse{CanReplace: req.holds(policy.CapPolicyAdmin)}
+	resp := &policyv1.GetPolicyResponse{
+		CanReplace: req.holds(policy.CapPolicyAdmin) || req.snap.Source == policy.SourceDatabase && req.holds(policy.CapPolicyOnboard),
+	}
 	if req.snap.Revision > 0 {
 		rev, ok := lookupRevision(w, r, req.snap.Revision)
 		if !ok {

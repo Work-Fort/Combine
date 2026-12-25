@@ -2,15 +2,21 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/log/v2"
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/Work-Fort/Proto/wire"
+	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -137,9 +143,11 @@ func TestSharedPolicySave_Refusals(t *testing.T) {
 		}
 	}
 
-	// Only policy:admin replaces and rolls back.
+	// Only policy:admin rolls back, and policy:onboard replaces too.
 	for _, user := range []string{"bot", "ops", "scoped", "boss"} {
-		put(403, user, grant("combine:issue:read"), nil)
+		if user != "ops" {
+			put(403, user, grant("combine:issue:read"), nil)
+		}
 		c.send(403, user, "POST", "/rollback", &policyv1.RollbackPolicyRequest{Revision: 1}, nil)
 	}
 	c.send(403, "boss", "POST", "/validate", &policyv1.ValidatePolicyRequest{Draft: structuredDraft(doc)}, nil)
@@ -230,7 +238,7 @@ func TestSharedPolicySave_ProtectedRules(t *testing.T) {
 	doc.Groups = append(doc.Groups, &policyv1.Group{Name: "leads"})
 	c.send(200, "kazw", "PUT", "", &policyv1.ReplacePolicyRequest{Draft: structuredDraft(doc)}, nil)
 
-	// policy:onboard edits through the older routes only.
+	// policy:onboard edits through the older routes.
 	for _, x := range []struct {
 		want               int
 		method, path, body string
@@ -299,6 +307,155 @@ func TestSharedPolicyRollback(t *testing.T) {
 		}
 		if code, body := c.call("root", "POST", "/policy/rollback", `{"revision":`+string(rune('0'+rev))+`}`); code != 400 {
 			t.Errorf("older rollback to %d = %d: %s", rev, code, body)
+		}
+	}
+}
+
+func TestSharedPolicySave_Delegated(t *testing.T) {
+	st := openTestStore(t)
+	call := newPolicyAPIOn(t, st, policy.Bootstrap{Admins: []string{"root"}}, log.Default())
+	c := &sharedPolicyClient{t, call}
+	c.send(200, "root", "PUT", "", &policyv1.ReplacePolicyRequest{Draft: hujsonDraft(savedPolicyDoc)}, nil)
+	var current policyv1.GetPolicyResponse
+	c.send(200, "ops", "GET", "", nil, &current)
+	if !current.GetCanReplace() {
+		t.Error("policy:onboard may not replace the policy")
+	}
+	edit := func(want int, base *int64, change func(p *policyv1.Policy)) string {
+		t.Helper()
+		next := proto.CloneOf(current.GetSnapshot().GetPolicy())
+		change(next)
+		return c.send(want, "ops", "PUT", "", &policyv1.ReplacePolicyRequest{Draft: structuredDraft(next), BaseRevision: base}, nil)
+	}
+	ordinary := func(p *policyv1.Policy) {
+		p.Groups = append(p.Groups, &policyv1.Group{Name: "devs", Members: []string{"dev"}})
+		p.Rules = append(p.Rules, &policyv1.Rule{Principals: []string{"group:devs"}, Grants: []*policyv1.Grant{{Permission: "combine:repo:read"}}})
+		p.Tests = append(p.Tests, &policyv1.AssertionTest{Principal: "dev", Resource: map[string]string{"repo": "a"}, Allow: []string{"combine:repo:read"}})
+	}
+
+	if body := edit(400, nil, ordinary); !strings.Contains(body, "base_revision") {
+		t.Errorf("no base_revision: %s", body)
+	}
+	edit(409, proto.Int64(0), ordinary)
+	edit(200, proto.Int64(1), ordinary)
+	edit(409, proto.Int64(1), ordinary) // now stale
+	c.send(200, "ops", "GET", "", nil, &current)
+	snap := current.GetSnapshot()
+	if snap.GetRevision().GetRevision() != 2 || snap.GetRevision().GetCreatedBy() != "ops" || !strings.Contains(snap.GetHujson(), "// kept") {
+		t.Fatalf("saved = %v", snap)
+	}
+
+	refused := func() int {
+		t.Helper()
+		records, err := st.ListSuperAdminAudit(t.Context(), 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range records {
+			if r.Result == domain.SuperAdminAuditRefused && r.ActorName == "ops" && r.Action == "PUT /api/v1/policy/shared" {
+				n++
+			}
+		}
+		return n
+	}
+	before := refused()
+	rule := func(principal string) func(p *policyv1.Policy) {
+		return func(p *policyv1.Policy) {
+			p.Rules = append(p.Rules, &policyv1.Rule{Principals: []string{principal}, Grants: []*policyv1.Grant{{Permission: "combine:issue:read"}}})
+		}
+	}
+	changes := []func(p *policyv1.Policy){
+		func(p *policyv1.Policy) { p.Rules = p.Rules[1:] },
+		func(p *policyv1.Policy) { p.Tests = p.Tests[1:] },
+		func(p *policyv1.Policy) { p.Groups[0].Members = append(p.Groups[0].Members, "dev") },
+		rule("group:ops"),
+		rule("kazw"),
+	}
+	for _, change := range changes {
+		edit(403, proto.Int64(2), change)
+	}
+	// Other services' keys can only change in a HuJSON draft.
+	c.send(403, "ops", "PUT", "", &policyv1.ReplacePolicyRequest{
+		Draft: hujsonDraft(strings.Replace(snap.GetHujson(), `"limit": 1`, `"limit": 2`, 1)), BaseRevision: proto.Int64(2),
+	}, nil)
+	if n := refused() - before; n != len(changes)+1 {
+		t.Errorf("%d refusals audited, want %d", n, len(changes)+1)
+	}
+	if rev := c.current().GetRevision().GetRevision(); rev != 2 {
+		t.Errorf("a refused change was saved as revision %d", rev)
+	}
+}
+
+// Without a policy in the database, a delegated admin has nothing to edit.
+func TestSharedPolicySave_DelegatedFilePolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "permissions.hujson")
+	if err := os.WriteFile(path, []byte(savedPolicyDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := openTestStore(t)
+	file, err := policy.NewReloader(t.Context(), path, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := policy.NewProvider(st, file, policy.Bootstrap{})
+	send := func(method, body string) (int, string) {
+		req := httptest.NewRequestWithContext(t.Context(), method, "/policy/shared", strings.NewReader(body))
+		ctx := policy.WithProviderContext(domain.WithStoreContext(req.Context(), st), provider)
+		ctx = auth.ContextWithIdentity(ctx, auth.Identity{Subject: "ops", Username: "ops"})
+		w := httptest.NewRecorder()
+		router := mux.NewRouter()
+		RegisterSharedPolicyRoutes(router)
+		router.ServeHTTP(w, req.WithContext(ctx))
+		return w.Code, w.Body.String()
+	}
+	code, body := send("GET", "")
+	var resp policyv1.GetPolicyResponse
+	if err := wire.Unmarshal([]byte(body), &resp); code != 200 || err != nil || resp.GetCanReplace() {
+		t.Errorf("GET = %d, %v: %s", code, err, body)
+	}
+	if code, body := send("PUT", mustWire(t, &policyv1.ReplacePolicyRequest{Draft: hujsonDraft(savedPolicyDoc), BaseRevision: proto.Int64(0)})); code != http.StatusConflict {
+		t.Errorf("PUT = %d: %s", code, body)
+	}
+}
+
+// An admin is protected under their ID and their username, whichever the policy
+// names, on every route.
+func TestPolicyDelegated_IdentityNames(t *testing.T) {
+	st := openTestStore(t)
+	call := newPolicyAPIOn(t, st, policy.Bootstrap{Admins: []string{"root"}}, log.Default())
+	doc := `{
+		"groups": {"by-id": ["sub-kazw", "x"], "by-name": ["boss", "x"], "plain": ["x"]},
+		"combine": [
+			{"repo": "*", "principals": ["kazw", "sub-boss"], "capabilities": ["policy:admin"]},
+			{"repo": "*", "principals": ["ops"], "capabilities": ["policy:onboard"]},
+		],
+	}`
+	if code, body := call("root", "PUT", "/policy", doc); code != 200 {
+		t.Fatalf("PUT = %d: %s", code, body)
+	}
+	for _, id := range []string{"kazw", "boss"} {
+		if _, err := st.UpsertIdentity(t.Context(), "sub-"+id, id, id, domain.IdentityTypeUser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, x := range []struct {
+		want               int
+		method, path, body string
+	}{
+		{403, "POST", "/policy/rules", `{"repo":"a","principals":["sub-kazw"],"capabilities":["repo:read"]}`},
+		{403, "POST", "/policy/rules", `{"repo":"a","principals":["boss"],"capabilities":["repo:read"]}`},
+		{403, "POST", "/policy/rules", `{"repo":"a","principals":["group:by-id"],"capabilities":["repo:read"]}`},
+		{403, "PUT", "/policy/groups/plain/members/sub-kazw", ""},
+		{403, "PUT", "/policy/groups/plain/members/boss", ""},
+		{403, "PUT", "/policy/groups/by-id/members/y", ""},
+		{403, "DELETE", "/policy/groups/by-name/members/x", ""},
+		{403, "DELETE", "/policy/groups/by-name", ""},
+		{200, "PUT", "/policy/groups/plain/members/y", ""},
+		{201, "POST", "/policy/rules", `{"repo":"a","principals":["group:plain"],"capabilities":["repo:read"]}`},
+	} {
+		if code, body := call("ops", x.method, x.path, x.body); code != x.want {
+			t.Errorf("%s %s %s = %d, want %d: %s", x.method, x.path, x.body, code, x.want, body)
 		}
 	}
 }

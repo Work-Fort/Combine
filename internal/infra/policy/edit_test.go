@@ -272,7 +272,7 @@ func TestCheckDelegated_GrantRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return CheckDelegated(old, mustParse(t, string(doc)), caller)
+		return CheckDelegated(t.Context(), nil, old, mustParse(t, string(doc)), caller)
 	}
 	grant := func(permission string) func(p *Policy) {
 		return func(p *Policy) {

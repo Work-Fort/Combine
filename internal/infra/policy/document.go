@@ -28,12 +28,14 @@ func (p *Policy) Canonical() ([]byte, error) {
 }
 
 // Clone returns a deep copy of the policy document (without bootstrap
-// principals), safe to mutate before re-validating with Canonical and Parse.
+// principals), safe to mutate before re-validating with Canonical and Parse. It
+// keeps the source for the keys that Combine does not know.
 func (p *Policy) Clone() *Policy {
 	out := &Policy{Groups: map[string][]string{}}
 	if p == nil {
 		return out
 	}
+	out.source = p.source
 	for name, members := range p.Groups {
 		out.Groups[name] = slices.Clone(members)
 	}

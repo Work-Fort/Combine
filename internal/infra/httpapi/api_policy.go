@@ -195,7 +195,7 @@ func checkChange(r *http.Request, req *policyRequest, proposed *policy.Policy) (
 	isAdmin := req.holds(policy.CapPolicyAdmin)
 	var checks []error
 	if !isAdmin {
-		checks = append(checks, policy.CheckDelegated(req.snap.Policy, proposed, caller))
+		checks = append(checks, policy.CheckDelegated(ctx, store, req.snap.Policy, proposed, caller))
 	}
 	checks = append(checks,
 		policy.CheckSuperAdmins(ctx, store, req.snap.Policy, proposed, caller),
@@ -295,7 +295,11 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 	}
 	source := data
 	if toSource != nil {
-		if source, err = toSource(proposed); err != nil {
+		if source, err = toSource(proposed); err == nil {
+			// Check what will be stored, with the keys that Combine does not know.
+			proposed, err = policy.Parse(source)
+		}
+		if err != nil {
 			log.FromContext(r.Context()).Error("failed to edit policy", "err", err)
 			writePolicyError(w, http.StatusInternalServerError, "failed to edit policy")
 			return
@@ -343,6 +347,15 @@ func commitEdit(w http.ResponseWriter, r *http.Request, req *policyRequest, next
 	})
 }
 
+// fromDatabase refuses a change to a policy that is not in the database yet.
+func (p *policyRequest) fromDatabase(w http.ResponseWriter) bool {
+	if p.snap.Source != policy.SourceDatabase {
+		writePolicyError(w, http.StatusConflict, "no database policy yet; a policy:admin must import one first")
+		return false
+	}
+	return true
+}
+
 // editPolicy authorizes a group or rule change. Those edit the database
 // policy only, so they never cut a file-backed daemon over by accident.
 func editPolicy(w http.ResponseWriter, r *http.Request, indexed bool) (*policyRequest, bool) {
@@ -350,11 +363,7 @@ func editPolicy(w http.ResponseWriter, r *http.Request, indexed bool) (*policyRe
 	if !ok {
 		return nil, false
 	}
-	if req.snap.Source != policy.SourceDatabase {
-		writePolicyError(w, http.StatusConflict, "no database policy yet; a policy:admin must import one first")
-		return nil, false
-	}
-	if !expectedRevision(w, r, req, indexed) {
+	if !req.fromDatabase(w) || !expectedRevision(w, r, req, indexed) {
 		return nil, false
 	}
 	return req, true

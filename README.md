@@ -753,8 +753,12 @@ combine-auth`.
 Combine serves `workfort.policy.v1`, the policy API that all WorkFort services
 share, under `/api/v1/policy/shared`. `GET /ui/health` lists it. The routes under
 `/api/v1/policy` stay. Reading, `eval` and validating need what reading needs
-there: `policy:read`, `policy:onboard` or `policy:admin`. Saving and rolling back
-need `policy:admin`.
+there: `policy:read`, `policy:onboard` or `policy:admin`. Rolling back needs
+`policy:admin`. Saving needs `policy:admin` or `policy:onboard`. With only
+`policy:onboard`, the server checks every difference: a change that applies to an
+admin, gives a privileged permission, or changes or removes a policy test is
+refused with `403`. `base_revision` is then required, and the policy must already
+be in the database. See "Admin Tiers" in `combine skills show combine-auth`.
 
 | Route | Returns |
 | --- | --- |
@@ -763,7 +767,7 @@ need `policy:admin`.
 | `GET /api/v1/policy/shared/revisions?before=&limit=` | Revisions, newest first (50 by default, at most 200) |
 | `GET /api/v1/policy/shared/revisions/{revision}` | One revision. If it no longer validates, only its source |
 | `POST /api/v1/policy/shared/eval` | Who may do what, and why |
-| `PUT /api/v1/policy/shared` | Saves a draft, structured or HuJSON: `200`, `422` with a report if it is invalid or a test fails, `409` if `base_revision` is not current |
+| `PUT /api/v1/policy/shared` | Saves a draft, structured or HuJSON: `200`, `422` with a report if it is invalid or a test fails, `403` if you may not make this change, `409` if `base_revision` is not current |
 | `POST /api/v1/policy/shared/validate` | The same report, without saving |
 | `POST /api/v1/policy/shared/rollback` | Saves an earlier revision as a new one, with the same checks and status codes |
 

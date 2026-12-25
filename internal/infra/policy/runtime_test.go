@@ -215,7 +215,7 @@ func TestCheckDelegated(t *testing.T) {
 	} {
 		next := sharedOld.Clone()
 		change(next)
-		if err := policy.CheckDelegated(sharedOld, next, ops); !errors.Is(err, policy.ErrProtected) {
+		if err := policy.CheckDelegated(t.Context(), nil, sharedOld, next, ops); !errors.Is(err, policy.ErrProtected) {
 			t.Errorf("%s: got %v, want ErrProtected", name, err)
 		}
 	}
@@ -227,14 +227,14 @@ func TestCheckDelegated(t *testing.T) {
 		} else {
 			change(next)
 		}
-		if err := policy.CheckDelegated(old, next, ops); err != nil {
+		if err := policy.CheckDelegated(t.Context(), nil, old, next, ops); err != nil {
 			t.Errorf("%s: unexpected denial: %v", name, err)
 		}
 	}
 	for name, change := range denied {
 		next := old.Clone()
 		change(next)
-		if err := policy.CheckDelegated(old, next, ops); !errors.Is(err, policy.ErrProtected) {
+		if err := policy.CheckDelegated(t.Context(), nil, old, next, ops); !errors.Is(err, policy.ErrProtected) {
 			t.Errorf("%s: got %v, want ErrProtected", name, err)
 		}
 	}
@@ -267,7 +267,7 @@ func TestCheckDelegated_AgentKeyManage(t *testing.T) {
 		} {
 			next := old.Clone()
 			change(next)
-			if err := policy.CheckDelegated(old, next, policy.Caller{Username: "ops"}); !errors.Is(err, policy.ErrProtected) {
+			if err := policy.CheckDelegated(t.Context(), nil, old, next, policy.Caller{Username: "ops"}); !errors.Is(err, policy.ErrProtected) {
 				t.Errorf("%s: %s: got %v, want ErrProtected", capability, name, err)
 			}
 		}
