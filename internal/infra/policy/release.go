@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -10,7 +11,8 @@ import (
 
 // This file keeps delegated (policy:onboard) callers from giving or taking away
 // rights that release code or change repositories. These rights protect only the
-// rules and assignments that give them, not the principals that hold them.
+// rules and assignments that give them, and the groups that these name from new
+// members, not the principals that hold them.
 
 const (
 	capRepoWrite    = "repo:write"
@@ -20,11 +22,14 @@ const (
 )
 
 // workBranchPrefixes start the names of branches that hold work in progress.
-var workBranchPrefixes = []string{"feat", "fix", "refactor", "docs", "test", "chore", "perf", "ci", "build"}
+var workBranchPrefixes = []string{"feat", "fix", "refactor", "docs", "test", "chore", "perf", "ci", "build", "agent", "wip"}
 
 // right is a capability that a rule or bundle assignment gives.
 type right struct {
 	capability string
+	// group is set if the right goes to new members of this group, instead of
+	// being in a rule or assignment that changes.
+	group string
 	// repos are patterns that a repository must all match. None is no limit.
 	repos []string
 	// branches are lists of patterns. A branch must match one of every list. No
@@ -84,6 +89,56 @@ func (b *Bundles) rights(a BundleAssignment) []right {
 	return out
 }
 
+// changedRights returns what the rules and bundle assignments give that differ
+// between old and proposed, and what new members of groups get.
+func changedRights(old, proposed *Policy) ([]right, error) {
+	rules, err := ruleDiff(old.Combine, proposed.Combine)
+	if err != nil {
+		return nil, err
+	}
+	assignments, err := ruleDiff(old.BundleAssignments, proposed.BundleAssignments)
+	if err != nil {
+		return nil, err
+	}
+	var out []right
+	for _, r := range rules {
+		out = append(out, r.rights()...)
+	}
+	for _, a := range assignments {
+		out = append(out, proposed.bundles.rights(a)...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(proposed.Groups)) {
+		before := old.Groups[name]
+		if slices.ContainsFunc(proposed.Groups[name], func(m string) bool { return !slices.Contains(before, m) }) {
+			out = append(out, proposed.groupRights(name)...)
+		}
+	}
+	return out, nil
+}
+
+// groupRights returns what the rules and bundle assignments of p, central ones
+// included, give to a group.
+func (p *Policy) groupRights(group string) []right {
+	names := func(principals []string) bool {
+		return slices.ContainsFunc(principals, func(pr string) bool { return slices.Contains(groupNames(pr), group) })
+	}
+	var out []right
+	for _, r := range p.Combine {
+		if names(r.Principals) {
+			out = append(out, r.rights()...)
+		}
+	}
+	for _, a := range slices.Concat(p.BundleAssignments, p.centralAssignments()) {
+		if names(a.Principals) {
+			out = append(out, p.bundles.rights(a)...)
+		}
+	}
+	for i := range out {
+		out[i].group = group
+	}
+	return out
+}
+
 // fixedStart returns the text that everything matching pattern starts with, as
 // far as it is written before any special syntax.
 func fixedStart(pattern string) string {
@@ -114,18 +169,21 @@ func (r right) checkDelegable() error {
 	onWork := slices.ContainsFunc(r.branches, func(patterns []string) bool {
 		return !slices.ContainsFunc(patterns, func(p string) bool { return !isWorkBranches(p) })
 	})
+	what := fmt.Sprintf("rules and bundle assignments that give %s are protected", r.capability)
+	if r.group != "" {
+		what = fmt.Sprintf("you cannot add members to group %q, because it has %s", r.group, r.capability)
+	}
 	switch r.capability {
 	case capPRMerge, capRepoAdmin:
-		return fmt.Errorf("%w: rules and bundle assignments that give %s are protected; you may grant repo:read, pr:write, and repo:write for %s, and work branches, such as \"feat/*\"",
-			ErrProtected, r.capability, repos)
+		return fmt.Errorf("%w: %s; you may grant repo:read, pr:write, and repo:write for %s, and work branches, such as \"feat/*\"", ErrProtected, what, repos)
 	case capRepoWrite:
 		if !named || !onWork {
-			return fmt.Errorf("%w: rules and bundle assignments that give %s are protected, unless they limit it to %s, and to work branches, such as \"feat/*\" (every pattern must start with one of %s/)",
-				ErrProtected, r.capability, repos, strings.Join(workBranchPrefixes, "/, "))
+			return fmt.Errorf("%w: %s; you may only grant it with a limit to %s, and to work branches, such as \"feat/*\" (every pattern must start with one of %s/)",
+				ErrProtected, what, repos, strings.Join(workBranchPrefixes, "/, "))
 		}
 	case capWebhookAdmin:
 		if !named {
-			return fmt.Errorf("%w: rules and bundle assignments that give %s are protected, unless they limit it to %s", ErrProtected, r.capability, repos)
+			return fmt.Errorf("%w: %s; you may only grant it with a limit to %s", ErrProtected, what, repos)
 		}
 	}
 	return nil
@@ -141,27 +199,17 @@ type RepoBranches struct {
 }
 
 // CheckDelegatedBranches completes CheckDelegated with what depends on the
-// repositories: a changed rule or bundle assignment must not give repo:write on
-// the default branch or a protected branch of one.
+// repositories: a changed rule or bundle assignment, or one for a group that gets
+// new members, must not give repo:write on the default branch or a protected
+// branch of one.
 //
 // list returns the existing repositories whose names satisfy its argument. It is
 // only called if the change concerns repo:write. Errors wrap ErrProtected, except
 // those of list.
 func CheckDelegatedBranches(old, proposed *Policy, list func(matches func(repo string) bool) ([]RepoBranches, error)) error {
-	rules, err := ruleDiff(old.Combine, proposed.Combine)
+	given, err := changedRights(old, proposed)
 	if err != nil {
 		return err
-	}
-	assignments, err := ruleDiff(old.BundleAssignments, proposed.BundleAssignments)
-	if err != nil {
-		return err
-	}
-	var given []right
-	for _, r := range rules {
-		given = append(given, r.rights()...)
-	}
-	for _, a := range assignments {
-		given = append(given, old.bundles.rights(a)...)
 	}
 	var writes []compiledRight
 	for _, r := range given {
@@ -189,15 +237,20 @@ func CheckDelegatedBranches(old, proposed *Policy, list func(matches func(repo s
 			if !w.matchesRepo(repo.Repo) {
 				continue
 			}
+			source, member := "a changed rule or bundle assignment", ""
+			if w.group != "" {
+				member = fmt.Sprintf(", as adding members to group %q does", w.group)
+				source = fmt.Sprintf("you cannot add members to group %q, because a rule or bundle assignment for it", w.group)
+			}
 			if repo.Default == "" {
-				return fmt.Errorf("%w: cannot tell the default branch of repository %q, so you cannot change who has repo:write on it", ErrProtected, repo.Repo)
+				return fmt.Errorf("%w: cannot tell the default branch of repository %q, so you cannot change who has repo:write on it%s", ErrProtected, repo.Repo, member)
 			}
 			if w.matchesBranch(repo.Default) {
-				return fmt.Errorf("%w: a changed rule or bundle assignment gives repo:write on %q, the default branch of repository %q; you may grant it for other work branches", ErrProtected, repo.Default, repo.Repo)
+				return fmt.Errorf("%w: %s gives repo:write on %q, the default branch of repository %q; you may grant it for other work branches", ErrProtected, source, repo.Default, repo.Repo)
 			}
 			for _, p := range repo.Protected {
 				if w.mayReach(p) {
-					return fmt.Errorf("%w: a changed rule or bundle assignment may give repo:write on %q, a protected branch of repository %q; you may grant it for other work branches", ErrProtected, p, repo.Repo)
+					return fmt.Errorf("%w: %s may give repo:write on %q, a protected branch of repository %q; you may grant it for other work branches", ErrProtected, source, p, repo.Repo)
 				}
 			}
 		}
@@ -207,12 +260,13 @@ func CheckDelegatedBranches(old, proposed *Policy, list func(matches func(repo s
 
 // compiledRight has the limits of a right.
 type compiledRight struct {
+	group    string
 	repos    []*pattern
 	branches [][]*pattern
 }
 
 func (r right) compile() (compiledRight, error) {
-	var out compiledRight
+	out := compiledRight{group: r.group}
 	all := func(texts []string) ([]*pattern, error) {
 		patterns := make([]*pattern, 0, len(texts))
 		for _, text := range texts {

@@ -91,6 +91,9 @@ func TestCheckDelegated_ReleaseRights(t *testing.T) {
 		{"fix/login", true},
 		{"feat/* fix/* build/x-?", true},
 		{"feat/{a,b}", true},
+		{"agent/* wip/x", true},
+		{"agent*", false},
+		{"wip", false},
 		{"*", false},
 		{"**", false},
 		{"master", false},
@@ -115,15 +118,100 @@ func TestCheckDelegated_ReleaseRights(t *testing.T) {
 	}
 	checkReleaseRight(t, nil, "combine", `{"principals": ["x"], "grants": [{"permission": "combine:repo:write", "scope": {"repo": "flow", "branch": "fix/*"}}]}`, capRepoWrite, true)
 
-	// Neither the principals nor their groups become protected.
-	old := mustParse(t, `{"groups": {"g": ["a"]}, "combine": [{"repo": "*", "principals": ["group:g", "x"], "capabilities": ["repo:admin", "pr:merge"]}]}`)
+	// Holding them does not protect anyone.
+	old := mustParse(t, `{"groups": {"g": ["a"], "h": []}, "combine": [{"repo": "*", "principals": ["group:g", "x"], "capabilities": ["repo:admin", "pr:merge"]}]}`)
 	next := old.Clone()
-	next.Groups["g"] = append(next.Groups["g"], "x")
+	next.Groups["h"] = []string{"a", "x"}
 	if err := CheckDelegated(t.Context(), nil, old, next, Caller{Subject: "me"}); err != nil {
 		t.Error(err)
 	}
-	if old.NamesPrivileged(Caller{Subject: "x"}) {
+	if old.NamesPrivileged(Caller{Subject: "x"}) || old.NamesPrivileged(Caller{Subject: "a"}) {
 		t.Error("repo:admin makes its holder protected")
+	}
+}
+
+// Adding a member to a group counts as giving what the group has, removing one
+// does not.
+func TestCheckDelegated_ReleaseRightsByGroup(t *testing.T) {
+	plain := releaseBundles()
+	central := releaseBundles()
+	// Hive's assignments cannot name a group today, see addCentral.
+	central.central = []BundleAssignment{{ID: "c", Bundle: "merge", Principals: []string{"group:g"}}}
+	rule := func(principal, repo, capability string, branches ...string) string {
+		return `"combine": [` + ruleJSON(t, Rule{Repo: repo, Principals: []string{"y", principal}, Capabilities: []string{"issue:read", capability}, Branches: branches}) + `]`
+	}
+	assignment := func(bundle, scope string) string {
+		return `"bundle_assignments": [{"bundle": "` + bundle + `", "principals": ["group:g"], "scope": ` + scope + `}]`
+	}
+	for _, c := range []struct {
+		name, rest string
+		b          *Bundles
+		// capability is the reason to refuse new members, or empty.
+		capability string
+	}{
+		{"merge", rule("group:g", "flow", capPRMerge), plain, capPRMerge},
+		{"repo admin", rule("group:g", "flow", capRepoAdmin), plain, capRepoAdmin},
+		{"write without branches", rule("group:g", "flow", capRepoWrite), plain, capRepoWrite},
+		{"write to every repository", rule("group:g", "*", capRepoWrite, "feat/*"), plain, capRepoWrite},
+		{"write to work branches", rule("group:g", "flow", capRepoWrite, "feat/*", "agent/*", "wip/*"), plain, ""},
+		{"webhooks of every repository", rule("group:g", "*", capWebhookAdmin), plain, capWebhookAdmin},
+		{"webhooks", rule("group:g", "flow", capWebhookAdmin), plain, ""},
+		{"read", rule("group:g", "*", "repo:read"), plain, ""},
+		{"another group", rule("group:gg", "flow", capPRMerge), plain, ""},
+		{"a principal of that name", rule("g", "flow", capPRMerge), plain, ""},
+		{"spaces around the principal", rule(" group:g ", "flow", capPRMerge), plain, capPRMerge},
+		{"grant", `"combine": [{"principals": ["group:g"], "grants": [{"permission": "combine:pr:merge", "scope": {"repo": "flow"}}]}]`, plain, capPRMerge},
+		{"bundle", assignment("merge", `{}`), plain, capPRMerge},
+		{"bundle without limits", assignment("write", `{"repo": "flow"}`), plain, capRepoWrite},
+		{"bundle with limits", assignment("write", `{"repo": "flow", "branch": "wip/*"}`), plain, ""},
+		{"central assignment", `"tests": []`, central, capPRMerge},
+	} {
+		doc := func(groups string) *Policy {
+			return mustParse(t, `{"groups": {"other": ["a"]`+groups+`}, `+c.rest+`}`).WithBundles(c.b)
+		}
+		none, empty, one, two, swapped := doc(``), doc(`, "g": []`), doc(`, "g": ["a"]`), doc(`, "g": ["a", "b"]`), doc(`, "g": ["b"]`)
+		for _, s := range []struct {
+			change    string
+			old, next *Policy
+			adds      bool
+		}{
+			{"add", one, two, true},
+			{"add to an empty group", empty, one, true},
+			{"swap", one, swapped, true},
+			{"create, also again", none, one, true},
+			{"create empty", none, empty, false},
+			{"remove", two, one, false},
+			{"remove the last", one, empty, false},
+			{"delete", two, none, false},
+			{"keep", two, two.Clone(), false},
+		} {
+			err := CheckDelegated(t.Context(), nil, s.old, s.next, Caller{Subject: "me"})
+			if !s.adds || c.capability == "" {
+				if err != nil {
+					t.Errorf("%s: %s: %v", c.name, s.change, err)
+				}
+				continue
+			}
+			if !errors.Is(err, ErrProtected) || !strings.Contains(err.Error(), `group "g"`) || !strings.Contains(err.Error(), "has "+c.capability) || !strings.Contains(err.Error(), "you may") {
+				t.Errorf("%s: %s: %v", c.name, s.change, err)
+			}
+		}
+	}
+
+	// A name with spaces is another group, but the rule for it counts.
+	old := mustParse(t, `{"groups": {"g ": []}, `+rule("group:g ", "flow", capPRMerge)+`}`)
+	next := old.Clone()
+	next.Groups["g "] = []string{"a"}
+	if err := CheckDelegated(t.Context(), nil, old, next, Caller{Subject: "me"}); !errors.Is(err, ErrProtected) {
+		t.Errorf("group name with a space: %v", err)
+	}
+
+	// A group and its rule in one save.
+	for capability, ok := range map[string]bool{capPRMerge: false, capRepoAdmin: false, capRepoWrite: false, capWebhookAdmin: true} {
+		next := mustParse(t, `{"groups": {"g": ["a"]}, `+rule("group:g", "flow", capability)+`}`)
+		if err := CheckDelegated(t.Context(), nil, mustParse(t, `{}`), next, Caller{Subject: "me"}); (err == nil) != ok || err != nil && !errors.Is(err, ErrProtected) {
+			t.Errorf("group with a rule for %s: %v", capability, err)
+		}
 	}
 }
 
@@ -227,6 +315,27 @@ func TestCheckDelegatedBranches(t *testing.T) {
 		}
 		if err := CheckDelegatedBranches(next, next.Clone(), list); err != nil {
 			t.Errorf("%s: unchanged: %v", c.name, err)
+		}
+	}
+
+	// The same for new members of a group, but not for those who leave.
+	for _, rest := range []string{
+		`"combine": [` + ruleJSON(t, Rule{Repo: "flow", Principals: []string{"group:g"}, Capabilities: []string{capRepoWrite}, Branches: []string{"wip/*"}}) + `]`,
+		`"bundle_assignments": [{"bundle": "write", "principals": ["group:g"], "scope": {"repo": "flow", "branch": "wip/*"}}]`,
+	} {
+		one := mustParse(t, `{"groups": {"g": ["a"]}, `+rest+`}`).WithBundles(b)
+		two := mustParse(t, `{"groups": {"g": ["a", "b"]}, `+rest+`}`).WithBundles(b)
+		for _, c := range []struct {
+			repo RepoBranches
+			ok   bool
+		}{{flow, true}, {with("wip/main"), false}, {with("master", "wip/stable-*"), false}, {with(""), false}} {
+			list := func(func(string) bool) ([]RepoBranches, error) { return []RepoBranches{c.repo}, nil }
+			if err := CheckDelegatedBranches(one, two, list); (err == nil) != c.ok || err != nil && (!errors.Is(err, ErrProtected) || !strings.Contains(err.Error(), `group "g"`) || !strings.Contains(err.Error(), capRepoWrite)) {
+				t.Errorf("add a member, %+v: %v", c.repo, err)
+			}
+			if err := CheckDelegatedBranches(two, one, list); err != nil {
+				t.Errorf("remove a member, %+v: %v", c.repo, err)
+			}
 		}
 	}
 

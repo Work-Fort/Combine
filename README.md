@@ -757,9 +757,10 @@ there: `policy:read`, `policy:onboard` or `policy:admin`. Rolling back needs
 `policy:admin`. Saving needs `policy:admin` or `policy:onboard`. With only
 `policy:onboard`, the server checks every difference: a change that applies to an
 admin, gives a privileged permission, `pr:merge`, `repo:admin`, or `repo:write`
-or `webhook:admin` without the required limits, or changes or removes a policy
-test is refused with `403`. `base_revision` is then required, and the policy must already
-be in the database. See "Admin Tiers" in `combine skills show combine-auth`.
+or `webhook:admin` without the required limits (also by adding a member to a group
+that has them), or changes or removes a policy test is refused with `403`.
+`base_revision` is then required, and the policy must already be in the
+database. See "Admin Tiers" in `combine skills show combine-auth`.
 
 | Route | Returns |
 | --- | --- |
