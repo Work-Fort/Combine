@@ -233,7 +233,7 @@ func TestTeamGrants(t *testing.T) {
 	}
 	expect(200, "alice", aliceAPI, "GET", "/repos/app", nil)
 
-	// A deleted team grants nothing, warns, and does not block other edits.
+	// A deleted team grants nothing, warns (also about its unlimited repo:write), and does not block other edits.
 	hive.Set("eng", nil)
 	synced()
 	expect(403, "alice after deletion", aliceAPI, "GET", "/repos/app", nil)
@@ -243,7 +243,7 @@ func TestTeamGrants(t *testing.T) {
 	}
 	err := json.NewDecoder(resp.Body).Decode(&saved)
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || len(saved.Warnings) != 1 || !strings.Contains(saved.Warnings[0], `"eng"`) {
+	if err != nil || resp.StatusCode != http.StatusOK || len(saved.Warnings) != 2 || !strings.Contains(saved.Warnings[0], `"eng" does not exist`) || !strings.Contains(saved.Warnings[1], `"eng" strong rights: repo:write`) {
 		t.Errorf("unrelated edit = %d, %+v, %v", resp.StatusCode, saved, err)
 	}
 	expect(200, "eve", d.APIClient(t, "eve"), "GET", "/repos/app", nil)
