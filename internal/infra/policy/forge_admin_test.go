@@ -87,7 +87,7 @@ func TestRepoForgeAdminIsPrivileged(t *testing.T) {
 	}
 	// Ordinary onboarding still works.
 	next := old.Clone()
-	next.Combine = append(next.Combine, Rule{Repo: "work/*", Principals: []string{"group:team"}, Capabilities: []string{"repo:write"}})
+	next.Combine = append(next.Combine, Rule{Repo: "work/*", Principals: []string{"group:team"}, Capabilities: []string{"repo:write"}, Branches: []string{"feat/*"}})
 	if err := CheckDelegated(t.Context(), nil, old, next, ops); err != nil {
 		t.Errorf("onboarding: %v", err)
 	}

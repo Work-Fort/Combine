@@ -275,9 +275,22 @@ A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`,
 - change a protected group, any membership of themselves, of a bootstrap principal, of a protected principal or of a protected group's member;
 - change a rule or bundle assignment that names one of those principals or groups, `"*"`, or a group or team that the caller is in;
 - change a rule that grants `*`, `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or an assignment of a bundle that may give any of these;
+- change a rule or bundle assignment that gives one of the rights in the table below without its limits;
 - change anything about a group that applies to an admin, other members included, or a rule or assignment for such a group or for a team with an admin in it;
 - add, change or remove a wildcard;
 - change or remove a policy test (adding one is allowed), or change a key of the document that Combine does not know. Comments may change.
+
+| Right | A delegated admin may grant it |
+|---|---|
+| `pr:merge`, `repo:admin` | Never |
+| `repo:write` | Only for named repositories **and** work branches |
+| `webhook:admin` | Only for named repositories |
+
+- **Named repositories:** the pattern starts with a letter or digit, such as `flow`, `flow*` or `work/*`. `*`, `**`, `?*`, `{flow,scope}` and no repository at all don't count.
+- **Work branches:** there is at least one branch pattern, and every one starts with `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `perf/`, `ci/` or `build/`, such as `feat/*` or `fix/login`. `*`, `master` and `{feat/*,master}` don't count.
+- **Never a work branch:** the default branch and the protected branches (`upstream_public_branches`) of any existing repository that the rule matches. Two patterns with wildcards are compared by how they start, so a change can be refused although no branch matches both. It is also refused if Combine cannot read the default branch.
+
+For a bundle assignment, its scope and the scope of the bundle's grant count together. Existing rules keep working, but only `policy:admin` can change or remove those without these limits. Holding one of these rights doesn't make anyone a protected principal: `policy:onboard` callers can still change the members of an ordinary group that has it, and `agent-key:manage` callers can still create keys for them.
 
 Adding and deleting count as changes. Admins are the caller, bootstrap and super admins, and everyone who gets `*` (even for one repository), `policy:admin`, `policy:onboard` or `agent-key:manage` from a rule or bundle, by name, group, team or wildcard. A group applies to them before or after the change, also through a wildcard member. A rule that gives one of these to `"*"` makes nobody an admin here. Usernames and IDs of the same stored identity count as one. Combine knows the members of a sign-in (OIDC) group only for the caller, so for other admins it protects the group that the rule names.
 

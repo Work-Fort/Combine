@@ -3,6 +3,7 @@ package policy_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -166,9 +167,9 @@ func TestCheckDelegated(t *testing.T) {
 		"offboard agent":          member("bots"),
 		"create group":            member("new-team", "new-agent"),
 		"delete non-protected":    func(p *policy.Policy) { delete(p.Groups, "bots") },
-		"grant agent repo rights": add(rule("new-agent", "repo:read", "repo:write", "pr:write", "key:manage")),
-		"grant group repo rights": add(rule("group:bots", "repo:admin")),
-		"remove non-privileged":   func(p *policy.Policy) { p.Combine = p.Combine[:2] },
+		"grant agent repo rights": add(rule("new-agent", "repo:read", "pr:write", "key:manage")),
+		"grant group repo rights": add(rule("group:bots", "webhook:admin")),
+		"remove non-privileged":   func(p *policy.Policy) { p.Combine = slices.Delete(p.Combine, 2, 3) },
 		"reorder is not a change": func(p *policy.Policy) { p.Combine[0], p.Combine[3] = p.Combine[3], p.Combine[0] },
 	}
 	denied := map[string]func(*policy.Policy){
@@ -198,6 +199,7 @@ func TestCheckDelegated(t *testing.T) {
 		"rule for protected member": add(rule("kazw", "repo:read")),
 		"rule for bootstrap":        add(rule("root", "repo:read")),
 		"remove super-admin rule":   func(p *policy.Policy) { p.Combine = p.Combine[1:] },
+		"remove merge rule":         func(p *policy.Policy) { p.Combine = p.Combine[:3] },
 		"widen onboard rule":        func(p *policy.Policy) { p.Combine[1].Capabilities = []string{"*"} },
 		"mixed allowed and denied": func(p *policy.Policy) {
 			p.Groups["bots"] = append(p.Groups["bots"], "a")

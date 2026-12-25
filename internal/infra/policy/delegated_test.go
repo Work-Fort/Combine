@@ -29,7 +29,7 @@ func TestCheckDelegated_DirectPrincipals(t *testing.T) {
 	}`).WithBundles(bundlesAged(0))
 	rule := func(principal string) func(*Policy) {
 		return func(p *Policy) {
-			p.Combine = append(p.Combine, Rule{Repo: "*", Principals: []string{principal}, Capabilities: []string{"repo:admin", "repo:write", "pr:merge"}})
+			p.Combine = append(p.Combine, Rule{Repo: "*", Principals: []string{principal}, Capabilities: []string{"repo:read", "pr:write"}})
 		}
 	}
 	member := func(name string) func(*Policy) {

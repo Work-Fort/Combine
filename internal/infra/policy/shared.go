@@ -66,7 +66,7 @@ var sharedCapabilities = []sharedCapability{
 	{CapBundleUploadForOwner, "Web apps", "Upload builds for an owner", "Upload web app builds for an owner that the service names, who must be allowed to upload them. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
 
 	{CapPolicyRead, "Permissions", "Read permissions", "See the permission policy, its earlier revisions and its audit trail.", true, nil},
-	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission and apply to no admin. Also see the permission policy.", true, nil},
+	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission and apply to no admin. This excludes rules that allow merging, administering repositories, or pushing or managing webhooks without limits. Also see the permission policy.", true, nil},
 	{CapPolicyAdmin, "Permissions", "Administer permissions", "Replace the whole permission policy and roll it back. Also manage server settings.", true, nil},
 }
 
