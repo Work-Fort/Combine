@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -625,12 +627,17 @@ func warnStaticSettings(ctx context.Context, cfg *config.Config, s *settings.Ser
 // listed in the config's initial_admin_keys. This allows LFSAuthenticate to
 // resolve a real identity for JWT generation even when the key has never been
 // registered through OIDC or the API.
+//
+// An identity made here for a key that is no longer listed loses its admin
+// mark, but keeps its key.
 func seedAdminKeyIdentities(ctx context.Context, cfg *config.Config, store domain.Store, logger *log.Logger) error {
+	listed := make(map[string]bool)
 	for _, pk := range cfg.AdminKeys() {
 		fp := gossh.FingerprintSHA256(pk)
 		// Strip "SHA256:" prefix to get a valid identifier segment
 		id := strings.TrimPrefix(fp, "SHA256:")
-		username := "admin-key-" + id[:12]
+		listed[id] = true
+		username := adminKeyUsername(id)
 		displayName := "Admin Key (" + id[:12] + ")"
 
 		identity, err := store.UpsertIdentity(ctx, id, username, displayName, "user")
@@ -645,7 +652,34 @@ func seedAdminKeyIdentities(ctx context.Context, cfg *config.Config, store domai
 			return fmt.Errorf("register admin key %s: %w", id[:12], err)
 		}
 	}
+
+	identities, err := store.ListIdentities(ctx)
+	if err != nil {
+		return fmt.Errorf("list identities: %w", err)
+	}
+	for _, identity := range identities {
+		if !identity.IsAdmin || listed[identity.ID] || !isAdminKeyIdentity(identity) {
+			continue
+		}
+		if err := store.SetIdentityAdmin(ctx, identity.ID, false); err != nil {
+			return fmt.Errorf("clear admin flag for %s: %w", identity.Username, err)
+		}
+		logger.Info("removed the admin mark: the key is no longer in initial_admin_keys", "username", identity.Username)
+	}
 	return nil
+}
+
+// adminKeyUsername returns the username of the identity made for an admin key.
+// id is the key's SHA256 fingerprint without the "SHA256:" prefix.
+func adminKeyUsername(id string) string {
+	return "admin-key-" + id[:12]
+}
+
+// isAdminKeyIdentity reports whether seedAdminKeyIdentities made the identity:
+// its ID is a whole key fingerprint and its username comes from that ID.
+func isAdminKeyIdentity(identity *domain.Identity) bool {
+	sum, err := base64.RawStdEncoding.DecodeString(identity.ID)
+	return err == nil && len(sum) == sha256.Size && identity.Username == adminKeyUsername(identity.ID)
 }
 
 func initializeHooks(ctx context.Context, cfg *config.Config, be *backend.Backend) error {

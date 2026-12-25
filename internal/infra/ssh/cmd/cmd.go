@@ -7,14 +7,9 @@ import (
 	"text/template"
 	"unicode"
 
-	"github.com/charmbracelet/ssh"
 	"github.com/spf13/cobra"
 
-	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
-	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 var templateFuncs = template.FuncMap{
@@ -107,91 +102,4 @@ func CommandName(args []string) string {
 		return ""
 	}
 	return args[0]
-}
-
-func checkIfReadable(cmd *cobra.Command, args []string) error {
-	var repo string
-	if len(args) > 0 {
-		repo = args[0]
-	}
-
-	ctx := cmd.Context()
-	be := backend.FromContext(ctx)
-	rn := utils.SanitizeRepo(repo)
-	identity := domain.IdentityFromContext(ctx)
-	auth := be.AccessLevelForIdentity(cmd.Context(), rn, identity)
-	if auth < domain.ReadOnlyAccess {
-		return domain.ErrRepoNotFound
-	}
-	return nil
-}
-
-// IsPublicKeyAdmin returns true if the given public key is an admin key from
-// the initial_admin_keys config or environment field.
-func IsPublicKeyAdmin(cfg *config.Config, pk ssh.PublicKey) bool {
-	for _, k := range cfg.AdminKeys() {
-		if sshutils.KeysEqual(pk, k) {
-			return true
-		}
-	}
-	return false
-}
-
-func checkIfAdmin(cmd *cobra.Command, args []string) error {
-	var repo string
-	if len(args) > 0 {
-		repo = args[0]
-	}
-
-	ctx := cmd.Context()
-	cfg := config.FromContext(ctx)
-	be := backend.FromContext(ctx)
-	rn := utils.SanitizeRepo(repo)
-	pk := sshutils.PublicKeyFromContext(ctx)
-	if IsPublicKeyAdmin(cfg, pk) {
-		return nil
-	}
-
-	identity := domain.IdentityFromContext(ctx)
-	if identity == nil {
-		return domain.ErrUnauthorized
-	}
-
-	if identity.IsAdmin {
-		return nil
-	}
-
-	auth := be.AccessLevelForIdentity(cmd.Context(), rn, identity)
-	if auth >= domain.AdminAccess {
-		return nil
-	}
-
-	return domain.ErrUnauthorized
-}
-
-func checkIfCollab(cmd *cobra.Command, args []string) error {
-	var repo string
-	if len(args) > 0 {
-		repo = args[0]
-	}
-
-	ctx := cmd.Context()
-	be := backend.FromContext(ctx)
-	rn := utils.SanitizeRepo(repo)
-	identity := domain.IdentityFromContext(ctx)
-	auth := be.AccessLevelForIdentity(cmd.Context(), rn, identity)
-	if auth < domain.ReadWriteAccess {
-		return domain.ErrUnauthorized
-	}
-	return nil
-}
-
-func checkIfReadableAndCollab(cmd *cobra.Command, args []string) error {
-	if err := checkIfReadable(cmd, args); err != nil {
-		return err
-	}
-	if err := checkIfCollab(cmd, args); err != nil {
-		return err
-	}
-	return nil
 }
