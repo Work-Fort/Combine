@@ -146,6 +146,7 @@ A rule principal or group member may end in `*`. `local-worker-*` matches every 
 
 - **Push:** only matching branches. Creating, moving or deleting a tag, or any other ref outside `refs/heads/`, is refused.
 - **CI:** `combine ci dispatch` works on matching branches; without `--ref` that is the upstream's default branch. A tag, a commit or an unclear ref is refused. `rerun` and `cancel` work for runs of matching branches, not for runs of a tag, a fork, a deleted branch, or a branch that shares its name with a tag.
+- **Git LFS locks:** creating and removing a lock works for matching branches; a tag or a request without a ref is refused. Removing also checks the ref that the lock was made for. `--force` needs `repo:admin` instead. Listing locks and uploading objects are not limited: an object changes nothing until a commit points to it, and that push is checked.
 
 To allow tags, add a rule that gives `repo:write` without `branches`, or with the pattern `*`. No other pattern includes tags, not even `v*` or `**`. `"*"` capabilities follow the same rule; super admins and bootstrap admins are not limited.
 

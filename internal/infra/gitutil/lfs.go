@@ -17,7 +17,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
@@ -166,6 +168,8 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 		entry.RefuseObject(oid, accesslog.Forbidden)
 		return fmt.Errorf("%w: uploads need a session opened for upload", transfer.ErrForbidden)
 	}
+	// Limits to branches don't apply here: an object changes nothing until a commit
+	// points to it, and the push of that commit is checked.
 	err := lfs.StoreObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
 	if err == nil {
 		return nil
@@ -234,10 +238,30 @@ func (t *lfsTransfer) LockBackend(args transfer.Args) transfer.LockBackend {
 	return &lfsLockBackend{t, args, identity}
 }
 
+// LockRefusal returns why the caller may not make or remove a lock for ref of
+// repo, or "" if they may. Access to the repository must have been checked: that
+// check asks about any branch, and no hook sees the ref of a lock.
+func LockRefusal(ctx context.Context, repo, ref string) string {
+	pol := policy.ActiveFromContext(ctx)
+	if pol == nil {
+		return ""
+	}
+	if authID, ok := auth.IdentityFromContext(ctx); ok && pol.AllowsRef(policy.CallerOf(authID), repo, ref) {
+		return ""
+	}
+	if ref == "" {
+		return "a lock without a ref needs repo:write that is not limited to branches"
+	}
+	return fmt.Sprintf("your repo:write access does not cover locks for %q", ref)
+}
+
 // Create implements transfer.LockBackend.
 func (l *lfsLockBackend) Create(path, refname string) (transfer.Lock, error) {
 	if l.op != lfs.OperationUpload {
 		return nil, fmt.Errorf("%w: locks need a session opened for upload", transfer.ErrForbidden)
+	}
+	if reason := LockRefusal(l.ctx, l.repo.Name, refname); reason != "" {
+		return nil, fmt.Errorf("%w: %s", transfer.ErrForbidden, reason)
 	}
 	var lock LFSLock
 
@@ -399,14 +423,21 @@ func (l *lfsLockBackend) Unlock(lock transfer.Lock) error {
 		if held.IdentityID != l.identity.ID {
 			return fs.ErrPermission
 		}
+		reason := LockRefusal(l.ctx, l.repo.Name, l.args[transfer.RefnameKey])
+		if reason == "" && held.Refname != "" {
+			reason = LockRefusal(l.ctx, l.repo.Name, held.Refname)
+		}
+		if reason != "" {
+			return fmt.Errorf("%w: %s", transfer.ErrForbidden, reason)
+		}
 		return tx.DeleteLFSLockForIdentityByID(l.ctx, l.repo.ID, l.identity.ID, id)
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return transfer.ErrNotFound
 		}
-		// The transfer library answers 403 "not owned by you" to this error.
-		if errors.Is(err, fs.ErrPermission) {
+		// The transfer library answers 403 to both, "not owned by you" to the first.
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, transfer.ErrForbidden) {
 			return err
 		}
 		l.logger.Error("error unlocking lock", "err", err)

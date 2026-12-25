@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
+	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -187,6 +188,8 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case lfs.OperationUpload:
+		// Limits to branches don't apply here: an object changes nothing until a
+		// commit points to it, and the push of that commit is checked.
 		accessLevel := domain.AccessLevelFromContext(ctx)
 		if accessLevel < domain.ReadWriteAccess {
 			askCredentials(w, r)
@@ -511,6 +514,11 @@ func serviceLfsLocksCreate(w http.ResponseWriter, r *http.Request) {
 		renderJSON(w, http.StatusNotFound, lfs.ErrorResponse{
 			Message: "identity not found",
 		})
+		return
+	}
+
+	if reason := git.LockRefusal(ctx, repo.Name, req.Ref.Name); reason != "" {
+		renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{Message: reason})
 		return
 	}
 
@@ -953,6 +961,15 @@ func serviceLfsLocksDelete(w http.ResponseWriter, r *http.Request) {
 		renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{
 			Message: "lock belongs to another user",
 		})
+		return
+	}
+
+	reason := git.LockRefusal(ctx, repo.Name, req.Ref.Name)
+	if reason == "" && lock.Refname != "" {
+		reason = git.LockRefusal(ctx, repo.Name, lock.Refname)
+	}
+	if reason != "" {
+		renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{Message: reason})
 		return
 	}
 
