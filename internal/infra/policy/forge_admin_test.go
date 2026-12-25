@@ -81,14 +81,14 @@ func TestRepoForgeAdminIsPrivileged(t *testing.T) {
 	} {
 		next := old.Clone()
 		change(next)
-		if err := CheckDelegated(old, next, ops); !errors.Is(err, ErrProtected) {
+		if err := CheckDelegated(t.Context(), nil, old, next, ops); !errors.Is(err, ErrProtected) {
 			t.Errorf("%s: got %v, want ErrProtected", name, err)
 		}
 	}
 	// Ordinary onboarding still works.
 	next := old.Clone()
 	next.Combine = append(next.Combine, Rule{Repo: "work/*", Principals: []string{"group:team"}, Capabilities: []string{"repo:write"}})
-	if err := CheckDelegated(old, next, ops); err != nil {
+	if err := CheckDelegated(t.Context(), nil, old, next, ops); err != nil {
 		t.Errorf("onboarding: %v", err)
 	}
 	for who, want := range map[string]bool{"owner": true, "infra": true, "lead": false} {

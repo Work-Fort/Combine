@@ -290,6 +290,25 @@ func rootMembers(source []byte) (members []element, total int, err error) {
 	return objectMembers(root), len(valueComments(&root)), nil
 }
 
+// otherKeys returns the top-level values in the source of p that Combine does not
+// know, by key and without comments. A repeated key has several.
+func (p *Policy) otherKeys() (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(p.source) == 0 {
+		return out, nil
+	}
+	members, _, err := rootMembers(p.source)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range members {
+		if key := e.key(); !slices.Contains(modeledKeys, key) {
+			out[key] = append(out[key], plain(e.value))
+		}
+	}
+	return out, nil
+}
+
 // Update returns the source of p with the groups, rules, bundle assignments and
 // tests of next. It keeps all other keys, and the comments of those, of groups
 // and of rules with an ID. dropped counts the comments that it cannot keep.

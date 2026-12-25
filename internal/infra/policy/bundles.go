@@ -150,7 +150,9 @@ type bundle struct {
 	// even in a grant that is refused, or
 	// Hive says that it gives one in any service.
 	privileged bool
-	grants     []bundleGrant
+	// admin is set if the bundle names one of adminCapabilities, likewise.
+	admin  bool
+	grants []bundleGrant
 }
 
 // Bundles is the synced copy of Hive's bundles and central assignments. Its age
@@ -212,6 +214,9 @@ func (b *Bundles) compile(d *policyv1.Bundle) *bundle {
 		}
 		if len(caps) == 0 {
 			continue // for other services
+		}
+		if slices.ContainsFunc(caps, func(c string) bool { return slices.Contains(adminCapabilities, c) }) {
+			out.admin = true
 		}
 		if slices.ContainsFunc(caps, isPrivilegedCapability) {
 			out.privileged = true
@@ -395,6 +400,12 @@ func (b *Bundles) isPrivileged(name string) bool {
 		return true
 	}
 	return b.bundles[name].privileged
+}
+
+// isAdmin reports whether a bundle makes its holders admins, as an unknown one
+// may.
+func (b *Bundles) isAdmin(name string) bool {
+	return b == nil || b.bundles[name] == nil || b.bundles[name].admin
 }
 
 // WithBundles returns a copy of p that also grants what b gives.

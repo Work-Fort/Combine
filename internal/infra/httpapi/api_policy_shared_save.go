@@ -137,8 +137,10 @@ func (p *policyRequest) saveDraft(w http.ResponseWriter, r *http.Request, d *pol
 	return rev, report, ok
 }
 
+// handleReplaceSharedPolicy lets delegated admins save too: checkChange refuses
+// every difference that they may not make.
 func handleReplaceSharedPolicy(w http.ResponseWriter, r *http.Request) {
-	req, ok := authorizePolicy(w, r, policyAdmins)
+	req, ok := authorizePolicy(w, r, policyEditors)
 	if !ok {
 		return
 	}
@@ -149,6 +151,16 @@ func handleReplaceSharedPolicy(w http.ResponseWriter, r *http.Request) {
 	if err := policy.CheckNote(body.GetNote()); err != nil {
 		writePolicyError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if !req.holds(policy.CapPolicyAdmin) {
+		if !req.fromDatabase(w) {
+			return
+		}
+		// Otherwise it would undo what others saved in the meantime.
+		if body.BaseRevision == nil {
+			writePolicyError(w, http.StatusBadRequest, "base_revision is required")
+			return
+		}
 	}
 	if !req.checkBase(w, body.BaseRevision) {
 		return

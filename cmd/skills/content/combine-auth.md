@@ -260,7 +260,7 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 | Capability | May do |
 |---|---|
 | `policy:read` | View the policy and revisions; dry-run checks |
-| `policy:onboard` | Edit ordinary groups and non-privileged rules |
+| `policy:onboard` | Edit ordinary groups and non-privileged rules that apply to no admin, also by saving the whole policy with `PUT /api/v1/policy/shared`; add policy tests |
 | `policy:admin` | Everything except super admins, including import and rollback; server settings (`combine settings`) |
 | `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
 | `bundle:act-for-user` | Open apps on behalf of a user (see App Access); for Pylon alone |
@@ -268,7 +268,20 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 
 `policy:*`, `agent-key:manage`, `bundle:act-for-user` and `bundle:upload-for-owner` only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or it is assigned a bundle that may give any of these. A principal that such a rule or assignment names directly is protected too, and a wildcard such as `infra-*` protects every name it matches. `policy:onboard` callers get `403` if they try to change a protected group, any membership of themselves, a bootstrap principal, a protected principal or a protected group's member, or any rule that grants `*`, `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, names one of those principals or groups, names `"*"`, or names a group the caller is in. They cannot add, change or remove a wildcard either. Teams are protected the same way, including their members.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or it is assigned a bundle that may give any of these. A principal that such a rule or assignment names directly is protected too, and a wildcard such as `infra-*` protects every name it matches. Teams are protected the same way, including their members.
+
+`policy:onboard` callers get `403` if they try to:
+
+- change a protected group, any membership of themselves, of a bootstrap principal, of a protected principal or of a protected group's member;
+- change a rule or bundle assignment that names one of those principals or groups, `"*"`, or a group or team that the caller is in;
+- change a rule that grants `*`, `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or an assignment of a bundle that may give any of these;
+- change anything about a group that applies to an admin, other members included, or a rule or assignment for such a group or for a team with an admin in it;
+- add, change or remove a wildcard;
+- change or remove a policy test (adding one is allowed), or change a key of the document that Combine does not know. Comments may change.
+
+Adding and deleting count as changes. Admins are the caller, bootstrap and super admins, and everyone who gets `*` (even for one repository), `policy:admin`, `policy:onboard` or `agent-key:manage` from a rule or bundle, by name, group, team or wildcard. A group applies to them before or after the change, also through a wildcard member. A rule that gives one of these to `"*"` makes nobody an admin here. Usernames and IDs of the same stored identity count as one. Combine knows the members of a sign-in (OIDC) group only for the caller, so for other admins it protects the group that the rule names.
+
+To save the shared policy, `policy:onboard` callers must send `base_revision` (`400` without, `409` if it is not current), and the policy must already be in the database (`409`). A refused save stores nothing and is audited. Rollback and `PUT /api/v1/policy` need `policy:admin`.
 
 ## Managing Policy
 

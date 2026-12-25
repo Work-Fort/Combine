@@ -264,7 +264,7 @@ func TestDelegatedTeamRules(t *testing.T) {
 	} {
 		next := old.Clone()
 		c.change(next)
-		if err := policy.CheckDelegated(old, next, caller); (err == nil) != c.ok || err != nil && !errors.Is(err, policy.ErrProtected) {
+		if err := policy.CheckDelegated(t.Context(), nil, old, next, caller); (err == nil) != c.ok || err != nil && !errors.Is(err, policy.ErrProtected) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
