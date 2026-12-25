@@ -417,14 +417,19 @@ func handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 	}, data)
 }
 
-// policyWarnings lists the reasons why entries of pol may grant nothing.
+// policyWarnings lists every warning about pol.
 func policyWarnings(r *http.Request, pol *policy.Policy) []string {
+	return append(pol.Warnings(), superAdminWarnings(r, pol)...)
+}
+
+// superAdminWarnings lists the reasons why super admins of pol may be none.
+func superAdminWarnings(r *http.Request, pol *policy.Policy) []string {
 	ctx := r.Context()
 	super, _, err := pol.SuperAdminWarnings(ctx, domain.StoreFromContext(ctx))
 	if err != nil {
 		log.FromContext(ctx).Error("failed to check super admins", "err", err)
 	}
-	return append(pol.Warnings(), super...)
+	return super
 }
 
 func handlePutPolicy(w http.ResponseWriter, r *http.Request) {

@@ -99,8 +99,18 @@ func (p *Policy) principals() []string {
 	return out
 }
 
-// Warnings lists the reasons why entries of p may grant nothing.
+// Warnings lists the reasons why entries of p may grant nothing, and those that
+// give a team strong rights.
 func (p *Policy) Warnings() []string {
+	out := p.IneffectiveWarnings()
+	for _, w := range p.TeamRightsWarnings() {
+		out = append(out, w.Message)
+	}
+	return out
+}
+
+// IneffectiveWarnings lists the reasons why entries of p may grant nothing.
+func (p *Policy) IneffectiveWarnings() []string {
 	if p == nil {
 		return nil
 	}

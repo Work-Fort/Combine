@@ -28,6 +28,9 @@ func NewCmd() *cobra.Command {
 			for _, w := range pol.WildcardWarnings() {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
+			for _, w := range pol.TeamRightsWarnings() {
+				fmt.Fprintln(c.ErrOrStderr(), "warning:", w.Message)
+			}
 
 			if err := pol.CheckAssertions(); err != nil {
 				if pol.NeedsHive() {

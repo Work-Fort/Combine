@@ -89,8 +89,11 @@ func (p *policyRequest) checkDraft(w http.ResponseWriter, r *http.Request, d *po
 	for _, err := range problems.invalid {
 		fail(err)
 	}
-	for _, msg := range policyWarnings(r, d.Policy) {
+	for _, msg := range append(d.Policy.IneffectiveWarnings(), superAdminWarnings(r, d.Policy)...) {
 		report.Issues = append(report.Issues, &policyv1.ValidationIssue{Severity: "warning", Code: "grants_nothing", Message: msg})
+	}
+	for _, warning := range d.Policy.TeamRightsWarnings() {
+		report.Issues = append(report.Issues, &policyv1.ValidationIssue{Severity: "warning", Code: "team_strong_rights", Path: warning.Path, Message: warning.Message})
 	}
 	report.Tests = d.Policy.RunAssertions()
 	for _, t := range report.Tests {

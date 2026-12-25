@@ -176,6 +176,9 @@ API keys and SSH keys created before Combine supported teams do not record their
 - Teams are not groups. A `team:` value in a token's groups claim or a policy group with such a name never matches, and a team cannot be a group member.
 - Teams never make anyone a super admin.
 - Adding a team that Hive does not have is refused, as is adding any team before the first sync. If a team in the policy is deleted later, it grants nothing and the policy API returns a warning, but other edits still work.
+- Give teams only rights that a delegated admin could grant (see Admin Tiers), because Hive decides who is in a team and Combine doesn't check who added them. Stronger rights belong to a group in Combine's own policy. Combine warns about every rule and bundle assignment that gives a team `*`, `policy:*`, `agent-key:manage`, `repo:forge_admin`, a web bundle right (`bundle:*`), `pr:merge`, `repo:admin`, `repo:write` without a limit to named repositories and work branches, or `webhook:admin` without a limit to named repositories.
+  - It is only a warning: the policy is saved, and access stays the same. It appears with the other policy warnings, in `combine policy check` and in the log at a save. `PUT /api/v1/policy/shared` and its `validate` report it with the code `team_strong_rights`.
+  - Hive's central assignments and the default and protected branches of repositories are not checked. `combine policy check` doesn't know the bundles, so it only checks rules.
 - Combine checks Hive every 30 seconds. While checks fail, the last copy stays in force for 24 hours; then team grants stop everywhere, including in Git hooks. Direct grants and super admins are not affected, so keep one of those for recovery.
 
 ```sh
@@ -197,7 +200,7 @@ A bundle reaches people and agents in two ways:
 
 ```json
 "bundle_assignments": [
-  {"id": "flow-writers", "bundle": "writer", "principals": ["team:flow", "group:bots"], "scope": {"repo": "flow*"}}
+  {"id": "flow-readers", "bundle": "reader", "principals": ["team:flow", "group:bots"], "scope": {"repo": "flow*"}}
 ]
 ```
 
@@ -253,7 +256,7 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 
 ```json
 {"repo": "*", "principals": ["nexus"], "capabilities": ["bundle:upload-for-owner"]},
-{"repo": "bundle:prj_1/*", "principals": ["team:web"], "capabilities": ["bundle:upload"]}
+{"repo": "bundle:prj_1/*", "principals": ["group:web-publishers"], "capabilities": ["bundle:upload"]}
 ```
 
 ## Admin Tiers
