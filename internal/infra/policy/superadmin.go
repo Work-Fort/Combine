@@ -113,11 +113,35 @@ func (p *Policy) IsSuperAdmin(c Caller) bool {
 
 // Allows reports whether c may exercise capability on repo (and optional
 // branch). It is the check every transport uses.
+//
+// Without a branch it asks about any branch, so for repo:write that is only the
+// first check of a push. AllowsRef decides about each ref.
 func (p *Policy) Allows(c Caller, capability, repo, branch string) bool {
+	return p.allows(c, capability, target{repo: repo, branch: branch})
+}
+
+// AllowsOutsideBranches reports whether c may write to what is not on a branch of
+// repo, such as tags. Rules, grants and bundles that limit repo:write to
+// branches do not allow it, unless one of their patterns is "*".
+func (p *Policy) AllowsOutsideBranches(c Caller, repo string) bool {
+	return p.allows(c, "repo:write", target{repo: repo, mode: modeOutsideBranches})
+}
+
+// AllowsRef reports whether c may write to ref of repo, a full name such as
+// "refs/heads/main". Everything but a branch, also an empty ref, needs
+// AllowsOutsideBranches.
+func (p *Policy) AllowsRef(c Caller, repo, ref string) bool {
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && branch != "" {
+		return p.Allows(c, "repo:write", repo, branch)
+	}
+	return p.AllowsOutsideBranches(c, repo)
+}
+
+func (p *Policy) allows(c Caller, capability string, t target) bool {
 	if _, known := KnownCapabilities[capability]; !known || !ScopeAllows(c.Scopes, capability) {
 		return false
 	}
-	return !explicitOnly(capability) && p.IsSuperAdmin(c) || p.Can(c, capability, repo, branch)
+	return !explicitOnly(capability) && p.IsSuperAdmin(c) || p.can(c, capability, t)
 }
 
 // AllowsOwner reports whether the policy lets owner, whom a trusted service

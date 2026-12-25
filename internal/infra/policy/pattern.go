@@ -31,6 +31,10 @@ func (p *pattern) literal() bool {
 		len(nodes) == 1 && nodes[0].Kind == glob.Text && nodes[0].Text == p.text
 }
 
+// everything reports whether p is "*", which does not limit anything. Other
+// patterns are limits, even if they happen to match every name.
+func (p *pattern) everything() bool { return p.text == "*" }
+
 // Match reports whether p matches name. If the matcher panics, which would be a
 // bug in it, p matches nothing: its rule grants nothing, and the other requests
 // go on.

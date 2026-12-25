@@ -140,7 +140,7 @@ func registerCITools(s *server.MCPServer, client *apiClient) {
 				"identified (see note), so do not start it again. Needs repo:write."),
 			mcp.WithString("repo", mcp.Required(), mcp.Description("Repository name")),
 			mcp.WithString("workflow", mcp.Required(), mcp.Description("Workflow file name, e.g. check.yml")),
-			mcp.WithString("ref", mcp.Description("Branch or tag to run on (default: the upstream's default branch)")),
+			mcp.WithString("ref", mcp.Description("Branch or tag to run on (default: the upstream's default branch). With repo:write for some branches only, it must be one of them")),
 			mcp.WithObject("inputs", mcp.Description("Workflow inputs by name; values are strings, numbers or booleans"),
 				mcp.AdditionalProperties(true)),
 		),

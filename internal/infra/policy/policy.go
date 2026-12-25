@@ -443,6 +443,10 @@ func (p *Policy) groupSet(c Caller) map[string]struct{} {
 // token scopes: use Allows to authorize a call. Default is deny if policy is nil
 // or nothing matches.
 func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
+	return p.can(c, capability, target{repo: repo, branch: branch})
+}
+
+func (p *Policy) can(c Caller, capability string, t target) bool {
 	if p == nil {
 		return false
 	}
@@ -457,11 +461,11 @@ func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
 
 	groupSet := p.groupSet(c)
 	for rule := range p.plainRules() {
-		if rule.gives(capability, repo, branch) && p.matchesPrincipal(rule.Principals, c, groupSet) {
+		if rule.gives(capability, t) && p.matchesPrincipal(rule.Principals, c, groupSet) {
 			return true
 		}
 	}
-	return len(p.bundleGrants(c, groupSet, capability, repo, branch, true).Sources) > 0
+	return len(p.bundleGrants(c, groupSet, capability, t, true).Sources) > 0
 }
 
 // WithBootstrap returns a copy of p that honors the bootstrap principals b.
@@ -526,13 +530,12 @@ func ScopeAllows(scopes []string, capability string) bool {
 	return matchCapability(scopes, capability)
 }
 
-// gives reports whether r lets its principals exercise capability on repo (and
-// optional branch).
-func (r *Rule) gives(capability, repo, branch string) bool {
+// gives reports whether r lets its principals exercise capability on t.
+func (r *Rule) gives(capability string, t target) bool {
 	if IsGlobalCapability(capability) && (r.Repo != "*" || len(r.Branches) > 0) {
 		return false
 	}
-	return matchRepo(r, repo) && matchBranch(r, branch) && ruleGrants(r, capability)
+	return matchRepo(r, t.repo) && matchBranch(r, t) && ruleGrants(r, capability)
 }
 
 func matchRepo(rule *Rule, repo string) bool {
@@ -545,12 +548,18 @@ func matchRepo(rule *Rule, repo string) bool {
 	return rule.repoGlob.Match(repo)
 }
 
-func matchBranch(rule *Rule, branch string) bool {
-	if len(rule.branchGlobs) == 0 || branch == "" {
+func matchBranch(rule *Rule, t target) bool {
+	if len(rule.branchGlobs) == 0 {
+		return true
+	}
+	if t.mode == modeOutsideBranches {
+		return slices.ContainsFunc(rule.branchGlobs, (*pattern).everything)
+	}
+	if t.branch == "" {
 		return true
 	}
 	for _, bg := range rule.branchGlobs {
-		if bg.Match(branch) {
+		if bg.Match(t.branch) {
 			return true
 		}
 	}

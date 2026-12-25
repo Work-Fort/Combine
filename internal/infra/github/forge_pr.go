@@ -266,12 +266,8 @@ func (f *Forge) DeleteBranch(ctx context.Context, repo domain.ForgeRepoRef, bran
 	if err != nil {
 		return err
 	}
-	segments := strings.Split(branch, "/")
-	for i, s := range segments {
-		segments[i] = url.PathEscape(s)
-	}
 	what := fmt.Sprintf("branch %s of %s", branch, repo)
-	if _, err := f.client.Delete(ctx, Request{Path: repoPath(repo) + "/git/refs/heads/" + strings.Join(segments, "/"), Token: token}); err != nil {
+	if _, err := f.client.Delete(ctx, Request{Path: repoPath(repo) + "/git/refs/heads/" + escapeRef(branch), Token: token}); err != nil {
 		var status *StatusError
 		// GitHub answers 422 "Reference does not exist" for deleted branches.
 		if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(status.Message), "does not exist") {

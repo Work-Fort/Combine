@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -23,6 +24,7 @@ type ForgeDispatchRequest struct {
 	// branch.
 	Ref       string
 	Inputs    map[string]string
+	Authorize ForgeCIAuthorizer
 	ActorID   string
 	ActorName string
 }
@@ -36,6 +38,18 @@ type ForgeDispatchResult struct {
 	RunID    int64  `json:"run_id,omitempty"`
 	HTMLURL  string `json:"html_url,omitempty"`
 	Note     string `json:"note,omitempty"`
+}
+
+// dispatchBranch returns the branch that ref can only mean if the forge gets its
+// full name, or "" if ref is a tag, looks like a commit, or is unclear.
+func dispatchBranch(ref string) string {
+	branch, full := strings.CutPrefix(ref, branchRefPrefix)
+	if !full && commitSHA.MatchString(ref) || ValidateBranchName(branch) != nil ||
+		strings.ContainsAny(branch, `~^:\`) || strings.Contains(branch, "@{") ||
+		strings.ContainsFunc(branch, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return ""
+	}
+	return branch
 }
 
 // DispatchForgeWorkflow starts a workflow by hand on the repository's upstream
@@ -56,6 +70,7 @@ func (d *Backend) DispatchForgeWorkflow(ctx context.Context, name string, req Fo
 	defer cancel()
 
 	gitRef := strings.TrimSpace(req.Ref)
+	isBranch := gitRef == ""
 	if gitRef == "" {
 		f, err := d.forge()
 		if err != nil {
@@ -71,11 +86,25 @@ func (d *Backend) DispatchForgeWorkflow(ctx context.Context, name string, req Fo
 		gitRef = *settings.DefaultBranch
 	}
 
+	// sentRef is what the forge gets. A caller limited to branches must not reach
+	// a tag with the name of a branch, so for them it is the full name.
+	sentRef := gitRef
+	if !req.Authorize.outsideBranches() {
+		branch := gitRef
+		if !isBranch {
+			branch = dispatchBranch(gitRef)
+		}
+		if err := req.Authorize.branch(branch, fmt.Sprintf("the ref %q", gitRef)); err != nil {
+			return nil, err
+		}
+		sentRef = branchRefPrefix + branch
+	}
+
 	// Input values may be sensitive, so only their names are logged.
 	logger := d.logger.With("audit", "forge_workflow_dispatch", "actor", req.ActorName, "actor_id", req.ActorID,
-		"repo", repo.Name, "upstream", ref.String(), "workflow", req.Workflow, "ref", gitRef,
+		"repo", repo.Name, "upstream", ref.String(), "workflow", req.Workflow, "ref", sentRef,
 		"inputs", slices.Sorted(maps.Keys(req.Inputs)))
-	run, err := ci.DispatchWorkflow(ctx, ref, domain.ForgeDispatch{Workflow: req.Workflow, Ref: gitRef, Inputs: req.Inputs})
+	run, err := ci.DispatchWorkflow(ctx, ref, domain.ForgeDispatch{Workflow: req.Workflow, Ref: sentRef, Inputs: req.Inputs})
 	if err != nil {
 		if errors.Is(err, domain.ErrForgeDispatchRejected) {
 			// The forge's message may quote an input value.

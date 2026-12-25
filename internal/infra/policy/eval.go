@@ -24,6 +24,9 @@ const (
 	modeHere
 	// modeAnywhere asks whether there is any resource that matches.
 	modeAnywhere
+	// modeOutsideBranches asks about what is not on a branch, such as a tag: a
+	// grant matches only if it is not limited to branches.
+	modeOutsideBranches
 )
 
 // target is what a check is about. For web bundles, repo is a BundleTarget.
@@ -109,7 +112,7 @@ func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
 	if len(r.Grants) > 0 {
 		return r.scopedGrantsOf(capability, t)
 	}
-	if t.mode == modeAnywhere && !r.reaches(capability) || t.mode != modeAnywhere && !r.gives(capability, t.repo, t.branch) {
+	if t.mode == modeAnywhere && !r.reaches(capability) || t.mode != modeAnywhere && !r.gives(capability, t) {
 		return nil
 	}
 	return slices.DeleteFunc(r.sharedGrants(), func(g *policyv1.Grant) bool {
@@ -139,7 +142,7 @@ func (r *Rule) scopedGrantsOf(capability string, t target) []*policyv1.Grant {
 			if !ruleGrants(e, capability) || !e.reaches(capability) {
 				continue
 			}
-		} else if !e.gives(capability, t.repo, t.branch) || t.mode == modeHere && t.branch == "" && len(e.Branches) > 0 {
+		} else if !e.gives(capability, t) || t.mode == modeHere && t.branch == "" && len(e.Branches) > 0 {
 			continue
 		}
 		out = append(out, g.shared())
