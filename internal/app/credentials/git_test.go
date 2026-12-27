@@ -26,8 +26,10 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t.test", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t.test"}
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t.test", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t.test",
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
@@ -247,7 +249,8 @@ func TestRevokeStopsGit(t *testing.T) {
 	c := w.grant("sync")
 	ended := make(chan error, 1)
 	go func() {
-		_, err := w.s.Git(context.Background(), request(c, "sync"), GitCall{Dir: w.dir,
+		_, err := w.s.Git(context.Background(), request(c, "sync"), GitCall{
+			Dir:     w.dir,
 			Args:    func(url string) []string { return []string{"ls-remote", url} },
 			Network: func(env []string, _ string) ([]string, error) { return append(env, "GIT_SSL_CAINFO="+ca), nil },
 		})

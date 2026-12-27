@@ -320,6 +320,9 @@ type Request struct {
 	Operation string
 	// Work is the ID that Enqueue gave, for work that waited.
 	Work string
+	// More keeps the token of an import after this use, because the same fetch
+	// needs another one. The caller then ends the credential on every way out.
+	More bool
 }
 
 // allowed checks a request against the credential as it is now.
@@ -378,7 +381,7 @@ func (s *Service) usable(ctx context.Context, tx domain.Store, r Request) (*doma
 // write needs its own call. fn must stop when its context ends, must send the
 // token only to origin, and must not keep it. Errors come back without the
 // token. The token of an import is deleted once fn succeeded for the operation
-// that claimed it.
+// that claimed it, unless r.More is set.
 func (s *Service) Use(ctx context.Context, r Request, fn func(ctx context.Context, origin string, token Secret) error) error {
 	uctx, u, c, token, err := s.dispatch(ctx, r)
 	if err != nil {
@@ -388,7 +391,7 @@ func (s *Service) Use(ctx context.Context, r Request, fn func(ctx context.Contex
 		defer s.finishUse(ctx, u)
 		return token.redactErr(fn(uctx, s.opts.Origins[c.Provider], token))
 	}()
-	if err == nil && c.Purpose == domain.CredentialImport && c.Operation != "" {
+	if err == nil && c.Purpose == domain.CredentialImport && c.Operation != "" && !r.More {
 		// If it can't be confirmed the token is blocked, and Maintain goes on.
 		if eerr := s.End(context.WithoutCancel(ctx), c.ID, "the fetch ended"); eerr != nil {
 			s.opts.Logger.Warn("deleting the token of an import is not confirmed yet", "credential", c.ID, "err", eerr)

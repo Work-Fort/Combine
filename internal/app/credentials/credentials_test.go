@@ -47,13 +47,13 @@ func TestMain(m *testing.M) {
 
 // world is one server's files: a database, a key and a mark.
 type world struct {
-	t     *testing.T
-	dir   string
-	store domain.Store
-	s     *Service
-	logs  *bytes.Buffer
-	now   time.Time
-	marks *faultyMark
+	t       *testing.T
+	dir     string
+	store   domain.Store
+	s       *Service
+	logs    *bytes.Buffer
+	now     time.Time
+	marks   *faultyMark
 	origins map[string]string
 }
 
@@ -196,8 +196,10 @@ func (w *world) restore(name string) {
 
 func (w *world) grant(actions ...string) *domain.ForgeCredential {
 	w.t.Helper()
-	c, err := w.s.Create(w.t.Context(), New{Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
-		Actions: actions, Repositories: []string{repo}, Operation: "bind"}, nil)
+	c, err := w.s.Create(w.t.Context(), New{
+		Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
+		Actions: actions, Repositories: []string{repo}, Operation: "bind",
+	}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -206,8 +208,10 @@ func (w *world) grant(actions ...string) *domain.ForgeCredential {
 
 func (w *world) reserve(p domain.CredentialPurpose) *domain.ForgeCredential {
 	w.t.Helper()
-	c, err := w.s.Create(w.t.Context(), New{Owner: owner, Provider: "github", Purpose: p, Token: marker,
-		Actions: []string{"read"}, Repositories: []string{repo}, Until: w.now.Add(30 * time.Minute)}, nil)
+	c, err := w.s.Create(w.t.Context(), New{
+		Owner: owner, Provider: "github", Purpose: p, Token: marker,
+		Actions: []string{"read"}, Repositories: []string{repo}, Until: w.now.Add(30 * time.Minute),
+	}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -339,8 +343,10 @@ func TestKeyMissingWrongLost(t *testing.T) {
 	if _, err := os.Stat(w.path("key")); !os.IsNotExist(err) {
 		t.Fatalf("a replacement key was made: %v", err)
 	}
-	if _, err := w.s.Create(t.Context(), New{Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
-		Actions: []string{"sync"}, Repositories: []string{repo}, Operation: "x"}, nil); !errors.Is(err, ErrOff) {
+	if _, err := w.s.Create(t.Context(), New{
+		Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
+		Actions: []string{"sync"}, Repositories: []string{repo}, Operation: "x",
+	}, nil); !errors.Is(err, ErrOff) {
 		t.Fatalf("create without a key = %v", err)
 	}
 
@@ -550,7 +556,9 @@ func TestRestoreBeforeAChange(t *testing.T) {
 			w.ok(err)
 			w.save()
 			r := request(c, "read")
-			r.Operation = "op"
+			r.Operation, r.More = "op", true
+			w.mustUse(r)
+			r.More = false
 			w.mustUse(r)
 			if w.get(c.ID).Secret.Ciphertext != nil {
 				w.t.Fatal("the token is still there after the fetch")
@@ -722,8 +730,10 @@ func TestExpiry(t *testing.T) {
 	w := newWorld(t)
 	w.startOK()
 	for _, until := range []time.Time{{}, w.now, w.now.Add(2 * time.Hour)} {
-		if _, err := w.s.Create(t.Context(), New{Owner: owner, Provider: "github", Purpose: domain.CredentialImport, Token: marker,
-			Actions: []string{"read"}, Repositories: []string{repo}, Until: until}, nil); err == nil {
+		if _, err := w.s.Create(t.Context(), New{
+			Owner: owner, Provider: "github", Purpose: domain.CredentialImport, Token: marker,
+			Actions: []string{"read"}, Repositories: []string{repo}, Until: until,
+		}, nil); err == nil {
 			t.Errorf("an import with the end %v was stored", until)
 		}
 	}
@@ -1088,8 +1098,10 @@ func TestNoLeaks(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	_, cerr := w.s.Create(t.Context(), New{Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
-		Actions: []string{"sync"}, Repositories: []string{repo}, Operation: "x"},
+	_, cerr := w.s.Create(t.Context(), New{
+		Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
+		Actions: []string{"sync"}, Repositories: []string{repo}, Operation: "x",
+	},
 		func(domain.Store, *domain.ForgeCredential) error { return errors.New("failed with " + marker) })
 	w.leaks(err.Error() + cerr.Error())
 }
@@ -1138,8 +1150,10 @@ func TestLifecycle(t *testing.T) {
 			t.Fatal(p)
 		}
 		defer s.Close()
-		c, err := s.Create(t.Context(), New{Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
-			Actions: []string{"sync", "push"}, Repositories: []string{repo}, Until: time.Now().Add(time.Hour)}, nil)
+		c, err := s.Create(t.Context(), New{
+			Owner: owner, Provider: "github", Purpose: domain.CredentialGrant, Token: marker,
+			Actions: []string{"sync", "push"}, Repositories: []string{repo}, Until: time.Now().Add(time.Hour),
+		}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

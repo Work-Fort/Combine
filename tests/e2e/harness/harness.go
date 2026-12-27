@@ -171,6 +171,8 @@ func StartDaemonWithEnv(t *testing.T, binary string, extraEnv []string) *Daemon 
 
 	env := append(os.Environ(),
 		"COMBINE_DATA_PATH="+dataDir,
+		// In local mode the key and freshness mark for forge tokens are there.
+		"XDG_STATE_HOME="+t.TempDir(),
 		"COMBINE_INITIAL_ADMIN_KEYS="+strings.TrimSpace(string(pubKeyBytes)),
 		"COMBINE_SSH_LISTEN_ADDR="+sshAddr,
 		"COMBINE_HTTP_LISTEN_ADDR="+httpAddr,
