@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func runGitTestCmd(t *testing.T, dir string, args ...string) string {
@@ -46,7 +48,7 @@ func seedBareRepoWithCommit(t *testing.T, barePath, refFormat string) {
 }
 
 func TestInitWithRefFormat_ReftableAndFiles(t *testing.T) {
-	for _, rf := range []string{RefFormatReftable, RefFormatFiles} {
+	for _, rf := range []string{domain.RefFormatReftable, domain.RefFormatFiles} {
 		t.Run(rf, func(t *testing.T) {
 			bare := filepath.Join(t.TempDir(), "repo.git")
 			repo, err := InitWithRefFormat(t.Context(), bare, true, rf)
@@ -66,18 +68,18 @@ func TestInitWithRefFormat_ReftableAndFiles(t *testing.T) {
 
 func TestMigrateRefs_And_ThroughputConfig(t *testing.T) {
 	bare := filepath.Join(t.TempDir(), "legacy.git")
-	seedBareRepoWithCommit(t, bare, RefFormatFiles)
+	seedBareRepoWithCommit(t, bare, domain.RefFormatFiles)
 
 	r, err := Open(bare)
 	if err != nil {
 		t.Fatalf("Open before migrate: %v", err)
 	}
-	beforeHash, err := r.ShowRefVerify("refs/heads/main")
+	beforeHash, err := r.RefID("refs/heads/main")
 	if err != nil {
-		t.Fatalf("ShowRefVerify before migrate: %v", err)
+		t.Fatalf("RefID before migrate: %v", err)
 	}
 
-	changed, err := MigrateRefs(t.Context(), bare, RefFormatReftable)
+	changed, err := MigrateRefs(t.Context(), bare, domain.RefFormatReftable)
 	if err != nil {
 		t.Fatalf("MigrateRefs to reftable: %v", err)
 	}
@@ -85,7 +87,7 @@ func TestMigrateRefs_And_ThroughputConfig(t *testing.T) {
 		t.Fatal("expected changed=true on files -> reftable migration")
 	}
 
-	changedAgain, err := MigrateRefs(t.Context(), bare, RefFormatReftable)
+	changedAgain, err := MigrateRefs(t.Context(), bare, domain.RefFormatReftable)
 	if err != nil {
 		t.Fatalf("second MigrateRefs: %v", err)
 	}
@@ -101,12 +103,12 @@ func TestMigrateRefs_And_ThroughputConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RefFormat after migrate: %v", err)
 	}
-	if gotFmt != RefFormatReftable {
-		t.Fatalf("got format %q, want %q", gotFmt, RefFormatReftable)
+	if gotFmt != domain.RefFormatReftable {
+		t.Fatalf("got format %q, want %q", gotFmt, domain.RefFormatReftable)
 	}
-	afterHash, err := r.ShowRefVerify("refs/heads/main")
+	afterHash, err := r.RefID("refs/heads/main")
 	if err != nil {
-		t.Fatalf("ShowRefVerify after migrate: %v", err)
+		t.Fatalf("RefID after migrate: %v", err)
 	}
 	if afterHash != beforeHash {
 		t.Fatalf("ref hash changed across migration: %s != %s", afterHash, beforeHash)

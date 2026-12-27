@@ -13,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // bot is limited to feature branches, ops may also write the default branch, and
@@ -33,7 +34,7 @@ func TestForgeCIBranchLimits(t *testing.T) {
 	}
 
 	router := newPolicyRouter(t, openTestStore(t), policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true}, log.Default())
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir())}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1"+path, strings.NewReader(body))

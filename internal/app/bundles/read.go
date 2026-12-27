@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
@@ -36,7 +35,7 @@ func (s *Service) Manifest(ctx context.Context, projectID, appID, digest string)
 
 // File is an open file of a build. Close it after use.
 type File struct {
-	*os.File
+	domain.WebBundleFile
 	SHA256, MediaType string
 }
 
@@ -98,7 +97,7 @@ func (s *Service) openFile(projectID string, m *combinev1.WebBundleManifest, pat
 			continue
 		}
 		// path only selects an entry; the name on disk comes from the index.
-		file, err := os.Open(s.objectPath(projectID, f.GetSha256()))
+		file, err := s.files.Open(projectID, f.GetSha256())
 		if err != nil {
 			return nil, fmt.Errorf("open a stored web bundle file: %w", err)
 		}
@@ -110,7 +109,7 @@ func (s *Service) openFile(projectID string, m *combinev1.WebBundleManifest, pat
 			_ = file.Close()
 			return nil, err
 		}
-		return &File{File: file, SHA256: f.GetSha256(), MediaType: f.GetMediaType()}, nil
+		return &File{WebBundleFile: file, SHA256: f.GetSha256(), MediaType: f.GetMediaType()}, nil
 	}
 	return nil, ErrNotFound
 }

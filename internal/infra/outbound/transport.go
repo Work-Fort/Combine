@@ -1,4 +1,5 @@
-package upstreamhttp
+// Package outbound connects to upstreams with their network settings.
+package outbound
 
 import (
 	"context"
@@ -15,30 +16,34 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-// apiTransport connects to the API host of a forge. Each request uses the network
+// Transport connects to the API host of a forge. Each request uses the network
 // settings of that moment.
-type apiTransport struct {
-	access domain.UpstreamAPIAccess
+type Transport struct {
+	env domain.ForgeEnv
 
 	mu     sync.Mutex
-	key    apiTransportKey
+	key    transportKey
 	active *http.Transport
 }
 
-// apiTransportKey identifies what a transport was made for.
-type apiTransportKey struct {
+// transportKey identifies what a transport was made for.
+type transportKey struct {
 	settings [sha256.Size]byte
 	scheme   string
 	host     string
 }
 
+// NewTransport returns a transport with connections of its own. It follows the
+// network settings of env, and refuses private addresses unless env allows them.
+func NewTransport(env domain.ForgeEnv) http.RoundTripper { return &Transport{env: env} }
+
 // RoundTrip implements http.RoundTripper.
-func (t *apiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	route, err := t.access.Route(r.Context())
+func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	snap, err := t.env.Network(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	tr, err := t.transport(route, r.URL)
+	tr, err := t.transport(snap, r.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -47,25 +52,25 @@ func (t *apiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // transport returns the transport for u. When the settings have changed, it
 // makes a new one and closes the idle connections of the old one.
-func (t *apiTransport) transport(route domain.UpstreamRoute, u *url.URL) (*http.Transport, error) {
-	key := apiTransportKey{settings: route.Key(), scheme: u.Scheme, host: u.Host}
+func (t *Transport) transport(snap domain.UpstreamNetwork, u *url.URL) (*http.Transport, error) {
+	key := transportKey{settings: snap.Key(), scheme: u.Scheme, host: u.Host}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.active != nil && t.key == key {
 		return t.active, nil
 	}
 
-	proxy, err := route.ProxyURL(u)
+	proxy, err := snap.ProxyURL(u)
 	if err != nil {
 		return nil, err
 	}
-	tlsCfg, err := tlsConfig(route)
+	tlsConfig, err := TLSConfig(snap)
 	if err != nil {
 		return nil, err
 	}
 	tr := &http.Transport{
 		DialContext:           t.dialPublic,
-		TLSClientConfig:       tlsCfg,
+		TLSClientConfig:       tlsConfig,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       90 * time.Second,
@@ -78,8 +83,8 @@ func (t *apiTransport) transport(route domain.UpstreamRoute, u *url.URL) (*http.
 		// the host behind it instead.
 		host := u.Hostname()
 		tr.DialContext = func(ctx context.Context, netw, address string) (net.Conn, error) {
-			if t.access.CheckHost != nil {
-				if err := t.access.CheckHost(ctx, host); err != nil {
+			if !t.env.AllowPrivate {
+				if err := domain.CheckPublicHost(ctx, Resolver{}, host, true); err != nil {
 					return nil, err
 				}
 			}
@@ -97,17 +102,20 @@ func newDialer() *net.Dialer {
 	return &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 }
 
-// dialPublic dials address, unless the access refuses it.
-func (t *apiTransport) dialPublic(ctx context.Context, netw, address string) (net.Conn, error) {
+// dialPublic dials address, unless it is private and that is not allowed.
+func (t *Transport) dialPublic(ctx context.Context, netw, address string) (net.Conn, error) {
 	dialer := newDialer()
-	if t.access.CheckAddr != nil {
+	if !t.env.AllowPrivate {
 		// Checked on the resolved address, so DNS rebinding cannot bypass it.
 		dialer.Control = func(_, address string, _ syscall.RawConn) error {
 			ap, err := netip.ParseAddrPort(address)
 			if err != nil {
 				return fmt.Errorf("parse dial address: %w", err)
 			}
-			return t.access.CheckAddr(ap.Addr())
+			if domain.IsBlockedUpstreamIP(ap.Addr()) {
+				return fmt.Errorf("blocked connection to address %s", ap.Addr())
+			}
+			return nil
 		}
 	}
 	return dialer.DialContext(ctx, netw, address)

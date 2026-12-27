@@ -393,7 +393,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 
 // writeMergeError answers a merge that was refused or failed.
 func writeMergeError(w http.ResponseWriter, err error) {
-	var moved *gitpkg.HeadMovedError
+	var moved *domain.HeadMovedError
 	switch {
 	case errors.Is(err, domain.ErrMergeCeiling):
 		writeMergeCeilingError(w, err)
@@ -418,7 +418,7 @@ var fullSHA = regexp.MustCompile(`^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 func isCommitSHA(s string) bool { return fullSHA.MatchString(s) }
 
 func mergePullRequestError(err error) (int, string) {
-	if errors.Is(err, gitpkg.ErrRefConflict) {
+	if errors.Is(err, domain.ErrRefConflict) {
 		return http.StatusConflict, "target branch moved concurrently, retry merge"
 	}
 	return http.StatusInternalServerError, "merge failed: " + err.Error()
@@ -468,7 +468,7 @@ func handlePullRequestDiff(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(diff.Patch())) //nolint:errcheck
+	w.Write([]byte(diff)) //nolint:errcheck
 }
 
 func handlePullRequestCommits(w http.ResponseWriter, r *http.Request) {
@@ -499,8 +499,8 @@ func handlePullRequestCommits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writePlainList(w, r, http.StatusOK, protoList(commits, func(c *gitpkg.Commit) *combinev1.RepoCommit {
-		return &combinev1.RepoCommit{Sha: c.ID.String(), Message: c.Message, Author: c.Author.Name, Date: timestamppb.New(c.Author.When)}
+	writePlainList(w, r, http.StatusOK, protoList(commits, func(c domain.CommitInfo) *combinev1.RepoCommit {
+		return &combinev1.RepoCommit{Sha: c.SHA, Message: c.Message, Author: c.Author, Date: timestamppb.New(c.Date)}
 	}), "short_sha", "author_email", "parents")
 }
 

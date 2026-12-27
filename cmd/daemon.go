@@ -42,7 +42,7 @@ import (
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
-	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -179,20 +179,16 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Create backend
 	beCfg := backend.BackendConfig{
-		RepoDir:              filepath.Join(cfg.DataPath, "repos"),
-		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
-		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
-		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
-		UpstreamHTTP:         upstreamhttp.Connector{},
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),
+		Ports:                corePorts(cfg),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

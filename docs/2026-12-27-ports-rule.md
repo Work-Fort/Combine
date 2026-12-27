@@ -48,7 +48,7 @@ rule came in, under the work item that removes it. A line is a file, the
 package it uses, and the names it uses of it, with how often:
 
 ```
-internal/app/settings/definitions.go internal/infra/git RefFormatFiles RefFormatReftable*2 ValidateRefFormat
+internal/app/backend/repo.go internal/infra/utils Sanitize*2 SanitizeRepo*17 ValidateRepo*4
 ```
 
 - A listed import excuses nothing else: another name, one more use of the same

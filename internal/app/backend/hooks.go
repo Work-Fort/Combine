@@ -5,23 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
-var _ hooks.Hooks = (*Backend)(nil)
-
 // PostReceive is called by the git post-receive hook.
-//
-// It implements Hooks.
-func (d *Backend) PostReceive(ctx context.Context, _, _ io.Writer, repo string, args []hooks.HookArg) {
+func (d *Backend) PostReceive(ctx context.Context, _, _ io.Writer, repo string, args []domain.HookArg) {
 	d.logger.Debug("post-receive hook called", "repo", repo, "args", args)
 	d.reconcilePushedBranches(ctx, repo, args)
 }
@@ -29,12 +22,12 @@ func (d *Backend) PostReceive(ctx context.Context, _, _ io.Writer, repo string, 
 // reconcilePushedBranches marks open pull requests merged whose source
 // branches became reachable from a pushed branch. Branch creations and
 // deletions never merge anything.
-func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args []hooks.HookArg) {
+func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args []domain.HookArg) {
 	var r *domain.Repo
 	var identity *domain.Identity
 	for _, arg := range args {
 		branch, ok := strings.CutPrefix(arg.RefName, "refs/heads/")
-		if !ok || branch == "" || git.IsZeroHash(arg.OldSha) || git.IsZeroHash(arg.NewSha) || arg.OldSha == arg.NewSha {
+		if !ok || branch == "" || domain.IsZeroHash(arg.OldSha) || domain.IsZeroHash(arg.NewSha) || arg.OldSha == arg.NewSha {
 			continue
 		}
 		if r == nil {
@@ -49,10 +42,11 @@ func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args
 	}
 }
 
-// hookIdentity returns the identity that pushed, from the environment the
-// git hooks run in.
+// hookIdentity returns the identity that pushed, as the hooks
+// know it.
 func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
-	if pubkey := os.Getenv("COMBINE_PUBLIC_KEY"); pubkey != "" {
+	pusher := d.cfg.Ports.Hooks.Pusher()
+	if pubkey := pusher.PublicKey; pubkey != "" {
 		pk, _, err := sshutils.ParseAuthorizedKey(pubkey)
 		if err != nil {
 			return nil, fmt.Errorf("parsing public key: %w", err)
@@ -63,7 +57,7 @@ func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
 		}
 		return identity, nil
 	}
-	if username := os.Getenv("COMBINE_USERNAME"); username != "" {
+	if username := pusher.Username; username != "" {
 		identity, err := d.store.GetIdentityByUsername(ctx, username)
 		if err != nil {
 			return nil, fmt.Errorf("finding identity from username %q: %w", username, err)
@@ -74,16 +68,12 @@ func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
 }
 
 // PreReceive is called by the git pre-receive hook.
-//
-// It implements Hooks.
-func (d *Backend) PreReceive(_ context.Context, _, _ io.Writer, repo string, args []hooks.HookArg) {
+func (d *Backend) PreReceive(_ context.Context, _, _ io.Writer, repo string, args []domain.HookArg) {
 	d.logger.Debug("pre-receive hook called", "repo", repo, "args", args)
 }
 
 // Update is called by the git update hook.
-//
-// It implements Hooks.
-func (d *Backend) Update(ctx context.Context, _, _ io.Writer, repo string, arg hooks.HookArg) {
+func (d *Backend) Update(ctx context.Context, _, _ io.Writer, repo string, arg domain.HookArg) {
 	d.logger.Debug("update hook called", "repo", repo, "arg", arg)
 
 	identity, err := d.hookIdentity(ctx)
@@ -100,7 +90,7 @@ func (d *Backend) Update(ctx context.Context, _, _ io.Writer, repo string, arg h
 	}
 
 	// TODO: run this async
-	if git.IsZeroHash(arg.OldSha) || git.IsZeroHash(arg.NewSha) {
+	if domain.IsZeroHash(arg.OldSha) || domain.IsZeroHash(arg.NewSha) {
 		wh, err := webhook.NewBranchTagEvent(ctx, identity, r, arg.RefName, arg.OldSha, arg.NewSha)
 		if err != nil {
 			d.logger.Error("error creating branch_tag webhook", "err", err)
@@ -117,8 +107,6 @@ func (d *Backend) Update(ctx context.Context, _, _ io.Writer, repo string, arg h
 }
 
 // PostUpdate is called by the git post-update hook.
-//
-// It implements Hooks.
 func (d *Backend) PostUpdate(ctx context.Context, _, _ io.Writer, repo string, args ...string) {
 	d.logger.Debug("post-update hook called", "repo", repo, "args", args)
 
@@ -153,5 +141,5 @@ func (d *Backend) populateLastModified(ctx context.Context, name string) error {
 		return err
 	}
 
-	return d.writeLastModified(name, c)
+	return d.cfg.Ports.Repos.SetLastModified(name, c)
 }

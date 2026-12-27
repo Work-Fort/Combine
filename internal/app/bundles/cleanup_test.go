@@ -152,7 +152,7 @@ func TestCleanupKeepsSharedFiles(t *testing.T) {
 		e.stored(both, false)
 		e.stored(twin, true)
 		e.stored(newest, true)
-		if left, err := filepath.Glob(e.svc.objectPath("prj_1", sum("level1"))); err != nil || len(left) != 0 {
+		if left, err := filepath.Glob(e.disk.ObjectPath("prj_1", sum("level1"))); err != nil || len(left) != 0 {
 			t.Errorf("the file that only the old build used = %v, %v", left, err)
 		}
 

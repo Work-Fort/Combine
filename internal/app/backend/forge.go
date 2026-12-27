@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -105,25 +104,10 @@ func (d *Backend) forge(ref domain.ForgeRepoRef) (domain.Forge, error) {
 // forgeEnv is what forge adapters get from the backend.
 func (d *Backend) forgeEnv() domain.ForgeEnv {
 	return domain.ForgeEnv{
-		NewTransport: func() domain.HTTPTransport {
-			access := domain.UpstreamAPIAccess{Route: func(ctx context.Context) (domain.UpstreamRoute, error) {
-				return d.network.Snapshot(ctx)
-			}}
-			if !d.cfg.UpstreamAllowPrivate {
-				access.CheckAddr = func(addr netip.Addr) error {
-					if isBlockedIP(addr) {
-						return fmt.Errorf("blocked connection to address %s", addr)
-					}
-					return nil
-				}
-				access.CheckHost = func(ctx context.Context, host string) error {
-					return checkPublicHost(ctx, host, true)
-				}
-			}
-			return d.cfg.UpstreamHTTP.APITransport(access)
-		},
-		CheckAPI: d.checkForgeAPI,
-		Token:    d.forgeToken,
+		Network:      func(ctx context.Context) (domain.UpstreamNetwork, error) { return d.network.Snapshot(ctx) },
+		AllowPrivate: d.cfg.UpstreamAllowPrivate,
+		CheckAPI:     d.checkForgeAPI,
+		Token:        d.forgeToken,
 	}
 }
 
@@ -154,7 +138,7 @@ func (d *Backend) forgeToken(ctx context.Context, repo domain.ForgeRepoRef, apiU
 		d.logger.Error("network settings unavailable", "repo", repo.String(), "err", err)
 		return "", errors.New("network settings are not readable")
 	}
-	if _, _, err := ValidateUpstreamURL(ctx, canonical, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(apiURL)); err != nil {
+	if _, _, err := ValidateUpstreamURL(ctx, d.cfg.Ports.Resolver, canonical, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(apiURL)); err != nil {
 		return "", err
 	}
 	token, err := d.readUpstreamToken(ctx, canonical)

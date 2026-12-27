@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
@@ -18,7 +17,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/hive"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
-	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 // ChainedInitBackendContext chains the root command's PersistentPreRunE
@@ -54,20 +53,16 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	ctx = domain.WithStoreContext(ctx, store)
 
 	beCfg := backend.BackendConfig{
-		RepoDir:              filepath.Join(cfg.DataPath, "repos"),
-		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
-		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
-		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
-		UpstreamHTTP:         upstreamhttp.Connector{},
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(""),
+		Ports:                corePorts(cfg),
 		ProjectLeads:         ProjectLeads(cfg, store),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))

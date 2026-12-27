@@ -10,6 +10,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -20,6 +21,22 @@ const (
 	PostReceiveHook = "post-receive"
 	PostUpdateHook  = "post-update"
 )
+
+// Hooks is the domain.GitHooks of the repositories in DataPath.
+type Hooks struct{ DataPath string }
+
+var _ domain.GitHooks = Hooks{}
+
+// Install implements domain.GitHooks.
+func (h Hooks) Install(ctx context.Context, repo string) error {
+	return GenerateHooksWithPaths(ctx, h.DataPath, repo)
+}
+
+// Pusher implements domain.GitHooks. The server sets these variables for the
+// hooks of a push.
+func (Hooks) Pusher() domain.Pusher {
+	return domain.Pusher{PublicKey: os.Getenv("COMBINE_PUBLIC_KEY"), Username: os.Getenv("COMBINE_USERNAME")}
+}
 
 // GenerateHooks generates git server-side hooks for a repository. Currently, it supports the following hooks:
 // - pre-receive

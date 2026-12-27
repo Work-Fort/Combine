@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestForgePRAPI(t *testing.T) {
@@ -35,7 +36,7 @@ func TestForgePRAPI(t *testing.T) {
 	var logs bytes.Buffer
 	st := openTestStore(t)
 	router := newPolicyRouter(t, st, policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true}, log.New(&logs))
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir())}, log.New(&logs))
 	do := func(user, method, path, body string, header ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(context.Background(), method, "/api/v1"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+user)

@@ -14,9 +14,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Pushes over SSH and HTTP both end here, where the branches are known.
@@ -62,9 +62,9 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 		t.Setenv("COMBINE_AUTH_SCOPES", "")
 		t.Setenv("COMBINE_AUTH_PRINCIPAL_KIND", domain.PrincipalAgent)
 		t.Setenv("COMBINE_AUTH_PRINCIPAL_ID", who)
-		var args []hooks.HookArg
+		var args []domain.HookArg
 		for _, ref := range refs {
-			args = append(args, hooks.HookArg{RefName: ref})
+			args = append(args, domain.HookArg{RefName: ref})
 		}
 		return enforcePreReceivePolicy(ctx, cfg, repo, args, io.Discard) == nil
 	}
@@ -129,13 +129,13 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 	if err := st.SetMergeCeiling(ctx, domain.MergeCeilingChange{RepoID: app.ID, Ceiling: domain.MergeCeilingHuman, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	be := backend.New(ctx, st, backend.BackendConfig{DataDir: cfg.DataPath, RepoDir: filepath.Join(cfg.DataPath, "repos")}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(cfg.DataPath)}, log.New(io.Discard))
 	t.Setenv(domain.HookPersonEnv, "false")
 	for ref, want := range map[string]bool{feat: true, "refs/heads/main": false} {
 		if !push("bot", "org/app", ref) {
 			t.Errorf("the team rule refuses %s", ref)
 		}
-		err := enforceMergeCeiling(ctx, be, "org/app", []hooks.HookArg{{RefName: ref}}, io.Discard)
+		err := enforceMergeCeiling(ctx, be, "org/app", []domain.HookArg{{RefName: ref}}, io.Discard)
 		if (err == nil) != want || err != nil && !errors.Is(err, domain.ErrMergeCeiling) {
 			t.Errorf("the merge policy on %s: %v, want allowed %v", ref, err, want)
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Runs on SQLite and, if COMBINE_TEST_POSTGRES_DSN names a disposable
@@ -135,7 +136,7 @@ func testAccessSettings(t *testing.T, driver, dsn string) {
 				setRows(t, tc.keyless, tc.anon)
 			}
 			var buf bytes.Buffer
-			be := backend.New(t.Context(), st, backend.BackendConfig{Access: tc.access}, log.New(&buf))
+			be := backend.New(t.Context(), st, backend.BackendConfig{Access: tc.access, Ports: testports.New(t.TempDir())}, log.New(&buf))
 			if got := be.AllowKeyless(t.Context()); got != tc.wantKeyless {
 				t.Errorf("allow keyless = %t, want %t", got, tc.wantKeyless)
 			}

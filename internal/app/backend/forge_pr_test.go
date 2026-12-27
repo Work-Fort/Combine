@@ -3,7 +3,6 @@ package backend
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 var prRef = domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}
@@ -43,7 +43,7 @@ func newPREnv(t *testing.T, edit func(*domain.Repo)) *prEnv {
 	var logs bytes.Buffer
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
-		RepoDir: filepath.Join(dp, "repos"), DataDir: dp, Forge: f, UpstreamAllowPrivate: true,
+		Ports: testports.New(dp), Forge: f, UpstreamAllowPrivate: true,
 		// Auto syncs fail fast instead of reaching GitHub.
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 	}, log.New(&logs))

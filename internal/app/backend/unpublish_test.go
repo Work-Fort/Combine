@@ -35,7 +35,7 @@ func (f *forceFixture) wantLocal(branch string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if got, err := r.ShowRefVerify("refs/heads/" + branch); err != nil || got != f.rewrite {
+	if got, err := r.RefID("refs/heads/" + branch); err != nil || got != f.rewrite {
 		f.t.Errorf("Combine branch %s = %s, %v; want it unchanged at %s", branch, got, err, f.rewrite)
 	}
 }

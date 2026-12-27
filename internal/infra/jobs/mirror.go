@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"runtime"
 
 	"charm.land/log/v2"
@@ -9,7 +10,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
@@ -55,43 +55,25 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 						logger.Error("error reading network settings", "repo", name, "err", err)
 						return
 					}
-					if err := b.UpdateMirror(ctx, net, r); err != nil {
+					if err := b.UpdateMirror(ctx, net, name); err != nil {
 						logger.Error("error running git remote update", "repo", name, "err", err)
 					}
 
 					if cfg.LFS.Enabled {
-						rcfg, err := r.Config()
+						lfsEndpoint, err := r.LFSURL()
 						if err != nil {
 							logger.Error("error getting git config", "repo", name, "err", err)
 							return
 						}
 
-						lfsEndpoint := rcfg.Section("lfs").Option("url")
 						if lfsEndpoint == "" {
 							return
 						}
 
-						ep, err := lfs.NewEndpoint(lfsEndpoint)
-						if err != nil {
-							logger.Error("error creating LFS endpoint", "repo", name, "err", err)
-							return
-						}
-
-						transport, done, err := b.Network().Transport(net)
-						if err != nil {
-							logger.Error("error creating LFS client", "repo", name, "err", err)
-							return
-						}
-						defer done()
-						client := lfs.NewClient(ep, transport)
-						if client == nil {
+						if err := b.FetchLFSObjects(ctx, net, name, lfsEndpoint); errors.Is(err, domain.ErrLFSEndpointUnsupported) {
 							logger.Errorf("failed to create lfs client: unsupported endpoint %s", lfsEndpoint)
-							return
-						}
-
-						if err := b.StoreRepoMissingLFSObjects(ctx, name, client); err != nil {
-							logger.Error("failed to store missing lfs objects", "err", err, "path", r.Path)
-							return
+						} else if err != nil {
+							logger.Error("failed to store missing lfs objects", "err", err, "repo", name)
 						}
 					}
 				})

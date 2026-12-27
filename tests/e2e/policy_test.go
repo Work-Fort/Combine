@@ -188,3 +188,40 @@ func TestPolicyFileImportParity(t *testing.T) {
 		t.Fatalf("database decisions = %v\nfile decisions = %v", after, before)
 	}
 }
+
+// A rule for every branch but the default one also holds over the API, where the
+// server itself has to find the default branch in the files of the repository.
+func TestPolicyNotDefaultBranchOverAPI(t *testing.T) {
+	t.Parallel()
+	d := harness.StartDaemonWithEnv(t, combineBin, []string{"COMBINE_BOOTSTRAP_ADMINS=root"})
+	root, dev := d.APIClient(t, "root"), d.APIClient(t, "dev")
+	if got := status(t, root, "PUT", "/api/v1/policy", map[string]any{"combine": []any{
+		map[string]any{"principals": []string{"dev"}, "grants": []any{
+			map[string]any{"permission": "combine:repo:read", "scope": map[string]any{"repo": "app"}},
+			map[string]any{"permission": "combine:pr:merge", "scope": map[string]any{"repo": "app", "branch": "!~DEFAULT_BRANCH"}},
+		}},
+	}}); got != http.StatusOK {
+		t.Fatalf("set the policy = %d", got)
+	}
+
+	dir := t.TempDir()
+	harness.GitInit(t, dir)
+	harness.GitAddCommit(t, dir, "a.txt", "a\n", "first")
+	root.CreateRepo(t, "app", true)
+	for _, branch := range []string{"main", "next"} {
+		if !pushHTTP(t, d, dir, "root", "app", branch) {
+			t.Fatalf("root cannot push %s", branch)
+		}
+	}
+	harness.GitAddCommit(t, dir, "b.txt", "b\n", "second")
+	if !pushHTTP(t, d, dir, "root", "app", "feat/x") {
+		t.Fatal("root cannot push feat/x")
+	}
+	for target, want := range map[string]int{"main": http.StatusForbidden, "next": http.StatusOK} {
+		pr := root.CreatePullRequest(t, "app", "to "+target, "", "feat/x", target)
+		path := fmt.Sprintf("/api/v1/repos/app/pulls/%v/merge", pr["number"])
+		if got := status(t, dev, "POST", path, map[string]any{"merge_method": "merge"}); got != want {
+			t.Errorf("dev merges into %s = %d, want %d", target, got, want)
+		}
+	}
+}

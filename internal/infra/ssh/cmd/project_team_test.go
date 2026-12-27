@@ -16,6 +16,7 @@ import (
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestGitCommandsForProjectTeam(t *testing.T) {
@@ -28,7 +29,7 @@ func TestGitCommandsForProjectTeam(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataPath = t.TempDir()
 	repoDir := cfg.DataPath + "/repos"
-	be := backend.New(ctx, st, backend.BackendConfig{RepoDir: repoDir, DataDir: cfg.DataPath}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(cfg.DataPath, repoDir)}, log.New(io.Discard))
 	pol, err := policy.Parse([]byte(`{"combine": [{"principals": ["*"], "grants": [
 		{"permission": "combine:repo:read", "scope": {"repo": "self"}},
 		{"permission": "combine:repo:write", "scope": {"repo": "self", "branch": "!~DEFAULT_BRANCH"}},

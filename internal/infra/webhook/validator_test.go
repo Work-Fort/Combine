@@ -3,6 +3,8 @@ package webhook
 import (
 	"net"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestValidateWebhookURL(t *testing.T) {
@@ -238,8 +240,8 @@ func TestIsPrivateOrInternalIP(t *testing.T) {
 			if ip == nil {
 				t.Fatalf("Failed to parse IP: %s", tt.ip)
 			}
-			if got := isPrivateOrInternalIP(ip); got != tt.isPriv {
-				t.Errorf("isPrivateOrInternalIP(%s) = %v, want %v", tt.ip, got, tt.isPriv)
+			if got := domain.IsInternalIP(ip); got != tt.isPriv {
+				t.Errorf("domain.IsInternalIP(%s) = %v, want %v", tt.ip, got, tt.isPriv)
 			}
 		})
 	}

@@ -163,7 +163,7 @@ func TestPromoteNeedsFiles(t *testing.T) {
 				first := e.promote(target(a, "live", 0), 1)
 				lose := func(content string) {
 					e.Helper()
-					if err := damage(e.svc.objectPath("prj_1", sum(content))); err != nil {
+					if err := damage(e.disk.ObjectPath("prj_1", sum(content))); err != nil {
 						e.Fatal(err)
 					}
 				}

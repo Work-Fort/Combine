@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // fakeSession is a session that has passed public key authentication.
@@ -58,7 +59,7 @@ func testNames(t *testing.T, dsn string) {
 		}
 	}
 	ctx := domain.WithStoreContext(t.Context(), st)
-	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{DataDir: t.TempDir()}, log.Default()))
+	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(t.TempDir())}, log.Default()))
 
 	pol, err := policy.Parse([]byte(`{"combine":[
 		{"repo":"person","principals":["kazw"],"capabilities":["repo:read"]},

@@ -13,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestParseUpstreamRepo(t *testing.T) {
@@ -51,7 +52,7 @@ func newCreateUpstreamEnv(t *testing.T, forgeOpts ...fake.Option) *createUpstrea
 	t.Helper()
 	ctx := t.Context()
 	bare := filepath.Join(t.TempDir(), "upstream.git")
-	if _, err := git.InitWithRefFormat(ctx, bare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, bare, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	tokenFile := filepath.Join(t.TempDir(), "gh-token")
@@ -68,8 +69,7 @@ func newCreateUpstreamEnv(t *testing.T, forgeOpts ...fake.Option) *createUpstrea
 	f := fake.New(forgeOpts...)
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
-		RepoDir:              filepath.Join(dp, "repos"),
-		DataDir:              dp,
+		Ports:                testports.New(dp),
 		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,
@@ -118,7 +118,7 @@ func TestCreateUpstreamRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head := runTestGit(t, r.Path, "symbolic-ref", "HEAD"); head != "refs/heads/master" {
+	if head := runTestGit(t, repoDir(r), "symbolic-ref", "HEAD"); head != "refs/heads/master" {
 		t.Errorf("HEAD = %q, want refs/heads/master", head)
 	}
 
@@ -143,7 +143,7 @@ func TestCreateUpstreamRepositoryGlobBranchKeepsHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head := runTestGit(t, r.Path, "symbolic-ref", "HEAD"); head == "refs/heads/release/*" {
+	if head := runTestGit(t, repoDir(r), "symbolic-ref", "HEAD"); head == "refs/heads/release/*" {
 		t.Errorf("HEAD = %q, a glob", head)
 	}
 }
@@ -154,7 +154,7 @@ func TestCreateUpstreamRepositoryPreflight(t *testing.T) {
 	if err := env.st.CreateRepo(ctx, &domain.Repo{Name: "taken"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(env.be.repoPath("ondisk"), 0o755); err != nil {
+	if err := os.MkdirAll(repoPath(env.be, "ondisk"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,7 +196,7 @@ func TestCreateUpstreamRepositoryForgeExists(t *testing.T) {
 	if !errors.Is(err, domain.ErrForgeRepoExists) || !strings.Contains(err.Error(), "combine repos import exists --upstream https://github.com/acme/upstream.git") {
 		t.Fatalf("err = %v, want ErrForgeRepoExists with import advice", err)
 	}
-	if _, err := os.Stat(env.be.repoPath("exists")); !os.IsNotExist(err) {
+	if _, err := os.Stat(repoPath(env.be, "exists")); !os.IsNotExist(err) {
 		t.Errorf("local repo dir: %v", err)
 	}
 }
@@ -232,7 +232,7 @@ func TestCreateUpstreamRepositoryPartialFailure(t *testing.T) {
 	if len(env.forge.Created()) != 1 {
 		t.Errorf("forge created %d repos, want 1", len(env.forge.Created()))
 	}
-	if _, err := os.Stat(env.be.repoPath("partial")); !os.IsNotExist(err) {
+	if _, err := os.Stat(repoPath(env.be, "partial")); !os.IsNotExist(err) {
 		t.Errorf("partial local repo left on disk: %v", err)
 	}
 	if _, err := env.st.GetRepoByName(ctx, "partial"); !errors.Is(err, domain.ErrRepoNotFound) {

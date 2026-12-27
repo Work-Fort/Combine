@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"testing"
 
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestMergePullRequestError_Mapping(t *testing.T) {
-	status, msg := mergePullRequestError(fmt.Errorf("%w: stale ref", gitpkg.ErrRefConflict))
+	status, msg := mergePullRequestError(fmt.Errorf("%w: stale ref", domain.ErrRefConflict))
 	if status != http.StatusConflict {
 		t.Fatalf("status=%d, want %d (%s)", status, http.StatusConflict, msg)
 	}

@@ -18,10 +18,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Rules that limit repo:write to branches also limit locks, but not uploads.
@@ -33,7 +33,7 @@ func TestLFSLocksFollowBranchLimits(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: git.RefFormatFiles,
+		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	repo, err := be.CreateRepository(t.Context(), "app", nil, domain.RepoOptions{})
 	if err != nil {
@@ -193,7 +193,7 @@ func TestLFSLocksFollowBranchLimits(t *testing.T) {
 		t.Errorf("verify: %d %s", code, body)
 	}
 	const content = "some content"
-	p, err := lfs.GeneratePointer(strings.NewReader(content))
+	p, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 
@@ -89,7 +88,7 @@ func (d *Backend) CreateUpstreamRepository(ctx context.Context, name string, ide
 	} else if !errors.Is(err, domain.ErrRepoNotFound) && !errors.Is(err, domain.ErrNotFound) {
 		return nil, nil, err
 	}
-	if _, err := os.Stat(d.repoPath(name)); err == nil {
+	if exists, _ := d.cfg.Ports.Repos.Exists(name); exists {
 		return nil, nil, domain.ErrRepoExist
 	}
 
