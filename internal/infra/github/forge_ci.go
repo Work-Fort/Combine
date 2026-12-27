@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/log/v2"
+
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -22,6 +24,7 @@ var _ domain.ForgeCI = (*Forge)(nil)
 const (
 	permPullRequestsRead = "pull_requests:read"
 	permChecksRead       = "checks:read"
+	permStatusesRead     = "statuses:read"
 	permActionsRead      = "actions:read"
 	permActionsWrite     = "actions:write"
 	permContentsRead     = "contents:read"
@@ -95,10 +98,114 @@ type ghCheckRun struct {
 }
 
 // ListChecks implements domain.ForgeCI with the commit's check runs (the
-// latest attempt of each). For GitHub Actions, a check run's ID is its job's
-// ID and its URL names the workflow run. Tokens that may not read checks fall
-// back to the Actions jobs of the commit.
+// latest attempt of each), its workflow runs without any job, and the latest
+// commit status of each context. For GitHub Actions, a check run's ID is its
+// job's ID and its URL names the workflow run. Tokens that may not read checks
+// fall back to the Actions jobs of the commit. Tokens that may read checks but
+// not Actions, or no commit statuses, get the list without those.
 func (f *Forge) ListChecks(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+	checks, err := f.listCheckRuns(ctx, repo, sha)
+	var perm *domain.ForgePermissionError
+	noChecks := errors.As(err, &perm)
+	if err != nil && !noChecks {
+		return nil, err
+	}
+
+	runs, err := f.listCommitRuns(ctx, repo, sha)
+	switch {
+	case err == nil:
+	case !noChecks && errors.As(err, &perm):
+		log.FromContext(ctx).Debug("workflow runs without jobs are not listed", "repo", repo, "sha", sha, "err", err)
+	default:
+		return nil, err
+	}
+	if noChecks {
+		if checks, err = f.listActionsChecks(ctx, repo, runs); err != nil {
+			return nil, err
+		}
+	}
+	checks = append(checks, joblessRuns(runs, checks)...)
+
+	statuses, err := f.listCommitStatuses(ctx, repo, sha)
+	switch {
+	case err == nil:
+	case errors.As(err, &perm):
+		log.FromContext(ctx).Debug("commit statuses are not listed", "repo", repo, "sha", sha, "err", err)
+	default:
+		return nil, err
+	}
+	checks = append(checks, statuses...)
+	sortChecks(checks)
+	return checks, nil
+}
+
+// joblessRuns returns a check for each workflow run that none of checks
+// belongs to. GitHub makes no check run for a run without jobs, such as one
+// that is still queued or that failed on a broken workflow file.
+func joblessRuns(runs []ghRun, checks []domain.ForgeCheck) []domain.ForgeCheck {
+	seen := make(map[int64]bool, len(runs))
+	for _, c := range checks {
+		seen[c.RunID] = true
+	}
+	var out []domain.ForgeCheck
+	for _, run := range runs {
+		if seen[run.ID] {
+			continue
+		}
+		seen[run.ID] = true
+		c := domain.ForgeCheck{Name: run.Name, Status: run.Status, RunID: run.ID, HTMLURL: run.HTMLURL, App: "github-actions"}
+		if run.Conclusion != nil {
+			c.Conclusion = *run.Conclusion
+		}
+		out = append(out, withState(c))
+	}
+	return out
+}
+
+// listCommitStatuses lists the latest commit status of each context, which
+// external CI and deploy services set instead of check runs.
+func (f *Forge) listCommitStatuses(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+	var checks []domain.ForgeCheck
+	for page := 1; ; page++ {
+		if page > forgeMaxPages {
+			return nil, fmt.Errorf("commit %s has more than %d statuses", sha, forgePerPage*forgeMaxPages)
+		}
+		var combined struct {
+			Statuses []struct {
+				ID        int64   `json:"id"`
+				Context   string  `json:"context"`
+				State     string  `json:"state"`
+				TargetURL *string `json:"target_url"`
+			} `json:"statuses"`
+		}
+		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}}
+		resp, err := f.get(ctx, repo, repoPath(repo)+"/commits/"+url.PathEscape(sha)+"/status", q, &combined)
+		if err != nil {
+			return nil, ciError(err, permStatusesRead, fmt.Sprintf("statuses of commit %s of %s", sha, repo))
+		}
+		for _, st := range combined.Statuses {
+			c := domain.ForgeCheck{Name: st.Context, CheckID: st.ID, Status: "completed"}
+			if st.TargetURL != nil {
+				c.HTMLURL = *st.TargetURL
+			}
+			switch st.State {
+			case "pending":
+				c.Status = "in_progress"
+			case "success":
+				c.Conclusion = domain.ForgeCheckSuccess
+			default: // failure and error; check runs have no "error" conclusion
+				c.Conclusion = domain.ForgeCheckFailure
+			}
+			checks = append(checks, withState(c))
+		}
+		if !resp.HasNext {
+			return checks, nil
+		}
+	}
+}
+
+// listCheckRuns lists the latest check runs of a commit.
+func (f *Forge) listCheckRuns(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
 	var checks []domain.ForgeCheck
 	for page := 1; ; page++ {
 		if page > forgeMaxPages {
@@ -110,12 +217,7 @@ func (f *Forge) ListChecks(ctx context.Context, repo domain.ForgeRepoRef, sha st
 		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}, "filter": {"latest"}}
 		resp, err := f.get(ctx, repo, repoPath(repo)+"/commits/"+url.PathEscape(sha)+"/check-runs", q, &list)
 		if err != nil {
-			err = ciError(err, permChecksRead, fmt.Sprintf("commit %s of %s", sha, repo))
-			var perm *domain.ForgePermissionError
-			if errors.As(err, &perm) {
-				return f.listActionsChecks(ctx, repo, sha)
-			}
-			return nil, err
+			return nil, ciError(err, permChecksRead, fmt.Sprintf("commit %s of %s", sha, repo))
 		}
 		for _, cr := range list.CheckRuns {
 			c := domain.ForgeCheck{
@@ -145,11 +247,9 @@ func (f *Forge) ListChecks(ctx context.Context, repo domain.ForgeRepoRef, sha st
 			checks = append(checks, withState(c))
 		}
 		if !resp.HasNext {
-			break
+			return checks, nil
 		}
 	}
-	sortChecks(checks)
-	return checks, nil
 }
 
 func withState(c domain.ForgeCheck) domain.ForgeCheck {
@@ -240,8 +340,8 @@ func (j ghJob) domain() *domain.ForgeJob {
 	return out
 }
 
-// listActionsChecks lists the latest Actions jobs of a commit's workflow runs.
-func (f *Forge) listActionsChecks(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]domain.ForgeCheck, error) {
+// listCommitRuns lists the workflow runs of a commit.
+func (f *Forge) listCommitRuns(ctx context.Context, repo domain.ForgeRepoRef, sha string) ([]ghRun, error) {
 	what := fmt.Sprintf("workflow runs of commit %s of %s", sha, repo)
 	var runs []ghRun
 	for page := 1; ; page++ {
@@ -258,9 +358,13 @@ func (f *Forge) listActionsChecks(ctx context.Context, repo domain.ForgeRepoRef,
 		}
 		runs = append(runs, list.WorkflowRuns...)
 		if !resp.HasNext {
-			break
+			return runs, nil
 		}
 	}
+}
+
+// listActionsChecks lists the latest jobs of workflow runs.
+func (f *Forge) listActionsChecks(ctx context.Context, repo domain.ForgeRepoRef, runs []ghRun) ([]domain.ForgeCheck, error) {
 	var checks []domain.ForgeCheck
 	for _, run := range runs {
 		for page := 1; ; page++ {
@@ -290,7 +394,6 @@ func (f *Forge) listActionsChecks(ctx context.Context, repo domain.ForgeRepoRef,
 			}
 		}
 	}
-	sortChecks(checks)
 	return checks, nil
 }
 

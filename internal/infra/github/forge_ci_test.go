@@ -79,6 +79,8 @@ func newCIFake(t *testing.T) *ciFake {
 			return write(`{"message":"No commit found for SHA: badsha"}`)
 		case r.URL.Path == "/repos/acme/app/actions/runs" && r.URL.Query().Get("head_sha") == ciSHA:
 			return write(`{"workflow_runs":[{"id":900,"head_sha":"` + ciSHA + `","status":"completed","conclusion":"failure"}]}`)
+		case r.URL.Path == "/repos/acme/app/commits/"+ciSHA+"/status":
+			return write(`{"state":"pending","statuses":[]}`)
 		case r.URL.Path == "/repos/acme/app/actions/runs/900/jobs":
 			return write(`{"jobs":[{"id":501,"run_id":900,"name":"test","status":"completed","conclusion":"failure"}]}`)
 		case r.URL.Path == "/repos/acme/app/actions/runs/900":
@@ -224,5 +226,122 @@ func TestForgeCIPermissions(t *testing.T) {
 	}
 	if _, err := f.forge(t, "ghp_wrong").GetRun(ctx, appRef, 900); !errors.Is(err, domain.ErrForgeAccessDenied) {
 		t.Errorf("bad token = %v", err)
+	}
+}
+
+// TestForgeCIJoblessRunsAndStatuses covers what GitHub makes no check run for:
+// workflow runs without jobs, and commit statuses.
+func TestForgeCIJoblessRunsAndStatuses(t *testing.T) {
+	const (
+		base    = "/repos/acme/app"
+		runs    = base + "/actions/runs"
+		status  = base + "/commits/" + ciSHA + "/status"
+		denied  = `{"message":"Resource not accessible by personal access token"}`
+		jobless = "broken=failure deploy=pending nightly=startup_failure "
+	)
+	for _, tc := range []struct {
+		name, token string
+		fail        map[string]int // status by path
+		want        string         // name=state, sorted by name
+		err         error
+	}{
+		{"check runs", adminToken, nil,
+			"broken=failure codecov=success deploy=pending ext/error=failure ext/failure=failure ext/pending=pending ext/success=success lint=pending nightly=startup_failure test=failure", nil},
+		{"Actions fallback", "ghp_actions_only", nil,
+			"broken=failure deploy=pending ext/error=failure ext/failure=failure ext/pending=pending ext/success=success nightly=startup_failure test=failure", nil},
+		{"check runs, statuses denied", adminToken, map[string]int{status: 403},
+			"broken=failure codecov=success deploy=pending lint=pending nightly=startup_failure test=failure", nil},
+		{"Actions fallback, statuses denied", "ghp_actions_only", map[string]int{status: 403},
+			jobless + "test=failure", nil},
+		{"check runs, Actions denied", adminToken, map[string]int{runs: 403},
+			"codecov=success ext/error=failure ext/failure=failure ext/pending=pending ext/success=success lint=pending test=failure", nil},
+		{"checks and Actions denied", "ghp_actions_only", map[string]int{runs: 403}, "", domain.ErrForgeAccessDenied},
+		// Only a missing permission may hide checks, not an outage.
+		{"runs unavailable", adminToken, map[string]int{runs: 500}, "", &domain.ForgeUnavailableError{}},
+		{"statuses unavailable", adminToken, map[string]int{status: 500}, "", &domain.ForgeUnavailableError{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCIFake(t)
+			next := f.g.override
+			f.g.override = func(w http.ResponseWriter, r *http.Request) bool {
+				if code := tc.fail[r.URL.Path]; code != 0 {
+					w.WriteHeader(code)
+					_, _ = w.Write([]byte(denied))
+					return true
+				}
+				body := ""
+				switch r.URL.Path {
+				case runs:
+					body = `{"workflow_runs":[
+						{"id":900,"name":"CI","status":"completed","conclusion":"failure"},
+						{"id":901,"name":"nightly","status":"completed","conclusion":"startup_failure","html_url":"https://github.com/acme/app/actions/runs/901"},
+						{"id":902,"name":"broken","status":"completed","conclusion":"failure"},
+						{"id":903,"name":"deploy","status":"queued","conclusion":null}]}`
+				case runs + "/901/jobs", runs + "/902/jobs", runs + "/903/jobs":
+					body = `{"total_count":0,"jobs":[]}`
+				case status:
+					if r.URL.Query().Get("page") == "1" {
+						w.Header().Set("Link", fmt.Sprintf(`<%s/x?page=2>; rel="next"`, f.g.URL))
+						body = `{"state":"failure","statuses":[
+							{"id":31,"context":"ext/success","state":"success","target_url":"https://ci.example/31"},
+							{"id":32,"context":"ext/pending","state":"pending","target_url":null}]}`
+					} else {
+						body = `{"state":"failure","statuses":[
+							{"id":33,"context":"ext/failure","state":"failure"},
+							{"id":34,"context":"ext/error","state":"error"}]}`
+					}
+				default:
+					return next(w, r)
+				}
+				_, _ = w.Write([]byte(body))
+				return true
+			}
+
+			checks, err := f.forge(t, tc.token).ListChecks(t.Context(), appRef, ciSHA)
+			if tc.err != nil {
+				var unavailable *domain.ForgeUnavailableError
+				if _, outage := tc.err.(*domain.ForgeUnavailableError); outage && !errors.As(err, &unavailable) || !outage && !errors.Is(err, tc.err) {
+					t.Fatalf("err = %v, want %v", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, c := range checks {
+				got = append(got, c.Name+"="+c.State)
+				if want := c.State == "failure" || c.State == "startup_failure"; c.Failed() != want {
+					t.Errorf("%s: Failed() = %v", c.Name, c.Failed())
+				}
+				switch c.Name {
+				case "nightly":
+					want := domain.ForgeCheck{Name: "nightly", State: "startup_failure", Status: "completed", Conclusion: "startup_failure",
+						RunID: 901, HTMLURL: "https://github.com/acme/app/actions/runs/901", App: "github-actions"}
+					if c != want {
+						t.Errorf("jobless run = %+v", c)
+					}
+				case "deploy":
+					if c.Status != "queued" || c.Conclusion != "" || c.RunID != 903 {
+						t.Errorf("queued run = %+v", c)
+					}
+				case "ext/success":
+					if want := (domain.ForgeCheck{Name: "ext/success", State: "success", Status: "completed", Conclusion: "success", CheckID: 31, HTMLURL: "https://ci.example/31"}); c != want {
+						t.Errorf("success status = %+v", c)
+					}
+				case "ext/pending":
+					if c.Status != "in_progress" || c.Conclusion != "" || c.HTMLURL != "" {
+						t.Errorf("pending status = %+v", c)
+					}
+				case "ext/error":
+					if c.Status != "completed" || c.Conclusion != "failure" {
+						t.Errorf("error status = %+v", c)
+					}
+				}
+			}
+			if s := strings.Join(got, " "); s != tc.want {
+				t.Errorf("checks = %s\nwant     %s", s, tc.want)
+			}
+		})
 	}
 }
