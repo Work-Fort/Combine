@@ -54,3 +54,10 @@ var (
 	// ErrPolicyConflict is returned when the policy changed concurrently.
 	ErrPolicyConflict = errors.New("policy revision conflict")
 )
+
+// InvalidRepoNameError is returned when a repository name is not allowed.
+type InvalidRepoNameError struct {
+	Reason string
+}
+
+func (e *InvalidRepoNameError) Error() string { return e.Reason }

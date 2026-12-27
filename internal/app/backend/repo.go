@@ -70,7 +70,7 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 		return hooks.GenerateHooksWithPaths(ctx, d.cfg.DataDir, name)
 	}); err != nil {
 		d.logger.Debug("failed to create repository in database", "err", err)
-		if errors.Is(err, domain.ErrAlreadyExists) {
+		if errors.Is(err, domain.ErrAlreadyExists) || errors.Is(err, domain.ErrRepoExist) {
 			return nil, domain.ErrRepoExist
 		}
 

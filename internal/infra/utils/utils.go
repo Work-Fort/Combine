@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // SanitizeRepo returns a sanitized version of the given repository name.
@@ -47,22 +49,23 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
-// ValidateRepo returns an error if the given repository name is invalid.
+// ValidateRepo returns a *domain.InvalidRepoNameError if the given repository
+// name is invalid.
 func ValidateRepo(repo string) error {
 	if repo == "" {
-		return fmt.Errorf("repo cannot be empty")
+		return &domain.InvalidRepoNameError{Reason: "repo cannot be empty"}
 	}
 
 	for _, r := range repo {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' && r != '/' {
-			return fmt.Errorf("repo can only contain letters, numbers, hyphens, underscores, periods, and slashes")
+			return &domain.InvalidRepoNameError{Reason: "repo can only contain letters, numbers, hyphens, underscores, periods, and slashes"}
 		}
 	}
 
 	// Repositories are stored in "<name>.git", so this would be inside another one.
 	for part := range strings.SplitSeq(repo, "/") {
 		if strings.HasSuffix(strings.ToLower(part), ".git") {
-			return fmt.Errorf("no part of a repo name can end in .git")
+			return &domain.InvalidRepoNameError{Reason: "no part of a repo name can end in .git"}
 		}
 	}
 
