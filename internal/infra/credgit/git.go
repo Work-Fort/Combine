@@ -1,4 +1,6 @@
-package credentials
+// Package credgit runs git with a person's forge token, which git gets from a
+// credential helper of Combine.
+package credgit
 
 import (
 	"bufio"
@@ -15,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 const (
@@ -23,36 +27,21 @@ const (
 	maxGitError  = 4 << 10
 )
 
-// GitCall is one git command that talks to the forge.
-type GitCall struct {
-	// Dir is the repository.
-	Dir string
-	// Args gives the arguments for the URL of the repository on the forge.
-	Args func(url string) []string
-	// Network adds proxy and certificate settings to the environment, as
-	// network.Snapshot.GitEnv does. It may be nil.
-	Network func(env []string, rawURL string) ([]string, error)
+// Git runs git on this machine.
+type Git struct {
+	// Helper is the command that git runs as its credential helper. It must call
+	// RunHelper.
+	Helper []string
 }
 
-// Git runs one git command with the token. Git gets it from RunHelper over a
-// socket that only this call has: it is in no argument, environment, file or
-// URL. The output has the token redacted.
-func (s *Service) Git(ctx context.Context, r Request, call GitCall) (string, error) {
-	var out string
-	err := s.Use(ctx, r, func(ctx context.Context, origin string, token Secret) error {
-		var err error
-		out, err = runGit(ctx, s.opts.Helper, origin, r.Repository, token, call)
-		return err
-	})
-	return out, err
-}
-
-func runGit(ctx context.Context, helper []string, origin, repository string, token Secret, call GitCall) (string, error) {
+// RunWithToken implements domain.ForgeGit. Git gets the token from RunHelper
+// over a socket that only this call has.
+func (g Git) RunWithToken(ctx context.Context, origin, repository string, token domain.ForgeToken, call domain.ForgeGitCall) (string, error) {
 	o, err := url.Parse(origin)
 	if err != nil || o.Scheme != "https" || o.Host == "" || o.User != nil || strings.Trim(o.Path, "/") != "" {
 		return "", errors.New("the origin of the forge must be https://HOST")
 	}
-	if len(helper) == 0 || !validRepository(repository) {
+	if len(g.Helper) == 0 || !domain.ValidForgeRepository(repository) {
 		return "", errors.New("the git call isn't set up")
 	}
 	path := repository + ".git"
@@ -75,8 +64,8 @@ func runGit(ctx context.Context, helper []string, origin, repository string, tok
 		}
 	}
 
-	quoted := make([]string, 0, len(helper)+1)
-	for _, h := range append(append([]string{}, helper...), strconv.Itoa(helperFD)) {
+	quoted := make([]string, 0, len(g.Helper)+1)
+	for _, h := range append(append([]string{}, g.Helper...), strconv.Itoa(helperFD)) {
 		quoted = append(quoted, "'"+strings.ReplaceAll(h, "'", `'\''`)+"'")
 	}
 	var args []string
@@ -175,7 +164,7 @@ func (l *limited) Write(p []byte) (int, error) {
 
 // serveHelper answers each request of the helper once: with the token only for
 // exactly this repository over https.
-func serveHelper(conn io.ReadWriter, host, path string, token Secret) {
+func serveHelper(conn io.ReadWriter, host, path string, token domain.ForgeToken) {
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := conn.Read(buf)
@@ -185,7 +174,7 @@ func serveHelper(conn io.ReadWriter, host, path string, token Secret) {
 		// Without an answer git must not look anywhere else.
 		answer := "quit=1\n"
 		if a := attributes(bytes.NewReader(buf[:n])); a["protocol"] == "https" && a["host"] == host && a["path"] == path {
-			answer = "username=" + forgeUser + "\npassword=" + token.Reveal() + "\n"
+			answer = "username=" + token.User() + "\npassword=" + token.Reveal() + "\n"
 		}
 		if _, err := conn.Write([]byte(answer)); err != nil {
 			return

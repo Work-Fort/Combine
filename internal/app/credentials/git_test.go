@@ -140,8 +140,8 @@ func TestGit(t *testing.T) {
 	w.ok(os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+stolen+"\n"), 0o700)) //nolint:gosec // a hook must be executable
 
 	network := func(env []string, _ string) ([]string, error) { return append(env, "GIT_SSL_CAINFO="+ca), nil }
-	call := func(args ...string) GitCall {
-		return GitCall{Dir: dst, Network: network, Args: func(url string) []string {
+	call := func(args ...string) domain.ForgeGitCall {
+		return domain.ForgeGitCall{Dir: dst, Network: network, Args: func(url string) []string {
 			out := append([]string{}, args...)
 			for i := range out {
 				out[i] = strings.ReplaceAll(out[i], "URL", url)
@@ -214,7 +214,7 @@ func TestGit(t *testing.T) {
 	// A failed fetch whose answer has the token.
 	f.set("", true)
 	_, err = w.s.Git(t.Context(), request(c, "sync"), call("fetch", "URL"))
-	if err == nil || !strings.Contains(err.Error(), redacted) {
+	if err == nil || !strings.Contains(err.Error(), "[redacted]") {
 		t.Errorf("failed fetch = %v, want the token redacted", err)
 	} else {
 		output.WriteString(err.Error())
@@ -249,7 +249,7 @@ func TestRevokeStopsGit(t *testing.T) {
 	c := w.grant("sync")
 	ended := make(chan error, 1)
 	go func() {
-		_, err := w.s.Git(context.Background(), request(c, "sync"), GitCall{
+		_, err := w.s.Git(context.Background(), request(c, "sync"), domain.ForgeGitCall{
 			Dir:     w.dir,
 			Args:    func(url string) []string { return []string{"ls-remote", url} },
 			Network: func(env []string, _ string) ([]string, error) { return append(env, "GIT_SSL_CAINFO="+ca), nil },

@@ -2,11 +2,9 @@ package credentials
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,45 +14,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-// forgeUser is the user name that goes with a token.
-const forgeUser = "x-access-token"
-
-const redacted = "[redacted]"
-
-// Secret is a decrypted token. It prints as [redacted] everywhere; only Reveal
-// gives the value.
-type Secret struct{ value string }
-
-// Reveal returns the token, to send it to the forge.
-func (s Secret) Reveal() string { return s.value }
-
-// Format implements fmt.Formatter for every verb.
-func (Secret) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }
-
-func (Secret) String() string { return redacted }
-
-// MarshalText implements encoding.TextMarshaler, for JSON too.
-func (Secret) MarshalText() ([]byte, error) { return []byte(redacted), nil }
-
-// Redact replaces the token in text, also as it looks in a URL or header.
-func (s Secret) Redact(text string) string {
-	if s.value == "" {
-		return text
-	}
-	return strings.NewReplacer(
-		base64.StdEncoding.EncodeToString([]byte(forgeUser+":"+s.value)), redacted,
-		s.value, redacted,
-		url.QueryEscape(s.value), redacted,
-		url.PathEscape(s.value), redacted,
-	).Replace(text)
-}
-
-func (s Secret) redactErr(err error) error {
+// redactErr takes the token out of an error.
+func redactErr(token domain.ForgeToken, err error) error {
 	if err == nil {
 		return nil
 	}
-	if text := err.Error(); s.Redact(text) != text {
-		return errors.New(s.Redact(text)) // without the original, which has the token
+	if text := err.Error(); token.Redact(text) != text {
+		return errors.New(token.Redact(text)) // without the original, which has the token
 	}
 	return err
 }
@@ -91,11 +57,11 @@ func (s *Service) Create(ctx context.Context, n New, within within) (*domain.For
 		return nil, errors.New("the token is empty or not valid")
 	case n.Purpose != domain.CredentialImport && n.Purpose != domain.CredentialGrant:
 		return nil, errors.New("unknown purpose of a credential")
-	case s.opts.Origins[n.Provider] == "":
+	case s.opts.Providers[n.Provider].Origin == "":
 		return nil, errors.New("no origin is configured for this forge")
 	case len(n.Actions) == 0 || slices.Contains(n.Actions, ""):
 		return nil, errors.New("a credential needs actions")
-	case len(n.Repositories) == 0 || slices.ContainsFunc(n.Repositories, func(r string) bool { return !validRepository(r) }):
+	case len(n.Repositories) == 0 || slices.ContainsFunc(n.Repositories, func(r string) bool { return !domain.ValidForgeRepository(r) }):
 		return nil, errors.New("a credential needs repositories as OWNER/REPO")
 	}
 	if n.Operation != "" {
@@ -122,19 +88,9 @@ func (s *Service) Create(ctx context.Context, n New, within within) (*domain.For
 		return nil
 	})
 	if err != nil {
-		return nil, Secret{n.Token}.redactErr(err)
+		return nil, redactErr(domain.NewForgeToken(s.opts.Providers[n.Provider].User, n.Token), err)
 	}
 	return c, nil
-}
-
-func validRepository(r string) bool {
-	owner, name, ok := strings.Cut(r, "/")
-	for _, part := range []string{owner, name} {
-		if part == "" || part == "." || part == ".." || strings.Trim(part, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != "" {
-			return false
-		}
-	}
-	return ok
 }
 
 // checked is fresh, and also makes sure that the service is ready and that no
@@ -143,7 +99,7 @@ func (s *Service) checked(ctx context.Context, fn func(tx domain.Store, st *doma
 	return s.checkedClaim(ctx, nil, nil, fn)
 }
 
-func (s *Service) checkedClaim(ctx context.Context, claim *Change, do within, fn func(tx domain.Store, st *domain.ForgeCredentialState) error) error {
+func (s *Service) checkedClaim(ctx context.Context, claim *domain.CredentialChange, do within, fn func(tx domain.Store, st *domain.ForgeCredentialState) error) error {
 	if !s.ready {
 		s.problemMu.Lock()
 		defer s.problemMu.Unlock()
@@ -180,7 +136,7 @@ func (s *Service) Claim(ctx context.Context, id string, owner domain.CredentialO
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ch := &Change{Kind: ChangeClaim, Credential: id, Operation: operation}
+	ch := &domain.CredentialChange{Kind: domain.CredentialChangeClaim, Credential: id, Operation: operation}
 	var c *domain.ForgeCredential
 	look := func(tx domain.Store, _ *domain.ForgeCredentialState) (err error) {
 		c, err = tx.LockForgeCredential(ctx, id)
@@ -215,7 +171,7 @@ func (s *Service) Claim(ctx context.Context, id string, owner domain.CredentialO
 // has stopped but the call must be repeated. It must not be called from inside a
 // use of the same credential.
 func (s *Service) End(ctx context.Context, id, reason string) error {
-	return s.take(ctx, &Change{Kind: ChangeEnd, Credential: id, Reason: reason})
+	return s.take(ctx, &domain.CredentialChange{Kind: domain.CredentialChangeEnd, Credential: id, Reason: reason})
 }
 
 // Narrow takes actions and repositories away, like End. Without any left, the
@@ -224,15 +180,15 @@ func (s *Service) Narrow(ctx context.Context, id string, actions, repositories [
 	if len(actions) == 0 && len(repositories) == 0 {
 		return errors.New("nothing to take away")
 	}
-	return s.take(ctx, &Change{Kind: ChangeNarrow, Credential: id, Actions: actions, Repositories: repositories, Reason: reason})
+	return s.take(ctx, &domain.CredentialChange{Kind: domain.CredentialChangeNarrow, Credential: id, Actions: actions, Repositories: repositories, Reason: reason})
 }
 
-func (s *Service) take(ctx context.Context, ch *Change) error {
+func (s *Service) take(ctx context.Context, ch *domain.CredentialChange) error {
 	s.mu.Lock()
 	err := s.takeLocked(ctx, ch)
 	s.mu.Unlock()
 	// Also after a failure: whatever runs must stop.
-	werr := s.waitUses(ctx, func(w *domain.CredentialWork) bool { return w.Credential == ch.Credential && ch.hits(w) })
+	werr := s.waitUses(ctx, func(w *domain.CredentialWork) bool { return w.Credential == ch.Credential && hits(ch, w) })
 	if err == nil {
 		err = werr
 	}
@@ -245,7 +201,7 @@ func (s *Service) take(ctx context.Context, ch *Change) error {
 	return err
 }
 
-func (s *Service) takeLocked(ctx context.Context, ch *Change) error {
+func (s *Service) takeLocked(ctx context.Context, ch *domain.CredentialChange) error {
 	needed := false
 	err := s.fresh(ctx, func(tx domain.Store, _ *domain.ForgeCredentialState) error {
 		c, err := tx.LockForgeCredential(ctx, ch.Credential)
@@ -255,8 +211,8 @@ func (s *Service) takeLocked(ctx context.Context, ch *Change) error {
 		if c.State == domain.CredentialEnded {
 			return nil
 		}
-		ch.add(c.Blocked)
-		needed = ch.Kind == ChangeEnd || c.Blocked != "" ||
+		include(ch, c.Blocked)
+		needed = ch.Kind == domain.CredentialChangeEnd || c.Blocked != "" ||
 			len(without(c.Actions, ch.Actions)) < len(c.Actions) || len(without(c.Repositories, ch.Repositories)) < len(c.Repositories)
 		return nil
 	})
@@ -269,14 +225,14 @@ func (s *Service) takeLocked(ctx context.Context, ch *Change) error {
 	return errors.Join(err, s.block(ctx, ch))
 }
 
-// add includes a change that was blocked before.
-func (ch *Change) add(blocked string) {
-	var b Change
-	if blocked == "" || ch.Kind == ChangeEnd {
+// include adds a change that was blocked before.
+func include(ch *domain.CredentialChange, blocked string) {
+	var b domain.CredentialChange
+	if blocked == "" || ch.Kind == domain.CredentialChangeEnd {
 		return
 	}
-	if json.Unmarshal([]byte(blocked), &b) != nil || b.Kind != ChangeNarrow {
-		ch.Kind, ch.Actions, ch.Repositories = ChangeEnd, nil, nil
+	if json.Unmarshal([]byte(blocked), &b) != nil || b.Kind != domain.CredentialChangeNarrow {
+		ch.Kind, ch.Actions, ch.Repositories = domain.CredentialChangeEnd, nil, nil
 		return
 	}
 	ch.Actions = append(slices.Clone(ch.Actions), b.Actions...)
@@ -285,7 +241,7 @@ func (ch *Change) add(blocked string) {
 
 // block stops use of a credential in the database when the mark can't be
 // written. It isn't a confirmed change.
-func (s *Service) block(ctx context.Context, ch *Change) error {
+func (s *Service) block(ctx context.Context, ch *domain.CredentialChange) error {
 	return s.opts.Store.Transaction(ctx, func(tx domain.Store) error {
 		if _, err := tx.LockForgeCredentialState(ctx); err != nil {
 			return err
@@ -298,7 +254,7 @@ func (s *Service) block(ctx context.Context, ch *Change) error {
 			return err
 		}
 		b := *ch
-		b.add(c.Blocked)
+		include(&b, c.Blocked)
 		data, err := json.Marshal(b)
 		if err != nil {
 			return err
@@ -382,14 +338,14 @@ func (s *Service) usable(ctx context.Context, tx domain.Store, r Request) (*doma
 // token only to origin, and must not keep it. Errors come back without the
 // token. The token of an import is deleted once fn succeeded for the operation
 // that claimed it, unless r.More is set.
-func (s *Service) Use(ctx context.Context, r Request, fn func(ctx context.Context, origin string, token Secret) error) error {
+func (s *Service) Use(ctx context.Context, r Request, fn func(ctx context.Context, origin string, token domain.ForgeToken) error) error {
 	uctx, u, c, token, err := s.dispatch(ctx, r)
 	if err != nil {
 		return err
 	}
 	err = func() error {
 		defer s.finishUse(ctx, u)
-		return token.redactErr(fn(uctx, s.opts.Origins[c.Provider], token))
+		return redactErr(token, fn(uctx, s.opts.Providers[c.Provider].Origin, token))
 	}()
 	if err == nil && c.Purpose == domain.CredentialImport && c.Operation != "" && !r.More {
 		// If it can't be confirmed the token is blocked, and Maintain goes on.
@@ -400,26 +356,37 @@ func (s *Service) Use(ctx context.Context, r Request, fn func(ctx context.Contex
 	return err
 }
 
+// Git runs one git command with the token, as domain.ForgeGit does.
+func (s *Service) Git(ctx context.Context, r Request, call domain.ForgeGitCall) (string, error) {
+	var out string
+	err := s.Use(ctx, r, func(ctx context.Context, origin string, token domain.ForgeToken) error {
+		var err error
+		out, err = s.opts.Git.RunWithToken(ctx, origin, r.Repository, token, call)
+		return err
+	})
+	return out, err
+}
+
 // dispatch makes every check and records the use, all in one transaction that
 // writes to the primary database.
-func (s *Service) dispatch(ctx context.Context, r Request) (context.Context, *use, *domain.ForgeCredential, Secret, error) {
+func (s *Service) dispatch(ctx context.Context, r Request) (context.Context, *use, *domain.ForgeCredential, domain.ForgeToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var c *domain.ForgeCredential
-	var token Secret
+	var token domain.ForgeToken
 	w := s.newWork(r, domain.CredentialWorkRunning)
 	err := s.checked(ctx, func(tx domain.Store, _ *domain.ForgeCredentialState) (err error) {
 		if c, err = s.usable(ctx, tx, r); err != nil {
 			return err
 		}
-		if s.opts.Origins[c.Provider] == "" {
+		if s.opts.Providers[c.Provider].Origin == "" {
 			return ErrUnusable
 		}
 		plain, err := s.keys.open(c.Secret, credentialAAD(c))
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrUnusable, err)
 		}
-		token = Secret{string(plain)}
+		token = domain.NewForgeToken(s.opts.Providers[c.Provider].User, string(plain))
 		if r.Work == "" {
 			return tx.CreateCredentialWork(ctx, w)
 		}
@@ -436,7 +403,7 @@ func (s *Service) dispatch(ctx context.Context, r Request) (context.Context, *us
 		return s.finish(ctx, tx, q, domain.CredentialWorkRunning, "")
 	})
 	if err != nil {
-		return nil, nil, nil, Secret{}, err
+		return nil, nil, nil, domain.ForgeToken{}, err
 	}
 	uctx, cancel := context.WithCancel(ctx)
 	u := &use{work: w, cancel: cancel, done: make(chan struct{})}

@@ -12,9 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -53,21 +51,26 @@ const (
 // Options configure a Service.
 type Options struct {
 	Store domain.Store
-	// KeyFile and MarkFile must be outside DataPath. Without them the features
-	// are off.
-	KeyFile, MarkFile string
-	DataPath          string
+	// Files are the key and the mark. Without them the features are off.
+	Files domain.CredentialFiles
+	// Git runs git with a token.
+	Git domain.ForgeGit
 	// Local lets the service make the key and the first mark, once.
 	Local bool
-	// Origins is the only origin of each provider, like https://github.com.
-	Origins map[string]string
-	// Helper is the command that git runs as its credential helper.
-	Helper []string
-	Logger *log.Logger
+	// Providers are the forges by name.
+	Providers map[string]Provider
+	Logger    *log.Logger
 
-	now      func() time.Time
-	openMark func(path string) (Mark, error)
-	wait     time.Duration
+	now  func() time.Time
+	wait time.Duration
+}
+
+// Provider is what differs between the forges.
+type Provider struct {
+	// Origin is the only place that gets a token, like https://github.com.
+	Origin string
+	// User is the user name that goes with a token over HTTPS.
+	User string
 }
 
 // Service stores and uses forge credentials.
@@ -78,7 +81,7 @@ type Service struct {
 	// mu makes each check of the mark and what follows from it one step. Only
 	// the process that holds the mark gets here, so a lock in memory is enough.
 	mu      sync.Mutex
-	mark    Mark
+	mark    domain.CredentialMark
 	replica string // the ID this process reported itself with
 	keys    *Keyring
 	ready   bool
@@ -102,15 +105,6 @@ func Start(ctx context.Context, opts Options) *Service {
 	if opts.now == nil {
 		opts.now = time.Now
 	}
-	if opts.openMark == nil {
-		opts.openMark = func(path string) (Mark, error) {
-			m, err := OpenFileMark(path)
-			if err != nil {
-				return nil, err // not a nil *FileMark in the interface
-			}
-			return m, nil
-		}
-	}
 	if opts.wait == 0 {
 		opts.wait = defaultWait
 	}
@@ -123,7 +117,7 @@ func Start(ctx context.Context, opts Options) *Service {
 }
 
 // Configured reports whether the key and mark files are set.
-func (s *Service) Configured() bool { return s.opts.KeyFile != "" && s.opts.MarkFile != "" }
+func (s *Service) Configured() bool { return s.opts.Files != nil && s.opts.Files.Configured() }
 
 // Problem says why the features are off, or is empty. It is safe to show.
 func (s *Service) Problem() string {
@@ -199,20 +193,18 @@ func (s *Service) setup(ctx context.Context) error {
 	if !s.Configured() {
 		return off("no key file and mark file are configured")
 	}
-	for _, path := range []string{s.opts.KeyFile, s.opts.MarkFile} {
-		if inside(path, s.opts.DataPath) {
-			return off("the key file and the mark file must be outside the data directory")
-		}
+	if s.opts.Files.InDataDir() {
+		return off("the key file and the mark file must be outside the data directory")
 	}
 	if s.mark == nil {
-		mark, err := s.opts.openMark(s.opts.MarkFile)
+		mark, err := s.opts.Files.OpenMark()
 		if err != nil {
 			// Still tell the other server that it isn't alone.
 			_ = s.report(ctx, s.session, nil)
-			if errors.Is(err, ErrMarkHeld) {
+			if errors.Is(err, domain.ErrCredentialMarkHeld) {
 				return off("%w", err)
 			}
-			return off("the freshness mark can't be reached: %w", pathless(err))
+			return off("the freshness mark can't be reached: %w", err)
 		}
 		s.mark = mark
 		if s.replica != "" {
@@ -221,27 +213,27 @@ func (s *Service) setup(ctx context.Context) error {
 		}
 	}
 
-	keys, err := ReadKeyring(s.opts.KeyFile)
+	keys, err := readKeyring(s.opts.Files)
 	if s.opts.Local {
 		if errors.Is(err, fs.ErrNotExist) {
 			if fresh, ferr := s.neverUsed(ctx); ferr != nil {
 				return ferr
 			} else if fresh {
-				if err = CreateKeyFile(s.opts.KeyFile, 1); err == nil {
-					keys, err = ReadKeyring(s.opts.KeyFile)
+				if err = CreateKeyFile(s.opts.Files, 1); err == nil {
+					keys, err = readKeyring(s.opts.Files)
 				}
 			}
 		}
-		if _, merr := s.mark.Read(); err == nil && errors.Is(merr, ErrNoMark) {
+		if _, merr := s.mark.Read(); err == nil && errors.Is(merr, domain.ErrNoCredentialMark) {
 			if fresh, ferr := s.neverUsed(ctx); ferr == nil && fresh {
 				if err := recoverMark(ctx, s.opts.Store, s.mark, s.opts.now(), "first setup"); err != nil {
-					return off("the first freshness mark can't be made: %w", pathless(err))
+					return off("the first freshness mark can't be made: %w", err)
 				}
 			}
 		}
 	}
 	if err != nil {
-		return off("the key file can't be used: %w", pathless(err))
+		return off("the key file can't be used: %w", err)
 	}
 	s.keys = keys
 	if err := s.report(ctx, s.mark.ID(), keys.Versions()); err != nil {
@@ -358,17 +350,17 @@ func (s *Service) fresh(ctx context.Context, fn func(tx domain.Store, st *domain
 
 // freshClaim is fresh for a claim that may be pending already: only the same
 // operation can make it again with within.
-func (s *Service) freshClaim(ctx context.Context, claim *Change, within within, fn func(tx domain.Store, st *domain.ForgeCredentialState) error) error {
+func (s *Service) freshClaim(ctx context.Context, claim *domain.CredentialChange, within within, fn func(tx domain.Store, st *domain.ForgeCredentialState) error) error {
 	for range 3 {
 		if s.mark == nil {
 			return off("the freshness mark isn't held")
 		}
 		m, err := s.mark.Read()
-		if errors.Is(err, ErrNoMark) || errors.Is(err, errMarkDamaged) {
+		if errors.Is(err, domain.ErrNoCredentialMark) || errors.Is(err, domain.ErrCredentialMarkDamaged) {
 			return off("%w: %w", err, ErrRecoveryNeeded)
 		}
 		if err != nil {
-			return off("the freshness mark can't be reached: %w", pathless(err))
+			return off("the freshness mark can't be reached: %w", err)
 		}
 		p := m.Pending
 		err = s.opts.Store.Transaction(ctx, func(tx domain.Store) error {
@@ -377,7 +369,7 @@ func (s *Service) freshClaim(ctx context.Context, claim *Change, within within, 
 				return err
 			}
 			switch {
-			case m.Generation != st.Generation, p != nil && p.Kind == ChangeRecovery:
+			case m.Generation != st.Generation, p != nil && p.Kind == domain.CredentialChangeRecovery:
 				return off("%w", ErrRecoveryNeeded)
 			case p == nil && m.Current == st.ChangeID:
 				return fn(tx, st)
@@ -385,7 +377,7 @@ func (s *Service) freshClaim(ctx context.Context, claim *Change, within within, 
 				return nil // only the mark is behind
 			case p != nil && m.Current == st.ChangeID:
 				var redo func(domain.Store, *domain.ForgeCredential) error
-				if claim != nil && p.Kind == ChangeClaim && p.Credential == claim.Credential && p.Operation == claim.Operation {
+				if claim != nil && p.Kind == domain.CredentialChangeClaim && p.Credential == claim.Credential && p.Operation == claim.Operation {
 					redo = within
 				}
 				return s.apply(ctx, tx, st, p, redo)
@@ -396,8 +388,8 @@ func (s *Service) freshClaim(ctx context.Context, claim *Change, within within, 
 		if err != nil || p == nil {
 			return err
 		}
-		if err := s.mark.Write(MarkState{Generation: m.Generation, Current: p.ID}); err != nil {
-			return off("the freshness mark can't be written: %w", pathless(err))
+		if err := s.mark.Write(domain.CredentialMarkState{Generation: m.Generation, Current: p.ID}); err != nil {
+			return off("the freshness mark can't be written: %w", err)
 		}
 	}
 	return off("the freshness mark doesn't settle")
@@ -407,11 +399,11 @@ type within = func(tx domain.Store, c *domain.ForgeCredential) error
 
 // track makes a tracked change: first pending in the mark, then in the
 // database, then done in the mark. Callers hold mu.
-func (s *Service) track(ctx context.Context, c *Change, do within) error {
+func (s *Service) track(ctx context.Context, c *domain.CredentialChange, do within) error {
 	c.ID = uuid.NewString()
-	var before MarkState
+	var before domain.CredentialMarkState
 	if err := s.fresh(ctx, func(_ domain.Store, st *domain.ForgeCredentialState) error {
-		before = MarkState{Generation: st.Generation, Current: st.ChangeID}
+		before = domain.CredentialMarkState{Generation: st.Generation, Current: st.ChangeID}
 		return nil
 	}); err != nil {
 		return err
@@ -419,7 +411,7 @@ func (s *Service) track(ctx context.Context, c *Change, do within) error {
 	pending := before
 	pending.Pending = c
 	if err := s.mark.Write(pending); err != nil {
-		return fmt.Errorf("write the pending change to the mark: %w", pathless(err))
+		return fmt.Errorf("write the pending change to the mark: %w", err)
 	}
 	if err := s.opts.Store.Transaction(ctx, func(tx domain.Store) error {
 		st, err := tx.LockForgeCredentialState(ctx)
@@ -433,15 +425,15 @@ func (s *Service) track(ctx context.Context, c *Change, do within) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.mark.Write(MarkState{Generation: before.Generation, Current: c.ID}); err != nil {
-		return fmt.Errorf("complete the change in the mark: %w", pathless(err))
+	if err := s.mark.Write(domain.CredentialMarkState{Generation: before.Generation, Current: c.ID}); err != nil {
+		return fmt.Errorf("complete the change in the mark: %w", err)
 	}
 	return nil
 }
 
 // apply makes a tracked change in the database and takes its ID. It can run
 // again for the same change.
-func (s *Service) apply(ctx context.Context, tx domain.Store, st *domain.ForgeCredentialState, ch *Change, do within) error {
+func (s *Service) apply(ctx context.Context, tx domain.Store, st *domain.ForgeCredentialState, ch *domain.CredentialChange, do within) error {
 	c, err := tx.LockForgeCredential(ctx, ch.Credential)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return err
@@ -450,15 +442,15 @@ func (s *Service) apply(ctx context.Context, tx domain.Store, st *domain.ForgeCr
 	if c != nil && c.State != domain.CredentialEnded {
 		lost := func(*domain.CredentialWork) bool { return true }
 		switch ch.Kind {
-		case ChangeNarrow:
+		case domain.CredentialChangeNarrow:
 			c.Actions = without(c.Actions, ch.Actions)
 			c.Repositories = without(c.Repositories, ch.Repositories)
-			lost = ch.hits
+			lost = func(w *domain.CredentialWork) bool { return hits(ch, w) }
 			if len(c.Actions) == 0 || len(c.Repositories) == 0 {
 				s.end(c, ch.Reason)
 				lost = func(*domain.CredentialWork) bool { return true }
 			}
-		case ChangeClaim:
+		case domain.CredentialChangeClaim:
 			lost = func(*domain.CredentialWork) bool { return false }
 			switch {
 			case c.State == domain.CredentialActive && c.Operation == ch.Operation:
@@ -476,13 +468,13 @@ func (s *Service) apply(ctx context.Context, tx domain.Store, st *domain.ForgeCr
 			s.end(c, ch.Reason)
 		}
 		c.Revision++
-		if c.Blocked != "" && ch.covers(c.Blocked) {
+		if c.Blocked != "" && covers(ch, c.Blocked) {
 			c.Blocked = ""
 		}
 		if err := tx.UpdateForgeCredential(ctx, c); err != nil {
 			return err
 		}
-		if ch.Kind == ChangeClaim && do != nil && c.State == domain.CredentialActive {
+		if ch.Kind == domain.CredentialChangeClaim && do != nil && c.State == domain.CredentialActive {
 			if err := do(tx, c); err != nil {
 				return err
 			}
@@ -525,51 +517,20 @@ func (s *Service) finish(ctx context.Context, tx domain.Store, w *domain.Credent
 }
 
 // hits reports whether a narrowing takes away what w needs.
-func (ch *Change) hits(w *domain.CredentialWork) bool {
-	return ch.Kind != ChangeNarrow || slices.Contains(ch.Actions, w.Action) || slices.Contains(ch.Repositories, w.Repository)
+func hits(ch *domain.CredentialChange, w *domain.CredentialWork) bool {
+	return ch.Kind != domain.CredentialChangeNarrow || slices.Contains(ch.Actions, w.Action) || slices.Contains(ch.Repositories, w.Repository)
 }
 
 // covers reports whether ch does everything that blocked asks for.
-func (ch *Change) covers(blocked string) bool {
-	var b Change
-	if ch.Kind == ChangeEnd {
+func covers(ch *domain.CredentialChange, blocked string) bool {
+	var b domain.CredentialChange
+	if ch.Kind == domain.CredentialChangeEnd {
 		return true
 	}
-	return json.Unmarshal([]byte(blocked), &b) == nil && ch.Kind == ChangeNarrow && b.Kind == ChangeNarrow &&
+	return json.Unmarshal([]byte(blocked), &b) == nil && ch.Kind == domain.CredentialChangeNarrow && b.Kind == domain.CredentialChangeNarrow &&
 		len(without(b.Actions, ch.Actions)) == 0 && len(without(b.Repositories, ch.Repositories)) == 0
 }
 
 func without(list, remove []string) []string {
 	return slices.DeleteFunc(slices.Clone(list), func(v string) bool { return slices.Contains(remove, v) })
-}
-
-// pathless drops file names from an error, because the health report is public.
-func pathless(err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		return pe.Err
-	}
-	return err
-}
-
-// inside reports whether path is in dir, with links resolved as far as they exist.
-func inside(path, dir string) bool {
-	if dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(resolve(dir), resolve(path))
-	return err != nil || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
-}
-
-func resolve(path string) string {
-	if abs, err := filepath.Abs(path); err == nil {
-		path = abs
-	}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	if parent := filepath.Dir(path); parent != path {
-		return filepath.Join(resolve(parent), filepath.Base(path))
-	}
-	return path
 }

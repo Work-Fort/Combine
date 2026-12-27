@@ -18,6 +18,8 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/credfile"
+	"github.com/Work-Fort/Combine/internal/infra/credgit"
 	"github.com/Work-Fort/Combine/internal/infra/postgres"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -31,19 +33,24 @@ var owner = domain.CredentialOwner{Issuer: "https://issuer.test", Subject: "alic
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "git-credential-helper" {
-		if err := RunHelper(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		if err := credgit.RunHelper(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}
 	if path := os.Getenv("TEST_HOLD_MARK"); path != "" {
-		_, err := OpenFileMark(path)
-		fmt.Println(errors.Is(err, ErrMarkHeld))
+		_, err := credfile.Files{MarkFile: path}.OpenMark()
+		fmt.Println(errors.Is(err, domain.ErrCredentialMarkHeld))
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
+
+// forgeUser goes with the token in these tests.
+const forgeUser = "x-access-token"
+
+func keyFile(path string) domain.CredentialKeyFile { return credfile.Files{KeyFile: path} }
 
 // world is one server's files: a database, a key and a mark.
 type world struct {
@@ -55,35 +62,60 @@ type world struct {
 	now     time.Time
 	marks   *faultyMark
 	origins map[string]string
+	// beforeWrite runs before each write of the mark.
+	beforeWrite func()
+}
+
+func (w *world) files() credfile.Files {
+	return credfile.Files{KeyFile: w.path("key"), MarkFile: w.path("mark"), DataPath: w.path("data")}
+}
+
+// faultyFiles gives out faulty marks.
+type faultyFiles struct {
+	credfile.Files
+	w *world
+}
+
+func (f faultyFiles) OpenMark() (domain.CredentialMark, error) {
+	m, err := f.Files.OpenMark()
+	if err != nil {
+		return nil, err
+	}
+	f.w.marks = &faultyMark{CredentialMark: m, before: f.w.beforeWrite}
+	return f.w.marks, nil
 }
 
 // faultyMark is a file mark that can stop working.
 type faultyMark struct {
-	Mark
+	domain.CredentialMark
 	writes   int  // counted since the last arm
 	failAt   int  // fail the write with this number, from 1
 	after    bool // fail after the write reached the file
 	down     bool
 	readDown bool
+	before   func()
 }
 
 var errMarkDown = errors.New("made-up mark failure")
 
 func (f *faultyMark) arm(at int, after bool) { f.writes, f.failAt, f.after = 0, at, after }
 
-func (f *faultyMark) Read() (MarkState, error) {
+func (f *faultyMark) Read() (domain.CredentialMarkState, error) {
 	if f.down || f.readDown {
-		return MarkState{}, errMarkDown
+		return domain.CredentialMarkState{}, errMarkDown
 	}
-	return f.Mark.Read()
+	return f.CredentialMark.Read()
 }
 
-func (f *faultyMark) Write(s MarkState) error {
+func (f *faultyMark) Write(s domain.CredentialMarkState) error {
 	f.writes++
+	if f.before != nil {
+		f.before()
+	}
 	if f.down || (f.writes == f.failAt && !f.after) {
 		return errMarkDown
 	}
-	err := f.Mark.Write(s)
+	err := f.CredentialMark.Write(s)
 	if f.writes == f.failAt {
 		return errMarkDown
 	}
@@ -116,18 +148,14 @@ func (w *world) openDB() {
 }
 
 func (w *world) options(local bool) Options {
+	providers := map[string]Provider{}
+	for name, origin := range w.origins {
+		providers[name] = Provider{Origin: origin, User: forgeUser}
+	}
 	return Options{
-		Store: w.store, KeyFile: w.path("key"), MarkFile: w.path("mark"), DataPath: w.path("data"), Local: local,
-		Origins: w.origins, Helper: []string{os.Args[0], "git-credential-helper"},
+		Store: w.store, Files: faultyFiles{w.files(), w}, Local: local,
+		Git: credgit.Git{Helper: []string{os.Args[0], "git-credential-helper"}}, Providers: providers,
 		Logger: log.New(w.logs), now: func() time.Time { return w.now }, wait: 2 * time.Second,
-		openMark: func(path string) (Mark, error) {
-			m, err := OpenFileMark(path)
-			if err != nil {
-				return nil, err
-			}
-			w.marks = &faultyMark{Mark: m}
-			return w.marks, nil
-		},
 	}
 }
 
@@ -235,7 +263,7 @@ func request(c *domain.ForgeCredential, action string) Request {
 }
 
 func tryUse(s *Service, r Request) (ran bool, err error) {
-	err = s.Use(context.Background(), r, func(_ context.Context, _ string, token Secret) error {
+	err = s.Use(context.Background(), r, func(_ context.Context, _ string, token domain.ForgeToken) error {
 		ran = token.Reveal() == marker
 		return nil
 	})
@@ -351,7 +379,7 @@ func TestKeyMissingWrongLost(t *testing.T) {
 	}
 
 	// Another key with the same version.
-	if err := CreateKeyFile(w.path("key"), 1); err != nil {
+	if err := CreateKeyFile(keyFile(w.path("key")), 1); err != nil {
 		t.Fatal(err)
 	}
 	w.s.Maintain(t.Context())
@@ -368,13 +396,13 @@ func TestKeyMissingWrongLost(t *testing.T) {
 	// Lost for good: an administrator ends the records, and a new key works.
 	w.crash()
 	_ = os.Remove(w.path("key"))
-	if err := Recover(t.Context(), w.store, w.path("mark")); err != nil {
+	if err := Recover(t.Context(), w.store, w.files()); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateKeyFile(w.path("key"), 2); err != nil {
+	if err := CreateKeyFile(keyFile(w.path("key")), 2); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateKeyFile(w.path("key"), 3); err == nil {
+	if err := CreateKeyFile(keyFile(w.path("key")), 3); err == nil {
 		t.Fatal("CreateKeyFile replaced a file")
 	}
 	w.startOK()
@@ -389,7 +417,7 @@ func TestKeyFileErrorsHideContent(t *testing.T) {
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadKeyring(path); err == nil || strings.Contains(err.Error(), "secretsecret") || strings.Contains(err.Error(), good[:20]) {
+		if _, err := readKeyring(keyFile(path)); err == nil || strings.Contains(err.Error(), "secretsecret") || strings.Contains(err.Error(), good[:20]) {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
@@ -397,18 +425,20 @@ func TestKeyFileErrorsHideContent(t *testing.T) {
 
 func TestFilesInDataDir(t *testing.T) {
 	w := newWorld(t)
-	for _, set := range []func(*Options){
-		func(o *Options) { o.KeyFile = w.path("data/sub/key") },
-		func(o *Options) { o.MarkFile = w.path("data/mark") },
-		func(o *Options) {
+	for _, set := range []func(*credfile.Files){
+		func(f *credfile.Files) { f.KeyFile = w.path("data/sub/key") },
+		func(f *credfile.Files) { f.MarkFile = w.path("data/mark") },
+		func(f *credfile.Files) {
 			if err := os.Symlink(w.path("data"), w.path("link")); err != nil {
 				t.Fatal(err)
 			}
-			o.MarkFile = w.path("link/mark")
+			f.MarkFile = w.path("link/mark")
 		},
 	} {
 		o := w.options(true)
-		set(&o)
+		files := w.files()
+		set(&files)
+		o.Files = files
 		if p := Start(t.Context(), o).Problem(); !strings.Contains(p, "outside the data directory") {
 			t.Errorf("problem = %q", p)
 		}
@@ -426,7 +456,7 @@ func TestRotation(t *testing.T) {
 		t.Fatal("switched to a key that the server lacks")
 	}
 	more := w.path("more")
-	if err := CreateKeyFile(more, 2); err != nil {
+	if err := CreateKeyFile(keyFile(more), 2); err != nil {
 		t.Fatal(err)
 	}
 	old, _ := os.ReadFile(w.path("key"))
@@ -606,7 +636,7 @@ func TestRestoreBeforeAChange(t *testing.T) {
 				}
 				// With both restored nothing can be noticed. The recovery command
 				// is a required step for that.
-				w.ok(Recover(t.Context(), w.store, w.path("mark")))
+				w.ok(Recover(t.Context(), w.store, w.files()))
 				w.startOK()
 				w.mustRefuse(r, ErrUnusable)
 				if _, err := w.s.Claim(t.Context(), r.Credential, owner, "second", nil); !errors.Is(err, ErrUnusable) {
@@ -818,7 +848,7 @@ func TestMarkMissingDamagedUnreachable(t *testing.T) {
 	}
 	w.crash()
 	w.ok(os.WriteFile(w.path("mark"), []byte("damaged"), 0o600))
-	w.ok(Recover(t.Context(), w.store, w.path("mark")))
+	w.ok(Recover(t.Context(), w.store, w.files()))
 	w.startOK()
 	w.mustRefuse(request(got, "sync"), ErrUnusable)
 }
@@ -830,8 +860,8 @@ func TestGenerationWithPendingChange(t *testing.T) {
 	c := w.grant("sync")
 	m, err := w.marks.Read()
 	w.ok(err)
-	for _, p := range []*Change{{ID: "new", Kind: ChangeEnd, Credential: c.ID}, {ID: m.Current, Kind: ChangeEnd, Credential: c.ID}} {
-		bad := MarkState{Generation: m.Generation + 1, Current: m.Current, Pending: p}
+	for _, p := range []*domain.CredentialChange{{ID: "new", Kind: domain.CredentialChangeEnd, Credential: c.ID}, {ID: m.Current, Kind: domain.CredentialChangeEnd, Credential: c.ID}} {
+		bad := domain.CredentialMarkState{Generation: m.Generation + 1, Current: m.Current, Pending: p}
 		w.ok(w.marks.Write(bad))
 		w.mustRefuse(request(c, "sync"), ErrRecoveryNeeded)
 		if got, err := w.marks.Read(); err != nil || got.Pending == nil {
@@ -841,6 +871,50 @@ func TestGenerationWithPendingChange(t *testing.T) {
 			t.Fatal("the change was made with a wrong generation")
 		}
 	}
+}
+
+// The health report is public, so no problem names a file, also not when the
+// mark can't be renamed.
+func TestProblemNamesNoFile(t *testing.T) {
+	folder := func(w *world) func() {
+		return func() {
+			_ = os.Remove(w.path("mark"))
+			_ = os.MkdirAll(w.path("mark/x"), 0o700)
+		}
+	}
+	check := func(t *testing.T, w *world, want string) {
+		t.Helper()
+		if p := w.s.Problem(); !strings.Contains(p, want) || strings.Contains(p, w.dir) || strings.Contains(p, "mark.new") {
+			t.Errorf("problem = %q, want %q and no path", p, want)
+		}
+	}
+	t.Run("first mark", func(t *testing.T) {
+		w := newWorld(t)
+		w.beforeWrite = folder(w)
+		w.start()
+		check(t, w, "the first freshness mark can't be made")
+	})
+	t.Run("pending change", func(t *testing.T) {
+		w := newWorld(t)
+		w.startOK()
+		c := w.grant("sync")
+		w.marks.arm(2, false) // the database has it, the mark is behind
+		if err := w.s.End(t.Context(), c.ID, "x"); !errors.Is(err, ErrUnconfirmed) {
+			t.Fatalf("End = %v", err)
+		}
+		w.marks.before = folder(w)
+		w.s.Maintain(t.Context())
+		check(t, w, "the freshness mark can't be written")
+	})
+	t.Run("missing folder", func(t *testing.T) {
+		w := newWorld(t)
+		o := w.options(true)
+		files := w.files()
+		files.MarkFile = w.path("none/mark")
+		o.Files = files
+		w.s = Start(t.Context(), o)
+		check(t, w, "the freshness mark can't be reached")
+	})
 }
 
 func TestOneProcessOnly(t *testing.T) {
@@ -863,7 +937,7 @@ func TestOneProcessOnly(t *testing.T) {
 	defer old.Close()
 	o := w.options(true)
 	o.Store = old
-	o.openMark = nil
+	o.Files = w.files()
 	second := Start(t.Context(), o)
 	if p := second.Problem(); !strings.Contains(p, "another process holds") {
 		t.Fatalf("second process: problem = %q", p)
@@ -871,11 +945,13 @@ func TestOneProcessOnly(t *testing.T) {
 	if ran, err := tryUse(second, request(c, "sync")); ran || !errors.Is(err, ErrOff) {
 		t.Fatalf("second process used the token: %v, %v", ran, err)
 	}
-	if err := Recover(t.Context(), old, w.path("mark")); !errors.Is(err, ErrMarkHeld) {
+	if err := Recover(t.Context(), old, w.files()); !errors.Is(err, domain.ErrCredentialMarkHeld) {
 		t.Fatalf("recovery while Combine runs = %v", err)
 	}
 	// One that makes a mark of its own: the old database had one already.
-	o.MarkFile = w.path("mark2")
+	files := w.files()
+	files.MarkFile = w.path("mark2")
+	o.Files = files
 	third := Start(t.Context(), o)
 	if ran, err := tryUse(third, request(c, "sync")); ran || !errors.Is(err, ErrOff) || third.Problem() == "" {
 		t.Fatalf("process with a new mark: %v, %v", ran, err)
@@ -993,9 +1069,9 @@ func TestRecoveryCrashes(t *testing.T) {
 			w.ok(err)
 			w.crash()
 
-			fm, err := OpenFileMark(w.path("mark"))
+			fm, err := w.files().OpenMark()
 			w.ok(err)
-			mark := &faultyMark{Mark: fm}
+			mark := &faultyMark{CredentialMark: fm}
 			mark.arm(tc.writeAt, tc.after)
 			if err := recoverMark(t.Context(), &failingStore{Store: w.store, failAt: tc.dbAt}, mark, w.now, "restore"); err == nil {
 				t.Fatal("the recovery didn't fail")
@@ -1012,7 +1088,7 @@ func TestRecoveryCrashes(t *testing.T) {
 			}
 			w.crash()
 			for range 2 { // it can run again
-				w.ok(Recover(t.Context(), w.store, w.path("mark")))
+				w.ok(Recover(t.Context(), w.store, w.files()))
 			}
 			w.startOK()
 			w.mustRefuse(r, ErrUnusable)
@@ -1030,7 +1106,7 @@ func TestRevokeWaitsForUse(t *testing.T) {
 	c := w.grant("sync", "push")
 	started, release, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
-		ended <- w.s.Use(context.Background(), request(c, "push"), func(ctx context.Context, _ string, _ Secret) error {
+		ended <- w.s.Use(context.Background(), request(c, "push"), func(ctx context.Context, _ string, _ domain.ForgeToken) error {
 			close(started)
 			<-ctx.Done()
 			<-release
@@ -1076,12 +1152,12 @@ func TestQueuedWork(t *testing.T) {
 }
 
 func TestSecretNeverPrints(t *testing.T) {
-	s := Secret{marker}
+	s := domain.NewForgeToken(forgeUser, marker)
 	j, _ := json.Marshal(map[string]any{"t": s})
 	var logs bytes.Buffer
 	log.New(&logs).Info("x", "t", s)
 	slog.New(slog.NewJSONHandler(&logs, nil)).Info("x", "t", s)
-	all := string(j) + logs.String() + fmt.Sprintf("%v %+v %#v %s %q %x %d", s, s, s, s, s, s, s) + fmt.Sprint(&s, []Secret{s}, struct{ T Secret }{s})
+	all := string(j) + logs.String() + fmt.Sprintf("%v %+v %#v %s %q %x %d", s, s, s, s, s, s, s) + fmt.Sprint(&s, []domain.ForgeToken{s}, struct{ T domain.ForgeToken }{s})
 	if strings.Contains(all, "MARKER") || strings.Contains(all, fmt.Sprintf("%x", "MARKER")) {
 		t.Fatalf("printed: %s", all)
 	}
@@ -1092,7 +1168,7 @@ func TestNoLeaks(t *testing.T) {
 	w := newWorld(t)
 	w.startOK()
 	c := w.grant("sync")
-	err := w.s.Use(t.Context(), request(c, "sync"), func(_ context.Context, _ string, token Secret) error {
+	err := w.s.Use(t.Context(), request(c, "sync"), func(_ context.Context, _ string, token domain.ForgeToken) error {
 		return fmt.Errorf("GET https://x:%s@host: %s", token.Reveal(), base64.StdEncoding.EncodeToString([]byte(forgeUser+":"+token.Reveal())))
 	})
 	if err == nil {
@@ -1133,16 +1209,17 @@ func TestLifecycle(t *testing.T) {
 	run := func(t *testing.T, store domain.Store) {
 		dir := t.TempDir()
 		key, markFile := filepath.Join(dir, "key"), filepath.Join(dir, "mark")
-		if err := CreateKeyFile(key, 1); err != nil {
+		if err := CreateKeyFile(keyFile(key), 1); err != nil {
 			t.Fatal(err)
 		}
-		opts := Options{Store: store, KeyFile: key, MarkFile: markFile, Origins: map[string]string{"github": "https://github.test"}}
+		files := credfile.Files{KeyFile: key, MarkFile: markFile}
+		opts := Options{Store: store, Files: files, Providers: map[string]Provider{"github": {Origin: "https://github.test", User: forgeUser}}}
 		if p := Start(t.Context(), opts); !strings.Contains(p.Problem(), "no freshness mark") {
 			t.Fatalf("without a mark: %q", p.Problem())
 		} else if err := p.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := Recover(t.Context(), store, markFile); err != nil {
+		if err := Recover(t.Context(), store, files); err != nil {
 			t.Fatal(err)
 		}
 		s := Start(t.Context(), opts)

@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,11 +27,11 @@ type Keyring struct {
 	keys map[int64]cipher.AEAD
 }
 
-// ReadKeyring reads a key file. Each line is VERSION:KEY, with a version from 1
+// readKeyring reads the keys. Each line is VERSION:KEY, with a version from 1
 // and 32 random bytes in base64. Empty lines and lines that start with # are
 // skipped. Errors never show the content.
-func ReadKeyring(path string) (*Keyring, error) {
-	data, err := os.ReadFile(path)
+func readKeyring(file domain.CredentialKeyFile) (*Keyring, error) {
+	data, err := file.ReadKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -70,9 +68,8 @@ func ReadKeyring(path string) (*Keyring, error) {
 	return k, nil
 }
 
-// CreateKeyFile writes a new key file with one random key. It never replaces a
-// file.
-func CreateKeyFile(path string, version int64) error {
+// CreateKeyFile makes the key file with one random key. It never replaces one.
+func CreateKeyFile(file domain.CredentialKeyFile, version int64) error {
 	if version < 1 {
 		return errors.New("the key version must be 1 or more")
 	}
@@ -80,15 +77,7 @@ func CreateKeyFile(path string, version int64) error {
 	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(f, "%d:%s\n", version, base64.StdEncoding.EncodeToString(key))
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return errors.Join(err, os.Remove(path))
-	}
-	return syncDir(filepath.Dir(path))
+	return file.CreateKeys(fmt.Appendf(nil, "%d:%s\n", version, base64.StdEncoding.EncodeToString(key)))
 }
 
 // Versions lists the versions, lowest first.

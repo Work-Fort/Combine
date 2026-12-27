@@ -33,15 +33,15 @@ func (s *Service) Maintain(ctx context.Context) {
 	}
 	for _, c := range live {
 		var err error
-		var b Change
+		var b domain.CredentialChange
 		switch {
 		case !c.ExpiresAt.IsZero() && !s.opts.now().Before(c.ExpiresAt):
 			err = s.End(ctx, c.ID, "expired")
 		case c.Blocked != "":
-			if json.Unmarshal([]byte(c.Blocked), &b) != nil || b.Kind != ChangeNarrow {
-				b = Change{Kind: ChangeEnd, Reason: b.Reason}
+			if json.Unmarshal([]byte(c.Blocked), &b) != nil || b.Kind != domain.CredentialChangeNarrow {
+				b = domain.CredentialChange{Kind: domain.CredentialChangeEnd, Reason: b.Reason}
 			}
-			err = s.take(ctx, &Change{Kind: b.Kind, Credential: c.ID, Actions: b.Actions, Repositories: b.Repositories, Reason: b.Reason})
+			err = s.take(ctx, &domain.CredentialChange{Kind: b.Kind, Credential: c.ID, Actions: b.Actions, Repositories: b.Repositories, Reason: b.Reason})
 		default:
 			err = s.reencrypt(ctx, c)
 		}
@@ -59,9 +59,9 @@ func (s *Service) refresh(ctx context.Context) error {
 	if !s.ready {
 		return s.setup(ctx)
 	}
-	keys, err := ReadKeyring(s.opts.KeyFile)
+	keys, err := readKeyring(s.opts.Files)
 	if err != nil {
-		return off("the key file can't be used: %w", pathless(err))
+		return off("the key file can't be used: %w", err)
 	}
 	s.keys = keys
 	if err := s.report(ctx, s.mark.ID(), keys.Versions()); err != nil {
@@ -217,9 +217,9 @@ func switchKey(ctx context.Context, store domain.Store, version int64, now time.
 // cancels all their work, then makes the mark and the database match. It is a
 // required step of every restore, and makes the first mark. It works only while
 // Combine is stopped, and can run again after a crash.
-func Recover(ctx context.Context, store domain.Store, markFile string) error {
-	mark, err := OpenFileMark(markFile)
-	if errors.Is(err, ErrMarkHeld) {
+func Recover(ctx context.Context, store domain.Store, files domain.CredentialFiles) error {
+	mark, err := files.OpenMark()
+	if errors.Is(err, domain.ErrCredentialMarkHeld) {
 		return fmt.Errorf("%w: stop Combine first", err)
 	}
 	if err != nil {
@@ -228,12 +228,12 @@ func Recover(ctx context.Context, store domain.Store, markFile string) error {
 	return errors.Join(recoverMark(ctx, store, mark, time.Now(), "recovery after a restore"), mark.Close())
 }
 
-func recoverMark(ctx context.Context, store domain.Store, mark Mark, now time.Time, reason string) error {
+func recoverMark(ctx context.Context, store domain.Store, mark domain.CredentialMark, now time.Time, reason string) error {
 	m, err := mark.Read()
-	if err != nil && !errors.Is(err, ErrNoMark) && !errors.Is(err, errMarkDamaged) {
+	if err != nil && !errors.Is(err, domain.ErrNoCredentialMark) && !errors.Is(err, domain.ErrCredentialMarkDamaged) {
 		return err
 	}
-	ch := &Change{ID: uuid.NewString(), Kind: ChangeRecovery, Reason: reason, Generation: m.Generation}
+	ch := &domain.CredentialChange{ID: uuid.NewString(), Kind: domain.CredentialChangeRecovery, Reason: reason, Generation: m.Generation}
 	if m.Pending != nil {
 		ch.Generation = max(ch.Generation, m.Pending.Generation)
 	}
@@ -257,7 +257,7 @@ func recoverMark(ctx context.Context, store domain.Store, mark Mark, now time.Ti
 	}); err != nil {
 		return err
 	}
-	if err := mark.Write(MarkState{Generation: m.Generation, Current: m.Current, Pending: ch}); err != nil {
+	if err := mark.Write(domain.CredentialMarkState{Generation: m.Generation, Current: m.Current, Pending: ch}); err != nil {
 		return err
 	}
 	if err := store.Transaction(ctx, func(tx domain.Store) error {
@@ -272,5 +272,5 @@ func recoverMark(ctx context.Context, store domain.Store, mark Mark, now time.Ti
 	}); err != nil {
 		return err
 	}
-	return mark.Write(MarkState{Generation: ch.Generation, Current: ch.ID})
+	return mark.Write(domain.CredentialMarkState{Generation: ch.Generation, Current: ch.ID})
 }

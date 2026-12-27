@@ -10,6 +10,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/credentials"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/credfile"
+	"github.com/Work-Fort/Combine/internal/infra/credgit"
 	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
@@ -27,14 +29,14 @@ func startCredentials(ctx context.Context, cfg *config.Config, store domain.Stor
 		helper = []string{exe, credentialHelperCommand}
 	}
 	s := credentials.Start(ctx, credentials.Options{
-		Store:    store,
-		KeyFile:  cfg.CredentialsKeyFile,
-		MarkFile: cfg.CredentialsMarkFile,
-		DataPath: cfg.DataPath,
-		Local:    cfg.LocalMode,
-		Origins:  map[string]string{"github": "https://github.com"},
-		Helper:   helper,
-		Logger:   logger,
+		Store: store,
+		Files: credfile.Files{KeyFile: cfg.CredentialsKeyFile, MarkFile: cfg.CredentialsMarkFile, DataPath: cfg.DataPath},
+		Git:   credgit.Git{Helper: helper},
+		Local: cfg.LocalMode,
+		Providers: map[string]credentials.Provider{
+			"github": {Origin: "https://github.com", User: "x-access-token"},
+		},
+		Logger: logger,
 	})
 	checks.Register("credentials", func(context.Context) health.Result {
 		problem := s.Problem()
@@ -72,7 +74,7 @@ func NewCredentialHelperCmd() *cobra.Command {
 		SilenceUsage:      true,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(c *cobra.Command, args []string) error {
-			return credentials.RunHelper(args, c.InOrStdin(), c.OutOrStdout())
+			return credgit.RunHelper(args, c.InOrStdin(), c.OutOrStdout())
 		},
 	}
 }
