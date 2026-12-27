@@ -130,6 +130,23 @@ var definitions = []Definition{
 		strconv.Itoa(domain.DefaultAppStateInvitationDays), integer(1, domain.MaxAppStateInvitationDays),
 	},
 	{
+		domain.SettingImportMaxSize, "Size that one import of a repository in the background may have on the disk (e.g. 5GiB). A larger one fails", domain.DefaultImportMaxSize,
+		size(parseImportMaxSize),
+	},
+	{
+		domain.SettingImportMaxDuration, fmt.Sprintf("How long an import in the background may fetch (%s to %s). A longer one fails", domain.MinImportDuration, domain.MaxImportDuration), domain.DefaultImportMaxDuration.String(),
+		duration(func(d time.Duration) error {
+			if d < domain.MinImportDuration || d > domain.MaxImportDuration {
+				return fmt.Errorf("must be from %s to %s", domain.MinImportDuration, domain.MaxImportDuration)
+			}
+			return nil
+		}),
+	},
+	{
+		domain.SettingImportMaxConcurrent, fmt.Sprintf("Imports that may run in the background at once (1 to %d). Another one is refused", domain.MaxImportMaxConcurrent),
+		strconv.Itoa(domain.DefaultImportMaxConcurrent), integer(1, domain.MaxImportMaxConcurrent),
+	},
+	{
 		domain.SettingHiveSyncInterval, fmt.Sprintf("How often to sync teams from Hive (%s to %s)", domain.MinHiveSyncInterval, domain.MaxHiveSyncInterval), domain.DefaultHiveSyncInterval.String(),
 		duration(func(d time.Duration) error {
 			return domain.TeamSyncSettings{Interval: d, StaleAfter: domain.DefaultHiveTeamStaleAfter}.Validate()
@@ -223,6 +240,14 @@ func parseRefFormat(v string) (string, error) {
 func parseWebBundleBudget(v string) (string, error) {
 	n, err := domain.ParseWebBundleBudget(v)
 	return domain.FormatWebBundleBudget(n), err
+}
+
+func parseImportMaxSize(v string) (string, error) {
+	n, err := domain.ParseWebBundleBudget(v)
+	if err != nil || n < 1 {
+		return "", errors.New("must be a size above 0, such as 5GiB")
+	}
+	return domain.FormatWebBundleBudget(n), nil
 }
 
 func parseAppStateSnapshotSize(v string) (string, error) {

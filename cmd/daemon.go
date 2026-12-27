@@ -331,8 +331,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)
+	files := repoFiles(cfg)
 	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: repoFiles(cfg), Hooks: webhook.Rules{}, Forget: be.Forget,
+		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhook.Rules{}, Forget: be.Forget,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
 		},
@@ -468,6 +469,19 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	defer func() {
 		stopBundles()
 		<-bundlesDone
+	}()
+
+	// Imports in the background, also those that the last stop cut off.
+	importsCtx, stopImports := context.WithCancel(ctx)
+	importsDone := make(chan struct{})
+	go func() {
+		defer close(importsDone)
+		provisioner.RunImports(importsCtx)
+	}()
+	// Runs before the store closes.
+	defer func() {
+		stopImports()
+		<-importsDone
 	}()
 
 	// Changes through the API apply at once; this catches those made by other

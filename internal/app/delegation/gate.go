@@ -73,6 +73,14 @@ var (
 	CreateRepo    = Operation{Permission: policy.CapDelegateRepoCreate, Context: ExecutionContext, May: (*Grant).MayCreate}
 	DeleteRepo    = Operation{Permission: domain.CapDelegateRepoConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
 	DeleteWebhook = Operation{Permission: domain.CapDelegateWebhookConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
+
+	// An import is only for the person that it was started for. The replay key and
+	// the import itself make sure of that.
+	StartImport  = Operation{Permission: domain.CapDelegateImportStart, Context: ExecutionContext, May: (*Grant).MayCreate}
+	CancelImport = Operation{Permission: domain.CapDelegateImportCancel, Context: ExecutionContext, May: (*Grant).MayCreate}
+	ResumeImport = Operation{Permission: domain.CapDelegateImportResume, Context: ExecutionContext, May: (*Grant).MayCreate}
+	// ReadImport is for members of the team too, like a preview.
+	ReadImport = Operation{Permission: domain.CapDelegateImportStatus, Context: ExecutionContext, May: PreviewRepo.May}
 )
 
 // CreateWebhook needs webhook:admin on the repository. The person that a run

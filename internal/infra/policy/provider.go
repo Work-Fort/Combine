@@ -139,6 +139,14 @@ func NewProvider(store Store, file *Reloader, bootstrap Bootstrap) *Provider {
 	return &Provider{store: store, file: file, bootstrap: bootstrap}
 }
 
+// In returns a Provider that reads everything anew from store, such as a
+// transaction. It can't ask who is a Lead, because that needs another connection.
+func (p *Provider) In(store Store) *Provider {
+	b := p.bootstrap
+	b.Leads = nil
+	return &Provider{store: store, file: p.file, bootstrap: b}
+}
+
 // Bootstrap returns the configured bootstrap principals.
 func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 

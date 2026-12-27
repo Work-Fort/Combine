@@ -239,6 +239,7 @@ type Store interface {
 	SuperAdminAuditStore
 	DelegationAuditStore
 	ProvisioningStore
+	ImportStore
 	TeamDirectoryStore
 	PolicyBundleStore
 	ForgeDesiredStore

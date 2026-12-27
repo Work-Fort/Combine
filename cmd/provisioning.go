@@ -4,24 +4,36 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/publicgit"
 	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 )
 
 // repoFiles connects the directories of repositories to Git.
-func repoFiles(cfg *config.Config) domain.RepoFiles {
+func repoFiles(cfg *config.Config) domain.ImportFiles {
 	return repofiles.New(cfg.DataPath, repofiles.Git{
 		Init: func(ctx context.Context, path, refFormat string) error {
 			_, err := git.InitWithRefFormat(ctx, path, true, refFormat)
 			return err
 		},
-		HasRefs: git.HasRefs, SetHead: git.SetHead, WriteHooks: hooks.GenerateHooksWithPaths,
+		HasRefs: git.HasRefs, HasBranch: git.HasBranch, SetHead: git.SetHead, WriteHooks: hooks.GenerateHooksWithPaths,
 	})
+}
+
+// imports connects what imports in the background need. It has no way to a token or
+// key of this server.
+func imports(files domain.ImportFiles, be *backend.Backend) *provisioning.Imports {
+	return &provisioning.Imports{
+		Files: files, Source: publicgit.Source{NewTransport: outbound.NewTransport}, Access: be.PublicSourceAccess(),
+		Limits: be.Settings().ImportLimits, Forge: be.PublicForgeRepo,
+	}
 }
 
 // newPushes returns what decides about first pushes, in the server and in the hooks

@@ -225,6 +225,39 @@ type ghRepo struct {
 	DeleteBranchOnMerge *bool     `json:"delete_branch_on_merge"`
 }
 
+type ghRepoInfo struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Owner struct {
+		Login string `json:"login"`
+	} `json:"owner"`
+	Private       bool   `json:"private"`
+	Visibility    string `json:"visibility"`
+	DefaultBranch string `json:"default_branch"`
+}
+
+// GetRepo implements domain.Forge.
+func (f *Forge) GetRepo(ctx context.Context, repo domain.ForgeRepoRef) (*domain.ForgeRepoInfo, error) {
+	var r ghRepoInfo
+	if _, err := f.get(ctx, repo, repoPath(repo), nil, &r); err != nil {
+		return nil, err
+	}
+	if r.ID == 0 {
+		return nil, errors.New("GitHub answered without the ID of the repository")
+	}
+	out := &domain.ForgeRepoInfo{ID: strconv.FormatInt(r.ID, 10), Ref: repo, Visibility: domain.ForgePublic, DefaultBranch: r.DefaultBranch}
+	if r.Owner.Login != "" && r.Name != "" {
+		out.Ref.Owner, out.Ref.Name = r.Owner.Login, r.Name
+	}
+	switch {
+	case r.Visibility == "internal":
+		out.Visibility = domain.ForgeInternal
+	case r.Private:
+		out.Visibility = domain.ForgePrivate
+	}
+	return out, nil
+}
+
 // GetRepoSettings implements domain.Forge. GitHub only shows the merge
 // settings to tokens that may administer the repository; without them those
 // fields are unknown.

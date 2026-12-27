@@ -28,6 +28,10 @@ const maxProvisioningBody = 256 << 10
 func RegisterProvisioningRoutes(r *mux.Router) {
 	r.HandleFunc("/provisioning/preview", handlePreviewProvisioning).Methods("POST")
 	r.HandleFunc("/provisioning/repos", handleProvisionRepo).Methods("POST")
+	r.HandleFunc("/provisioning/imports", handleStartImport).Methods("POST")
+	r.HandleFunc("/provisioning/imports/{operation_id}/status", handleGetImport).Methods("POST")
+	r.HandleFunc("/provisioning/imports/{operation_id}/cancel", handleCancelImport).Methods("POST")
+	r.HandleFunc("/provisioning/imports/{operation_id}/resume", handleResumeImport).Methods("POST")
 	r.HandleFunc("/provisioning/webhooks", handleProvisionWebhook).Methods("POST")
 	r.HandleFunc("/provisioning/repos/{repo_id}/conditional-delete", handleConditionalDeleteRepo).Methods("POST")
 	r.HandleFunc("/provisioning/webhooks/{webhook_id}/conditional-delete", handleConditionalDeleteWebhook).Methods("POST")
@@ -62,6 +66,42 @@ func handleProvisionRepo(w http.ResponseWriter, r *http.Request) {
 	caller := delegatingCaller(r)
 	resp, refused := provisioning.FromContext(r.Context()).CreateRepo(r.Context(), caller, &req, repoToProto)
 	writeProvisioned(w, r, http.StatusCreated, resp, refused)
+}
+
+func handleStartImport(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.StartImportRequest
+	if !readDelegatedBody(w, r, &req) {
+		return
+	}
+	resp, refused := provisioning.FromContext(r.Context()).StartImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	writeProvisioned(w, r, http.StatusAccepted, resp, refused)
+}
+
+func handleGetImport(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.GetImportRequest
+	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "operation_id", req.GetOperationId()) {
+		return
+	}
+	resp, refused := provisioning.FromContext(r.Context()).GetImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	writeProvisioned(w, r, http.StatusOK, resp, refused)
+}
+
+func handleCancelImport(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.CancelImportRequest
+	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "operation_id", req.GetOperationId()) {
+		return
+	}
+	resp, refused := provisioning.FromContext(r.Context()).CancelImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	writeProvisioned(w, r, http.StatusOK, resp, refused)
+}
+
+func handleResumeImport(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.ResumeImportRequest
+	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "operation_id", req.GetOperationId()) {
+		return
+	}
+	resp, refused := provisioning.FromContext(r.Context()).ResumeImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
 
 func handleProvisionWebhook(w http.ResponseWriter, r *http.Request) {
@@ -188,10 +228,13 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 		block("first_push_blocked", "merge_policy", "With this merge policy nobody can make the first push into an empty repository.")
 	}
 
-	// These come with later versions. Until then nothing about them is looked up.
-	switch req.GetSource().(type) {
+	// The rest comes with later versions. Until then nothing about it is looked up.
+	switch src := req.GetSource().(type) {
 	case *combinev1.PreviewRepoProvisioningRequest_PublicUrl:
-		block("source_unsupported", "public_url", "This server can't import repositories this way yet.")
+		info, reason := provisioning.FromContext(ctx).PreviewSource(ctx, src.PublicUrl)
+		if resp.Source = info; reason != nil {
+			resp.BlockedReasons = append(resp.BlockedReasons, reason)
+		}
 	case *combinev1.PreviewRepoProvisioningRequest_ImportRef:
 		block("source_unsupported", "import_ref", "This server can't import repositories this way yet.")
 	}

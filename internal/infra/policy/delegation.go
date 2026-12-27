@@ -19,6 +19,11 @@ const (
 	CapDelegateWebhookCreate            = domain.CapDelegateWebhookCreate
 	CapDelegateRepoConditionalDelete    = domain.CapDelegateRepoConditionalDelete
 	CapDelegateWebhookConditionalDelete = domain.CapDelegateWebhookConditionalDelete
+	// Nor these, and none of them implies another.
+	CapDelegateImportStart  = domain.CapDelegateImportStart
+	CapDelegateImportStatus = domain.CapDelegateImportStatus
+	CapDelegateImportCancel = domain.CapDelegateImportCancel
+	CapDelegateImportResume = domain.CapDelegateImportResume
 
 	delegatePrefix = "delegate:"
 )

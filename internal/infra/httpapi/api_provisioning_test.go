@@ -116,7 +116,7 @@ func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(d
 			_, err := git.InitWithRefFormat(ctx, path, true, format)
 			return err
 		},
-		HasRefs: git.HasRefs, SetHead: git.SetHead, WriteHooks: hooks.GenerateHooksWithPaths,
+		HasRefs: git.HasRefs, HasBranch: git.HasBranch, SetHead: git.SetHead, WriteHooks: hooks.GenerateHooksWithPaths,
 	})
 	files := e.files
 	if wrap != nil {

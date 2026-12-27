@@ -119,6 +119,21 @@ func (f *Forge) enter(ctx context.Context, ref domain.ForgeRepoRef, allowed bool
 	return st, nil
 }
 
+// GetRepo implements domain.Forge.
+func (f *Forge) GetRepo(ctx context.Context, ref domain.ForgeRepoRef) (*domain.ForgeRepoInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, err := f.enter(ctx, ref, true, "")
+	if err != nil {
+		return nil, err
+	}
+	info := &domain.ForgeRepoInfo{ID: "fake:" + ref.String(), Ref: ref, Visibility: domain.ForgePublic}
+	if st.settings.DefaultBranch != nil {
+		info.DefaultBranch = *st.settings.DefaultBranch
+	}
+	return info, nil
+}
+
 // GetRepoSettings implements domain.Forge.
 func (f *Forge) GetRepoSettings(ctx context.Context, ref domain.ForgeRepoRef) (*domain.ForgeRepoSettings, error) {
 	f.mu.Lock()
