@@ -146,11 +146,24 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 
 	repo, err := be.CreateRepository(ctx, req.Name, nil, opts)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create repository"})
+		writeCreateRepoError(w, r, err)
 		return
 	}
 
 	writePlain(w, r, http.StatusCreated, repoToProto(repo))
+}
+
+func writeCreateRepoError(w http.ResponseWriter, r *http.Request, err error) {
+	var invalid *domain.InvalidRepoNameError
+	switch {
+	case errors.Is(err, domain.ErrRepoExist):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	case errors.As(err, &invalid):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalid.Error()})
+	default:
+		log.FromContext(r.Context()).Error("create repository failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create repository"})
+	}
 }
 
 // createUpstreamRepo creates the repository on GitHub and a Combine
