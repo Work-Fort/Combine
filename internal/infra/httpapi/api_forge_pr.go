@@ -34,6 +34,7 @@ const (
 func registerForgePRRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs", handleForgePRList).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}", handleForgePRGet).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}", handleForgePRUpdate).Methods("PATCH")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/diff", handleForgePRDiff).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/review", handleForgePRReview).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/merge", handleForgePRMerge).Methods("POST")
@@ -206,6 +207,25 @@ func handleForgePRDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writePlain(w, r, http.StatusOK, diffToProto(diff))
+}
+
+func handleForgePRUpdate(w http.ResponseWriter, r *http.Request) {
+	name, number, ok := forgePRTarget(w, r)
+	if !ok {
+		return
+	}
+	var req combinev1.PatchUpstreamPullRequestRequest
+	if !decodePRBody(w, r, &req) {
+		return
+	}
+	pr, err := backend.FromContext(r.Context()).UpdateForgePullRequest(r.Context(), name, number,
+		backend.ForgePRUpdateInput{Base: req.Base, Title: req.Title, Body: req.Body},
+		prActor(r, req.OnBehalfOf), prAuthorizer(r, name))
+	if err != nil {
+		writeForgePRError(w, r, err)
+		return
+	}
+	writeProto(w, r, http.StatusOK, upstreamPRToProto(*pr))
 }
 
 func handleForgePRReview(w http.ResponseWriter, r *http.Request) {

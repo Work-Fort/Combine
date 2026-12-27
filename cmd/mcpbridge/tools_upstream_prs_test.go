@@ -69,6 +69,19 @@ func TestUpstreamPRTools(t *testing.T) {
 	if res := invoke("combine_upstream_prs_get", map[string]any{"repo": "org/app", "number": 0}); !res.IsError {
 		t.Error("get of PR 0 succeeded")
 	}
+	invoke("combine_upstream_prs_update", map[string]any{"repo": "org/app", "number": 7, "base": "master", "body": "", "on_behalf_of": "lead"})
+	c7 := last()
+	_, hasTitle := c7.body["title"]
+	if text, ok := c7.body["body"].(string); c7.method != "PATCH" || c7.path != "/api/v1/repos/org/app/upstream/prs/7" || c7.body["base"] != "master" ||
+		!ok || text != "" || c7.body["on_behalf_of"] != "lead" || hasTitle {
+		t.Errorf("update: %+v", c7)
+	}
+	sent := len(calls)
+	for _, args := range []map[string]any{{"repo": "org/app", "number": 7}, {"repo": "org/app", "number": 7, "title": 3}} {
+		if res := invoke("combine_upstream_prs_update", args); !res.IsError || len(calls) != sent {
+			t.Errorf("update with %v reached the API", args)
+		}
+	}
 	invoke("combine_upstream_prs_review", map[string]any{"repo": "org/app", "number": 7, "event": "APPROVE", "head_sha": "abc1234", "on_behalf_of": "lead"})
 	if c := last(); c.method != "POST" || c.path != "/api/v1/repos/org/app/upstream/prs/7/review" || c.body["event"] != "APPROVE" || c.body["head_sha"] != "abc1234" || c.body["on_behalf_of"] != "lead" || c.body["body"] != nil {
 		t.Errorf("review: %+v", c)

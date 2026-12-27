@@ -1119,6 +1119,22 @@ combine webhooks redeliver my/repo 3 --failed --since 2026-12-23T15:54:00Z
 The REST endpoints are `POST /api/v1/repos/{repo}/webhooks/{id}/deliveries/{delivery_id}/redeliver`
 and `POST /api/v1/repos/{repo}/webhooks/{id}/deliveries/redeliver?failed=true&since=<RFC 3339>`.
 
+## GitHub upstream pull requests
+
+`combine upstream prs` lists, reads, updates, reviews, merges and closes pull
+requests on a repository's GitHub upstream with the repository's upstream token,
+for example to move one to another base branch:
+
+```sh
+combine upstream prs update my/repo 12 --base master
+combine upstream prs update my/repo 12 --title "New title" --body "New description"
+```
+
+The REST endpoint is `PATCH /api/v1/repos/{repo}/upstream/prs/{number}` with any of
+`base`, `title` and `body`, the MCP tool `combine_upstream_prs_update`. Fields that are
+left out stay as they are. It needs `pr:write` on the pull request's target branch
+and, for a new `base`, on that branch too.
+
 ## GitHub upstream events
 
 Combine can poll a repository's GitHub upstream and record what happens there

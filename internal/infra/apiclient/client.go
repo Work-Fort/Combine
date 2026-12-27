@@ -129,6 +129,7 @@ func RepoPath(repo string) string {
 }
 
 // Do executes an HTTP request and returns raw response bytes and status code.
+// A Proto message as body is encoded with the wire helpers.
 func (c *Client) Do(ctx context.Context, method, reqPath string, body any) ([]byte, int, error) {
 	return c.DoWithHeaders(ctx, method, reqPath, body, nil)
 }
@@ -137,7 +138,13 @@ func (c *Client) Do(ctx context.Context, method, reqPath string, body any) ([]by
 func (c *Client) DoWithHeaders(ctx context.Context, method, reqPath string, body any, headers http.Header) ([]byte, int, error) {
 	var bodyReader io.Reader
 	if body != nil {
-		data, err := json.Marshal(body)
+		var data []byte
+		var err error
+		if m, ok := body.(proto.Message); ok {
+			data, err = wire.Marshal(m)
+		} else {
+			data, err = json.Marshal(body)
+		}
 		if err != nil {
 			return nil, 0, fmt.Errorf("marshal body: %w", err)
 		}

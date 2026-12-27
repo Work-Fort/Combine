@@ -71,6 +71,7 @@ combine webhooks redeliver org/repo 3 --failed --since 2026-12-23T15:54:00Z  # e
 
 combine upstream prs list org/repo --state open              # PRs on the GitHub upstream, e.g. Dependabot (pr:read)
 combine upstream prs get org/repo 12                         # state, branches, head_sha, mergeable (pr:read)
+combine upstream prs update org/repo 12 --base master [--title ...] [--body ...]  # pr:write on the target branch and the new base
 combine upstream prs review org/repo 12 --event approve --head-sha <sha>        # pr:write on the target branch
 combine upstream prs review org/repo 12 --event request-changes --body "Why"   # comment/request-changes need --body
 combine upstream prs merge org/repo 12 --head-sha <full-sha> [--method rebase] [--delete-branch]  # pr:merge on the target branch
