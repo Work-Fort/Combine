@@ -19,8 +19,13 @@ func (b *Backend) IsPullRequestMergeable(ctx context.Context, repoName, source, 
 	return r.IsMergeable(ctx, target, source)
 }
 
-// MergePullRequest performs the git merge for a PR using the specified strategy.
-func (b *Backend) MergePullRequest(ctx context.Context, repoName, source, target string, method domain.MergeMethod, message string) (*git.MergeResult, error) {
+// MergePullRequest performs the git merge for a PR using the specified strategy,
+// if the merge ceiling of the repository lets the caller in ctx. Unless headSHA
+// is empty, the source branch must be at that commit.
+func (b *Backend) MergePullRequest(ctx context.Context, repoName, source, target, headSHA string, method domain.MergeMethod, message string) (*git.MergeResult, error) {
+	if err := b.CheckMerge(ctx, repoName, target); err != nil {
+		return nil, err
+	}
 	r, err := b.OpenRepo(repoName)
 	if err != nil {
 		return nil, fmt.Errorf("open repo: %w", err)
@@ -28,11 +33,11 @@ func (b *Backend) MergePullRequest(ctx context.Context, repoName, source, target
 
 	switch method {
 	case domain.MergeMethodMerge:
-		return r.MergeBranches(ctx, target, source, message)
+		return r.MergeBranches(ctx, target, source, headSHA, message)
 	case domain.MergeMethodSquash:
-		return r.SquashBranches(ctx, target, source, message)
+		return r.SquashBranches(ctx, target, source, headSHA, message)
 	case domain.MergeMethodRebase:
-		return r.RebaseBranches(ctx, target, source)
+		return r.RebaseBranches(ctx, target, source, headSHA)
 	default:
 		return nil, fmt.Errorf("unsupported merge method: %s", method)
 	}

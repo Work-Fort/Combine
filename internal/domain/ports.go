@@ -13,10 +13,20 @@ import (
 // RepoStore is the port for repository persistence.
 type RepoStore interface {
 	GetRepoByName(ctx context.Context, name string) (*Repo, error)
+	// GetRepoByID returns ErrRepoNotFound when there is none.
+	GetRepoByID(ctx context.Context, id int64) (*Repo, error)
 	ListRepos(ctx context.Context) ([]*Repo, error)
 	ListReposByIdentityID(ctx context.Context, identityID string) ([]*Repo, error)
 	CreateRepo(ctx context.Context, repo *Repo) error
+	// UpdateRepo writes everything but the project and who may merge.
 	UpdateRepo(ctx context.Context, repo *Repo) error
+	// SetRepoProject sets the Hive project of a repository, or none if projectID
+	// is empty. It returns ErrRepoNotFound if there is no such repository.
+	SetRepoProject(ctx context.Context, repoID int64, projectID string) error
+	// SetMergeCeiling sets who may merge and increases the revision by one. It
+	// returns ErrMergeCeilingStale if the revision is not the expected one, and
+	// ErrRepoNotFound when there is no such repository.
+	SetMergeCeiling(ctx context.Context, change MergeCeilingChange) error
 	DeleteRepoByName(ctx context.Context, name string) error
 }
 

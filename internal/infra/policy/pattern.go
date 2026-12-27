@@ -20,14 +20,16 @@ func compilePattern(text string) (*pattern, error) {
 	return &pattern{text: text, matcher: g}, nil
 }
 
-// scopeSelf stands for the caller's own resource in a shared scope.
+// scopeSelf stands for the caller's own resource in a shared scope. For a
+// repository, own.go says what that is.
 const scopeSelf = "self"
 
 // literal reports whether p is the only value that it matches, written without
-// anything special in the pattern syntax, escapes included. scopeSelf is not one.
+// anything special in the pattern syntax, escapes included. scopeSelf and
+// branchNotDefault are not.
 func (p *pattern) literal() bool {
 	nodes, err := glob.Parse(p.text)
-	return err == nil && p.text != scopeSelf &&
+	return err == nil && p.text != scopeSelf && p.text != branchNotDefault &&
 		len(nodes) == 1 && nodes[0].Kind == glob.Text && nodes[0].Text == p.text
 }
 

@@ -249,6 +249,10 @@ func (t *Teams) hasMember(id string) bool {
 // however old the copy is.
 func (t *Teams) HasAgent(id string) bool { return t != nil && t.agents[id] }
 
+// HasAgent reports whether id is the certificate name of an agent in any team
+// that Combine knows from Hive.
+func (p *Policy) HasAgent(id string) bool { return p != nil && p.teams.HasAgent(id) }
+
 // problem describes why team grants are off or about to stop, or returns "".
 func (t *Teams) problem() string {
 	switch t.State() {
@@ -296,7 +300,7 @@ func (p *Policy) TeamWarnings() []string {
 		return nil
 	}
 	refs := p.teamRefs()
-	if len(refs) == 0 {
+	if len(refs) == 0 && !p.dependsOnOwner() {
 		return nil
 	}
 	var out []string

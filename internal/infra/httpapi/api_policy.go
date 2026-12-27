@@ -338,7 +338,7 @@ func commitPolicy(w http.ResponseWriter, r *http.Request, req *policyRequest, pr
 			return
 		}
 	}
-	proposed = proposed.WithTeams(req.snap.Teams).WithBundles(req.snap.Bundles)
+	proposed = req.snap.Attach(proposed)
 
 	problems, err := checkChange(r, req, proposed)
 	switch {

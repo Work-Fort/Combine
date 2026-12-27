@@ -875,6 +875,51 @@ source. It uses the matching that Combine enforces:
 - A `draft` can be evaluated as `hujson`, not in the structured form yet.
 - A source names its rule by `id`, or as `rules[<index>]` if it has none.
 
+### Access for the team of a project
+
+A repository can belong to one Hive project, by its ID (`project_id` in the answers
+of `/api/v1/repos`; `project_name` is only a label). Two forms in the policy use it,
+so that a new project needs no rules of its own:
+
+- `"repo": "self"` stands for the repositories whose project belongs to a team that
+  the caller is in now. It works in rules, bundles and bundle assignments. For a
+  repository that is really named `self`, write `[s]elf`.
+- `"branch": "!~DEFAULT_BRANCH"` stands for every branch but the default one. Tags
+  are not included.
+
+`combine:repo:create` creates a repository for a project of one's own team, whichever
+rule gives it, `*` included. It gives nothing on repositories that exist, also not to
+the person who created one.
+
+Nobody has these rights until an administrator adds a rule. This one gives the
+members of each team the usual rights on their projects. It is also in
+[docs/policy/team-access.hujson](docs/policy/team-access.hujson), with tests:
+
+```jsonc
+{"id": "team-access", "principals": ["*"], "grants": [
+  {"permission": "combine:repo:read", "scope": {"repo": "self"}},
+  {"permission": "combine:repo:write", "scope": {"repo": "self", "branch": "!~DEFAULT_BRANCH"}},
+  {"permission": "combine:pr:read", "scope": {"repo": "self"}},
+  {"permission": "combine:pr:write", "scope": {"repo": "self"}},
+  {"permission": "combine:repo:create", "scope": {"repo": "self"}}
+]}
+```
+
+- Members can't merge, push to the default branch or change settings on GitHub.
+- [Who may merge](#who-may-merge) comes first: a member can't get past it, even with
+  a rule that gives more.
+- Access follows the project: when it moves to another team, that team has the
+  access and the previous one doesn't. A project that is unknown, deleted or listed
+  by several teams gives nothing, and neither does a copy of the teams older than
+  `hive_team_stale_after`.
+- While a repository is empty, `!~DEFAULT_BRANCH` matches nothing, because the first
+  push decides which branch is the default. Someone with an unlimited `repo:write`
+  makes that push.
+- Linking a repository to a project, or to another one, changes who has access. It
+  needs `repo:admin` on the repository and `repo:create` in the team of the new
+  project. Super admins may link to the project of any team.
+- `private` has no effect while a policy is active.
+
 ### Saving
 
 A HuJSON draft is stored as it is, while `PUT /api/v1/policy` and `combine policy
@@ -914,6 +959,29 @@ teams and bundles from Hive. A separate tests file still works there.
 - A grant for some branches or repositories does not count for a `resource` that
   names none.
 - Bootstrap admins count for nothing in tests.
+
+## Who may merge
+
+A person who administers a repository can limit who may merge into its main
+branch: only a person (`MERGE_POLICY_HUMAN_ONLY`), or nobody in Combine because
+the upstream's maintainers decide (`MERGE_POLICY_UPSTREAM_ONLY`). It holds for
+merges here and on GitHub, for `git push` and for publishing, and no right
+passes it, not even super admin:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  -d '{"merge_policy": "MERGE_POLICY_HUMAN_ONLY", "expected_revision": "0"}' \
+  https://combine.example.com/api/v1/provisioning/repos/<id>/merge-policy
+```
+
+`$TOKEN` is the OIDC token of the person; API keys, SSH keys and certificates
+don't prove that a person is calling. `<id>` is the `id` of the repository in
+`GET /api/v1/repos/<repo>`.
+
+**People and agents with direct rights on GitHub can still merge and push
+there**, and the sync brings that in. Protect the branch on GitHub too. See
+[the design](docs/2026-12-27-merge-policy-design.md), also for the first commit
+of an empty repository.
 
 ## Webhooks to internal hosts
 

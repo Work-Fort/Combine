@@ -89,9 +89,13 @@ const (
 
 // Repo is a Git repository.
 type Repo struct {
-	ID                     int64
-	Name                   string
-	ProjectName            string
+	ID   int64
+	Name string
+	// ProjectName is only a label.
+	ProjectName string
+	// ProjectID is the Hive project that the repository belongs to, or empty. The
+	// team that owns the project may have access through it.
+	ProjectID              string
 	Description            string
 	Private                bool
 	Mirror                 bool
@@ -117,8 +121,14 @@ type Repo struct {
 	AllowSquashMerge bool
 	AllowMergeCommit bool
 	AllowRebaseMerge bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Who may merge, see MergeCeiling. Only SetMergeCeiling of the store changes
+	// these three: CreateRepo and UpdateRepo ignore them, so that saving an older
+	// copy of the repository can't undo a change.
+	MergeCeiling          MergeCeiling
+	MergeCeilingRevision  int64
+	MergeCeilingUpdatedAt *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 // ApplyDefaultMergePolicy sets the default merge method policy (merge commits
@@ -150,6 +160,7 @@ type RepoOptions struct {
 	Private                bool
 	Description            string
 	ProjectName            string
+	ProjectID              string
 	Mirror                 bool
 	Hidden                 bool
 	LFS                    bool

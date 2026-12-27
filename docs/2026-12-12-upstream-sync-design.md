@@ -75,6 +75,9 @@ Every pattern in `upstream_public_branches` and `upstream_public_tags` requires 
 - Inbound tag updates are strictly create-only (`ZeroOID`); pre-existing tags with differing OIDs return `ErrUpstreamConflict` rather than silently overwriting.
 - Upstream sync and publish serialize per repository via per-repo locks and report `combine_upstream_sync_runs_total`, `combine_upstream_sync_duration_seconds`, `combine_upstream_publish_total` and `combine_upstream_unpublish_total`.
 
+### Merge Policy
+The [merge policy](2026-12-27-merge-policy-design.md) of a repository limits publishing on top of the rules below. With *human only*, a publish to trunk also needs a person. With *upstream only*, nothing is published to the upstream or deleted there. The inbound sync goes on under every policy.
+
 ### Force-Publish With a Lease
 A feature branch rewritten after it was published (for example to reword commits) cannot be fast-forwarded on GitHub, so a plain publish returns `409 Conflict`. The caller can opt in to replacing it:
 

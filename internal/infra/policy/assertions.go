@@ -182,7 +182,7 @@ func (p *Policy) sources(c Caller, capability string, resource map[string]string
 		if h.stale {
 			continue
 		}
-		if matched := p.matchingPrincipal(h.principals, c, groups); matched != "" {
+		if matched := p.matchingPrincipal(h.principals, c, groups); matched != "" && p.covers(h, c) {
 			out = append(out, h.source(matched))
 		}
 	}
@@ -192,5 +192,5 @@ func (p *Policy) sources(c Caller, capability string, resource map[string]string
 // NeedsHive reports whether rules or bundle assignments of p depend on teams or
 // bundles, which only the server knows.
 func (p *Policy) NeedsHive() bool {
-	return len(p.BundleAssignments) > 0 || len(p.teamRefs()) > 0
+	return len(p.BundleAssignments) > 0 || len(p.teamRefs()) > 0 || p.dependsOnOwner()
 }

@@ -35,11 +35,20 @@ type Snapshot struct {
 	Teams *Teams
 	// Bundles is what Policy evaluates bundle assignments against.
 	Bundles *Bundles
+	// Repos is what Policy looks up repositories in.
+	Repos *Repos
 }
 
-func (s Snapshot) with(t *Teams, b *Bundles) Snapshot {
-	s.Policy, s.Teams, s.Bundles = s.Policy.WithTeams(t).WithBundles(b), t, b
+func (s Snapshot) with(t *Teams, b *Bundles, r *Repos) Snapshot {
+	s.Teams, s.Bundles, s.Repos = t, b, r
+	s.Policy = s.Attach(s.Policy)
 	return s
+}
+
+// Attach returns a copy of p, such as a draft, that is evaluated against the
+// teams, bundles and repositories of s.
+func (s Snapshot) Attach(p *Policy) *Policy {
+	return p.WithTeams(s.Teams).WithBundles(s.Bundles).WithRepos(s.Repos)
 }
 
 // Store is the persistence that policy evaluation reads.
@@ -48,6 +57,7 @@ type Store interface {
 	domain.SettingStore
 	domain.TeamDirectoryStore
 	domain.PolicyBundleStore
+	RepoReader
 }
 
 // Resolve loads the active policy: the latest database revision, else the
@@ -66,7 +76,7 @@ func Resolve(ctx context.Context, store Store, file func() (*Policy, error), boo
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return snap.with(teams, bundles), nil
+	return snap.with(teams, bundles, NewRepos(ctx, store, bootstrap.RepoDir)), nil
 }
 
 func resolvePolicy(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
@@ -134,7 +144,7 @@ func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.policySnapshot(ctx).with(p.currentTeams(ctx), p.currentBundles(ctx))
+	return p.policySnapshot(ctx).with(p.currentTeams(ctx), p.currentBundles(ctx), NewRepos(ctx, p.store, p.bootstrap.RepoDir))
 }
 
 // currentTeams keeps the last copy if the database cannot be read; the copy

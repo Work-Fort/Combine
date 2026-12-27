@@ -109,6 +109,9 @@ var (
 				if err := enforceTrunkProtection(ctx, hks, repoName, opts, stderr); err != nil {
 					return err
 				}
+				if err := enforceMergeCeiling(ctx, hks, repoName, opts, stderr); err != nil {
+					return err
+				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
 			case hooks.PostReceiveHook:
 				hks.PostReceive(ctx, stdout, stderr, repoName, opts)
@@ -188,7 +191,7 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != ""})
+	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos")})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return err
@@ -240,6 +243,24 @@ func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName s
 		if be.IsProtectedTrunkBranch(ctx, repo, branch) {
 			fmt.Fprintf(stderr, "trunk protection: branch %q tracks upstream %s; push to a feature branch and use `combine repos publish` instead\n", branch, repo.UpstreamURL)
 			return fmt.Errorf("trunk branch %q is protected by upstream sync", branch)
+		}
+	}
+	return nil
+}
+
+// enforceMergeCeiling refuses the whole push if the merge policy of the
+// repository doesn't allow one of its changes, or can't be read.
+//
+// A repository that isn't in the database is refused too. The hook only has the
+// name that the push started with. If an unknown name were let through, a slow
+// push could get past the policy: start it, rename the repository meanwhile, and
+// the hook would find no policy under the old name.
+func enforceMergeCeiling(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+	person := os.Getenv(hooks.PersonEnv) == "true"
+	for _, opt := range opts {
+		if err := be.CheckPush(ctx, repoName, opt.RefName, person); err != nil {
+			fmt.Fprintf(stderr, "merge policy: cannot push %s to %s: %v\n", opt.RefName, repoName, err)
+			return fmt.Errorf("merge policy refused push to %s: %w", opt.RefName, err)
 		}
 	}
 	return nil

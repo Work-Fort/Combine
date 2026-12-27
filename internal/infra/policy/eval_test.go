@@ -436,7 +436,11 @@ func TestEvalAnywhereIsSomewhere(t *testing.T) {
 						continue // not a repository name
 					}
 					resource[key] = name
-					want := both[0][key].Match(name) && both[1][key].Match(name)
+					// Pat is in no team, so no repository is pat's own.
+					matches := func(p *pattern) bool {
+						return (key != scopeRepo || p.text != scopeSelf) && p.Match(name)
+					}
+					want := matches(both[0][key]) && matches(both[1][key])
 					got := NewEvaluator(p, people, resource, false).May("pat", "repo:write").GetAllowed()
 					enforced := p.Allows(people.Lookup("pat"), "repo:write", resource["repo"], resource["branch"])
 					if got != want || enforced != want {

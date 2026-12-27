@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,7 +73,7 @@ func newPolicyCmd() *cobra.Command {
 			if cfg.PolicyFile != "" {
 				file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 			}
-			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != ""})
+			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos")})
 			if err != nil {
 				return err
 			}
@@ -98,7 +99,7 @@ func newPolicyCmd() *cobra.Command {
 			if err := policy.CheckBundles(active.Bundles, old, pol); err != nil {
 				return err
 			}
-			if err := pol.WithTeams(active.Teams).WithBundles(active.Bundles).CheckAssertions(); err != nil {
+			if err := active.Attach(pol).CheckAssertions(); err != nil {
 				return err
 			}
 			bootstrap := policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins}
@@ -110,7 +111,7 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, w := range append(pol.WithTeams(active.Teams).WithBundles(active.Bundles).Warnings(), super...) {
+			for _, w := range append(active.Attach(pol).Warnings(), super...) {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "imported policy revision %d (sha256 %s)\n", rev.Revision, rev.SHA256)
