@@ -187,7 +187,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		UpstreamCACert:       cfg.Upstream.CACert,
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
-		UpstreamGitHubAPIURL: cfg.Upstream.GitHubAPIURL,
+		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

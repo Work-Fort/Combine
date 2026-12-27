@@ -2,7 +2,7 @@
 
 **Goal:** manage a repository's settings on its upstream code forge from Combine, in forge-neutral terms. GitHub is the reference adapter; Forgejo or Bitbucket slot in later by passing the same conformance suite.
 
-Approved in #combine#317 (request), #combine#320 (proposal), #combine#322 (review) and #combine#323. This document covers all three phases; only Phase 1 is implemented.
+Approved in #combine#317 (request), #combine#320 (proposal), #combine#322 (review) and #combine#323. This document covers all three phases. Phase 1 is implemented, and so is the event poller part of Phase 3.
 
 ## Phases
 
@@ -36,7 +36,17 @@ type Forge interface {
 
 `Capabilities()` says whether the adapter reads and writes settings and branch rules, and which fields it can express. Anything an adapter cannot do or express returns an error matching `domain.ErrUnsupported` (`*UnsupportedError` names the forge and the feature). It is never silently skipped: a desired rule a forge cannot express must fail loudly in Phase 2, not be applied in part. In Phase 1 every adapter except the in-memory fake returns `ErrUnsupported` from both write methods.
 
-Other port errors: `ErrForgeRepoNotFound` (the forge has no such repository, or hides it), `ErrForgeAccessDenied` (the token may not read it). Rate limits pass through as the adapter's own error (`github.RateLimitError`).
+Other port errors: `ErrForgeRepoNotFound` (the forge has no such repository, or hides it), `ErrForgeAccessDenied` (the token may not read it). A paused token is a `*ForgeRateLimitError` with the time to wait until, a refused request a `*ForgeRefusedError` with a neutral reason, and a failing forge a `*ForgeUnavailableError`.
+
+### Providers
+
+`ForgeRepoFromURL` finds the repository an upstream URL names, and `ForgeRepoRef.Provider` its provider, from the web host. `cmd/forges.go` lists the adapters by provider (`ForgeAdapter`), and the backend uses the one of the repository. A repository whose provider has no adapter is refused. The backend gives adapters their connections, tokens and the check of the API host (`ForgeEnv`), so those rules are the same for every forge.
+
+A test in `internal/domain` fails if the domain, the application or the HTTP API import the GitHub adapter.
+
+### Events
+
+`internal/domain/forge_events.go` is the port the upstream event poller reads: issues, pull requests, reviews, CI runs, releases and tags. The adapter makes the requests, including the conditional ones (`ForgeValidator`, stored by the poller) and the rate limit handling. The poller keeps the schedule, the stored state and what becomes an event.
 
 ## Data model
 
@@ -126,4 +136,4 @@ A scheduled job, `forge_drift_schedule` (default `@every 1h`, `disabled` turns i
 
 ## Out of scope for Phase 1
 
-Applying settings to GitHub, new tokens or token scopes, and moving the event poller and publish authentication behind the port.
+Applying settings to GitHub, new tokens or token scopes, and moving the event poller (done since, see [Events](#events)) and publish authentication behind the port.

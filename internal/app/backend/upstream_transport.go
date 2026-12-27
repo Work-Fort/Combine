@@ -15,7 +15,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/network"
 )
 
-// apiTransport connects to the GitHub API host. Each request uses the network
+// apiTransport connects to the API host of a forge. Each request uses the network
 // settings of that moment.
 type apiTransport struct {
 	network      *network.Service

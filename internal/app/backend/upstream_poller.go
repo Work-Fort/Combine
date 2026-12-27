@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/github"
 )
 
 const (
@@ -34,9 +32,6 @@ const (
 	maxPollNameLen     = 255
 	maxPollURLLen      = 1024
 	maxPollErrorLen    = 300
-	githubPerPage      = 100
-	githubAPIHost      = "api.github.com"
-	eventSourceGitHub  = "github"
 	pollStatusOK       = "ok"
 	pollStatusError    = "error"
 	pollStatusLimited  = "rate_limited"
@@ -52,13 +47,13 @@ var upstreamEventPollsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 	Help:      "Total upstream event polls by source and status",
 }, []string{"source", "status"})
 
-// UpstreamPoller polls GitHub for repositories with upstream_events enabled
+// UpstreamPoller polls the forges of repositories with upstream_events enabled
 // and records what happened in their event feeds.
 type UpstreamPoller struct {
-	be     *Backend
-	store  domain.Store
-	client *github.Client
-	apiURL string
+	be    *Backend
+	store domain.Store
+	// events reads the forges, by provider.
+	events map[string]domain.ForgeEvents
 	logger *log.Logger
 	now    func() time.Time
 	// jitter returns a number in [0, 1).
@@ -71,20 +66,12 @@ type UpstreamPoller struct {
 	health *pollHealth
 }
 
-// NewUpstreamPoller validates the API configuration and returns a poller.
+// NewUpstreamPoller connects the forge adapters and returns a poller.
 func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
-	cfg := github.Config{BaseURL: d.cfg.UpstreamGitHubAPIURL}
-	if cfg.BaseURL == "" {
-		cfg.BaseURL = github.DefaultBaseURL
-	}
-	if err := d.checkGitHubAPIHost(cfg.BaseURL); err != nil {
-		return nil, err
-	}
-	cfg.Transport = &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
 	p := &UpstreamPoller{
 		be:     d,
-		apiURL: cfg.BaseURL,
 		store:  d.store,
+		events: make(map[string]domain.ForgeEvents),
 		logger: d.logger.WithPrefix("upstream-events"),
 		now:    time.Now,
 		jitter: rand.Float64,
@@ -95,30 +82,16 @@ func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
 			d.AutoSyncUpstream(ctx, name, AutoSyncRelease)
 		},
 	}
-	cfg.Now = func() time.Time { return p.now() }
-	client, err := github.New(cfg)
-	if err != nil {
-		return nil, err
+	env := d.forgeEnv()
+	env.Now = func() time.Time { return p.now() }
+	for provider, adapter := range d.cfg.ForgeAdapters {
+		events, err := adapter.NewEvents(env)
+		if err != nil {
+			return nil, err
+		}
+		p.events[provider] = events
 	}
-	p.client = client
 	return p, nil
-}
-
-// checkGitHubAPIHost ensures tokens only go to an allowlisted host. GitHub's
-// own API host is implied by github.com; any other must be listed itself.
-func (d *Backend) checkGitHubAPIHost(baseURL string) error {
-	u, err := url.Parse(baseURL)
-	if err != nil {
-		return fmt.Errorf("%w: invalid GitHub API URL", ErrUpstreamValidation)
-	}
-	host := strings.ToLower(u.Hostname())
-	if hostInList(host, d.cfg.UpstreamAllowedHosts) {
-		return nil
-	}
-	if host == githubAPIHost && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(githubHost, d.cfg.UpstreamAllowedHosts)) {
-		return nil
-	}
-	return fmt.Errorf("%w: GitHub API host %q is not in allowed_hosts", ErrUpstreamValidation, host)
 }
 
 // pollSchedule is when one repository is polled next.
@@ -262,11 +235,11 @@ func (p *UpstreamPoller) pollOnce(ctx context.Context, repo *domain.Repo, retent
 	pollCtx, cancel := context.WithTimeout(ctx, pollRepoTimeout)
 	defer cancel()
 
-	rp, token, err := p.pollRepoAndFollowUp(pollCtx, repo, retentionDays)
+	rp, err := p.pollRepoAndFollowUp(pollCtx, repo, retentionDays)
 	if err == nil && rp != nil && !rp.failed && ctx.Err() == nil {
 		p.health.success(repo.ID, p.now())
 	}
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	switch {
 	case err == nil || ctx.Err() != nil || errors.Is(err, domain.ErrUpstreamFeedChanged):
 	case errors.As(err, &limited):
@@ -274,7 +247,7 @@ func (p *UpstreamPoller) pollOnce(ctx context.Context, repo *domain.Repo, retent
 	default:
 		p.logger.Error("failed to poll upstream events", "repo", repo.Name, "err", err)
 	}
-	return p.client.Slowdown(token), pausedUntil
+	return rp.slowdown(), pausedUntil
 }
 
 func retentionHorizon(now time.Time, days int) time.Time {
@@ -285,7 +258,7 @@ func retentionHorizon(now time.Time, days int) time.Time {
 }
 
 // sourceState is the persisted cursor of one source. Times are Unix seconds on
-// GitHub's clock.
+// the forge's clock.
 type sourceState struct {
 	// Baseline is when the source was first polled successfully. Anything
 	// older is history, recorded only by that first poll.
@@ -316,9 +289,9 @@ type pollBatch struct {
 type repoPoll struct {
 	p       *UpstreamPoller
 	repo    *domain.Repo
-	path    string // /repos/OWNER/NAME
+	source  string // the forge's provider
 	full    string // OWNER/NAME
-	token   string
+	forge   domain.ForgeEventReader
 	feed    *domain.UpstreamFeed
 	horizon int64
 	first   bool
@@ -332,6 +305,14 @@ type repoPoll struct {
 	merged []UpstreamMergedPR
 	// failed means a source failed or was skipped after a lasting refusal.
 	failed bool
+}
+
+// slowdown returns how many times slower than normal to poll next.
+func (rp *repoPoll) slowdown() int {
+	if rp == nil || rp.forge == nil {
+		return 1
+	}
+	return rp.forge.Slowdown()
 }
 
 type pollSource struct {
@@ -351,21 +332,21 @@ var pollSources = []pollSource{
 
 // PollRepo polls every source of one repository once. Failures of a source are
 // recorded in its poll status and do not stop the others, except rate limits,
-// which are returned. It also returns the token used.
+// which are returned.
 //
 // Local pull requests of upstream pull requests the poll saw being merged are
 // marked merged when their source branch is still at the merged head.
 //
 // If the poll recorded a new release and the repository's sync mode is auto,
 // the repository is synced from its upstream right after the poll.
-func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (string, error) {
-	_, token, err := p.pollRepoAndFollowUp(ctx, repo, retentionDays)
-	return token, err
+func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) error {
+	_, err := p.pollRepoAndFollowUp(ctx, repo, retentionDays)
+	return err
 }
 
 // pollRepoAndFollowUp is PollRepo, also returning the poll for its outcome.
-func (p *UpstreamPoller) pollRepoAndFollowUp(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, string, error) {
-	rp, token, err := p.pollRepo(ctx, repo, retentionDays)
+func (p *UpstreamPoller) pollRepoAndFollowUp(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, error) {
+	rp, err := p.pollRepo(ctx, repo, retentionDays)
 	// Before any sync, so local pull requests keep the base branch as it was
 	// before the merge.
 	if rp != nil && ctx.Err() == nil {
@@ -376,51 +357,40 @@ func (p *UpstreamPoller) pollRepoAndFollowUp(ctx context.Context, repo *domain.R
 	if rp != nil && rp.released && repo.UpstreamSyncMode == domain.UpstreamSyncAuto && ctx.Err() == nil {
 		p.sync(ctx, repo.Name)
 	}
-	return rp, token, err
+	return rp, err
 }
 
-func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, string, error) {
-	owner, name, ok := githubRepo(repo.UpstreamURL)
+func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, error) {
+	ref, ok := domain.ForgeRepoFromURL(repo.UpstreamURL)
 	if !repo.UpstreamEvents || !ok {
-		return nil, "", nil
+		return nil, nil
+	}
+	events := p.events[ref.Provider()]
+	if events == nil {
+		return nil, fmt.Errorf("%w: no forge adapter for %s", ErrUpstreamValidation, ref.Host)
 	}
 	feed, err := p.store.EnsureUpstreamFeed(ctx, repo.ID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	stored, err := p.store.ListUpstreamPollStates(ctx, repo.ID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	states := make(map[string]*domain.UpstreamPollState, len(stored))
 	for _, s := range stored {
 		states[s.Source] = s
 	}
 
-	// Canonical form, so ssh URLs find their owner's token too.
-	canonical := "https://" + githubHost + "/" + owner + "/" + name
-	net, setupErr := p.be.network.Snapshot(ctx)
-	if setupErr != nil {
-		// The cause may name a file path, which belongs in the log only.
-		p.logger.Error("network settings unavailable", "repo", repo.Name, "err", setupErr)
-		setupErr = errors.New("network settings are not readable")
-	} else {
-		_, _, setupErr = ValidateUpstreamURL(ctx, canonical, p.be.cfg.UpstreamAllowedHosts, p.be.cfg.UpstreamAllowPrivate, net.Proxied(p.apiURL))
-	}
-	var token string
-	if setupErr == nil {
-		if token, err = p.be.readUpstreamToken(ctx, canonical); err != nil {
-			// The cause names a file path, which belongs in the log only.
-			p.logger.Debug("upstream token unavailable", "repo", repo.Name, "err", err)
-			setupErr = errors.New("upstream token is not readable")
-		}
-	}
-
 	rp := &repoPoll{
-		p: p, repo: repo, token: token, feed: feed,
-		path: "/repos/" + owner + "/" + name,
-		full: owner + "/" + name,
-		tags: make(map[string][]string),
+		p: p, repo: repo, feed: feed,
+		source: ref.Provider(),
+		full:   ref.Owner + "/" + ref.Name,
+		tags:   make(map[string][]string),
+	}
+	forge, setupErr := events.Open(ctx, ref)
+	if setupErr == nil {
+		rp.forge = forge
 	}
 	if h := retentionHorizon(p.now(), retentionDays); !h.IsZero() {
 		rp.horizon = h.Unix()
@@ -428,7 +398,7 @@ func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retent
 
 	for _, src := range pollSources {
 		if err := ctx.Err(); err != nil {
-			return rp, token, err
+			return rp, err
 		}
 		prev := states[src.name]
 		if prev == nil {
@@ -439,10 +409,10 @@ func (p *UpstreamPoller) pollRepo(ctx context.Context, repo *domain.Repo, retent
 			continue
 		}
 		if err := rp.pollSource(ctx, src, prev, setupErr); err != nil {
-			return rp, token, err
+			return rp, err
 		}
 	}
-	return rp, token, nil
+	return rp, nil
 }
 
 // isNewRelease reports whether e announces a release that was not history
@@ -519,7 +489,7 @@ func (rp *repoPoll) pollSource(ctx context.Context, src pollSource, prev *domain
 		}
 	}
 	rp.refreshCIStates(commit.Events)
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	if errors.As(pollErr, &limited) {
 		return limited
 	}
@@ -540,29 +510,29 @@ func (rp *repoPoll) refreshCIStates(events []*domain.UpstreamEvent) {
 }
 
 func classifyPollError(err error) string {
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	if errors.As(err, &limited) {
 		return pollStatusLimited
 	}
-	var status *github.StatusError
-	if errors.As(err, &status) {
-		switch status.Status {
-		case http.StatusUnauthorized:
+	var refused *domain.ForgeRefusedError
+	if errors.As(err, &refused) {
+		switch refused.Reason {
+		case domain.ForgeRefusedToken:
 			return pollStatusUnauth
-		case http.StatusForbidden:
+		case domain.ForgeRefusedAccess:
 			return pollStatusDenied
-		case http.StatusNotFound, http.StatusGone:
+		case domain.ForgeRefusedMissing:
 			return pollStatusNotFound
 		}
 	}
 	return pollStatusError
 }
 
-// isMissing reports whether GitHub said the object does not exist.
+// isMissing reports whether the forge said the object does not exist.
 func isMissing(err error) bool {
-	var status *github.StatusError
-	return errors.As(err, &status) &&
-		(status.Status == http.StatusNotFound || status.Status == http.StatusGone || status.Status == http.StatusUnprocessableEntity)
+	var refused *domain.ForgeRefusedError
+	return errors.As(err, &refused) &&
+		(refused.Reason == domain.ForgeRefusedMissing || refused.Reason == domain.ForgeRefusedInvalid)
 }
 
 // isDenied reports whether err is a lasting refusal rather than a hiccup.
@@ -570,75 +540,17 @@ func isDenied(err error) bool {
 	return isMissing(err) || deniedStatus(classifyPollError(err))
 }
 
-func (rp *repoPoll) get(ctx context.Context, path string, q url.Values, etag string, out any) (*github.Response, error) {
-	return rp.p.client.Get(ctx, github.Request{Path: path, Query: q, Token: rp.token, ETag: etag}, out)
+// validator is what the source's last listing gave to ask for changes only.
+func (rp *repoPoll) validator() domain.ForgeValidator {
+	return domain.ForgeValidator{ETag: rp.st.ETag, Request: rp.st.ETagURL}
 }
 
-// listResult describes a paged listing.
-type listResult struct {
-	notModified bool
-	truncated   bool
-	date        int64
-	hasMore     bool // the first page was not the last
-	firstPage   int  // number of entries on the first page
-}
-
-// list fetches a newest-first listing until stop returns true for an entry or
-// maxPages is reached. The first page is requested conditionally: a newest
-// first listing cannot change without changing its first page.
-func list[T any](ctx context.Context, rp *repoPoll, path string, q url.Values, maxPages int, decode func(json.RawMessage) ([]T, error), stop func(*T) bool) ([]T, listResult, error) {
-	var res listResult
-	var all []T
-	if q.Get("per_page") == "" {
-		q.Set("per_page", fmt.Sprint(githubPerPage))
+// listed keeps a listing's validator and logs if the listing was cut short.
+func listed[T any](rp *repoPoll, what string, l domain.ForgeEventList[T], maxPages int) {
+	rp.st.ETag, rp.st.ETagURL = l.Validator.ETag, l.Validator.Request
+	if l.Truncated {
+		rp.p.logger.Warn("upstream listing truncated", "repo", rp.repo.Name, "listing", what, "pages", maxPages)
 	}
-	key := path + "?" + q.Encode()
-	etag := ""
-	if rp.st.ETagURL == key {
-		etag = rp.st.ETag
-	}
-	for page := 1; ; page++ {
-		if page > 1 {
-			q.Set("page", fmt.Sprint(page))
-			etag = ""
-		}
-		var raw json.RawMessage
-		resp, err := rp.get(ctx, path, q, etag, &raw)
-		if err != nil {
-			return nil, res, err
-		}
-		if page == 1 {
-			res.date = resp.Date.Unix()
-			if resp.NotModified {
-				res.notModified = true
-				return nil, res, nil
-			}
-			rp.st.ETag, rp.st.ETagURL = resp.ETag, key
-			res.hasMore = resp.HasNext
-		}
-		entries, err := decode(raw)
-		if err != nil {
-			return nil, res, fmt.Errorf("decode GitHub listing: %w", err)
-		}
-		if page == 1 {
-			res.firstPage = len(entries)
-		}
-		all = append(all, entries...)
-		if !resp.HasNext || len(entries) == 0 || stop != nil && stop(&entries[len(entries)-1]) {
-			return all, res, nil
-		}
-		if page == maxPages {
-			res.truncated = true
-			rp.p.logger.Warn("upstream listing truncated", "repo", rp.repo.Name, "path", path, "pages", maxPages)
-			return all, res, nil
-		}
-	}
-}
-
-func decodeArray[T any](raw json.RawMessage) ([]T, error) {
-	var out []T
-	err := json.Unmarshal(raw, &out)
-	return out, err
 }
 
 // floor is the earliest time at which an unknown object's event counts as
@@ -657,9 +569,9 @@ func (rp *repoPoll) done(date int64) {
 }
 
 // emit adds an event to the batch, filling in the common fields and cleaning
-// all text that came from GitHub.
+// all text that came from the forge.
 func (rp *repoPoll) emit(e domain.UpstreamEvent) {
-	e.Source = eventSourceGitHub
+	e.Source = rp.source
 	e.UpstreamRepo = rp.full
 	e.Result = cleanText(e.Result, maxPollNameLen)
 	e.Actor = cleanText(e.Actor, maxPollNameLen)

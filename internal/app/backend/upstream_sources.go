@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,7 +29,6 @@ const (
 	backfillPages    = 10
 	listPages        = 20
 	runPages         = 10
-	releasesPerPage  = 30
 
 	// GitHub timestamps have one-second resolution, so a review sent right
 	// after we looked may leave updated_at unchanged. Look again until the
@@ -47,21 +45,6 @@ const (
 	releaseWindow = 7 * 24 * time.Hour
 )
 
-type ghUser struct {
-	Login string `json:"login"`
-}
-
-func login(u *ghUser) string {
-	if u == nil {
-		return ""
-	}
-	return u.Login
-}
-
-type ghRepo struct {
-	FullName string `json:"full_name"`
-}
-
 func unix(t *time.Time) int64 {
 	if t == nil {
 		return 0
@@ -74,36 +57,18 @@ func fromUnix(sec int64) time.Time { return time.Unix(sec, 0).UTC() }
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 // headRepo names the repo a branch lives in. Our own repo is always reported
-// as upstream_repo, even if GitHub now spells or names it differently, so that
+// as upstream_repo, even if the forge now spells or names it differently, so that
 // readers can tell trunk from a fork by comparing the two.
-func (rp *repoPoll) headRepo(head, base *ghRepo) string {
-	if head == nil {
-		return ""
-	}
-	if strings.EqualFold(head.FullName, rp.full) || base != nil && head.FullName != "" && strings.EqualFold(head.FullName, base.FullName) {
+func (rp *repoPoll) headRepo(head, base string) string {
+	if strings.EqualFold(head, rp.full) || head != "" && strings.EqualFold(head, base) {
 		return rp.full
 	}
-	return head.FullName
+	return head
 }
 
 // ---------------------------------------------------------------------------
 // Issues
 // ---------------------------------------------------------------------------
-
-type ghIssue struct {
-	Number            int64           `json:"number"`
-	Title             string          `json:"title"`
-	State             string          `json:"state"`
-	StateReason       string          `json:"state_reason"`
-	HTMLURL           string          `json:"html_url"`
-	User              *ghUser         `json:"user"`
-	ClosedBy          *ghUser         `json:"closed_by"`
-	AuthorAssociation string          `json:"author_association"`
-	CreatedAt         time.Time       `json:"created_at"`
-	UpdatedAt         time.Time       `json:"updated_at"`
-	ClosedAt          *time.Time      `json:"closed_at"`
-	PullRequest       json.RawMessage `json:"pull_request"`
-}
 
 type issueState struct {
 	State    string `json:"state"`
@@ -111,22 +76,21 @@ type issueState struct {
 }
 
 func (rp *repoPoll) pollIssues(ctx context.Context) error {
-	q := url.Values{"sort": {"updated"}, "direction": {"desc"}}
-	pages := listPages
+	opts := domain.ForgeEventListOptions{MaxPages: listPages, Validator: rp.validator()}
 	if rp.first {
-		q.Set("state", "open")
-		pages = backfillPages
+		opts.OpenOnly, opts.MaxPages = true, backfillPages
 	} else {
-		q.Set("state", "all")
-		q.Set("since", fromUnix(rp.st.Cursor).Add(-pollOverlap).Format(time.RFC3339))
+		opts.Since = fromUnix(rp.st.Cursor).Add(-pollOverlap)
 	}
-	issues, res, err := list(ctx, rp, rp.path+"/issues", q, pages, decodeArray[ghIssue], nil)
+	issues, err := rp.forge.ListIssues(ctx, opts)
 	if err != nil {
 		return err
 	}
-	for _, is := range slices.Backward(issues) {
+	listed(rp, "issues", issues, opts.MaxPages)
+	date := issues.Date.Unix()
+	for _, is := range slices.Backward(issues.Entries) {
 		rp.st.Cursor = max(rp.st.Cursor, is.UpdatedAt.Unix())
-		if is.PullRequest != nil {
+		if is.PullRequest {
 			continue
 		}
 		if err := rp.issue(ctx, &is); err != nil {
@@ -134,13 +98,13 @@ func (rp *repoPoll) pollIssues(ctx context.Context) error {
 		}
 	}
 	if rp.first {
-		rp.st.Cursor = res.date
+		rp.st.Cursor = date
 	}
-	rp.done(res.date)
+	rp.done(date)
 	return nil
 }
 
-func (rp *repoPoll) issue(ctx context.Context, is *ghIssue) error {
+func (rp *repoPoll) issue(ctx context.Context, is *domain.ForgeEventIssue) error {
 	key := itoa(is.Number)
 	var prev issueState
 	known, err := rp.loadItem(ctx, itemIssue, key, &prev)
@@ -154,18 +118,18 @@ func (rp *repoPoll) issue(ctx context.Context, is *ghIssue) error {
 
 	emit := func(action string, at int64, actor, suffix string) {
 		rp.emit(domain.UpstreamEvent{
-			ID: "github:issue:" + key + ":" + action + suffix, Type: "issue", Action: action,
+			ID: rp.source + ":issue:" + key + ":" + action + suffix, Type: "issue", Action: action,
 			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: actor,
-			AuthorAssociation: is.AuthorAssociation, URL: is.HTMLURL, Title: is.Title, Number: is.Number,
+			AuthorAssociation: is.AuthorAssociation, URL: is.URL, Title: is.Title, Number: is.Number,
 		})
 	}
 	created, updated, floor := is.CreatedAt.Unix(), is.UpdatedAt.Unix(), rp.floor()
 	isNew := rp.first || !known && created >= floor
 	if isNew {
-		emit("opened", created, login(is.User), "")
+		emit("opened", created, is.Author, "")
 	}
 	if cur.State == stateOpen {
-		if known && prev.State == stateClosed || !known && !isNew && is.StateReason == "reopened" {
+		if known && prev.State == stateClosed || !known && !isNew && is.Reopened {
 			emit("reopened", updated, "", ":"+itoa(updated))
 		}
 	} else {
@@ -174,7 +138,7 @@ func (rp *repoPoll) issue(ctx context.Context, is *ghIssue) error {
 			emit("reopened", cur.ClosedAt, "", ":"+itoa(cur.ClosedAt))
 		}
 		if known || cur.ClosedAt >= floor {
-			emit("closed", cur.ClosedAt, login(is.ClosedBy), ":"+itoa(cur.ClosedAt))
+			emit("closed", cur.ClosedAt, is.ClosedBy, ":"+itoa(cur.ClosedAt))
 		}
 	}
 	return rp.saveItem(itemIssue, key, cur.State == stateOpen, cur)
@@ -183,29 +147,6 @@ func (rp *repoPoll) issue(ctx context.Context, is *ghIssue) error {
 // ---------------------------------------------------------------------------
 // Pull requests and reviews
 // ---------------------------------------------------------------------------
-
-type ghRef struct {
-	Ref  string  `json:"ref"`
-	SHA  string  `json:"sha"`
-	Repo *ghRepo `json:"repo"`
-}
-
-type ghPull struct {
-	Number            int64      `json:"number"`
-	Title             string     `json:"title"`
-	State             string     `json:"state"`
-	HTMLURL           string     `json:"html_url"`
-	User              *ghUser    `json:"user"`
-	MergedBy          *ghUser    `json:"merged_by"` // single-PR responses only
-	AuthorAssociation string     `json:"author_association"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-	ClosedAt          *time.Time `json:"closed_at"`
-	MergedAt          *time.Time `json:"merged_at"`
-	MergeCommitSHA    string     `json:"merge_commit_sha"`
-	Head              ghRef      `json:"head"`
-	Base              ghRef      `json:"base"`
-}
 
 type pullState struct {
 	State     string `json:"state"`
@@ -223,27 +164,24 @@ type pullState struct {
 func (s *pullState) active() bool { return s.State == stateOpen || s.ReviewsPending }
 
 func (rp *repoPoll) pollPullRequests(ctx context.Context) error {
-	q := url.Values{"sort": {"updated"}, "direction": {"desc"}}
 	floor := rp.floor()
-	pages := listPages
-	var stop func(*ghPull) bool
+	opts := domain.ForgeEventListOptions{MaxPages: listPages, Validator: rp.validator()}
 	if rp.first {
-		q.Set("state", "open")
-		pages = backfillPages
+		opts.OpenOnly, opts.MaxPages = true, backfillPages
 	} else {
-		q.Set("state", "all")
-		// This endpoint has no since parameter.
-		stop = func(pr *ghPull) bool { return pr.UpdatedAt.Unix() < floor }
+		opts.Since = fromUnix(floor)
 	}
-	pulls, res, err := list(ctx, rp, rp.path+"/pulls", q, pages, decodeArray[ghPull], stop)
+	pulls, err := rp.forge.ListPullRequests(ctx, opts)
 	if err != nil {
 		return err
 	}
+	listed(rp, "pull requests", pulls, opts.MaxPages)
+	date := pulls.Date.Unix()
 	if rp.first {
-		floor = res.date
-		rp.st.Incomplete = res.truncated
+		floor = date
+		rp.st.Incomplete = pulls.Truncated
 	}
-	for _, pr := range slices.Backward(pulls) {
+	for _, pr := range slices.Backward(pulls.Entries) {
 		if !rp.first && pr.UpdatedAt.Unix() < floor {
 			continue
 		}
@@ -251,11 +189,11 @@ func (rp *repoPoll) pollPullRequests(ctx context.Context) error {
 			return err
 		}
 	}
-	rp.done(res.date)
+	rp.done(date)
 	return nil
 }
 
-func (rp *repoPoll) pull(ctx context.Context, pr *ghPull, floor int64) error {
+func (rp *repoPoll) pull(ctx context.Context, pr *domain.ForgeEventPR, floor int64) error {
 	key := itoa(pr.Number)
 	var prev pullState
 	known, err := rp.loadItem(ctx, itemPull, key, &prev)
@@ -263,7 +201,7 @@ func (rp *repoPoll) pull(ctx context.Context, pr *ghPull, floor int64) error {
 		return err
 	}
 	cur := pullState{
-		State: pr.State, Head: pr.Head.SHA, ClosedAt: unix(pr.ClosedAt), UpdatedAt: pr.UpdatedAt.Unix(),
+		State: pr.State, Head: pr.HeadSHA, ClosedAt: unix(pr.ClosedAt), UpdatedAt: pr.UpdatedAt.Unix(),
 		Title: cleanText(pr.Title, maxPollTitleLen), ReviewsPending: !rp.first, ReviewsFrom: floor,
 	}
 	if known {
@@ -275,37 +213,37 @@ func (rp *repoPoll) pull(ctx context.Context, pr *ghPull, floor int64) error {
 
 	emit := func(action string, at int64, actor, sha, suffix string) {
 		rp.emit(domain.UpstreamEvent{
-			ID: "github:pr:" + key + ":" + action + suffix, Type: "pull_request", Action: action,
+			ID: rp.source + ":pr:" + key + ":" + action + suffix, Type: "pull_request", Action: action,
 			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: actor,
-			AuthorAssociation: pr.AuthorAssociation, URL: pr.HTMLURL, Title: pr.Title, Number: pr.Number,
-			CommitSHA: sha, Branch: pr.Head.Ref, HeadRepo: rp.headRepo(pr.Head.Repo, pr.Base.Repo),
-			TargetBranch: pr.Base.Ref,
+			AuthorAssociation: pr.AuthorAssociation, URL: pr.URL, Title: pr.Title, Number: pr.Number,
+			CommitSHA: sha, Branch: pr.SourceBranch, HeadRepo: rp.headRepo(pr.HeadRepo, pr.BaseRepo),
+			TargetBranch: pr.TargetBranch,
 		})
 	}
 	created := pr.CreatedAt.Unix()
 	isNew := rp.first || !known && created >= floor
 	if isNew {
-		emit("opened", created, login(pr.User), pr.Head.SHA, "")
+		emit("opened", created, pr.Author, pr.HeadSHA, "")
 	}
 	if known && prev.Head != cur.Head {
 		at := cur.UpdatedAt
 		if cur.ClosedAt != 0 {
 			at = min(at, cur.ClosedAt)
 		}
-		emit("updated", at, "", pr.Head.SHA, ":"+pr.Head.SHA+":"+itoa(cur.UpdatedAt))
+		emit("updated", at, "", pr.HeadSHA, ":"+pr.HeadSHA+":"+itoa(cur.UpdatedAt))
 	}
 	if cur.State == stateOpen {
 		// Every open PR is known from the first poll on, so an unknown one
 		// that existed at the last poll must have been closed then.
 		wasClosed := !known && !isNew && !rp.st.Incomplete && created < rp.st.SeenThrough-int64(pollOverlap/time.Second)
 		if known && prev.State == stateClosed || wasClosed {
-			emit("reopened", cur.UpdatedAt, "", pr.Head.SHA, ":"+itoa(cur.UpdatedAt))
+			emit("reopened", cur.UpdatedAt, "", pr.HeadSHA, ":"+itoa(cur.UpdatedAt))
 		}
 	} else if (known || cur.ClosedAt >= floor) && (prev.State != stateClosed || prev.ClosedAt != cur.ClosedAt) {
 		if prev.State == stateClosed {
-			emit("reopened", cur.ClosedAt, "", pr.Head.SHA, ":"+itoa(cur.ClosedAt))
+			emit("reopened", cur.ClosedAt, "", pr.HeadSHA, ":"+itoa(cur.ClosedAt))
 		}
-		if err := rp.pullClosed(ctx, pr, key, emit); err != nil {
+		if err := rp.pullClosed(ctx, pr, emit); err != nil {
 			return err
 		}
 	}
@@ -314,44 +252,31 @@ func (rp *repoPoll) pull(ctx context.Context, pr *ghPull, floor int64) error {
 
 // pullClosed emits merged or closed. Listings do not say who did it, so look
 // that up; without permission for the lookup the actor stays empty.
-func (rp *repoPoll) pullClosed(ctx context.Context, pr *ghPull, key string, emit func(action string, at int64, actor, sha, suffix string)) error {
+func (rp *repoPoll) pullClosed(ctx context.Context, pr *domain.ForgeEventPR, emit func(action string, at int64, actor, sha, suffix string)) error {
 	if pr.MergedAt != nil {
 		if !rp.first {
 			rp.merged = append(rp.merged, UpstreamMergedPR{
-				SourceBranch: pr.Head.Ref, TargetBranch: pr.Base.Ref, HeadSHA: pr.Head.SHA,
-				Fork: rp.headRepo(pr.Head.Repo, pr.Base.Repo) != rp.full, MergedAt: *pr.MergedAt,
+				SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadSHA: pr.HeadSHA,
+				Fork: rp.headRepo(pr.HeadRepo, pr.BaseRepo) != rp.full, MergedAt: *pr.MergedAt,
 			})
 		}
-		detail := ghPull{MergeCommitSHA: pr.MergeCommitSHA}
-		if _, err := rp.get(ctx, rp.path+"/pulls/"+key, nil, "", &detail); err != nil && !isDenied(err) {
+		mergedBy, sha, err := rp.forge.PullRequestMerge(ctx, pr.Number)
+		if err != nil && !isDenied(err) {
 			return err
 		}
-		emit("merged", pr.MergedAt.Unix(), login(detail.MergedBy), detail.MergeCommitSHA, "")
+		if sha == "" {
+			sha = pr.MergeSHA
+		}
+		emit("merged", pr.MergedAt.Unix(), mergedBy, sha, "")
 		return nil
 	}
-	var detail ghIssue
-	if _, err := rp.get(ctx, rp.path+"/issues/"+key, nil, "", &detail); err != nil && !isDenied(err) {
+	closedBy, err := rp.forge.IssueClosedBy(ctx, pr.Number)
+	if err != nil && !isDenied(err) {
 		return err
 	}
 	closed := unix(pr.ClosedAt)
-	emit("closed", closed, login(detail.ClosedBy), pr.Head.SHA, ":"+itoa(closed))
+	emit("closed", closed, closedBy, pr.HeadSHA, ":"+itoa(closed))
 	return nil
-}
-
-type ghReview struct {
-	ID                int64      `json:"id"`
-	User              *ghUser    `json:"user"`
-	State             string     `json:"state"`
-	HTMLURL           string     `json:"html_url"`
-	AuthorAssociation string     `json:"author_association"`
-	SubmittedAt       *time.Time `json:"submitted_at"`
-	CommitID          string     `json:"commit_id"`
-}
-
-var reviewResults = map[string]string{
-	"APPROVED":          "approved",
-	"CHANGES_REQUESTED": "changes_requested",
-	"COMMENTED":         "commented",
 }
 
 // pollReviews fetches reviews of the pull requests that changed.
@@ -382,40 +307,26 @@ func (rp *repoPoll) reviews(ctx context.Context, key string, pr *pullState) erro
 	if err != nil {
 		return err
 	}
-	var date time.Time
-	var reviews []ghReview
-	for page := 1; page <= listPages; page++ {
-		var entries []ghReview
-		q := url.Values{"per_page": {strconv.Itoa(githubPerPage)}, "page": {strconv.Itoa(page)}}
-		resp, err := rp.get(ctx, rp.path+"/pulls/"+key+"/reviews", q, "", &entries)
-		if isMissing(err) {
-			pr.ReviewsPending = false
-			return rp.saveItem(itemPull, key, pr.active(), pr)
-		}
-		if err != nil {
-			return err
-		}
-		if page == 1 {
-			date = resp.Date
-		}
-		reviews = append(reviews, entries...)
-		if !resp.HasNext {
-			break
-		}
+	reviews, date, err := rp.forge.ListReviews(ctx, number, listPages)
+	if isMissing(err) {
+		pr.ReviewsPending = false
+		return rp.saveItem(itemPull, key, pr.active(), pr)
+	}
+	if err != nil {
+		return err
 	}
 	for _, r := range reviews {
 		if r.SubmittedAt == nil || r.SubmittedAt.Unix() < pr.ReviewsFrom || slices.Contains(pr.SeenReviews, r.ID) {
 			continue
 		}
 		pr.SeenReviews = append(pr.SeenReviews, r.ID)
-		result, ok := reviewResults[r.State]
-		if !ok {
+		if r.Result == "" {
 			continue // dismissed before we saw its verdict
 		}
 		rp.emit(domain.UpstreamEvent{
-			ID: "github:review:" + itoa(r.ID), Type: "review", Action: "submitted", Result: result,
-			OccurredAt: *r.SubmittedAt, Actor: login(r.User), AuthorAssociation: r.AuthorAssociation,
-			URL: r.HTMLURL, Title: pr.Title, CommitSHA: r.CommitID, Number: number,
+			ID: rp.source + ":review:" + itoa(r.ID), Type: "review", Action: "submitted", Result: r.Result,
+			OccurredAt: *r.SubmittedAt, Actor: r.Author, AuthorAssociation: r.AuthorAssociation,
+			URL: r.URL, Title: pr.Title, CommitSHA: r.CommitSHA, Number: number,
 		})
 	}
 	pr.ReviewsPending = date.Sub(fromUnix(pr.UpdatedAt)) < reviewSettle
@@ -426,58 +337,6 @@ func (rp *repoPoll) reviews(ctx context.Context, key string, pr *pullState) erro
 // Workflow runs and the overall CI result
 // ---------------------------------------------------------------------------
 
-type ghRun struct {
-	ID              int64     `json:"id"`
-	WorkflowID      int64     `json:"workflow_id"`
-	Name            string    `json:"name"`
-	Path            string    `json:"path"`
-	Event           string    `json:"event"`
-	Status          string    `json:"status"`
-	Conclusion      string    `json:"conclusion"`
-	RunAttempt      int64     `json:"run_attempt"`
-	HTMLURL         string    `json:"html_url"`
-	HeadBranch      string    `json:"head_branch"`
-	HeadSHA         string    `json:"head_sha"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	RunStartedAt    time.Time `json:"run_started_at"`
-	Actor           *ghUser   `json:"actor"`
-	TriggeringActor *ghUser   `json:"triggering_actor"`
-	HeadRepository  *ghRepo   `json:"head_repository"`
-	Repository      *ghRepo   `json:"repository"`
-}
-
-func (r *ghRun) name() string {
-	if r.Name != "" {
-		return r.Name
-	}
-	return r.Path
-}
-
-// finished is false for runs awaiting approval: GitHub reports those as
-// completed with conclusion action_required, then runs the same attempt.
-func (r *ghRun) finished() bool {
-	return r.Status == "completed" && r.Conclusion != "action_required"
-}
-
-func (r *ghRun) started() bool {
-	return r.finished() && r.Conclusion != "skipped" || r.Status == "in_progress"
-}
-
-func (r *ghRun) startedAt() int64 {
-	if r.RunStartedAt.IsZero() {
-		return r.CreatedAt.Unix()
-	}
-	return r.RunStartedAt.Unix()
-}
-
-func (r *ghRun) actor() string {
-	if a := login(r.TriggeringActor); a != "" {
-		return a
-	}
-	return login(r.Actor)
-}
-
 func failedConclusion(c string) bool {
 	return c == "failure" || c == "timed_out" || c == "startup_failure"
 }
@@ -485,16 +344,15 @@ func failedConclusion(c string) bool {
 // isRelease reports whether r is a run of the repo's release workflow, which
 // may be named by its name or file name. Runs for pull requests and forks
 // only test that workflow; they never release.
-func (rp *repoPoll) isRelease(r *ghRun) bool {
+func (rp *repoPoll) isRelease(r *domain.ForgeEventRun) bool {
 	wf := rp.repo.UpstreamReleaseWorkflow
 	if wf == "" {
 		wf = domain.DefaultUpstreamReleaseWorkflow
 	}
-	file, _, _ := strings.Cut(r.Path, "@")
-	if !strings.EqualFold(r.Name, wf) && !strings.HasSuffix(file, "/"+wf) {
+	if !strings.EqualFold(r.WorkflowName, wf) && !strings.HasSuffix(r.WorkflowFile, "/"+wf) {
 		return false
 	}
-	return rp.headRepo(r.HeadRepository, r.Repository) == rp.full && !strings.HasPrefix(r.Event, "pull_request")
+	return rp.headRepo(r.HeadRepo, r.Repo) == rp.full && !r.ForPullRequest
 }
 
 type runState struct {
@@ -605,29 +463,22 @@ func (c *commitState) trim() {
 	}
 }
 
-func decodeRuns(raw json.RawMessage) ([]ghRun, error) {
-	var out struct {
-		WorkflowRuns []ghRun `json:"workflow_runs"`
-	}
-	err := json.Unmarshal(raw, &out)
-	return out.WorkflowRuns, err
-}
-
 func (rp *repoPoll) pollWorkflowRuns(ctx context.Context) error {
 	floor := rp.floor()
 	pages := runPages
 	if rp.first {
 		pages = 1
 	}
-	runs, res, err := list(ctx, rp, rp.path+"/actions/runs", url.Values{"exclude_pull_requests": {"true"}}, pages,
-		decodeRuns, func(r *ghRun) bool { return r.CreatedAt.Unix() < floor })
+	list, err := rp.forge.ListRuns(ctx, domain.ForgeEventListOptions{Since: fromUnix(floor), MaxPages: pages, Validator: rp.validator()})
 	if err != nil {
 		return err
 	}
-	if !res.notModified {
+	listed(rp, "runs", list, pages)
+	runs, date := list.Entries, list.Date.Unix()
+	if !list.NotModified {
 		rp.st.PageFloor = 0
-		if res.hasMore && res.firstPage > 0 {
-			rp.st.PageFloor = runs[res.firstPage-1].CreatedAt.Unix()
+		if list.HasMore && list.FirstPage > 0 {
+			rp.st.PageFloor = runs[list.FirstPage-1].CreatedAt.Unix()
 		}
 	}
 
@@ -647,20 +498,20 @@ func (rp *repoPoll) pollWorkflowRuns(ctx context.Context) error {
 	}
 
 	// Group the listed runs by commit, skipping commits that are history.
-	listed := make(map[int64]bool, len(runs))
-	groups := make(map[string][]*ghRun)
+	seen := make(map[int64]bool, len(runs))
+	groups := make(map[string][]*domain.ForgeEventRun)
 	recent := make(map[int64]bool)
 	var keys []string
 	for i := range runs {
 		r := &runs[i]
-		if listed[r.ID] {
+		if seen[r.ID] {
 			continue // moved between pages while we read them
 		}
-		listed[r.ID] = true
-		if rp.first && len(listed) <= backfillRuns {
+		seen[r.ID] = true
+		if rp.first && len(seen) <= backfillRuns {
 			recent[r.ID] = true
 		}
-		key := commitKey(rp.headRepo(r.HeadRepository, r.Repository), r.HeadBranch, r.HeadSHA)
+		key := commitKey(rp.headRepo(r.HeadRepo, r.Repo), r.Branch, r.SHA)
 		if groups[key] == nil {
 			keys = append(keys, key)
 		}
@@ -676,15 +527,15 @@ func (rp *repoPoll) pollWorkflowRuns(ctx context.Context) error {
 				return err
 			}
 			if !known {
-				relevant := slices.ContainsFunc(group, func(r *ghRun) bool {
-					return recent[r.ID] || !rp.first && max(r.startedAt(), r.UpdatedAt.Unix()) >= floor
+				relevant := slices.ContainsFunc(group, func(r *domain.ForgeEventRun) bool {
+					return recent[r.ID] || !rp.first && max(r.StartedAt.Unix(), r.UpdatedAt.Unix()) >= floor
 				})
 				if !relevant {
 					continue
 				}
 				c = &commitState{
-					HeadRepo: rp.headRepo(group[0].HeadRepository, group[0].Repository),
-					Branch:   group[0].HeadBranch, SHA: group[0].HeadSHA,
+					HeadRepo: rp.headRepo(group[0].HeadRepo, group[0].Repo),
+					Branch:   group[0].Branch, SHA: group[0].SHA,
 					Runs: make(map[int64]*runState),
 				}
 			}
@@ -697,13 +548,13 @@ func (rp *repoPoll) pollWorkflowRuns(ctx context.Context) error {
 		}
 	}
 
-	if err := rp.strayRuns(ctx, commits, listed, res.notModified, floor); err != nil {
+	if err := rp.strayRuns(ctx, commits, seen, list.NotModified, floor); err != nil {
 		return err
 	}
 
 	for _, key := range slices.Sorted(maps.Keys(commits)) {
 		c := commits[key]
-		rp.settle(key, c, res.date)
+		rp.settle(key, c, date)
 		if c.dirty {
 			c.trim()
 			if err := rp.saveItem(itemCommit, key, c.pending, c); err != nil {
@@ -711,26 +562,25 @@ func (rp *repoPoll) pollWorkflowRuns(ctx context.Context) error {
 			}
 		}
 	}
-	rp.done(res.date)
+	rp.done(date)
 	return nil
 }
 
 // run merges one listed run into its commit and emits its events.
-func (rp *repoPoll) run(ctx context.Context, c *commitState, r *ghRun, floor int64, backfill bool) error {
-	attempt := max(r.RunAttempt, 1)
+func (rp *repoPoll) run(ctx context.Context, c *commitState, r *domain.ForgeEventRun, floor int64, backfill bool) error {
 	prev := c.Runs[r.ID]
-	if prev != nil && (attempt < prev.Attempt || r.UpdatedAt.Unix() < prev.UpdatedAt) {
+	if prev != nil && (r.Attempt < prev.Attempt || r.UpdatedAt.Unix() < prev.UpdatedAt) {
 		return nil // an older answer than the one we have
 	}
 	cur := &runState{
-		Attempt: attempt, WorkflowID: r.WorkflowID, Name: cleanText(r.name(), maxPollNameLen), URL: r.HTMLURL,
+		Attempt: r.Attempt, WorkflowID: r.WorkflowID, Name: cleanText(r.Title, maxPollNameLen), URL: r.URL,
 		CreatedAt: r.CreatedAt.Unix(), UpdatedAt: r.UpdatedAt.Unix(),
-		Started: r.started(), Finished: r.finished(),
+		Started: r.Started, Finished: r.Finished,
 	}
 	if cur.Finished {
 		cur.Result = r.Conclusion
 	}
-	same := prev != nil && prev.Attempt == attempt
+	same := prev != nil && prev.Attempt == r.Attempt
 	if same && prev.Started == cur.Started && prev.Finished == cur.Finished && prev.Result == cur.Result {
 		if prev.WorkflowID == 0 && cur.WorkflowID != 0 {
 			// Stored by an older version. Not a change, so the commit's
@@ -750,13 +600,13 @@ func (rp *repoPoll) run(ctx context.Context, c *commitState, r *ghRun, floor int
 	}
 	emit := func(action, result string, at int64) {
 		rp.emit(domain.UpstreamEvent{
-			ID:   fmt.Sprintf("github:run:%d:%d:%s", r.ID, attempt, action),
+			ID:   fmt.Sprintf("%s:run:%d:%d:%s", rp.source, r.ID, r.Attempt, action),
 			Type: "workflow_run", Action: action, Result: result,
-			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: r.actor(), URL: r.HTMLURL, Title: r.name(),
-			CommitSHA: r.HeadSHA, Branch: r.HeadBranch, HeadRepo: c.HeadRepo, RunID: r.ID, RunAttempt: attempt,
+			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: r.Actor, URL: r.URL, Title: r.Title,
+			CommitSHA: r.SHA, Branch: r.Branch, HeadRepo: c.HeadRepo, RunID: r.ID, RunAttempt: r.Attempt,
 		})
 	}
-	if at := r.startedAt(); cur.Started && !(same && prev.Started) && wanted(at) {
+	if at := r.StartedAt.Unix(); cur.Started && !(same && prev.Started) && wanted(at) {
 		emit("started", "", at)
 	}
 	if at := r.UpdatedAt.Unix(); cur.Finished && !(same && prev.Finished) && wanted(at) {
@@ -783,8 +633,7 @@ func (rp *repoPoll) strayRuns(ctx context.Context, commits map[string]*commitSta
 				now-r.CheckedAt < int64(strayRunRetry/time.Second) {
 				continue
 			}
-			var run ghRun
-			_, err := rp.get(ctx, rp.path+"/actions/runs/"+itoa(id), url.Values{"exclude_pull_requests": {"true"}}, "", &run)
+			run, err := rp.forge.GetRun(ctx, id)
 			if isMissing(err) {
 				delete(c.Runs, id)
 				c.changed, c.dirty = true, true
@@ -795,7 +644,7 @@ func (rp *repoPoll) strayRuns(ctx context.Context, commits map[string]*commitSta
 			}
 			r.CheckedAt = now
 			c.dirty = true
-			if err := rp.run(ctx, c, &run, floor, false); err != nil {
+			if err := rp.run(ctx, c, run, floor, false); err != nil {
 				return err
 			}
 			c.Runs[id].CheckedAt = now
@@ -836,7 +685,7 @@ func (rp *repoPoll) settle(key string, c *commitState, date int64) {
 		}
 	}
 	rp.emit(domain.UpstreamEvent{
-		ID: fmt.Sprintf("github:ci:%s:%d", key, c.Emitted), Type: "ci", Action: "completed", Result: result,
+		ID: fmt.Sprintf("%s:ci:%s:%d", rp.source, key, c.Emitted), Type: "ci", Action: "completed", Result: result,
 		OccurredAt: fromUnix(c.lastUpdate()), Backfill: rp.first, URL: link, Title: strings.Join(names, ", "),
 		CommitSHA: c.SHA, Branch: c.Branch, HeadRepo: c.HeadRepo,
 	})
@@ -845,16 +694,6 @@ func (rp *repoPoll) settle(key string, c *commitState, date int64) {
 // ---------------------------------------------------------------------------
 // Releases
 // ---------------------------------------------------------------------------
-
-type ghRelease struct {
-	ID          int64      `json:"id"`
-	TagName     string     `json:"tag_name"`
-	Name        string     `json:"name"`
-	HTMLURL     string     `json:"html_url"`
-	Draft       bool       `json:"draft"`
-	Author      *ghUser    `json:"author"`
-	PublishedAt *time.Time `json:"published_at"`
-}
 
 type releaseState struct {
 	Tag         string `json:"tag"`
@@ -872,12 +711,13 @@ type releaseState struct {
 }
 
 func (rp *repoPoll) pollReleases(ctx context.Context) error {
-	releases, res, err := list(ctx, rp, rp.path+"/releases", url.Values{"per_page": {strconv.Itoa(releasesPerPage)}}, 1, decodeArray[ghRelease], func(*ghRelease) bool { return true })
+	list, err := rp.forge.ListReleases(ctx, rp.validator())
 	if err != nil {
 		return err
 	}
-	releases = slices.DeleteFunc(releases, func(r ghRelease) bool { return r.Draft || r.PublishedAt == nil })
-	sort.SliceStable(releases, func(i, j int) bool { return releases[i].PublishedAt.After(*releases[j].PublishedAt) })
+	rp.st.ETag, rp.st.ETagURL = list.Validator.ETag, list.Validator.Request
+	releases, date := list.Entries, list.Date.Unix()
+	sort.SliceStable(releases, func(i, j int) bool { return releases[i].PublishedAt.After(releases[j].PublishedAt) })
 	if rp.first && len(releases) > backfillReleases {
 		releases = releases[:backfillReleases]
 	}
@@ -895,31 +735,31 @@ func (rp *repoPoll) pollReleases(ctx context.Context) error {
 		if known {
 			continue
 		}
-		sha, err := rp.resolveTag(ctx, r.TagName)
+		sha, err := rp.forge.TagCommit(ctx, r.Tag)
 		if err != nil && !isDenied(err) {
 			return err
 		}
 		title := r.Name
 		if title == "" {
-			title = r.TagName
+			title = r.Tag
 		}
 		st := &releaseState{
-			Tag: r.TagName, SHA: sha, Title: cleanText(title, maxPollTitleLen), URL: r.HTMLURL,
-			Actor: login(r.Author), PublishedAt: published,
+			Tag: r.Tag, SHA: sha, Title: cleanText(title, maxPollTitleLen), URL: r.URL,
+			Actor: r.Author, PublishedAt: published,
 		}
 		if rp.first {
-			st.HistoryUntil = res.date
+			st.HistoryUntil = date
 		}
 		rp.emit(domain.UpstreamEvent{
-			ID: "github:release:" + key + ":published", Type: "release", Action: "published",
-			OccurredAt: *r.PublishedAt, Backfill: rp.first, Actor: st.Actor, URL: st.URL, Title: st.Title,
+			ID: rp.source + ":release:" + key + ":published", Type: "release", Action: "published",
+			OccurredAt: r.PublishedAt, Backfill: rp.first, Actor: st.Actor, URL: st.URL, Title: st.Title,
 			CommitSHA: st.SHA, Tag: st.Tag,
 		})
 		if err := rp.saveItem(itemRelease, key, true, st); err != nil {
 			return err
 		}
 	}
-	rp.done(res.date)
+	rp.done(date)
 	return nil
 }
 
@@ -959,7 +799,7 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 		return true, nil
 	}
 	if st.SHA == "" {
-		st.SHA, err = rp.resolveTag(ctx, st.Tag)
+		st.SHA, err = rp.forge.TagCommit(ctx, st.Tag)
 		if isMissing(err) {
 			return false, nil
 		}
@@ -967,31 +807,26 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 			return false, err
 		}
 	}
-	q := url.Values{"head_sha": {st.SHA}, "per_page": {strconv.Itoa(githubPerPage)}, "exclude_pull_requests": {"true"}}
-	etagURL := q.Encode()
-	if st.ETagURL != etagURL || st.Workflow != rp.repo.UpstreamReleaseWorkflow {
-		st.ETag = ""
+	v := domain.ForgeValidator{ETag: st.ETag, Request: st.ETagURL}
+	if st.Workflow != rp.repo.UpstreamReleaseWorkflow {
+		v = domain.ForgeValidator{}
 	}
-	var raw json.RawMessage
-	resp, err := rp.get(ctx, rp.path+"/actions/runs", q, st.ETag, &raw)
+	list, err := rp.forge.ListCommitRuns(ctx, st.SHA, v)
 	if err != nil {
 		return false, err
 	}
-	if resp.NotModified {
+	if list.NotModified {
 		return false, nil
 	}
-	st.ETag, st.ETagURL, st.Workflow = resp.ETag, etagURL, rp.repo.UpstreamReleaseWorkflow
-	runs, err := decodeRuns(raw)
-	if err != nil {
-		return false, fmt.Errorf("decode release runs: %w", err)
-	}
+	st.ETag, st.ETagURL, st.Workflow = list.Validator.ETag, list.Validator.Request, rp.repo.UpstreamReleaseWorkflow
+	runs := list.Entries
 
 	// The newest run for this tag that was not skipped decides. A run for
 	// another tag on the same commit is reported by run under that tag.
-	var run *ghRun
+	var run *domain.ForgeEventRun
 	for i := range runs {
 		r := &runs[i]
-		if r.HeadSHA != st.SHA || !rp.isRelease(r) || r.Conclusion == "skipped" {
+		if r.SHA != st.SHA || !rp.isRelease(r) || r.Conclusion == "skipped" {
 			continue
 		}
 		if tag, err := rp.tagOf(ctx, r); err != nil {
@@ -1006,15 +841,15 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 	if run == nil {
 		return rp.sharedReady(ctx, key, st, runs)
 	}
-	if !run.finished() {
+	if !run.Finished {
 		return false, nil
 	}
 	history := run.UpdatedAt.Unix() <= st.HistoryUntil
-	attempt := max(run.RunAttempt, 1)
+	attempt := run.Attempt
 	switch {
 	case run.Conclusion == "success":
 		rp.emit(domain.UpstreamEvent{
-			ID: "github:release:" + key + ":ready", Type: "release", Action: "ready",
+			ID: rp.source + ":release:" + key + ":ready", Type: "release", Action: "ready",
 			OccurredAt: fromUnix(max(run.UpdatedAt.Unix(), st.PublishedAt)), Backfill: history, Actor: st.Actor,
 			URL: st.URL, Title: st.Title, CommitSHA: st.SHA, Tag: st.Tag, RunID: run.ID, RunAttempt: attempt,
 		})
@@ -1035,7 +870,7 @@ func (rp *repoPoll) releaseRun(ctx context.Context, key string, st *releaseState
 // makes v*, another witness-v*). Whichever workflow made the release, it is
 // complete once the release run and all runs started with it have succeeded.
 // The event names no run, because the right one is not known.
-func (rp *repoPoll) sharedReady(ctx context.Context, key string, st *releaseState, runs []ghRun) (done bool, err error) {
+func (rp *repoPoll) sharedReady(ctx context.Context, key string, st *releaseState, runs []domain.ForgeEventRun) (done bool, err error) {
 	tags, err := rp.tagsOn(ctx, st.SHA)
 	if err != nil {
 		return false, err
@@ -1050,78 +885,50 @@ func (rp *repoPoll) sharedReady(ctx context.Context, key string, st *releaseStat
 		return false, nil
 	}
 
-	newer := func(a, b *ghRun) bool {
+	newer := func(a, b *domain.ForgeEventRun) bool {
 		return b == nil || a.CreatedAt.After(b.CreatedAt) || a.CreatedAt.Equal(b.CreatedAt) && a.ID > b.ID
 	}
 	// A run started by a tag built that tag, so it says nothing about others.
-	var release *ghRun
+	var release *domain.ForgeEventRun
 	for i := range runs {
 		r := &runs[i]
-		if r.HeadSHA == st.SHA && rp.isRelease(r) && r.Conclusion != "skipped" &&
-			!slices.Contains(tags, r.HeadBranch) && newer(r, release) {
+		if r.SHA == st.SHA && rp.isRelease(r) && r.Conclusion != "skipped" &&
+			!slices.Contains(tags, r.Branch) && newer(r, release) {
 			release = r
 		}
 	}
-	if release == nil || !release.finished() || release.Conclusion != "success" {
+	if release == nil || !release.Finished || release.Conclusion != "success" {
 		return false, nil
 	}
 	// The newest run of each workflow counts, so a new run can replace a failed one.
-	newest := map[int64]*ghRun{}
+	newest := map[int64]*domain.ForgeEventRun{}
 	for i := range runs {
 		r := &runs[i]
-		if r.HeadSHA == st.SHA && r.Event == release.Event && r.HeadBranch == release.HeadBranch && newer(r, newest[r.WorkflowID]) {
+		if r.SHA == st.SHA && r.Trigger == release.Trigger && r.Branch == release.Branch && newer(r, newest[r.WorkflowID]) {
 			newest[r.WorkflowID] = r
 		}
 	}
 	at := max(release.UpdatedAt.Unix(), st.PublishedAt)
 	for _, r := range newest {
-		if !r.finished() || r.Conclusion != "success" && r.Conclusion != "skipped" && r.Conclusion != "neutral" {
+		if !r.Finished || r.Conclusion != "success" && r.Conclusion != "skipped" && r.Conclusion != "neutral" {
 			return false, nil
 		}
 		at = max(at, r.UpdatedAt.Unix())
 	}
 	rp.emit(domain.UpstreamEvent{
-		ID: "github:release:" + key + ":ready", Type: "release", Action: "ready",
+		ID: rp.source + ":release:" + key + ":ready", Type: "release", Action: "ready",
 		OccurredAt: fromUnix(at), Backfill: at <= st.HistoryUntil, Actor: st.Actor,
 		URL: st.URL, Title: st.Title, CommitSHA: st.SHA, Tag: st.Tag,
 	})
 	return true, nil
 }
 
-func (rp *repoPoll) releaseFailed(r *ghRun, tag string, backfill bool) {
-	attempt := max(r.RunAttempt, 1)
+func (rp *repoPoll) releaseFailed(r *domain.ForgeEventRun, tag string, backfill bool) {
 	rp.emit(domain.UpstreamEvent{
-		ID: fmt.Sprintf("github:release_run:%d:%d:failed", r.ID, attempt), Type: "release", Action: "failed",
-		OccurredAt: r.UpdatedAt, Backfill: backfill, Actor: r.actor(), URL: r.HTMLURL, Title: r.name(),
-		CommitSHA: r.HeadSHA, Tag: tag, RunID: r.ID, RunAttempt: attempt,
+		ID: fmt.Sprintf("%s:release_run:%d:%d:failed", rp.source, r.ID, r.Attempt), Type: "release", Action: "failed",
+		OccurredAt: r.UpdatedAt, Backfill: backfill, Actor: r.Actor, URL: r.URL, Title: r.Title,
+		CommitSHA: r.SHA, Tag: tag, RunID: r.ID, RunAttempt: r.Attempt,
 	})
-}
-
-// resolveTag returns the commit a tag points to, following annotated tags.
-// The commits endpoint rejects the tags/NAME form for those.
-func (rp *repoPoll) resolveTag(ctx context.Context, tag string) (string, error) {
-	parts := strings.Split(tag, "/")
-	for i := range parts {
-		parts[i] = url.PathEscape(parts[i])
-	}
-	type object struct {
-		Object struct {
-			Type string `json:"type"`
-			SHA  string `json:"sha"`
-		} `json:"object"`
-	}
-	path := rp.path + "/git/ref/tags/" + strings.Join(parts, "/")
-	for range 5 {
-		var o object
-		if _, err := rp.get(ctx, path, nil, "", &o); err != nil {
-			return "", err
-		}
-		if o.Object.Type != "tag" {
-			return o.Object.SHA, nil
-		}
-		path = rp.path + "/git/tags/" + url.PathEscape(o.Object.SHA)
-	}
-	return "", fmt.Errorf("tag %q is nested too deeply", tag)
 }
 
 // publicTag reports whether the release workflow makes tag: it matches the
@@ -1135,13 +942,13 @@ func (rp *repoPoll) publicTag(tag string) bool {
 // the run, or else the only public tag on its commit. It is empty if the run
 // failed before tagging, or if several public tags leave it unclear. Both
 // paths that report a failed run use it, so they agree on the tag.
-func (rp *repoPoll) tagOf(ctx context.Context, r *ghRun) (string, error) {
-	tags, err := rp.tagsOn(ctx, r.HeadSHA)
+func (rp *repoPoll) tagOf(ctx context.Context, r *domain.ForgeEventRun) (string, error) {
+	tags, err := rp.tagsOn(ctx, r.SHA)
 	if err != nil {
 		return "", err
 	}
-	if r.HeadBranch != "" && slices.Contains(tags, r.HeadBranch) {
-		return r.HeadBranch, nil
+	if r.Branch != "" && slices.Contains(tags, r.Branch) {
+		return r.Branch, nil
 	}
 	found := ""
 	for _, t := range tags {
@@ -1156,35 +963,15 @@ func (rp *repoPoll) tagOf(ctx context.Context, r *ghRun) (string, error) {
 	return found, nil
 }
 
-// tagsOn lists the tags on a commit, once per poll.
+// tagsOn lists the tags on a commit, once per poll. Without permission to list
+// them all, it returns those it could read.
 func (rp *repoPoll) tagsOn(ctx context.Context, sha string) ([]string, error) {
 	if tags, ok := rp.tags[sha]; ok {
 		return tags, nil
 	}
-	tags := []string{}
-	for page := 1; page <= 3; page++ {
-		var list []struct {
-			Name   string `json:"name"`
-			Commit struct {
-				SHA string `json:"sha"`
-			} `json:"commit"`
-		}
-		q := url.Values{"per_page": {strconv.Itoa(githubPerPage)}, "page": {strconv.Itoa(page)}}
-		resp, err := rp.get(ctx, rp.path+"/tags", q, "", &list)
-		if err != nil {
-			if isDenied(err) {
-				break
-			}
-			return nil, err
-		}
-		for _, t := range list {
-			if t.Commit.SHA == sha && !slices.Contains(tags, t.Name) {
-				tags = append(tags, t.Name)
-			}
-		}
-		if !resp.HasNext {
-			break
-		}
+	tags, err := rp.forge.CommitTags(ctx, sha)
+	if err != nil && !isDenied(err) {
+		return nil, err
 	}
 	rp.tags[sha] = tags
 	return tags, nil

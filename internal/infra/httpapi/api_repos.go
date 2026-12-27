@@ -16,7 +16,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -202,7 +201,7 @@ func createUpstreamRepo(w http.ResponseWriter, r *http.Request, be *backend.Back
 }
 
 func writeCreateUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, domain.ErrForgeRepoExists), errors.Is(err, domain.ErrRepoExist):

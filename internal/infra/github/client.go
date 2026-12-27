@@ -22,6 +22,8 @@ import (
 )
 
 const (
+	displayName = "GitHub"
+
 	// DefaultBaseURL is the REST API of github.com.
 	DefaultBaseURL = "https://api.github.com"
 
@@ -61,21 +63,30 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("GitHub API returned %d: %s", e.Status, e.Message)
 }
 
-// Unwrap makes every 5xx answer a *domain.ForgeUnavailableError.
+// Unwrap makes every 5xx answer a *domain.ForgeUnavailableError and a refusal
+// a *domain.ForgeRefusedError.
 func (e *StatusError) Unwrap() error {
+	refused := func(reason domain.ForgeRefusal) error {
+		return &domain.ForgeRefusedError{Forge: displayName, Reason: reason}
+	}
+	switch e.Status {
+	case http.StatusUnauthorized:
+		return refused(domain.ForgeRefusedToken)
+	case http.StatusForbidden:
+		return refused(domain.ForgeRefusedAccess)
+	case http.StatusNotFound, http.StatusGone:
+		return refused(domain.ForgeRefusedMissing)
+	case http.StatusUnprocessableEntity:
+		return refused(domain.ForgeRefusedInvalid)
+	}
 	if e.Status < http.StatusInternalServerError {
 		return nil
 	}
-	return &domain.ForgeUnavailableError{Forge: "GitHub", Status: e.Status}
+	return &domain.ForgeUnavailableError{Forge: displayName, Status: e.Status}
 }
 
-// RateLimitError means no request may be made with this token before Until.
-type RateLimitError struct {
-	Until time.Time
-}
-
-func (e *RateLimitError) Error() string {
-	return "GitHub API rate limit: paused until " + e.Until.UTC().Format(time.RFC3339)
+func rateLimited(until time.Time) error {
+	return &domain.ForgeRateLimitError{Forge: displayName, Until: until}
 }
 
 // Config configures a Client.
@@ -483,10 +494,10 @@ func (c *Client) admit(key [sha256.Size]byte) error {
 	}
 	now := c.now()
 	if now.Before(b.blockedUntil) {
-		return &RateLimitError{Until: b.blockedUntil}
+		return rateLimited(b.blockedUntil)
 	}
 	if b.limit > 0 && now.Before(b.reset) && b.remaining <= b.limit/20 {
-		return &RateLimitError{Until: b.reset}
+		return rateLimited(b.reset)
 	}
 	return nil
 }
@@ -531,7 +542,7 @@ func (c *Client) record(key [sha256.Size]byte, resp *http.Response, message stri
 		until = b.reset
 	}
 	b.blockedUntil = until
-	return &RateLimitError{Until: until}
+	return rateLimited(until)
 }
 
 // Slowdown returns how many times slower than normal to poll with token,

@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/github"
 )
 
 const (
@@ -52,7 +51,7 @@ func writePRError(w http.ResponseWriter, status int, code string, err error, ext
 // writeForgePRError maps pull request errors to statuses and codes. Missing
 // token permissions are 424 Failed Dependency and name the permission.
 func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	var mismatch *domain.ForgePRHeadMismatchError
 	var merged *domain.ForgePRAlreadyMergedError
 	switch {

@@ -683,7 +683,7 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 		if err := tx.UpdateRepo(ctx, repo); err != nil {
 			return err
 		}
-		if !sameGitHubRepo(oldURL, repo.UpstreamURL) {
+		if !sameForgeRepo(oldURL, repo.UpstreamURL) {
 			// Another repository's events do not continue this feed.
 			if err := tx.DeleteUpstreamFeed(ctx, repo.ID); err != nil {
 				return err

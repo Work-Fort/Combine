@@ -265,7 +265,7 @@ func (d *Backend) readForgeCIState(k ForgeCIStateKey) {
 		if err != nil {
 			return nil, err
 		}
-		ci, err := d.forgeCI()
+		ci, err := d.forgeCI(ref)
 		if err != nil {
 			return nil, err
 		}

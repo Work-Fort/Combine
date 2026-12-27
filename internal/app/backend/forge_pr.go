@@ -93,8 +93,8 @@ type ForgePRMergeOutput struct {
 }
 
 // forgePRs returns the pull request part of the forge adapter.
-func (d *Backend) forgePRs() (domain.ForgePRs, error) {
-	f, err := d.forge()
+func (d *Backend) forgePRs(ref domain.ForgeRepoRef) (domain.ForgePRs, error) {
+	f, err := d.forge(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (d *Backend) forgePRContext(ctx context.Context, name string) (*domain.Repo
 	if err != nil {
 		return nil, ref, nil, err
 	}
-	prs, err := d.forgePRs()
+	prs, err := d.forgePRs(ref)
 	if err != nil {
 		return nil, ref, nil, err
 	}
@@ -370,7 +370,7 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 // forgeDefaultBranch returns the default branch of a repository on the forge, or
 // "" if it can't be read.
 func (d *Backend) forgeDefaultBranch(ctx context.Context, ref domain.ForgeRepoRef) string {
-	f, err := d.forge()
+	f, err := d.forge(ref)
 	if err != nil {
 		return ""
 	}

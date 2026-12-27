@@ -59,6 +59,45 @@ func Unsupported(forge, feature string) error {
 	return &UnsupportedError{Forge: forge, Feature: feature}
 }
 
+// ForgeRateLimitError means the forge takes no request with this token before
+// Until.
+type ForgeRateLimitError struct {
+	// Forge is the forge's display name, e.g. "GitHub".
+	Forge string
+	Until time.Time
+}
+
+func (e *ForgeRateLimitError) Error() string {
+	return e.Forge + " API rate limit: paused until " + e.Until.UTC().Format(time.RFC3339)
+}
+
+// ForgeRefusal is why a forge refused a request.
+type ForgeRefusal string
+
+// The reasons of a ForgeRefusedError.
+const (
+	// ForgeRefusedToken means the forge does not accept the token.
+	ForgeRefusedToken ForgeRefusal = "unauthorized"
+	// ForgeRefusedAccess means the token may not do this.
+	ForgeRefusedAccess ForgeRefusal = "forbidden"
+	// ForgeRefusedMissing means there is no such object, or it is hidden.
+	ForgeRefusedMissing ForgeRefusal = "not_found"
+	// ForgeRefusedInvalid means the forge cannot process the request.
+	ForgeRefusedInvalid ForgeRefusal = "invalid"
+)
+
+// ForgeRefusedError is a forge's refusal of a request. If the forge itself
+// failed, the error is a ForgeUnavailableError.
+type ForgeRefusedError struct {
+	// Forge is the forge's display name, e.g. "GitHub".
+	Forge  string
+	Reason ForgeRefusal
+}
+
+func (e *ForgeRefusedError) Error() string {
+	return fmt.Sprintf("%s refused the request: %s", e.Forge, e.Reason)
+}
+
 // ForgeRepoRef names a repository on a forge.
 type ForgeRepoRef struct {
 	// Host is the forge's web host, e.g. github.com.
