@@ -26,6 +26,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/infra/bundlefiles"
 )
 
 const (
@@ -42,6 +43,7 @@ func sum(s string) string {
 type env struct {
 	*testing.T
 	svc   *Service
+	disk  bundlefiles.Dir
 	store domain.Store
 	logs  *bytes.Buffer
 	mu    sync.Mutex
@@ -67,7 +69,8 @@ func onStores(t *testing.T, fn func(e *env)) {
 			logs := &bytes.Buffer{}
 			logger := log.NewWithOptions(logs, log.Options{Formatter: log.JSONFormatter})
 			e := &env{T: t, store: st, logs: logs, clock: time.Now()}
-			e.svc = New(st, settings.New(st, nil, logger), filepath.Join(t.TempDir(), "bundles"), logger)
+			e.disk = bundlefiles.Dir(filepath.Join(t.TempDir(), "bundles"))
+			e.svc = New(st, settings.New(st, nil, logger), e.disk, logger)
 			e.svc.now = func() time.Time {
 				e.mu.Lock()
 				defer e.mu.Unlock()
@@ -105,7 +108,7 @@ func (e *env) usage(want int) {
 func (e *env) files(want int) {
 	e.Helper()
 	n := 0
-	err := filepath.WalkDir(e.svc.dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(string(e.disk), func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			n++
 		}
@@ -220,7 +223,7 @@ func TestUploadAndReceipts(t *testing.T) {
 			first.GetDigest() != Digest(m) || first.GetUploadedAt().AsTime().IsZero() {
 			t.Errorf("receipt = %v", first)
 		}
-		if got, err := os.ReadFile(e.svc.objectPath("prj_1", sum("wasm"))); err != nil || string(got) != "wasm" {
+		if got, err := os.ReadFile(e.disk.ObjectPath("prj_1", sum("wasm"))); err != nil || string(got) != "wasm" {
 			t.Errorf("stored %q, %v", got, err)
 		}
 
@@ -310,7 +313,7 @@ func TestStoreFileStreams(t *testing.T) {
 		if _, err := io.WriteString(w, content[:half]); err != nil {
 			t.Fatal(err)
 		}
-		temps, err := filepath.Glob(filepath.Join(e.svc.incompleteDir(), "*"))
+		temps, err := filepath.Glob(filepath.Join(e.disk.IncompleteDir(), "*"))
 		if err != nil || len(temps) != 1 {
 			t.Fatalf("temporary files = %v, %v", temps, err)
 		}
@@ -413,7 +416,7 @@ func TestAbandonedUploads(t *testing.T) {
 		e.usage(10 + 4 + 10)
 		e.files(3)
 		// A crashed transfer.
-		temp := filepath.Join(e.svc.incompleteDir(), "crashed")
+		temp := filepath.Join(e.disk.IncompleteDir(), "crashed")
 		if err := os.WriteFile(temp, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -499,7 +502,7 @@ func TestLostFile(t *testing.T) {
 	onStores(t, func(e *env) {
 		up := e.begin(request("job", commitA, bundle("content"))).GetUploadId()
 		e.put(up, "content")
-		if err := os.Remove(e.svc.objectPath("prj_1", sum("content"))); err != nil {
+		if err := os.Remove(e.disk.ObjectPath("prj_1", sum("content"))); err != nil {
 			t.Fatal(err)
 		}
 		_, err := e.svc.Complete(e.Context(), up)

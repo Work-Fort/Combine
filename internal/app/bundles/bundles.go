@@ -12,8 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -70,11 +68,11 @@ func refuse(code, format string, args ...any) error {
 
 var errNoUpload = &Error{Code: CodeUploadNotFound, Message: "no such upload; it may have expired or been replaced, so begin again"}
 
-// Service stores bundles below one folder and records them in the database.
+// Service stores the files of bundles and records them in the database.
 type Service struct {
 	store    domain.Store
 	settings *settings.Service
-	dir      string
+	files    domain.WebBundleFiles
 	logger   *log.Logger
 	now      func() time.Time
 
@@ -88,24 +86,17 @@ type Service struct {
 	promoted chan struct{}
 }
 
-// New returns a Service that keeps its files in dir, and those of promoted builds
-// in PromotedDir next to it too.
-func New(store domain.Store, settings *settings.Service, dir string, logger *log.Logger) *Service {
+// New returns a Service that keeps its files in files.
+func New(store domain.Store, settings *settings.Service, files domain.WebBundleFiles, logger *log.Logger) *Service {
 	return &Service{
-		store: store, settings: settings, dir: dir, logger: logger, now: time.Now,
+		store: store, settings: settings, files: files, logger: logger, now: time.Now,
 		receiving: make(map[string]chan struct{}), promoted: make(chan struct{}, 1),
 	}
 }
 
-func (s *Service) objectPath(projectID, sha string) string {
-	return filepath.Join(s.dir, "objects", projectID, sha[:2], sha)
-}
-
-func (s *Service) incompleteDir() string { return filepath.Join(s.dir, "incomplete") }
-
 // onDisk reports whether a stored content is really there.
 func (s *Service) onDisk(projectID string, c domain.WebBundleContent) (bool, error) {
-	info, err := os.Stat(s.objectPath(projectID, c.SHA256))
+	info, err := s.files.Stat(projectID, c.SHA256)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -336,7 +327,7 @@ func (s *Service) StoreFile(ctx context.Context, uploadID, sha string, length in
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(temp) //nolint: errcheck // gone once it is moved
+	defer s.files.RemoveTemp(temp) //nolint: errcheck // gone once it is moved
 
 	// The file is complete, so keep it even if the client has gone away.
 	ctx = context.WithoutCancel(ctx)
@@ -350,14 +341,7 @@ func (s *Service) StoreFile(ctx context.Context, uploadID, sha string, length in
 		if err := tx.ExtendWebBundleUpload(ctx, uploadID, s.now().Add(UploadTTL)); err != nil {
 			return err
 		}
-		object := s.objectPath(upload.ProjectID, sha)
-		if err := os.MkdirAll(filepath.Dir(object), 0o750); err != nil {
-			return err
-		}
-		if err := os.Rename(temp, object); err != nil {
-			return err
-		}
-		return syncDir(filepath.Dir(object))
+		return s.files.Store(temp, upload.ProjectID, sha)
 	})
 	if err != nil {
 		s.removeUnrecorded(ctx, upload.ProjectID, []domain.WebBundleContent{content})
@@ -393,10 +377,7 @@ func (s *Service) receive(ctx context.Context, key string) (done func(), err err
 
 // writeTemp streams body to a new file and verifies it.
 func (s *Service) writeTemp(c domain.WebBundleContent, body io.Reader) (_ string, err error) {
-	if err := os.MkdirAll(s.incompleteDir(), 0o750); err != nil {
-		return "", err
-	}
-	f, err := os.CreateTemp(s.incompleteDir(), c.SHA256[:12]+"-*")
+	f, err := s.files.CreateTemp(c.SHA256[:12])
 	if err != nil {
 		return "", err
 	}
@@ -405,7 +386,7 @@ func (s *Service) writeTemp(c domain.WebBundleContent, body io.Reader) (_ string
 			err = cerr
 		}
 		if err != nil {
-			_ = os.Remove(f.Name())
+			_ = s.files.RemoveTemp(f.Name())
 		}
 	}()
 
@@ -441,15 +422,6 @@ func (s *sourceReader) Read(p []byte) (int, error) {
 		s.err = err
 	}
 	return n, err
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // Complete turns an upload whose files are all stored into a bundle and returns
@@ -522,7 +494,7 @@ func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) e
 		if m.GetLaunch().GetCover() == "" || f.GetPath() != m.GetLaunch().GetCover() {
 			continue
 		}
-		file, err := os.Open(s.objectPath(projectID, f.GetSha256()))
+		file, err := s.files.Open(projectID, f.GetSha256())
 		if err != nil {
 			return err
 		}
@@ -572,7 +544,7 @@ func (s *Service) removeUnrecorded(ctx context.Context, projectID string, conten
 			if has {
 				continue
 			}
-			if err := os.Remove(s.objectPath(projectID, c.SHA256)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := s.files.Remove(projectID, c.SHA256); err != nil {
 				return err
 			}
 		}
@@ -612,28 +584,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 			s.removeUnrecorded(ctx, dropped.ProjectID, dropped.Files)
 		}
 	}
-	return s.removeStaleTemps()
-}
-
-func (s *Service) removeStaleTemps() error {
-	entries, err := os.ReadDir(s.incompleteDir())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		// A transfer in progress keeps writing, so its file is never this old.
-		info, err := e.Info()
-		if err != nil || s.now().Sub(info.ModTime()) < UploadTTL {
-			continue
-		}
-		if err := os.Remove(filepath.Join(s.incompleteDir(), e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
+	// A transfer in progress keeps writing, so its file is never this old.
+	return s.files.RemoveTempsBefore(s.now().Add(-UploadTTL))
 }
 
 // Run sweeps and keeps the promoted folder up to date until ctx is done. It

@@ -14,10 +14,6 @@ internal/app/backend/upstream.go net DefaultResolver
 internal/app/backend/upstream_transport.go net Conn*2 Dialer*2
 internal/app/backend/upstream_transport.go net/http ProxyURL Request Response Transport*3
 internal/app/backend/upstream_transport.go syscall RawConn
-internal/app/bundles/backup.go os Link*2 Lstat MkdirAll*2 Open ReadFile Remove*2 Rename*2 SameFile Stat WriteFile
-internal/app/bundles/backup.go path/filepath WalkDir
-internal/app/bundles/bundles.go os CreateTemp MkdirAll*2 Open*2 ReadDir Remove*4 Rename Stat
-internal/app/bundles/read.go os File Open
 internal/app/network/network.go os Getenv*2 ReadFile
 internal/app/network/snapshot.go os Chtimes CreateTemp Getenv*2 MkdirAll ReadDir*2 ReadFile*3 Remove*2 Rename
 internal/domain/forge_provider.go net/http RoundTripper

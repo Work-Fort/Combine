@@ -27,7 +27,7 @@ func (e *env) inBackup(builds []*combinev1.WebBundleReceipt, contents ...string)
 	e.Helper()
 	var want, got []string
 	for _, b := range builds {
-		path := e.svc.promotedIndexPath(b.GetProjectId(), b.GetDigest())
+		path := e.disk.PromotedIndexPath(b.GetProjectId(), b.GetDigest())
 		want = append(want, path)
 		raw, err := os.ReadFile(path)
 		var m combinev1.WebBundleManifest
@@ -39,15 +39,15 @@ func (e *env) inBackup(builds []*combinev1.WebBundleReceipt, contents ...string)
 		}
 	}
 	for _, c := range contents {
-		path := e.svc.promotedObjectPath("prj_1", sum(c))
+		path := e.disk.PromotedObjectPath("prj_1", sum(c))
 		want = append(want, path)
 		a, errA := os.Stat(path)
-		b, errB := os.Stat(e.svc.objectPath("prj_1", sum(c)))
+		b, errB := os.Stat(e.disk.ObjectPath("prj_1", sum(c)))
 		if errA != nil || errB != nil || !os.SameFile(a, b) {
 			e.Errorf("%q is not a hard link: %v, %v", c, errA, errB)
 		}
 	}
-	err := filepath.WalkDir(e.svc.PromotedDir(), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(e.disk.PromotedDir(), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			got = append(got, path)
 		}
@@ -120,15 +120,15 @@ func TestBackupRepairsItself(t *testing.T) {
 		e.promote(target(a, "live", 0), 1)
 		e.sync()
 
-		if err := os.Remove(e.svc.promotedObjectPath("prj_1", sum("one"))); err != nil {
+		if err := os.Remove(e.disk.PromotedObjectPath("prj_1", sum("one"))); err != nil {
 			t.Fatal(err)
 		}
 		// Other files instead of links, leftovers and a damaged index.
 		for path, content := range map[string]string{
-			e.svc.promotedObjectPath("prj_1", sum("two")):            "tw",
-			e.svc.promotedObjectPath("prj_1", sum("three")) + ".tmp": "x",
-			e.svc.promotedObjectPath("prj_1", sum("stale")):          "stale",
-			e.svc.promotedIndexPath("prj_1", a.GetDigest()):          "{",
+			e.disk.PromotedObjectPath("prj_1", sum("two")):            "tw",
+			e.disk.PromotedObjectPath("prj_1", sum("three")) + ".tmp": "x",
+			e.disk.PromotedObjectPath("prj_1", sum("stale")):          "stale",
+			e.disk.PromotedIndexPath("prj_1", a.GetDigest()):          "{",
 		} {
 			_ = os.Remove(path)
 			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -156,15 +156,15 @@ func TestRestoreFromBackup(t *testing.T) {
 
 		// A backup is a copy, not links.
 		backup := filepath.Join(t.TempDir(), "backup")
-		if err := os.CopyFS(backup, os.DirFS(e.svc.PromotedDir())); err != nil {
+		if err := os.CopyFS(backup, os.DirFS(e.disk.PromotedDir())); err != nil {
 			t.Fatal(err)
 		}
-		for _, dir := range []string{e.svc.dir, e.svc.PromotedDir()} {
+		for _, dir := range []string{string(e.disk), e.disk.PromotedDir()} {
 			if err := os.RemoveAll(dir); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := os.CopyFS(e.svc.PromotedDir(), os.DirFS(backup)); err != nil {
+		if err := os.CopyFS(e.disk.PromotedDir(), os.DirFS(backup)); err != nil {
 			t.Fatal(err)
 		}
 
@@ -184,10 +184,10 @@ func TestRestoreRefusesDamagedBackup(t *testing.T) {
 		a := e.build("job1", commitA, "good", "evil")
 		e.promote(target(a, "live", 0), 1)
 		e.sync()
-		if err := os.RemoveAll(e.svc.dir); err != nil {
+		if err := os.RemoveAll(string(e.disk)); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(e.svc.promotedObjectPath("prj_1", sum("evil")), []byte("EVIL"), 0o600); err != nil {
+		if err := os.WriteFile(e.disk.PromotedObjectPath("prj_1", sum("evil")), []byte("EVIL"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.svc.syncPromoted(e.Context()); err == nil {
@@ -204,7 +204,7 @@ func TestRestoreRefusesDamagedBackup(t *testing.T) {
 // Starting without the restored database must not empty the folder.
 func TestBackupSurvivesEmptyDatabase(t *testing.T) {
 	onStores(t, func(e *env) {
-		path := e.svc.promotedObjectPath("prj_1", sum("x"))
+		path := e.disk.PromotedObjectPath("prj_1", sum("x"))
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +234,7 @@ func TestRunKeepsBackup(t *testing.T) {
 		waitFor := func(r *combinev1.WebBundleReceipt) {
 			t.Helper()
 			for range 500 {
-				if _, err := os.Stat(e.svc.promotedIndexPath("prj_1", r.GetDigest())); err == nil {
+				if _, err := os.Stat(e.disk.PromotedIndexPath("prj_1", r.GetDigest())); err == nil {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
@@ -248,7 +248,7 @@ func TestRunKeepsBackup(t *testing.T) {
 		stop()
 
 		// A folder in place of the index makes every update fail.
-		blocked := e.svc.promotedIndexPath("prj_1", c.GetDigest())
+		blocked := e.disk.PromotedIndexPath("prj_1", c.GetDigest())
 		if err := os.Mkdir(blocked, 0o750); err != nil {
 			t.Fatal(err)
 		}

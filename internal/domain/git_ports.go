@@ -181,9 +181,10 @@ type Pusher struct {
 // Ports are the adapters that the core works with. They are created and
 // connected where the server starts.
 type Ports struct {
-	Repos  GitRepositories
-	Remote GitRemote
-	Hooks  GitHooks
-	Tokens UpstreamTokenReader
-	LFS    LFSStorages
+	Repos   GitRepositories
+	Remote  GitRemote
+	Hooks   GitHooks
+	Tokens  UpstreamTokenReader
+	Bundles WebBundleFiles
+	LFS     LFSStorages
 }

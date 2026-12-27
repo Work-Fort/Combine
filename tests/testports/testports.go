@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/bundlefiles"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -34,6 +35,9 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 	}
 	if p.LFS == nil {
 		p.LFS = storage.LFS{Dir: filepath.Join(dataDir, "lfs")}
+	}
+	if p.Bundles == nil {
+		p.Bundles = bundlefiles.Dir(filepath.Join(dataDir, "bundles"))
 	}
 	if p.Tokens == nil {
 		p.Tokens = tokenfile.Reader{}

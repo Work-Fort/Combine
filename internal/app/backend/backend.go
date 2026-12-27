@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 
 	"charm.land/log/v2"
@@ -104,7 +103,7 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 			DataDir:     cfg.DataDir,
 			ServiceURLs: cfg.ServiceURLs,
 		}, logger),
-		bundles:   bundles.New(store, cfg.Settings, filepath.Join(cfg.DataDir, "bundles"), logger.WithPrefix("bundles")),
+		bundles:   bundles.New(store, cfg.Settings, cfg.Ports.Bundles, logger.WithPrefix("bundles")),
 		repoLocks: make(map[string]*sync.Mutex),
 	}
 
