@@ -54,6 +54,7 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 var protectingCapabilities = []string{
 	"*", CapPolicyAdmin, CapPolicyOnboard, CapAgentKeyManage, CapActForUser, CapBundleUploadForOwner,
 	CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote,
+	CapDelegateRepoPreview, CapDelegateRepoCreate,
 }
 
 // adminCapabilities make their holders admins, whose ordinary groups, teams and
@@ -320,7 +321,7 @@ func checkDelegated(names *aliases, old, proposed *Policy, caller Caller) error 
 	}
 	for _, r := range changedRules {
 		if isPrivileged(r.names()) {
-			return deny("rules granting \"*\", policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner, repo:forge_admin, bundle:upload, bundle:read or bundle:promote are protected")
+			return deny("rules granting \"*\", policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner, delegate:*, repo:forge_admin, bundle:upload, bundle:read or bundle:promote are protected")
 		}
 		for _, entry := range r.Principals {
 			pr := strings.TrimSpace(entry)

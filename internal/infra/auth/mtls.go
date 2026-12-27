@@ -129,19 +129,21 @@ func (r *MTLSReloader) reloadLocked() error {
 
 // TLSConfig returns a TLS 1.3 *tls.Config that enforces verified client
 // certificates against ClientCAFile and refreshes materials dynamically.
+// It only works on an ExpiringListener, so that no connection outlives its certificate.
 // CurvePreferences and MaxVersion are left at Go's defaults (preserving X25519MLKEM768).
 func (r *MTLSReloader) TLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
-		GetConfigForClient: func(_ *tls.ClientHelloInfo) (*tls.Config, error) {
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			_ = r.reloadIfChanged()
 			r.mu.RLock()
 			defer r.mu.RUnlock()
 			return &tls.Config{
-				MinVersion:   tls.VersionTLS13,
-				Certificates: []tls.Certificate{*r.cert},
-				ClientCAs:    r.clientCAs,
-				ClientAuth:   tls.RequireAndVerifyClientCert,
+				MinVersion:       tls.VersionTLS13,
+				Certificates:     []tls.Certificate{*r.cert},
+				ClientCAs:        r.clientCAs,
+				ClientAuth:       tls.RequireAndVerifyClientCert,
+				VerifyConnection: endWithCertificate(hello.Conn),
 			}, nil
 		},
 	}

@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/log/v2"
@@ -59,7 +61,12 @@ type Syncer struct {
 	shared         string
 	lastSharedWarn time.Time
 	wake           chan struct{}
-	beat           *health.Heartbeat
+	// syncing is held during a sync, and began counts them. Both keep Refresh and
+	// Run apart.
+	syncing sync.Mutex
+	began   atomic.Uint64
+	lastErr error
+	beat    *health.Heartbeat
 }
 
 // NewSyncer returns a Syncer.
@@ -108,7 +115,29 @@ func (s *Syncer) wait(ctx context.Context, last time.Time) bool {
 // Sync checks Hive once. Any failure leaves the stored teams and the time of
 // the last successful check as they are.
 func (s *Syncer) Sync(ctx context.Context) error {
-	err := s.sync(ctx)
+	s.syncing.Lock()
+	defer s.syncing.Unlock()
+	return s.syncOnce(ctx)
+}
+
+// Refresh is Sync for a caller that misses something in the stored teams. Callers
+// that wait at the same time share one request to Hive, which starts after all of
+// them asked.
+func (s *Syncer) Refresh(ctx context.Context) error {
+	before := s.began.Load()
+	s.syncing.Lock()
+	defer s.syncing.Unlock()
+	if s.began.Load() > before && s.lastErr == nil {
+		return nil
+	}
+	return s.syncOnce(ctx)
+}
+
+// syncOnce needs syncing.
+func (s *Syncer) syncOnce(ctx context.Context) (err error) {
+	s.began.Add(1)
+	defer func() { s.lastErr = err }()
+	err = s.sync(ctx)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}

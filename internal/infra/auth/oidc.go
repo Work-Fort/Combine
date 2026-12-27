@@ -161,6 +161,10 @@ func CheckHTTPURL(raw string) error {
 	return nil
 }
 
+// Issuer returns the issuer that the tokens of people carry, exactly. It can differ
+// from the configured one by slashes at the end.
+func (p *OIDCProvider) Issuer() string { return p.cfg.Issuer }
+
 // Close stops the background JWKS refresh goroutine.
 func (p *OIDCProvider) Close() {
 	if p == nil {

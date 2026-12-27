@@ -56,6 +56,13 @@ func newPolicyRouter(t *testing.T, st domain.Store, bootstrap policy.Bootstrap, 
 // whose data path it fills in.
 func newPolicyRouterWithConfig(t *testing.T, cfg *config.Config, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) http.Handler {
 	t.Helper()
+	ctx, ha := newPolicyContext(t, cfg, st, bootstrap, beCfg, logger)
+	return NewRouter(ctx, ha)
+}
+
+// newPolicyContext returns what NewRouter needs for newPolicyRouterWithConfig.
+func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) (context.Context, *HTTPAuth) {
+	t.Helper()
 	cfg.DataPath = t.TempDir()
 
 	users := map[string]auth.Identity{}
@@ -73,6 +80,13 @@ func newPolicyRouterWithConfig(t *testing.T, cfg *config.Config, st domain.Store
 		Subject: "robot", Username: "robot", Name: "robot", AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
 		Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "robot"},
 	}
+	// Services with certificates.
+	for _, u := range []string{"service-flow", "service-other"} {
+		users[u] = auth.Identity{
+			Subject: u, Username: u, Name: u, AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
+			Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: u},
+		}
+	}
 	users["scoped"] = auth.Identity{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
@@ -86,8 +100,7 @@ func newPolicyRouterWithConfig(t *testing.T, cfg *config.Config, st domain.Store
 	ctx = log.WithContext(ctx, logger)
 	provider := policy.NewProvider(st, nil, bootstrap)
 	ctx = policy.WithProviderContext(ctx, provider)
-	ctx = appaccess.WithContext(ctx, appaccess.NewAccess(provider, st, ""))
-	return NewRouter(ctx, ha)
+	return appaccess.WithContext(ctx, appaccess.NewAccess(provider, st, "")), ha
 }
 
 const apiPolicyDoc = `{

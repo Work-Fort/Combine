@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -447,5 +449,50 @@ func TestHealthCheck(t *testing.T) {
 	clock = clock.Add(4 * time.Minute)
 	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
 		t.Errorf("4m after success at 5s interval = %+v, want ok", r)
+	}
+}
+
+// Callers that miss something at the same time share a request that starts after
+// they asked, and a failure is not shared.
+func TestRefresh(t *testing.T) {
+	var requests atomic.Int32
+	release := make(chan struct{})
+	s, st, _ := newHive(t, func(w http.ResponseWriter, _ *http.Request) {
+		n := requests.Add(1)
+		if n == 1 {
+			<-release
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, doc(fmt.Sprintf("e%d", n), fmt.Sprintf("agent-%d", n)))
+	})
+	first := make(chan error, 1)
+	go func() { first <- s.Sync(t.Context()) }()
+	for requests.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	const callers = 5
+	done := make(chan error, callers)
+	for range callers {
+		go func() { done <- s.Refresh(t.Context()) }()
+	}
+	time.Sleep(50 * time.Millisecond) // until they wait
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	for range callers {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if n := requests.Load(); n != 2 {
+		t.Errorf("%d requests, want 2", n)
+	}
+	dir, err := st.GetTeamDirectory(t.Context())
+	if err != nil || dir.ETag != "e2" {
+		t.Errorf("directory = %+v, %v", dir, err)
+	}
+	if err := s.Refresh(t.Context()); err != nil || requests.Load() != 3 {
+		t.Errorf("a later refresh: %v, %d requests", err, requests.Load())
 	}
 }

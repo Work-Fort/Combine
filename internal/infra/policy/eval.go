@@ -35,6 +35,8 @@ type target struct {
 	mode         matchMode
 	// project is the Hive project that a repository is created for.
 	project string
+	// team is the ID of the Hive team that the target belongs to.
+	team string
 	// own reports whether the target is the caller's own; without it, it is not.
 	// assumeOwn leaves that to Policy.covers, because there is no caller yet.
 	own       func() bool
@@ -306,6 +308,8 @@ func targetOf(capability string, resource map[string]string) target {
 			t.branch = value
 		case key == scopeBundle:
 			t.repo = bundleTargetPrefix + value
+		case key == scopeTeam:
+			t.team = value
 		}
 	}
 	return t

@@ -212,6 +212,13 @@ type SuperAdminAuditStore interface {
 	ListSuperAdminAudit(ctx context.Context, limit int) ([]*SuperAdminAudit, error)
 }
 
+// DelegationAuditStore persists the audit trail of calls on behalf of others.
+type DelegationAuditStore interface {
+	CreateDelegationAudit(ctx context.Context, a *DelegationAudit) error
+	// ListDelegationAudit returns up to limit records, newest first.
+	ListDelegationAudit(ctx context.Context, limit int) ([]*DelegationAudit, error)
+}
+
 // Store is the composite port for all persistence operations.
 type Store interface {
 	RepoStore
@@ -230,6 +237,7 @@ type Store interface {
 	UpstreamEventStore
 	ForcePublishStore
 	SuperAdminAuditStore
+	DelegationAuditStore
 	TeamDirectoryStore
 	PolicyBundleStore
 	ForgeDesiredStore

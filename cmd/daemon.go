@@ -26,6 +26,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -273,6 +274,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// OIDC auth (optional — only enabled when oidc-issuer is configured)
 	var oidcValidator infraauth.Validator
+	var oidcIssuer string
 	if cfg.OIDC.JWKSURL != "" && cfg.OIDC.Issuer == "" {
 		return errors.New("--oidc-jwks-url requires --oidc-issuer, which tokens must match")
 	}
@@ -289,7 +291,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		if oidcErr != nil {
 			return fmt.Errorf("init oidc auth: %w", oidcErr)
 		}
-		oidcValidator = provider
+		oidcValidator, oidcIssuer = provider, provider.Issuer()
 	}
 
 	// GET /v1/health checks; the background tasks below register theirs.
@@ -312,6 +314,26 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		defer state.Close() //nolint: errcheck
 		ctx = stateCtx
 	}
+
+	// Calls that a service makes on behalf of someone else. They need Hive's teams,
+	// which are synced further below.
+	delegationCfg := delegation.Config{Policies: policyProvider, Store: store, Issuer: oidcIssuer}
+	var hiveClient *hive.Client
+	var syncer *hive.Syncer
+	if cfg.Hive.URL != "" {
+		hiveClient, err = hive.NewClient(hive.Config{
+			URL:        cfg.Hive.URL,
+			CertFile:   cfg.Hive.Cert,
+			KeyFile:    cfg.Hive.Key,
+			CACertFile: cfg.Hive.CACert,
+		})
+		if err != nil {
+			return fmt.Errorf("configure hive team sync: %w", err)
+		}
+		syncer = hive.NewSyncer(hiveClient, store, logger.WithPrefix("hive-teams"))
+		delegationCfg.Refresh = syncer.Refresh
+	}
+	ctx = delegation.WithContext(ctx, delegation.NewGate(delegationCfg))
 
 	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
 		OIDCValidator: oidcValidator,
@@ -407,20 +429,10 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 
 	// Hive team sync. Off until a Hive URL is configured.
-	if cfg.Hive.URL != "" {
-		client, err := hive.NewClient(hive.Config{
-			URL:        cfg.Hive.URL,
-			CertFile:   cfg.Hive.Cert,
-			KeyFile:    cfg.Hive.Key,
-			CACertFile: cfg.Hive.CACert,
-		})
-		if err != nil {
-			return fmt.Errorf("configure hive team sync: %w", err)
-		}
-		syncer := hive.NewSyncer(client, store, logger.WithPrefix("hive-teams"))
+	if syncer != nil {
 		be.Settings().OnChange(syncer.Wake)
 		healthChecks.Register("hive-sync", syncer.HealthCheck)
-		bundleSyncer := hive.NewBundleSyncer(client, store, logger.WithPrefix("hive-bundles"))
+		bundleSyncer := hive.NewBundleSyncer(hiveClient, store, logger.WithPrefix("hive-bundles"))
 		be.Settings().OnChange(bundleSyncer.Wake)
 		healthChecks.Register("hive-bundles", bundleSyncer.HealthCheck)
 		syncCtx, stopSync := context.WithCancel(ctx)
