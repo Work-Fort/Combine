@@ -103,7 +103,7 @@ func ForgeGrants(t *testing.T, s domain.Store) {
 		t.Fatal(err)
 	}
 	same("a bound grant", read(a.ID), a)
-	a.UpstreamRepoID, a.UpstreamName, a.UpstreamVisibility = "gh-2", "maker/orbit", domain.ForgePublic
+	a.UpstreamName, a.UpstreamVisibility = "maker/orbit", domain.ForgePublic
 	if err := s.SaveForgeGrant(ctx, a); err != nil {
 		t.Fatal(err)
 	}

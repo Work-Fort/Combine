@@ -90,7 +90,7 @@ func Contributions(t *testing.T, s domain.Store) {
 		t.Fatal(err)
 	}
 	e := &domain.UpstreamEvent{ID: uuid.NewString(), UpstreamRepo: "acme/comet", Type: "pull_request", Action: "closed", OccurredAt: at, RecordedAt: at, UpstreamRepoID: "gh-1", HeadRepoID: "gh-2", MergeSHA: "c"}
-	if err := s.CommitUpstreamPoll(ctx, &domain.UpstreamPollCommit{Feed: feed, Events: []*domain.UpstreamEvent{e}}); err != nil {
+	if err := s.CommitUpstreamPoll(ctx, &domain.UpstreamPollCommit{Feed: feed, State: &domain.UpstreamPollState{Source: "github"}, Events: []*domain.UpstreamEvent{e}}); err != nil {
 		t.Fatal(err)
 	}
 	page, err := s.ListUpstreamEvents(ctx, repo.ID, 0, 10)
