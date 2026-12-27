@@ -105,6 +105,20 @@ func Run(t *testing.T, h Harness) {
 		knownFields(t, "branch rule", c.BranchRuleFields, domain.ForgeBranchRuleFields)
 	})
 
+	t.Run("Repo", func(t *testing.T) {
+		got, err := h.Admin(t).GetRepo(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		visible := []domain.ForgeVisibility{domain.ForgePublic, domain.ForgeInternal, domain.ForgePrivate}
+		if got.ID == "" || got.Ref != h.Repo || got.DefaultBranch != *FixtureSettings().DefaultBranch || !slices.Contains(visible, got.Visibility) {
+			t.Errorf("repository = %+v", got)
+		}
+		if _, err := h.Admin(t).GetRepo(t.Context(), h.Missing); !errors.Is(err, domain.ErrForgeRepoNotFound) {
+			t.Errorf("GetRepo of a missing repo = %v, want ErrForgeRepoNotFound", err)
+		}
+	})
+
 	t.Run("RepoSettings", func(t *testing.T) {
 		got, err := h.Admin(t).GetRepoSettings(t.Context(), h.Repo)
 		if err != nil {

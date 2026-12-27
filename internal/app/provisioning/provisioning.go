@@ -48,13 +48,23 @@ type Config struct {
 	RefFormat func(context.Context) (string, error)
 	// Forget drops what is cached about the repository with this name.
 	Forget func(name string)
+	// Imports is for imports in the background. Without it they are refused.
+	Imports *Imports
 }
 
 // Service makes the changes. A nil *Service refuses all.
-type Service struct{ cfg Config }
+type Service struct {
+	cfg  Config
+	work importWork
+}
 
 // New returns a Service.
-func New(cfg Config) *Service { return &Service{cfg: cfg} }
+func New(cfg Config) *Service {
+	if cfg.Imports != nil {
+		cfg.Imports = cfg.Imports.withDefaults()
+	}
+	return &Service{cfg: cfg, work: newImportWork()}
+}
 
 type contextKey struct{}
 
@@ -301,6 +311,9 @@ func (s *Service) Recover(ctx context.Context) error {
 			// Locked, in case another server runs it now.
 			if op, err = tx.LockProvisioning(ctx, op.ProvisioningKey); err != nil || op.ID != id {
 				return err
+			}
+			if op.Operation == delegation.StartImport.Permission {
+				return nil // RunImports goes on with it
 			}
 			if !op.Done {
 				if err := s.undo(ctx, tx, op); err != nil {

@@ -56,6 +56,7 @@ var protectingCapabilities = []string{
 	CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote,
 	CapDelegateRepoPreview, CapDelegateRepoCreate, CapDelegateWebhookCreate,
 	CapDelegateRepoConditionalDelete, CapDelegateWebhookConditionalDelete,
+	CapDelegateImportStart, CapDelegateImportStatus, CapDelegateImportCancel, CapDelegateImportResume,
 }
 
 // adminCapabilities make their holders admins, whose ordinary groups, teams and

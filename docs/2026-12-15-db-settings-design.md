@@ -16,6 +16,9 @@
 | `hive_sync_interval` | `30s` | `5s` to `15m` |
 | `hive_team_stale_after` | `24h0m0s` | `1h` to `168h` |
 | `ci_max_reruns` | `2` | 0 (no re-runs) to 10 (see `2026-12-16-forge-ci.md`) |
+| `import_max_size` | `5GiB` | size on the disk of one import in the background |
+| `import_max_duration` | `1h0m0s` | `1m` to `24h` |
+| `import_max_concurrent` | `4` | 1 to 64 |
 | `forge_drift_schedule` | `@every 1h` | schedule |
 | `forge_publish_identity` | empty | comma-separated `[owner=]type:id` (see `2026-12-16-forge-port-design.md`) |
 | `upstream_token_files` | empty | comma-separated `OWNER=PATH`, and at most one bare default `PATH`; absolute paths inside `upstream.token_dir` |

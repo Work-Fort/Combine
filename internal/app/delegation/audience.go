@@ -130,12 +130,39 @@ func (g *Gate) ConfirmAudience(ctx context.Context, caller domain.Caller, req Re
 		return nil, refused
 	}
 	if !same {
-		return nil, &Error{
-			Code:    commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONFIRMATION_REQUIRED,
-			Message: "Who would see the repository is no longer what was confirmed. Confirm it again.",
-		}
+		return nil, notConfirmed()
 	}
 	return grant, nil
+}
+
+// ConfirmAudienceIn is ConfirmAudience inside of tx, the transaction that makes the
+// repository visible. It reads the rules, teams and people anew in tx, and asks
+// nobody else. It records nothing: call ConfirmAudience first.
+func (g *Gate) ConfirmAudienceIn(ctx context.Context, tx domain.Store, caller domain.Caller, req Request, scope commonv1.AudienceScope, confirmed string) *Error {
+	if g == nil || g.cfg.Policies == nil {
+		return denied("this server does not act for others")
+	}
+	in := &Gate{cfg: Config{Policies: g.cfg.Policies.In(tx), Store: tx, Issuer: g.cfg.Issuer}}
+	rules := in.cfg.Policies.Latest(ctx)
+	if !mayDelegate(rules, caller, req) {
+		return denied("the service lost " + req.Operation.Permission)
+	}
+	grant, refused := in.authorizeActor(ctx, rules, caller, req)
+	if refused != nil {
+		return refused
+	}
+	same, refused := in.sameAudience(ctx, grant, scope, confirmed)
+	if refused == nil && !same {
+		refused = notConfirmed()
+	}
+	return refused
+}
+
+func notConfirmed() *Error {
+	return &Error{
+		Code:    commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONFIRMATION_REQUIRED,
+		Message: "Who would see the repository is no longer what was confirmed. Confirm it again.",
+	}
 }
 
 func (g *Gate) sameAudience(ctx context.Context, grant *Grant, scope commonv1.AudienceScope, confirmed string) (bool, *Error) {

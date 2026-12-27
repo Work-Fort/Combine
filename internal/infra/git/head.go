@@ -42,3 +42,14 @@ func SetHead(ctx context.Context, path, branch string) error {
 	}
 	return nil
 }
+
+// HasBranch reports whether the repository at path has this branch.
+func HasBranch(ctx context.Context, path, branch string) (bool, error) {
+	ref := "refs/heads/" + branch
+	out, err := cleanCommand(ctx, path, "for-each-ref", "--format=%(refname)", ref).Output()
+	if err != nil {
+		return false, fmt.Errorf("look up branch: %w", err)
+	}
+	// The pattern also matches what is below it.
+	return slices.Contains(strings.Split(string(out), "\n"), ref), nil
+}

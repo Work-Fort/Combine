@@ -50,6 +50,10 @@ func denied(reason string) *Error {
 	}
 }
 
+// Denied is the refusal for something that the caller may not know more about. The
+// reason is for the log only.
+func Denied(reason string) *Error { return denied(reason) }
+
 func unavailable(message, reason string) *Error {
 	return &Error{Code: commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_UNAVAILABLE, Message: message, reason: reason}
 }

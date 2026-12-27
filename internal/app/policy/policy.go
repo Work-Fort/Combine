@@ -49,6 +49,10 @@ var KnownCapabilities = map[string]struct{}{
 	CapDelegateWebhookCreate:            {},
 	CapDelegateRepoConditionalDelete:    {},
 	CapDelegateWebhookConditionalDelete: {},
+	CapDelegateImportStart:              {},
+	CapDelegateImportStatus:             {},
+	CapDelegateImportCancel:             {},
+	CapDelegateImportResume:             {},
 }
 
 // Capabilities over the authorization policy itself, over agents' API keys and

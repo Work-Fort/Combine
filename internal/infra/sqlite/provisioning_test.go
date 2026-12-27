@@ -8,4 +8,5 @@ import (
 
 func TestProvisioning(t *testing.T) {
 	storetest.Provisioning(t, mustOpen(t))
+	storetest.Imports(t, mustOpen(t))
 }
