@@ -35,6 +35,7 @@ type repoState struct {
 	rules    []domain.ForgeBranchRule
 	ci       *ciState
 	pr       *prState
+	issue    *issueState
 }
 
 // Option configures a Forge.

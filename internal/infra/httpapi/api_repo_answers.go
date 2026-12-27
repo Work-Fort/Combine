@@ -258,3 +258,34 @@ func upstreamMergeToProto(m *backend.ForgePRMergeOutput) *combinev1.MergeUpstrea
 		LocalBranchDeleted:      m.LocalBranchDeleted,
 	}
 }
+
+func upstreamIssueToProto(i domain.ForgeIssue) *combinev1.UpstreamIssue {
+	return &combinev1.UpstreamIssue{
+		Number:        int64(i.Number),
+		Title:         i.Title,
+		Body:          i.Body,
+		State:         i.State,
+		StateReason:   i.StateReason,
+		Author:        i.Author,
+		Labels:        i.Labels,
+		Assignees:     i.Assignees,
+		Url:           i.URL,
+		CommentsCount: int32(i.CommentsCount),
+		CreatedAt:     protoTime(i.CreatedAt),
+		UpdatedAt:     protoTime(i.UpdatedAt),
+		ClosedAt:      protoTimePtr(i.ClosedAt),
+		Comments:      protoList(i.Comments, upstreamIssueCommentToProto),
+	}
+}
+
+func upstreamIssueCommentToProto(c domain.ForgeIssueComment) *combinev1.UpstreamIssueComment {
+	return &combinev1.UpstreamIssueComment{
+		Id: c.ID, Author: c.Author, Body: c.Body, Url: c.URL, CreatedAt: protoTime(c.CreatedAt), UpdatedAt: protoTime(c.UpdatedAt),
+	}
+}
+
+func upstreamIssueListToProto(l *backend.ForgeIssueList) *combinev1.ListUpstreamIssuesResponse {
+	return &combinev1.ListUpstreamIssuesResponse{
+		Repo: l.Repo, Upstream: l.Upstream, Issues: protoList(l.Issues, upstreamIssueToProto), NextCursor: l.NextCursor,
+	}
+}

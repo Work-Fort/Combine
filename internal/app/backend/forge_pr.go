@@ -24,7 +24,7 @@ var ErrForgePRForbidden = errors.New("forbidden")
 // of the repository, e.g. pr:merge on the pull request's target branch.
 type ForgePRAuthorizer func(capability, branch string) (bool, error)
 
-// ForgePRActor is who acts on an upstream pull request, for the audit trail
+// ForgePRActor is who acts on an upstream pull request or issue, for the audit trail
 // only. OnBehalfOf never affects authorization and is never written to the
 // forge.
 type ForgePRActor struct {
