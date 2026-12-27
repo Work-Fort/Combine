@@ -17,8 +17,7 @@ import (
 )
 
 // Nothing goes around the ports. The rule, and how to add a port, is in
-// docs/2026-12-27-ports-rule.md. The cases that existed when the rule came in
-// are in port_exceptions_test.go; that list may only get shorter.
+// docs/2026-12-27-ports-rule.md. There are no exceptions.
 
 const module = "github.com/Work-Fort/Combine/"
 
@@ -337,56 +336,6 @@ func bypasses(file string, src []byte) (map[use]int, error) {
 	return found, nil
 }
 
-// readExceptions reads lines of "file package name name*count ...".
-func readExceptions(lists map[string]string) (map[use]int, map[use]string, error) {
-	counts, items := map[use]int{}, map[use]string{}
-	for item, list := range lists {
-		for line := range strings.Lines(list) {
-			f := strings.Fields(line)
-			if len(f) == 0 {
-				continue
-			}
-			if len(f) < 3 {
-				return nil, nil, fmt.Errorf("%s: no names in %q", item, line)
-			}
-			for _, word := range f[2:] {
-				name, times, many := strings.Cut(word, "*")
-				n := 1
-				if many {
-					var err error
-					if n, err = strconv.Atoi(times); err != nil || n < 2 {
-						return nil, nil, fmt.Errorf("%s: bad count in %q", item, word)
-					}
-				}
-				u := use{f[0], f[1], name}
-				if counts[u] != 0 {
-					return nil, nil, fmt.Errorf("%s is listed twice", u)
-				}
-				counts[u], items[u] = n, item
-			}
-		}
-	}
-	return counts, items, nil
-}
-
-// compare lists the uses that aren't on the list, and the entries that aren't
-// needed any more.
-func compare(found, listed map[use]int, items map[use]string) []string {
-	var problems []string
-	for u, n := range found {
-		if have := listed[u]; n > have {
-			problems = append(problems, fmt.Sprintf("%s (%d times, %d on the list): use a port of internal/domain, see docs/2026-12-27-ports-rule.md", u, n, have))
-		}
-	}
-	for u, n := range listed {
-		if have := found[u]; have < n {
-			problems = append(problems, fmt.Sprintf("%s only %d times now, not %d: shorten the list of %s", u, have, n, items[u]))
-		}
-	}
-	slices.Sort(problems)
-	return problems
-}
-
 // allBypasses reads all code of Combine except tests and their helpers.
 func allBypasses(t *testing.T) map[use]int {
 	t.Helper()
@@ -433,92 +382,60 @@ func allBypasses(t *testing.T) map[use]int {
 }
 
 func TestNothingGoesAroundThePorts(t *testing.T) {
-	listed, items, err := readExceptions(portExceptions)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range compare(allBypasses(t), listed, items) {
+	for _, p := range problems(allBypasses(t)) {
 		t.Error(p)
 	}
 }
 
-// A new use is refused, also in a package or file that is on the list and
-// also of something that the package already uses.
-func TestNewUseIsRefused(t *testing.T) {
-	const file = "internal/app/backend/listed.go"
-	listed, items, err := readExceptions(map[string]string{"wi_test": `
-		internal/app/backend/listed.go internal/infra/git Open*2
-		internal/app/backend/listed.go os/exec Command
-	`})
-	if err != nil {
-		t.Fatal(err)
+func problems(found map[use]int) []string {
+	var out []string
+	for u, n := range found {
+		out = append(out, fmt.Sprintf("%s (%d times): use a port of internal/domain, see docs/2026-12-27-ports-rule.md", u, n))
 	}
-	const imports = `package backend
-import (
-	"os/exec"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-)
-`
-	const known = imports + `
-var a, b, c = git.Open, git.Open, exec.Command
-`
-	for _, tc := range []struct {
-		name, file, src string
-		want            []string // parts of the problems, in order
-	}{
-		{"as listed", file, known, nil},
-		{"another name", file, known + "var d = git.InitWithRefFormat", []string{"git.InitWithRefFormat (1 times, 0 on the list)"}},
-		{"the same name once more", file, known + "func d() { git.Open() }", []string{"git.Open (3 times, 2 on the list)"}},
-		{"one use less", file, imports + "var a, c = git.Open, exec.Command", []string{"git.Open only 1 times now, not 2: shorten the list of wi_test"}},
-		{"another file of the package", "internal/app/backend/new.go", known, []string{
-			"listed.go uses internal/infra/git.Open only 0", "listed.go uses os/exec.Command only 0",
-			"new.go uses internal/infra/git.Open (2 times, 0", "new.go uses os/exec.Command (1 times, 0",
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			found, err := bypasses(tc.file, []byte(tc.src))
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := compare(found, listed, items)
-			if len(got) != len(tc.want) {
-				t.Fatalf("got %q, want %q", got, tc.want)
-			}
-			for i := range got {
-				if !strings.Contains(got[i], tc.want[i]) {
-					t.Errorf("got %q, want %q", got[i], tc.want[i])
-				}
-			}
-		})
-	}
+	slices.Sort(out)
+	return out
 }
 
-// The real list excuses nothing new in any package that is on it.
-func TestListedPackagesRefuseNewUse(t *testing.T) {
-	listed, items, err := readExceptions(portExceptions)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := allBypasses(t)
-	packages := map[string]bool{}
-	for u := range listed {
-		packages[path.Dir(u.file)] = true
-	}
-	for pkg := range packages {
-		if pkg == "cmd" {
-			continue // may use every adapter
-		}
+// A new use of an adapter or of a process is refused in every kind of package.
+func TestNewUseIsRefused(t *testing.T) {
+	const src = `package p
+import (
+	"os/exec"
+	"github.com/Work-Fort/Combine/internal/infra/github"
+)
+var a, b, c = github.New, github.New, exec.Command
+`
+	for pkg, want := range map[string][]string{
+		"internal/domain":        {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/app/backend":   {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/infra/httpapi": {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/infra/jobs":    {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/infra/ssh":     {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/infra/ssh/cmd": {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/infra/stats":   {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"cmd/combine/admin":      {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"cmd/combine/hook":       {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		// An adapter may run processes.
+		"internal/config":     {"internal/infra/github.New (2 times)"},
+		"internal/infra/hive": {"internal/infra/github.New (2 times)"},
+		"internal/infra/jwk":  {"internal/infra/github.New (2 times)"},
+		// The server connects the adapters.
+		"cmd": {"os/exec.Command (1 times)"},
+	} {
 		file := pkg + "/zz_new_use.go"
-		added, err := bypasses(file, []byte(`package p
-import "github.com/Work-Fort/Combine/internal/infra/github"
-var _ = github.New
-`))
+		found, err := bypasses(file, []byte(src))
 		if err != nil {
 			t.Fatal(err)
 		}
-		maps.Copy(added, found)
-		if got := compare(added, listed, items); len(got) != 1 || !strings.HasPrefix(got[0], file+" uses internal/infra/github.New ") {
-			t.Errorf("a new use in %s gives %q", pkg, got)
+		got := problems(found)
+		if len(got) != len(want) {
+			t.Errorf("%s: got %q, want %q", pkg, got, want)
+			continue
+		}
+		for i := range got {
+			if !strings.HasPrefix(got[i], file+" uses "+want[i]) {
+				t.Errorf("%s: got %q, want %q", pkg, got[i], want[i])
+			}
 		}
 	}
 }

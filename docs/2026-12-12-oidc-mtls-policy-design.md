@@ -63,4 +63,4 @@ All deployment-specific values (OIDC issuer, CA bundles, SAN suffix, policy file
 
 - **Slice 2a:** Add `internal/infra/auth` OIDC provider (`coreos/go-oidc/v3`, `go-jose/v4`), wire `--oidc-*` / `--jwks-cache-file`, remove `Passport/go/service-auth`, update `mcpbridge` (`--token-file` / `COMBINE_TOKEN`) and E2E OIDC stub.
 - **Slice 2b:** Add dedicated TLS 1.3 `--mtls-*` listener, `cbk_` scoped API keys, and `--ssh-user-ca` SSH principal mapping.
-- **Slice 2c:** Add `internal/infra/policy` HuJSON parser/reloader/evaluator, enforcement across REST/Git/SSH, and `combine policy check`.
+- **Slice 2c:** Add `internal/app/policy` HuJSON parser/reloader/evaluator, enforcement across REST/Git/SSH, and `combine policy check`.
