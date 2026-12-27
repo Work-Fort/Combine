@@ -59,5 +59,6 @@ func init() {
 		newUpstreamEventsCmd(),
 		newTeamSyncCmd(),
 		newLFSCmd(),
+		newCredentialsCmd(),
 	)
 }

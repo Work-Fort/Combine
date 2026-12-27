@@ -75,6 +75,8 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().StringSlice("bootstrap-super-admin", nil, "OIDC subjects of people who are always super admins; usernames do not count. Ignored for agents, services, API keys and SSH credentials")
 	cmd.Flags().Bool("local-mode", false, "Local WorkFort mode: import the seed file on the first start, apply updates from it later, and refuse to run without a policy")
 	cmd.Flags().String("seed-file", "", "Seed file that --local-mode imports on the first start (default "+localseed.DefaultPath+")")
+	cmd.Flags().String("credentials-key-file", "", "File with the keys that encrypt the forge tokens people give, one VERSION:KEY per line, outside the data directory. In local mode it is made in the state directory")
+	cmd.Flags().String("credentials-mark-file", "", "File with the freshness mark of these tokens, on storage that no backup brings back. In local mode it is made in the state directory")
 	cmd.Flags().Bool("app-state-enabled", false, "Keep what hosted web apps store for each user, served at /combine/v1/app-state. The folder app-state in the data path must exist. In local mode this is on by default and the folder is created")
 	cmd.Flags().String("git-ref-format", "reftable", "Deprecated: use `combine settings set git_ref_format`. Git ref storage format for new and imported repositories (reftable or files)")
 	cmd.Flags().String("git-maintenance-schedule", "@every 1h", "Deprecated: use `combine settings set git_maintenance_schedule`. Cron schedule for background git maintenance (set to disabled to skip)")
@@ -294,6 +296,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	// GET /v1/health checks; the background tasks below register theirs.
 	healthChecks := health.NewRegistry()
 	ctx = health.WithContext(ctx, healthChecks)
+
+	stopCredentials := startCredentials(ctx, cfg, store, healthChecks, logger.WithPrefix("credentials"))
+	defer stopCredentials()
 
 	if cfg.AppStateEnabled {
 		if cfg.LocalMode {

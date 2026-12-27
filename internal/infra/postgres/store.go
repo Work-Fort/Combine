@@ -10,6 +10,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/forgecreds"
 
 	// PostgreSQL driver.
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -33,6 +34,7 @@ var (
 
 // Store is the PostgreSQL implementation of domain.Store.
 type Store struct {
+	forgecreds.Queries
 	db *sql.DB
 }
 
@@ -58,7 +60,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("goose up: %w", err)
 	}
 
-	return &Store{db: db}, nil
+	return &Store{db: db, Queries: forgecreds.Queries{Q: db}}, nil
 }
 
 // Ping checks that the database is reachable.
@@ -78,7 +80,7 @@ func (s *Store) Transaction(ctx context.Context, fn func(tx domain.Store) error)
 		return fmt.Errorf("begin tx: %w", err)
 	}
 
-	ts := &txStore{tx: sqlTx}
+	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx, ForUpdate: " FOR UPDATE"}}
 	if err := fn(ts); err != nil {
 		_ = sqlTx.Rollback()
 		return err
@@ -95,6 +97,7 @@ func (s *Store) q() querier { return s.db }
 // -----------------------------------------------------------------------
 
 type txStore struct {
+	forgecreds.Queries
 	tx *sql.Tx
 }
 

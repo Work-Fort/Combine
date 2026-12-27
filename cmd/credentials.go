@@ -1,0 +1,80 @@
+package cmd
+
+import (
+	"context"
+	"os"
+
+	"charm.land/log/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/Work-Fort/Combine/internal/app/credentials"
+	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/credfile"
+	"github.com/Work-Fort/Combine/internal/infra/credgit"
+	"github.com/Work-Fort/Combine/internal/infra/health"
+)
+
+const credentialHelperCommand = "git-credential-helper"
+
+// startCredentials starts the storage of forge credentials and returns what
+// stops it. No route accepts a token yet.
+func startCredentials(ctx context.Context, cfg *config.Config, store domain.Store, checks *health.Registry, logger *log.Logger) func() {
+	exe, err := os.Executable()
+	if err != nil {
+		logger.Warn("the path of combine is unknown, so git can't use forge credentials", "err", err)
+	}
+	var helper []string
+	if exe != "" {
+		helper = []string{exe, credentialHelperCommand}
+	}
+	s := credentials.Start(ctx, credentials.Options{
+		Store: store,
+		Files: credfile.Files{KeyFile: cfg.CredentialsKeyFile, MarkFile: cfg.CredentialsMarkFile, DataPath: cfg.DataPath},
+		Git:   credgit.Git{Helper: helper},
+		Local: cfg.LocalMode,
+		Providers: map[string]credentials.Provider{
+			"github": {Origin: "https://github.com", User: "x-access-token"},
+		},
+		Logger: logger,
+	})
+	checks.Register("credentials", func(context.Context) health.Result {
+		problem := s.Problem()
+		switch {
+		case problem == "":
+			return health.Result{Severity: health.SeverityOK}
+		case !s.Configured():
+			return health.Result{Severity: health.SeverityOK, Message: problem}
+		}
+		return health.Result{Severity: health.SeverityWarning, Message: problem}
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		s.Run(runCtx)
+	}()
+	return func() {
+		cancel()
+		<-stopped
+		if err := s.Close(); err != nil {
+			logger.Warn("stopping the forge credentials failed", "err", err)
+		}
+	}
+}
+
+// NewCredentialHelperCmd creates the command that git runs to get a token. It
+// needs no configuration and must not print anything else.
+func NewCredentialHelperCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               credentialHelperCommand,
+		Short:             "Give git a forge token (run by git, started by Combine)",
+		Hidden:            true,
+		Args:              cobra.ExactArgs(2),
+		SilenceUsage:      true,
+		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		RunE: func(c *cobra.Command, args []string) error {
+			return credgit.RunHelper(args, c.InOrStdin(), c.OutOrStdout())
+		},
+	}
+}

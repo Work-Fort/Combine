@@ -236,6 +236,7 @@ type Store interface {
 	ForgeCIRerunStore
 	ForgeCIStateStore
 	WebBundleStore
+	ForgeCredentialStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.

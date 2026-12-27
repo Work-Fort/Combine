@@ -85,6 +85,21 @@ linters:
                 Production code outside internal/infra/ and cmd/ must not depend
                 on the Postgres adapter. Accept domain.Store as a parameter instead.
 
+        # The rules for people's forge tokens reach files, processes and git only
+        # through the ports in internal/domain/forge_credential_ports.go.
+        credentials-ports-only:
+          files:
+            - "**/internal/app/credentials/*.go"
+            - "!**/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: os
+              desc: Use domain.CredentialFiles or domain.ForgeGit.
+            - pkg: syscall
+              desc: Use domain.CredentialFiles or domain.ForgeGit.
+            - pkg: github.com/Work-Fort/Combine/internal/infra
+              desc: Connect adapters in cmd.
+
     forbidigo:
       # Forbid the qualified concrete types sqlite.Store and postgres.Store in
       # function signatures. The leading * is a separate AST node and must NOT

@@ -295,6 +295,69 @@ combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,K
   there, save it with the command above.
 - Tokens are only sent to `--upstream-allowed-hosts`, which stays a startup option.
 
+## Forge tokens that people give
+
+Combine can keep a GitHub token that a person gives it: briefly to import a
+private repository, or longer as a grant for one. The tokens are encrypted in the
+database (AES-256-GCM). The key is in a file outside of it. No route accepts such a
+token yet; this is the storage for them. The server's own
+[GitHub tokens](#github-tokens) are separate and never stand in for a person's.
+
+| Setting | What |
+|---|---|
+| `--credentials-key-file` (`COMBINE_CREDENTIALS_KEY_FILE`, `credentials.key_file`) | The keys, one `VERSION:KEY` per line, each with 32 random bytes in base64 |
+| `--credentials-mark-file` (`COMBINE_CREDENTIALS_MARK_FILE`, `credentials.mark_file`) | The freshness mark: a small file that tells whether the database is an old copy. Combine makes a lock file next to it |
+
+Both must be outside the data directory. If a file is missing, wrong or damaged, or
+if more than one server uses the database, only this feature is off. The
+`credentials` check in `/v1/health` says why, and everything else keeps running.
+
+### Setting it up
+
+1. Make the key: `combine admin credentials new-key-file /safe/place/credentials.key`.
+   Mount it as a read-only secret. Keep a copy apart from the backup of the
+   database: without the key the stored tokens are lost.
+2. Put the mark on a small persistent volume that no backup or snapshot contains.
+   Combine must be able to write to the folder. Don't share or copy it: this
+   version supports one server.
+3. Stop Combine, and make the first mark as the user that Combine runs as, with
+   the same settings as the server:
+   `combine admin credentials recover --yes`
+4. Start Combine.
+
+With `--local-mode` Combine does all this by itself, once. Both files are then in
+its state directory (`~/.local/state/combine`), which must be persistent and stay
+out of backups of the data directory.
+
+### Restoring a backup
+
+**Every restore must end with the recovery command, also if Combine reports no
+problem.** It ends all stored tokens and grants and cancels their queued work, so
+access that somebody took away after the backup can't come back:
+
+1. Stop Combine and restore the database. Leave the mark and the key as they are.
+2. Run `combine admin credentials recover --yes`. If it fails, run it again. It
+   refuses while Combine runs. If another server used the database until just
+   before, wait 90 seconds.
+3. Start Combine. People connect again.
+
+If the command is forgotten, Combine notices that the database and the mark don't
+match, and refuses to use any stored token. It **can't** notice it if the database
+and the mark were reset together, such as by a snapshot of the whole machine. In
+that case first revoke the affected tokens on GitHub, and then run the command.
+
+After losing the key, make a new key file with a new `--key-version` and run the
+same command. Combine never makes a replacement key.
+
+### Changing the key
+
+1. Add a line with a new version to the key file. `new-key-file --key-version 2`
+   writes one to a new file. Combine reads the file again every 30 seconds.
+2. `combine admin credentials switch-key 2`. It refuses while a running server
+   lacks that key.
+3. Combine encrypts the stored tokens again in the background.
+   `combine admin credentials status` says when the old key can be removed.
+
 ## Web bundles
 
 Combine stores private web bundles: immutable static web builds, such as a game
@@ -1055,6 +1118,7 @@ in the same shape as the other WorkFort services:
 | `db` | always | `error` when the database does not answer a ping |
 | `upstream-poller` | when the poller runs (`ok` while polling is off or no repository opts in) | `warning` when a repository with upstream events has had no poll in which every source succeeded for 3 poll intervals, at least 15 minutes |
 | `app-state` | with `--app-state-enabled` | `warning` when the app state folder is missing or not writable |
+| `credentials` | always (`ok` while no key and mark files are configured) | `warning` when the storage of [people's forge tokens](#forge-tokens-that-people-give) is off, with the reason |
 | `hive-sync` | with `--hive-url` | `warning` when no team sync succeeded for 5 sync intervals, at least 5 minutes |
 | `hive-bundles` | with `--hive-url` | `warning` when the cached permission bundles are past Hive's `max_age`, or none were fetched within 5 minutes of the start. The message shows their age |
 
