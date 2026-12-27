@@ -25,7 +25,7 @@ const (
 	actorHeader = "X-WorkFort-Actor"
 	// maxOnBehalfOf bounds the on_behalf_of audit value, in runes.
 	maxOnBehalfOf = 128
-	// maxForgePRBody bounds the JSON body of pull request writes.
+	// maxForgePRBody bounds the JSON body of pull request and issue writes.
 	maxForgePRBody = 1 << 20
 )
 
@@ -51,7 +51,6 @@ func writePRError(w http.ResponseWriter, status int, code string, err error, ext
 // writeForgePRError maps pull request errors to statuses and codes. Missing
 // token permissions are 424 Failed Dependency and name the permission.
 func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
-	var limited *domain.ForgeRateLimitError
 	var mismatch *domain.ForgePRHeadMismatchError
 	var merged *domain.ForgePRAlreadyMergedError
 	switch {
@@ -73,7 +72,19 @@ func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
 		writePRError(w, http.StatusConflict, "not_mergeable", err)
 	case errors.Is(err, domain.ErrForgePRMergeMethodNotAllowed):
 		writePRError(w, http.StatusBadRequest, "merge_method_not_allowed", err)
-	case errors.Is(err, domain.ErrInvalidForgePRRequest), errors.Is(err, backend.ErrUpstreamValidation):
+	case errors.Is(err, domain.ErrInvalidForgePRRequest):
+		writePRError(w, http.StatusBadRequest, "invalid_request", err)
+	default:
+		writeForgeCallError(w, r, err, "forge pull request request failed")
+	}
+}
+
+// writeForgeCallError maps the errors that pull request and issue requests share.
+// generic is what the client gets to know about any other error.
+func writeForgeCallError(w http.ResponseWriter, r *http.Request, err error, generic string) {
+	var limited *domain.ForgeRateLimitError
+	switch {
+	case errors.Is(err, backend.ErrUpstreamValidation):
 		writePRError(w, http.StatusBadRequest, "invalid_request", err)
 	case errors.Is(err, domain.ErrRepoNotFound):
 		writePRError(w, http.StatusNotFound, "not_found", err)
@@ -88,7 +99,7 @@ func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		writePRError(w, http.StatusGatewayTimeout, "timeout", err)
 	default:
-		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "forge_error", "error": forgeFailure(r, "forge pull request request failed", err)})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "forge_error", "error": forgeFailure(r, generic, err)})
 	}
 }
 

@@ -68,3 +68,25 @@ func TestPRConformance(t *testing.T) {
 		Missing: missing,
 	})
 }
+
+func TestIssueConformance(t *testing.T) {
+	newForge := func(*testing.T) *fake.Forge {
+		f := fake.New()
+		f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
+		for _, issue := range forgetest.FixtureIssues(repo) {
+			f.PutIssue(repo, issue)
+		}
+		f.PutPR(repo, domain.ForgePR{Number: forgetest.IssuePR, State: domain.ForgePRStateOpen})
+		return f
+	}
+	forgetest.RunIssues(t, forgetest.IssueHarness{
+		New: func(t *testing.T) domain.ForgeIssues { return newForge(t) },
+		ReadOnly: func(t *testing.T) domain.ForgeIssues {
+			f := newForge(t)
+			f.DenyIssues(repo, false, true)
+			return f
+		},
+		Repo:    repo,
+		Missing: missing,
+	})
+}
