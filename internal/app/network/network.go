@@ -48,6 +48,9 @@ type Config struct {
 	// ServiceURLs are Combine's own and those of the services it uses. Their
 	// hosts are never reached through a saved proxy.
 	ServiceURLs []string
+	// HTTP connects to upstreams. If nil, the environment of the process does
+	// not count, and Transport fails.
+	HTTP domain.UpstreamHTTP
 }
 
 // Service reads and changes the network settings.
@@ -198,19 +201,8 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 		snap.caBundle = strings.Join(validCerts(n.CABundle), "")
 		proxies = httpproxy.Config{HTTPProxy: n.HTTPProxy, HTTPSProxy: n.HTTPSProxy, NoProxy: strings.Join(strings.Fields(n.NoProxy), ",")}
 		snap.direct = s.direct
-	} else {
-		proxies = *httpproxy.FromEnvironment()
-		// Not a Go convention, but git honors it.
-		all := os.Getenv("all_proxy")
-		if all == "" {
-			all = os.Getenv("ALL_PROXY")
-		}
-		if proxies.HTTPProxy == "" {
-			proxies.HTTPProxy = all
-		}
-		if proxies.HTTPSProxy == "" {
-			proxies.HTTPSProxy = all
-		}
+	} else if s.cfg.HTTP != nil {
+		proxies = s.cfg.HTTP.EnvironmentProxies()
 	}
 	snap.proxy = proxies.ProxyFunc()
 	snap.secrets = secretsOf(proxies.HTTPProxy, proxies.HTTPSProxy)
@@ -225,6 +217,15 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 	snap.key = sha256.Sum256(fmt.Appendf(nil, "%t%q%q%q%q%q", snap.saved,
 		proxies.HTTPProxy, proxies.HTTPSProxy, proxies.NoProxy, snap.caBundle, snap.caFile))
 	return snap, nil
+}
+
+// Transport returns a transport for requests to any upstream, as snap says. Call
+// done after the last request.
+func (s *Service) Transport(snap *Snapshot) (t domain.HTTPTransport, done func(), err error) {
+	if s.cfg.HTTP == nil {
+		return nil, nil, errors.New("connections to upstreams over HTTP are not set up")
+	}
+	return s.cfg.HTTP.Transport(snap)
 }
 
 // validCerts returns the certificates in data, each in PEM. Anything else is

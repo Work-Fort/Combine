@@ -1,4 +1,5 @@
-package appstate
+// Package folder keeps the files of the app state module in a folder.
+package folder
 
 import (
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
 )
 
 const (
@@ -23,25 +26,35 @@ const (
 	storageRecheck = 5 * time.Second
 )
 
-// storage is the folder with the contents of app state.
-type storage struct {
-	dir     string
-	recheck time.Duration
-	logger  *log.Logger
+// Folder implements appstate.Files.
+type Folder struct {
+	// Recheck is how long Problem repeats an answer.
+	Recheck time.Duration
+
+	dir    string
+	logger *log.Logger
 
 	mu      sync.Mutex
 	checked time.Time
 	last    string
 }
 
-// problem says why the folder cannot be used, or returns "". It logs changes.
-func (s *storage) problem() string {
+var _ appstate.Files = (*Folder)(nil)
+
+// New returns the folder dir. It must exist, because it can be a volume of its
+// own: creating it would hide that the volume is missing. Problem reports it.
+func New(dir string, logger *log.Logger) *Folder {
+	return &Folder{Recheck: storageRecheck, dir: dir, logger: logger}
+}
+
+// Problem says why the folder cannot be used, or returns "". It logs changes.
+func (s *Folder) Problem() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.checked.IsZero() && time.Since(s.checked) < s.recheck {
+	if !s.checked.IsZero() && time.Since(s.checked) < s.Recheck {
 		return s.last
 	}
-	msg, err := s.test()
+	msg, err := s.Check()
 	switch {
 	case msg != "" && msg != s.last:
 		s.logger.Error(msg+"; new app state is refused until this is fixed", "path", s.dir, "err", err)
@@ -52,8 +65,8 @@ func (s *storage) problem() string {
 	return msg
 }
 
-// test moves a file from the folder for uploads to its place, as a write does.
-func (s *storage) test() (string, error) {
+// Check moves a file from the folder for uploads to its place, as a write does.
+func (s *Folder) Check() (string, error) {
 	const missing, unwritable = "the app state folder is missing", "the app state folder is not writable"
 	info, err := os.Stat(s.dir)
 	switch {

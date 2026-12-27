@@ -1,4 +1,4 @@
-package appstate
+package appstate_test
 
 import (
 	"bytes"
@@ -21,6 +21,21 @@ import (
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/database"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/folder"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/httpapi"
+)
+
+// What the adapters call their things.
+const (
+	versionTable  = "app_state_schema_version"
+	incompleteDir = "incomplete"
+	recordsFile   = "deletions"
+	grantHeader   = "Combine-App-State-Grant"
+	maxBody       = 64 << 10
+	maxIndexBody  = 4 << 20
 )
 
 var (
@@ -40,10 +55,12 @@ func (r rights) MayUse(_ context.Context, user, project, _, _ string) (bool, err
 
 type env struct {
 	*testing.T
-	m      *Module
+	m      *appstate.Module
 	h      http.Handler
 	rights rights
-	limits Limits
+	limits appstate.Limits
+	store  *database.Store
+	files  *folder.Folder
 	dir    string
 	dsn    string
 	log    *bytes.Buffer
@@ -85,7 +102,7 @@ func resetPostgres(t *testing.T, dsn string) {
 
 func open(t *testing.T, dsn, dir string) *env {
 	t.Helper()
-	e := &env{T: t, dir: dir, dsn: dsn, log: &bytes.Buffer{}, limits: Limits{
+	e := &env{T: t, dir: dir, dsn: dsn, log: &bytes.Buffer{}, limits: appstate.Limits{
 		SnapshotFiles: 256, SnapshotBytes: 32 << 20, UserBytes: 512 << 20, TotalBytes: 20 << 30, SlotWritesPerMinute: 30, KeepSnapshots: 10,
 		InvitationTTL: 24 * time.Hour,
 	}, rights: rights{
@@ -93,28 +110,62 @@ func open(t *testing.T, dsn, dir string) *env {
 		"bob": {"prj_1": true},
 		"cat": {"prj_1": true},
 	}}
-	m, err := Open(t.Context(), Options{
-		DSN: dsn, Dir: dir, Access: e.rights, Logger: log.New(e.log),
-		TrustedOrigins: []string{"https://scope.example"},
-		User: func(r *http.Request) (string, bool) {
-			p := r.Header.Get("Test-User")
-			return p, p != ""
-		},
+	logger := log.New(e.log)
+	store, err := database.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store, e.files = store, folder.New(dir, logger)
+	m, err := appstate.Open(t.Context(), appstate.Options{
+		Store: store, Files: e.files, Access: e.rights, Logger: logger,
 		Name: func(_ context.Context, id string) (string, error) {
 			return map[string]string{"ann": "Ann A.", "bob": "Bob B."}[id], nil
 		},
-		Limits:  func(context.Context) (Limits, error) { return e.limits, nil },
-		Gateway: func(r *http.Request) bool { return r.Header.Get("Test-Service") == "gateway" },
+		Limits: func(context.Context) (appstate.Limits, error) { return e.limits, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	m.storage.recheck = 0
+	e.files.Recheck = 0
+	h, err := httpapi.New(m, httpapi.Options{
+		TrustedOrigins: []string{"https://scope.example"},
+		User: func(r *http.Request) (string, bool) {
+			p := r.Header.Get("Test-User")
+			return p, p != ""
+		},
+		Gateway: func(r *http.Request) bool { return r.Header.Get("Test-Service") == "gateway" },
+		Logger:  logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var tick atomic.Int64
-	m.now = func() time.Time { return time.Unix(1_800_000_000+tick.Add(1), 0) }
-	e.m, e.h = m, m.Handler()
+	m.SetClock(func() time.Time { return time.Unix(1_800_000_000+tick.Add(1), 0) })
+	e.m, e.h = m, h
 	return e
+}
+
+func (e *env) postgres() bool { return strings.HasPrefix(e.dsn, "postgres") }
+
+// tables is a connection of the test's own.
+func (e *env) tables() *sql.DB {
+	e.Helper()
+	driver, dsn := "sqlite", e.dsn+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	if e.postgres() {
+		driver, dsn = "pgx", e.dsn
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		e.Fatal(err)
+	}
+	e.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// object is where the folder has a content of a user.
+func (e *env) object(user, sha string) string {
+	return filepath.Join(e.dir, "objects", sum(user), sha[:2], sha)
 }
 
 type header map[string]string
@@ -287,7 +338,7 @@ func TestUseAccess(t *testing.T) {
 		}
 		e.ok("ann", "DELETE", "slots/"+s.GetId(), "", &combinev1.DeleteAppStateSlotResponse{})
 
-		e.m.access = nil
+		e.m.SetAccess(nil)
 		e.refused("bob", "POST", "slots", createBody("prj_1", "app1", buildA, "x"), http.StatusNotFound, "not_found")
 	})
 }
@@ -295,7 +346,7 @@ func TestUseAccess(t *testing.T) {
 func TestPaging(t *testing.T) {
 	onStores(t, func(e *env) {
 		// Equal times, so that the ID has to break ties.
-		e.m.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+		e.m.SetClock(func() time.Time { return time.Unix(1_800_000_000, 0) })
 		for i := range 25 {
 			e.create("ann", "prj_1", "app1", buildA, fmt.Sprintf("s%d", i))
 			e.create("bob", "prj_1", "app1", buildA, "bob's")
@@ -332,7 +383,7 @@ func TestPaging(t *testing.T) {
 
 func TestInvalidRequests(t *testing.T) {
 	onStores(t, func(e *env) {
-		s := e.create("ann", "prj_1", "app1", buildA, strings.Repeat("ü", maxLabelLength))
+		s := e.create("ann", "prj_1", "app1", buildA, strings.Repeat("ü", appstate.MaxLabelLength))
 		for _, body := range []string{
 			"", "[]", "{}",
 			createBody("", "app1", buildA, "x"),
@@ -342,7 +393,7 @@ func TestInvalidRequests(t *testing.T) {
 			createBody("prj_1", "app1", buildA, " "),
 			createBody("prj_1", "app1", buildA, "a\x00b"),
 			createBody("prj_1", "app1", buildA, "a\nb"),
-			createBody("prj_1", "app1", buildA, strings.Repeat("ü", maxLabelLength+1)),
+			createBody("prj_1", "app1", buildA, strings.Repeat("ü", appstate.MaxLabelLength+1)),
 			createBody("prj_1\x00", "app1", buildA, "x"),
 		} {
 			e.refused("ann", "POST", "slots", body, http.StatusBadRequest, "invalid_request")
@@ -461,7 +512,7 @@ func TestReopenKeepsSlots(t *testing.T) {
 }
 
 func TestOpenNeedsUser(t *testing.T) {
-	if _, err := Open(t.Context(), Options{Logger: log.New(io.Discard)}); err == nil {
+	if _, err := httpapi.New(open(t, filepath.Join(t.TempDir(), "combine.db"), t.TempDir()).m, httpapi.Options{Logger: log.New(io.Discard)}); err == nil {
 		t.Error("opened without a way to tell who is calling")
 	}
 }

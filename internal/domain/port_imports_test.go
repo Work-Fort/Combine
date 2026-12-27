@@ -42,7 +42,15 @@ var drivingAdapters = []string{
 	"internal/infra/ssh",
 	"internal/infra/ssh/cmd",
 	"internal/infra/stats",
+	appStateAdapters + "/httpapi",
 }
+
+// The app state module will move to a service of its own, so it has its ports
+// itself, and its adapters in this folder. They may use nothing else of Combine.
+const (
+	appState         = "internal/app/appstate"
+	appStateAdapters = appState + "/adapters"
+)
 
 // sharedPackages may be used by every adapter and command: they decide
 // nothing and do nothing for Combine. Reasons are in the document.
@@ -57,10 +65,12 @@ func layerOf(pkg string) layer {
 	switch {
 	case within(pkg, "internal/domain"):
 		return domainLayer
-	case within(pkg, "internal/app"):
-		return appLayer
 	case slices.Contains(drivingAdapters, pkg):
 		return drivingLayer
+	case within(pkg, appStateAdapters):
+		return drivenLayer
+	case within(pkg, "internal/app"):
+		return appLayer
 	case within(pkg, "internal/infra"), pkg == "internal/config", pkg == "web":
 		return drivenLayer
 	case pkg == "cmd":
@@ -74,6 +84,9 @@ func layerOf(pkg string) layer {
 // mayImport says whether a package may use another package of Combine.
 func mayImport(from, to string) bool {
 	l := layerOf(from)
+	if within(from, appStateAdapters) {
+		return to == appState
+	}
 	if from == to || within(to, "internal/domain") {
 		return true
 	}
@@ -81,7 +94,7 @@ func mayImport(from, to string) bool {
 	case domainLayer:
 		return false
 	case appLayer:
-		return within(to, "internal/app")
+		return layerOf(to) == appLayer
 	case wiringLayer:
 		return true
 	}
@@ -90,7 +103,7 @@ func mayImport(from, to string) bool {
 	}
 	switch l {
 	case drivingLayer:
-		return within(to, "internal/app") ||
+		return layerOf(to) == appLayer ||
 			from == "internal/infra/ssh" && to == "internal/infra/ssh/cmd" ||
 			from == "internal/infra/httpapi" && to == "web" // the built web UI
 	case drivenLayer:
@@ -101,7 +114,7 @@ func mayImport(from, to string) bool {
 			slices.Contains(database, from) && to == "internal/infra/forgecreds"
 	case commandLayer:
 		// apiclient is how a command calls a Combine that runs elsewhere.
-		return within(to, "internal/app") || within(to, "cmd") || to == "internal/infra/apiclient"
+		return layerOf(to) == appLayer || within(to, "cmd") || to == "internal/infra/apiclient"
 	}
 	return false
 }
@@ -522,6 +535,23 @@ func TestLayerRules(t *testing.T) {
 		{"internal/app/settings/x.go", "os", "ErrNotExist", false},
 		{"internal/app/settings/x.go", "fmt", "Println", false},
 		{"internal/app/settings/x.go", "database/sql", "ErrNoRows", false},
+		{"internal/app/appstate/x.go", own + "app/appstate/adapters/database", "Open", false},
+		{"internal/app/appstate/x.go", "database/sql", "ErrNoRows", false},
+		{"internal/app/appstate/x.go", "net/http", "StatusOK", false},
+		{"internal/app/appstate/adapters/database/x.go", own + "app/appstate", "Store", true},
+		{"internal/app/appstate/adapters/database/x.go", own + "app/appstate/adapters/folder", "New", false},
+		{"internal/app/appstate/adapters/database/x.go", own + "app/backend", "New", false},
+		{"internal/app/appstate/adapters/database/x.go", own + "domain", "Store", false},
+		{"internal/app/appstate/adapters/database/x.go", "database/sql", "Open", true},
+		{"internal/app/appstate/adapters/folder/x.go", "os", "Open", true},
+		{"internal/app/appstate/adapters/httpapi/x.go", own + "app/appstate", "Module", true},
+		{"internal/app/appstate/adapters/httpapi/x.go", own + "app/backend", "New", false},
+		{"internal/app/appstate/adapters/httpapi/x.go", "net/http", "StatusOK", true},
+		{"internal/app/appstate/adapters/httpapi/x.go", "database/sql", "Open", false},
+		{"internal/app/appstate/adapters/other/x.go", "os", "Open", true},
+		{"internal/infra/httpapi/x.go", own + "app/appstate/adapters/database", "Open", false},
+		{"cmd/x.go", own + "app/appstate/adapters/database", "Open", true},
+		{"cmd/cli/x.go", own + "app/appstate/adapters/database", "Open", false},
 		{"internal/infra/httpapi/x.go", own + "app/backend", "New", true},
 		{"internal/infra/httpapi/x.go", own + "infra/accesslog", "Set", true},
 		{"internal/infra/httpapi/x.go", own + "infra/github", "New", false},

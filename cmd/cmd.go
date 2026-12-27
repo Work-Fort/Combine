@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
 )
 
 // ChainedInitBackendContext chains the root command's PersistentPreRunE
@@ -62,6 +63,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
+		UpstreamHTTP:         upstreamhttp.Connector{},
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(""),

@@ -33,6 +33,8 @@ type BackendConfig struct {
 	UpstreamAllowedHosts []string
 	UpstreamAllowPrivate bool
 	UpstreamCACert       string
+	// UpstreamHTTP connects to upstreams over HTTP. Without it only git can.
+	UpstreamHTTP domain.UpstreamHTTP
 	// LocalMode allows the network settings in the database.
 	LocalMode bool
 	// ServiceURLs are Combine's own and those of the services it uses, which
@@ -104,6 +106,7 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 			CACertFile:  cfg.UpstreamCACert,
 			DataDir:     cfg.DataDir,
 			ServiceURLs: cfg.ServiceURLs,
+			HTTP:        cfg.UpstreamHTTP,
 		}, logger),
 		bundles:   bundles.New(store, cfg.Settings, filepath.Join(cfg.DataDir, "bundles"), logger.WithPrefix("bundles")),
 		repoLocks: make(map[string]*sync.Mutex),

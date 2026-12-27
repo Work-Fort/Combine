@@ -3,12 +3,9 @@ package network
 import (
 	"bytes"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // staleCAFile is when a certificate file that is no longer current can be
@@ -36,6 +35,8 @@ type Snapshot struct {
 	dataDir  string
 	key      [sha256.Size]byte
 }
+
+var _ domain.UpstreamRoute = (*Snapshot)(nil)
 
 // Key is equal for snapshots with the same settings.
 func (s *Snapshot) Key() [sha256.Size]byte { return s.key }
@@ -184,37 +185,9 @@ func systemRoots() []byte {
 	return all
 }
 
-// TLSConfig returns a client configuration that trusts the system's certificates
-// and the extra ones.
-func (s *Snapshot) TLSConfig() (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if s.caFile == "" && s.caBundle == "" {
-		return cfg, nil
-	}
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		pool = x509.NewCertPool()
-	}
-	if s.caFile != "" && !pool.AppendCertsFromPEM([]byte(s.caFile)) {
-		return nil, errors.New("the file given by --upstream-ca-cert holds no certificates")
-	}
-	pool.AppendCertsFromPEM([]byte(s.caBundle))
-	cfg.RootCAs = pool
-	return cfg, nil
-}
-
-// HTTPClient returns a client for requests to any upstream. Call its
-// CloseIdleConnections when done.
-func (s *Snapshot) HTTPClient() (*http.Client, error) {
-	cfg, err := s.TLSConfig()
-	if err != nil {
-		return nil, err
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = cfg
-	tr.Proxy = func(r *http.Request) (*url.URL, error) { return s.ProxyURL(r.URL) }
-	return &http.Client{Transport: tr}, nil
-}
+// CACerts returns the extra certificates to trust: those of the operator's file,
+// and the saved ones.
+func (s *Snapshot) CACerts() (file, saved string) { return s.caFile, s.caBundle }
 
 var urlUserinfo = regexp.MustCompile(`://[^/\s'"]*@`)
 

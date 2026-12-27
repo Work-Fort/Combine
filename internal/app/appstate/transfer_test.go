@@ -1,8 +1,9 @@
-package appstate
+package appstate_test
 
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,9 +16,20 @@ import (
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/database"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/folder"
 )
 
-func (e *env) offline() Offline { return Offline{DSN: e.dsn, Dir: e.dir, Logger: log.New(io.Discard)} }
+func (e *env) offline() appstate.Offline {
+	logger := log.New(io.Discard)
+	return appstate.Offline{
+		OpenStore: func(ctx context.Context) (appstate.Store, error) { return database.Open(ctx, e.dsn) },
+		Files:     folder.New(e.dir, logger),
+		Logger:    logger,
+	}
+}
 
 func (e *env) export() []byte {
 	e.Helper()
@@ -36,7 +48,7 @@ func (e *env) elsewhere() *env {
 		e.Fatal(err)
 	}
 	dsn := filepath.Join(e.TempDir(), "other.db")
-	if e.m.store.postgres {
+	if e.postgres() {
 		dsn = e.dsn
 		resetPostgres(e.T, dsn)
 	}
@@ -47,10 +59,10 @@ func (e *env) elsewhere() *env {
 func (e *env) dump() string {
 	e.Helper()
 	var out []string
-	for _, table := range tables {
+	for _, table := range e.store.Tables() {
 		var b bytes.Buffer
 		w := tar.NewWriter(&b)
-		if _, err := e.m.store.exportTable(e.Context(), w, table); err != nil {
+		if _, err := e.m.ExportTable(e.Context(), w, table); err != nil {
 			e.Fatal(err)
 		}
 		r := tar.NewReader(&b)
@@ -75,14 +87,26 @@ func (e *env) dump() string {
 func TestTablesAreComplete(t *testing.T) {
 	onStores(t, func(e *env) {
 		query := `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'app_state_%'`
-		if e.m.store.postgres {
+		if e.postgres() {
 			query = `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'app_state_%'`
 		}
-		got, err := e.m.store.strings(e.Context(), e.m.store.db, query)
+		rows, err := e.tables().QueryContext(e.Context(), query)
 		if err != nil {
 			e.Fatal(err)
 		}
-		want := append([]string{versionTable}, tables...)
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				e.Fatal(err)
+			}
+			got = append(got, name)
+		}
+		if err := rows.Err(); err != nil {
+			e.Fatal(err)
+		}
+		want := append([]string{versionTable}, e.store.Tables()...)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
@@ -105,7 +129,7 @@ func TestExportAndImport(t *testing.T) {
 		e.ok("ann", "DELETE", "slots/"+deleted.GetSlotId(), "", &combinev1.DeleteAppStateSlotResponse{})
 		e.stored(6)
 
-		if _, err := e.offline().Export(e.Context(), io.Discard, false); !errors.Is(err, errInUse) {
+		if _, err := e.offline().Export(e.Context(), io.Discard, false); !errors.Is(err, appstate.ErrInUse) {
 			e.Errorf("export with a running server: %v", err)
 		}
 		before := e.dump()
@@ -156,7 +180,7 @@ func TestExportAndImport(t *testing.T) {
 		}
 		to.put(g, pending.GetWriteId(), "not sent")
 		to.want(to.complete(g, pending.GetWriteId()), 200, "", &combinev1.CompleteAppStateWriteResponse{})
-		if got, _, err := to.m.storage.readRecords(); err != nil || got[deleted.GetSlotId()] == 0 {
+		if got, _, err := to.files.Records(); err != nil || got[deleted.GetSlotId()] == 0 {
 			e.Errorf("records = %v (%v)", got, err)
 		}
 	})
@@ -201,8 +225,8 @@ func TestExportDamagedFiles(t *testing.T) {
 		g := e.slotOf("ann", "one")
 		e.save(g, 0, "k", "a", "missing", "b", "damaged", "c", "good")
 		if err := errors.Join(
-			os.Remove(e.m.storage.objectPath("ann", sum("missing"))),
-			os.WriteFile(e.m.storage.objectPath("ann", sum("damaged")), []byte("DAMAGED"), 0o600),
+			os.Remove(e.object("ann", sum("missing"))),
+			os.WriteFile(e.object("ann", sum("damaged")), []byte("DAMAGED"), 0o600),
 			e.m.Close(),
 		); err != nil {
 			e.Fatal(err)
@@ -229,15 +253,15 @@ func TestCleanup(t *testing.T) {
 		// As from an older backup of the folder.
 		for i := range 3 {
 			content := fmt.Sprint("unknown ", i)
-			temp, err := e.m.storage.receive(sum(content), int64(len(content)), strings.NewReader(content))
+			temp, err := e.files.Receive(sum(content), strings.NewReader(content))
 			if err != nil {
 				e.Fatal(err)
 			}
-			if err := e.m.storage.keep(temp, e.m.storage.objectPath("bob", sum(content))); err != nil {
+			if err := e.files.Keep(temp, appstate.ObjectName("bob", sum(content))); err != nil {
 				e.Fatal(err)
 			}
 		}
-		if _, _, err := e.offline().Cleanup(e.Context(), true); !errors.Is(err, errInUse) {
+		if _, _, err := e.offline().Cleanup(e.Context(), true); !errors.Is(err, appstate.ErrInUse) {
 			e.Errorf("cleanup with a running server: %v", err)
 		}
 		if err := e.m.Close(); err != nil {

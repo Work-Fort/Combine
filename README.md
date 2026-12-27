@@ -806,7 +806,8 @@ combine app-state import app-state.tar    # on the new one
 - The file has private data of the users in plain form. Deletion records are in it
   too, but deleted slots are not. Delete it when you are done.
 
-The code is in `internal/app/appstate`. It has its own tables (`app_state_*`),
+The code is in `internal/app/appstate`, with its database, folder and API in
+`adapters` below it. It has its own tables (`app_state_*`),
 migrations and database connections, imports no other package of Combine, and
 only `cmd` imports it. A test checks that.
 

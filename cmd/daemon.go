@@ -42,6 +42,7 @@ import (
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
+	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -188,6 +189,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
+		UpstreamHTTP:         upstreamhttp.Connector{},
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),

@@ -25,6 +25,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
 )
 
 // fakeDNS makes this process resolve only the given names.
@@ -159,6 +160,7 @@ func newNetworkEnv(t *testing.T, apiURL string) *networkEnv {
 		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: git.RefFormatFiles, LocalMode: true,
 		UpstreamAllowedHosts: []string{"github.com", "example.com", "private.example", "10.9.9.9", "localhost"},
 		ForgeAdapters:        githubAdapter(apiURL),
+		UpstreamHTTP:         upstreamhttp.Connector{},
 	}, log.NewWithOptions(&logs, log.Options{Level: log.DebugLevel}))
 	return &networkEnv{t: t, be: be, logs: &logs}
 }
@@ -337,11 +339,12 @@ func TestMirrorThroughProxy(t *testing.T) {
 	}
 
 	// LFS objects of mirrors come the same way.
-	client, err := snap.HTTPClient()
+	transport, done, err := e.be.network.Transport(snap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.CloseIdleConnections()
+	defer done()
+	client := &http.Client{Transport: transport}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, exampleRepo+"/info/refs?service=git-upload-pack", nil)
 	if err != nil {
 		t.Fatal(err)

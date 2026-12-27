@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -105,8 +105,22 @@ func (d *Backend) forge(ref domain.ForgeRepoRef) (domain.Forge, error) {
 // forgeEnv is what forge adapters get from the backend.
 func (d *Backend) forgeEnv() domain.ForgeEnv {
 	return domain.ForgeEnv{
-		NewTransport: func() http.RoundTripper {
-			return &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
+		NewTransport: func() domain.HTTPTransport {
+			access := domain.UpstreamAPIAccess{Route: func(ctx context.Context) (domain.UpstreamRoute, error) {
+				return d.network.Snapshot(ctx)
+			}}
+			if !d.cfg.UpstreamAllowPrivate {
+				access.CheckAddr = func(addr netip.Addr) error {
+					if isBlockedIP(addr) {
+						return fmt.Errorf("blocked connection to address %s", addr)
+					}
+					return nil
+				}
+				access.CheckHost = func(ctx context.Context, host string) error {
+					return checkPublicHost(ctx, host, true)
+				}
+			}
+			return d.cfg.UpstreamHTTP.APITransport(access)
 		},
 		CheckAPI: d.checkForgeAPI,
 		Token:    d.forgeToken,
