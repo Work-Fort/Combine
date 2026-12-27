@@ -8,7 +8,6 @@ package domain_test
 var portExceptions = map[string]string{
 	// Git, LFS and file access in the core
 	"wi_fada69e7": `
-internal/app/backend/forge.go net/http RoundTripper
 internal/app/backend/hooks.go internal/infra/git IsZeroHash*4
 internal/app/backend/hooks.go internal/infra/hooks HookArg*4 Hooks
 internal/app/backend/hooks.go os Getenv*2
@@ -35,15 +34,12 @@ internal/app/backend/upstream.go net DefaultResolver
 internal/app/backend/upstream.go os Environ*3 Getenv ReadFile RemoveAll*2 Stat WriteFile
 internal/app/backend/upstream.go os/exec CommandContext*5
 internal/app/backend/upstream_create.go os Stat
-internal/app/backend/upstream_transport.go net Conn*2 Dialer*2
-internal/app/backend/upstream_transport.go net/http ProxyURL Request Response Transport*3
-internal/app/backend/upstream_transport.go syscall RawConn
 internal/app/backend/utils.go internal/infra/git LatestFile Reference*2
 internal/app/bundles/backup.go os Link*2 Lstat MkdirAll*2 Open ReadFile Remove*2 Rename*2 SameFile Stat WriteFile
 internal/app/bundles/backup.go path/filepath WalkDir
 internal/app/bundles/bundles.go os CreateTemp MkdirAll*2 Open*2 ReadDir Remove*4 Rename Stat
 internal/app/bundles/read.go os File Open
-internal/app/network/network.go os Getenv*2 ReadFile
+internal/app/network/network.go os ReadFile
 internal/app/network/snapshot.go os Chtimes CreateTemp Getenv*2 MkdirAll ReadDir*2 ReadFile*3 Remove*2 Rename
 internal/app/settings/definitions.go internal/infra/git RefFormatFiles RefFormatReftable*2 ValidateRefFormat
 internal/domain/forge_provider.go net/http RoundTripper
@@ -113,10 +109,6 @@ internal/app/appstate/store.go modernc.org/sqlite import
 internal/app/appstate/transfer.go os Open Remove*3
 internal/app/appstate/transfer.go path/filepath WalkDir
 internal/app/appstate/transfer.go syscall LOCK_EX
-internal/app/network/network.go golang.org/x/net/http/httpproxy FromEnvironment
-internal/app/network/snapshot.go crypto/tls Config*2 VersionTLS12
-internal/app/network/snapshot.go crypto/x509 SystemCertPool
-internal/app/network/snapshot.go net/http Client*2 DefaultTransport Request Transport
 `,
 	// the API, SSH, jobs, commands and other adapters that use an adapter directly
 	"wi_efee2aba": `

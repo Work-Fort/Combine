@@ -171,12 +171,12 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			return err
 		}
 
-		httpClient, err := net.HTTPClient()
+		transport, closeIdle, err := d.network.Transport(net)
 		if err != nil {
 			return err
 		}
-		defer httpClient.CloseIdleConnections()
-		client := lfs.NewClient(ep, httpClient)
+		defer closeIdle()
+		client := lfs.NewClient(ep, transport)
 		if client == nil {
 			d.logger.Warn("failed to create lfs client: unsupported endpoint", "endpoint", endpoint)
 			return nil

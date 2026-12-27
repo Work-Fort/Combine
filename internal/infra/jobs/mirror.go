@@ -77,13 +77,13 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 							return
 						}
 
-						httpClient, err := net.HTTPClient()
+						transport, done, err := b.Network().Transport(net)
 						if err != nil {
 							logger.Error("error creating LFS client", "repo", name, "err", err)
 							return
 						}
-						defer httpClient.CloseIdleConnections()
-						client := lfs.NewClient(ep, httpClient)
+						defer done()
+						client := lfs.NewClient(ep, transport)
 						if client == nil {
 							logger.Errorf("failed to create lfs client: unsupported endpoint %s", lfsEndpoint)
 							return

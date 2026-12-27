@@ -29,6 +29,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/github"
+	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
 )
 
 type obj = map[string]any
@@ -297,6 +298,7 @@ func newPollEnv(t *testing.T, st domain.Store) *pollEnv {
 		Settings:             tokenFileSettings(t, st, dir, "work-fort="+token),
 		UpstreamAllowedHosts: []string{"github.com", "127.0.0.1"},
 		UpstreamAllowPrivate: true, UpstreamCACert: ca, ForgeAdapters: githubAdapter(g.srv.URL),
+		UpstreamHTTP: upstreamhttp.Connector{},
 	}, log.New(io.Discard))
 	e := &pollEnv{t: t, g: g, be: be}
 	e.restart()
