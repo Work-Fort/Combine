@@ -332,7 +332,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Calls that a service makes on behalf of someone else. They need Hive's teams,
 	// which are synced further below.
-	delegationCfg := delegation.Config{Policies: policyProvider, Store: store, Issuer: oidcIssuer}
+	delegationCfg := delegation.Config{Policies: policyProvider, Store: store, Issuer: oidcIssuer, Leads: ProjectLeads(cfg, store)}
 	var hiveClient *hive.Client
 	var syncer *hive.Syncer
 	if cfg.Hive.URL != "" {
@@ -341,7 +341,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			return fmt.Errorf("configure hive team sync: %w", err)
 		}
 		syncer = hive.NewSyncer(hiveClient, store, logger.WithPrefix("hive-teams"))
-		delegationCfg.Refresh, delegationCfg.Agents = syncer.Refresh, hiveClient
+		delegationCfg.Refresh = syncer.Refresh
 	}
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)

@@ -153,14 +153,17 @@ func checkForgeChecks(ctx context.Context, f domain.Forge, ref domain.ForgeRepoR
 	if slices.ContainsFunc(rules, func(r domain.ForgeBranchRule) bool { return slices.Contains(r.Unknown, "required_status_checks") }) {
 		known = false
 	}
+	if !known {
+		return domain.CheckChecks(nil, nil, false)
+	}
 	required := domain.RequiredChecks(rules, target, defaultBranch)
 	ci, ok := f.(domain.ForgeCI)
 	if !ok {
-		return domain.CheckChecks(nil, required, known)
+		return domain.CheckChecks(nil, required, true)
 	}
 	checks, err := ci.ListChecks(ctx, ref, head)
 	if err != nil && !errors.Is(err, domain.ErrForgeNotFound) && !errors.Is(err, domain.ErrUnsupported) {
 		return err
 	}
-	return domain.CheckChecks(checks, required, known)
+	return domain.CheckChecks(checks, required, true)
 }

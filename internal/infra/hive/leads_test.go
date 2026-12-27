@@ -98,6 +98,28 @@ func (h *leadHive) want(when, agent, project string, want error) {
 	}
 }
 
+// Hive's agent records have the names of projects, not their IDs, and the project that an
+// agent works on now says nothing about whose Lead it is. So only the directory is asked.
+func TestLeadThatWorksOnAnotherProject(t *testing.T) {
+	h := newLeadHive(t)
+	other := ledBy("prj_2")
+	other.EligibleHolderAgentIds = []string{"lead", "worker"}
+	team := leadTeam("a", ledBy("prj_1", "lead"), other)
+	team.Members = append(team.Members, &hivev1.DirectoryTeamMember{Kind: domain.PrincipalAgent, Principal: "worker", Username: "worker"})
+	h.serve("e1", team)
+	check := func(who, project string) error {
+		return domain.CheckTeamProjectLead(t.Context(), h.leads, agentID(who), "id-a", project)
+	}
+	if err := check("lead", "prj_1"); err != nil {
+		t.Errorf("Lead of prj_1: %v", err)
+	}
+	for _, c := range [][2]string{{"lead", "prj_2"}, {"worker", "prj_1"}, {"worker", "prj_2"}} {
+		if err := check(c[0], c[1]); !errors.Is(err, domain.ErrNotProjectLead) {
+			t.Errorf("%s of %s: %v", c[0], c[1], err)
+		}
+	}
+}
+
 func TestCurrentProjectLeads(t *testing.T) {
 	h := newLeadHive(t)
 	notLead, unavailable := domain.ErrNotProjectLead, domain.ErrProjectLeadsUnavailable

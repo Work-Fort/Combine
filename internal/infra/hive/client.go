@@ -115,12 +115,8 @@ func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, erro
 			return nil, errors.New("hive answered 304 for another ETag")
 		}
 		return nil, nil
-	case resp.StatusCode == http.StatusForbidden && what == agentWhat:
-		return nil, errors.New("hive returned 403: let Combine read agents in Hive")
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, errors.New("hive returned 403: grant Combine team:read in Hive")
-	case resp.StatusCode == http.StatusNotFound && what == agentWhat:
-		return nil, domain.ErrNotFound
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("hive returned status %d", resp.StatusCode)
 	}

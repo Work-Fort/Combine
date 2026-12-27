@@ -67,11 +67,6 @@ func newWorkflowEnv(t *testing.T, empty bool, eligibility combinev1.ForgeGrantEl
 	team.Projects[0].LeadAgentIDs = []string{"lead-1"}
 	e.setTeams(team, hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.leads.leads = domain.NewProjectLeads([]domain.Team{team})
-	e.agents = map[string]domain.HiveAgent{
-		"lead-1":  {ID: "lead-1", Enabled: true, ProjectID: "prj-1"},
-		"agent-1": {ID: "agent-1", Enabled: true, ProjectID: "prj-1"},
-		"agent-2": {ID: "agent-2", Enabled: true, ProjectID: "prj-2"},
-	}
 	e.policy(teamRule, writerRule, delegationRule("service-flow", "team-a"))
 
 	give := newRepoGrant(actions...)
@@ -623,13 +618,12 @@ func TestWorkflowPublish(t *testing.T) {
 			"first with a lease": {func(r *combinev1.PublishForkBranchRequest) {
 				r.CreateDefaultBranch, r.ExpectedRemoteSha = true, &e.base
 			}, 400, codeInvalid},
-			"no policy revision":      {func(r *combinev1.PublishForkBranchRequest) { r.Context.PolicyRevision = 0 }, 400, codeInvalid},
-			"an unknown repository":   {func(r *combinev1.PublishForkBranchRequest) { r.RepoId = "999" }, 403, codeDenied},
-			"an agent of another one": {func(r *combinev1.PublishForkBranchRequest) { r.Context.ActorSubject = "agent-2" }, 403, codeDenied},
-			"an agent, no Lead":       {func(r *combinev1.PublishForkBranchRequest) { r.Context.ActorSubject = "agent-1" }, 403, codeConsent},
-			"another provider":        {func(r *combinev1.PublishForkBranchRequest) { r.Context.Target.Provider = "gitlab" }, 403, codeConsent},
-			"another repository":      {func(r *combinev1.PublishForkBranchRequest) { r.Context.Target.RepoId = "other" }, 403, codeConsent},
-			"the default branch":      {func(r *combinev1.PublishForkBranchRequest) { r.Context.Target.BaseRef = "main" }, 403, codePolicy},
+			"no policy revision":    {func(r *combinev1.PublishForkBranchRequest) { r.Context.PolicyRevision = 0 }, 400, codeInvalid},
+			"an unknown repository": {func(r *combinev1.PublishForkBranchRequest) { r.RepoId = "999" }, 403, codeDenied},
+			"an agent, no Lead":     {func(r *combinev1.PublishForkBranchRequest) { r.Context.ActorSubject = "agent-1" }, 403, codeDenied},
+			"another provider":      {func(r *combinev1.PublishForkBranchRequest) { r.Context.Target.Provider = "gitlab" }, 403, codeConsent},
+			"another repository":    {func(r *combinev1.PublishForkBranchRequest) { r.Context.Target.RepoId = "other" }, 403, codeConsent},
+			"the default branch":    {func(r *combinev1.PublishForkBranchRequest) { r.Context.Target.BaseRef = "main" }, 403, codePolicy},
 			"a commit that isn't on the branch": {func(r *combinev1.PublishForkBranchRequest) {
 				r.Context.Target.ExpectedHeadSha = strings.Repeat("7", 40)
 			}, 409, codeHeadChanged},
@@ -772,6 +766,7 @@ func TestWorkflowForgeMerge(t *testing.T) {
 		e := leadsWorkflow(t)
 		rev := e.ceiling(domain.MergeCeilingLead)
 		e.forgePR()
+		e.reviewUpstream("reviewer", true, e.head)
 		return e, e.mergeRequest(true, rev)
 	}
 	merges := func(e *workflowEnv) int { return len(e.forge.PRMerges(forgeOrbit, 8)) }
@@ -796,11 +791,16 @@ func TestWorkflowForgeMerge(t *testing.T) {
 			r.ID, r.Visibility, r.CanPush, r.DefaultBranch = e.grant.ForgeRepoID, e.grant.Visibility, true, "main"
 		})
 		e.forgePR()
+		e.reviewUpstream("reviewer", true, e.head)
 		for _, state := range []string{"", domain.ForgeCheckPending, domain.ForgeCheckFailure} {
 			if state != "" {
 				e.forge.PutChecks(forgeOrbit, e.head, []domain.ForgeCheck{{Name: "test", State: state}})
 			}
-			wantRefusal(t, e.act("merge", req), 403, codePolicy)
+			w := e.act("merge", req)
+			wantRefusal(t, w, 403, codePolicy)
+			if !strings.Contains(w.Body.String(), "required check test") {
+				t.Errorf("state %q: %s", state, w.Body)
+			}
 		}
 		if merges(e) != 0 {
 			t.Error("it was merged")
@@ -811,8 +811,30 @@ func TestWorkflowForgeMerge(t *testing.T) {
 	})
 	t.Run("a review asks for changes", func(t *testing.T) {
 		e, req := newEnv(t)
-		e.forge.PutPRReview(forgeOrbit, 8, domain.ForgePRReview{Author: "x", State: domain.ForgePRReviewChangesRequested, HeadSHA: e.head, Trusted: true})
+		e.reviewUpstream("x", false, e.head)
 		wantRefusal(t, e.act("merge", req), 403, codePolicy)
+		if merges(e) != 0 {
+			t.Error("it was merged")
+		}
+	})
+	t.Run("the rules of the forge can't be read", func(t *testing.T) {
+		e, req := newEnv(t)
+		e.forge.PutChecks(forgeOrbit, e.head, []domain.ForgeCheck{{Name: "unrelated", State: domain.ForgeCheckSuccess}})
+		partly := []domain.ForgeBranchRule{{Name: "main", Targets: []string{"main"}, Unknown: []string{domain.ForgeRuleRequiredStatusChecks}}}
+		e.forge.Put(forgeOrbit, domain.ForgeRepoSettings{}, partly)
+		e.forge.Change(forgeOrbit, func(r *domain.ForgeRepoInfo) {
+			r.ID, r.Visibility, r.CanPush, r.DefaultBranch = e.grant.ForgeRepoID, e.grant.Visibility, true, "main"
+		})
+		e.forgePR()
+		e.reviewUpstream("reviewer", true, e.head)
+		w := e.act("merge", req)
+		wantRefusal(t, w, 403, codePolicy)
+		if !strings.Contains(w.Body.String(), "can't read which checks") {
+			t.Errorf("answer = %s", w.Body)
+		}
+		if merges(e) != 0 {
+			t.Error("it was merged")
+		}
 	})
 	t.Run("another target", func(t *testing.T) {
 		e, req := newEnv(t)
@@ -839,6 +861,151 @@ func TestWorkflowForgeMerge(t *testing.T) {
 		if merges(e) != 0 {
 			t.Error("it was merged")
 		}
+	})
+}
+
+// reviewUpstream is a review of pull request 8 on the forge by somebody who may write there.
+func (e *workflowEnv) reviewUpstream(by string, approved bool, commit string) {
+	state := domain.ForgePRReviewApproved
+	if !approved {
+		state = domain.ForgePRReviewChangesRequested
+	}
+	e.forge.PutPRReview(forgeOrbit, 8, domain.ForgePRReview{Author: by, State: state, HeadSHA: commit, Trusted: true})
+}
+
+// reviewHere is a review of the pull request in Combine.
+func (e *workflowEnv) reviewHere(by string, approved bool, commit string) {
+	e.t.Helper()
+	if _, err := e.st.UpsertIdentity(e.t.Context(), by, by, by, "agent"); err != nil {
+		e.t.Fatal(err)
+	}
+	pr, err := e.st.GetPullRequestByNumber(e.t.Context(), e.repo.ID, e.pr)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	state := domain.ReviewStateApproved
+	if !approved {
+		state = domain.ReviewStateChangesRequested
+	}
+	if err := e.st.CreateReview(e.t.Context(), &domain.PullRequestReview{PRID: pr.ID, AuthorID: by, State: state, HeadSHA: commit}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// expected_head_sha is no review. With "Lead approves", a merge needs a recorded approval
+// of exactly this commit by somebody other than the author, here and on the forge.
+func TestWorkflowMergeNeedsReview(t *testing.T) {
+	for _, onForge := range []bool{false, true} {
+		name, author := "here", "agent-1"
+		if onForge {
+			name, author = "on the forge", "person-one"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := leadsWorkflow(t)
+			review := e.reviewHere
+			if onForge {
+				e.forgePR()
+				review = e.reviewUpstream
+			} else {
+				e.onlyHere()
+			}
+			req := e.mergeRequest(onForge, e.ceiling(domain.MergeCeilingLead))
+			lead := e.publishRequest().GetContext()
+			req.Context.ActorIssuer, req.Context.ActorSubject, req.Context.ActorKind = lead.ActorIssuer, lead.ActorSubject, lead.ActorKind
+			refused := func(when string) {
+				t.Helper()
+				w := e.act("merge", req)
+				if !strings.Contains(w.Body.String(), "review") {
+					t.Errorf("%s: %s", when, w.Body)
+				}
+				wantRefusal(t, w, 403, codePolicy)
+				if len(e.forge.PRMerges(forgeOrbit, 8)) != 0 {
+					t.Errorf("%s: it was merged", when)
+				}
+				e.wantNotMerged()
+			}
+			refused("nobody reviewed it")
+			review(author, true, e.head)
+			refused("the author approved it")
+			review("reviewer", true, e.first)
+			refused("the review is of an older commit")
+			review("reviewer", true, "")
+			refused("the review names no commit")
+			review("reviewer", true, e.head)
+			review("other", false, e.head)
+			refused("somebody asks for changes")
+			review("other", true, e.head)
+			// The same key works once the review is there.
+			answered[combinev1.WorkflowMergeResponse](t, e.act("merge", req), 200)
+		})
+	}
+}
+
+// The vectors about who is a Lead: what Hive says when the work runs counts.
+func TestWorkflowLeadVectors(t *testing.T) {
+	leads := func(team string, ids ...string) domain.ProjectLeads {
+		a := hiveTeam(team, 0, 0, "prj-1", "prj-2")
+		a.Projects[0].LeadAgentIDs, a.Projects[1].LeadAgentIDs = ids, []string{"agent-1"}
+		for _, id := range append(ids, "agent-1") {
+			a.Members = append(a.Members, domain.TeamMember{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: id}})
+		}
+		return domain.NewProjectLeads([]domain.Team{a})
+	}
+	steps := func(e *workflowEnv, id string) (calls []contractStep) {
+		for _, s := range e.vector(id) {
+			if strings.Contains(s.Route, "/workflow-actions/") {
+				s.Request = json.RawMessage(strings.NewReplacer("orbit-lead", "lead-1", "comet-lead", "agent-1").Replace(string(s.Request)))
+				calls = append(calls, s)
+			}
+		}
+		return calls
+	}
+	t.Run("lead-of-sibling-project-denied", func(t *testing.T) {
+		e := leadsWorkflow(t)
+		e.leads.leads = leads("team-a", "lead-1") // agent-1 leads prj-2
+		e.ceiling(domain.MergeCeilingLead)
+		e.step(steps(e, "lead-of-sibling-project-denied")[0])
+		e.wantNotMerged()
+	})
+	for id, change := range map[string]func(*testLeads){
+		"lead-ends-with-project-move":    func(l *testLeads) { l.leads = leads("team-b", "lead-1") },
+		"lead-ends-with-team-membership": func(l *testLeads) { l.leads = leads("team-a") },
+		"lead-ends-when-disabled":        func(l *testLeads) { l.leads = leads("team-a") },
+		"lead-removed-changes-etag":      func(l *testLeads) { l.leads = leads("team-a") },
+		"lead-directory-unavailable":     func(l *testLeads) { l.err = domain.ErrProjectLeadsUnavailable },
+	} {
+		t.Run(id, func(t *testing.T) {
+			e := leadsWorkflow(t)
+			s := steps(e, id)
+			e.stop()
+			e.actions.Close() // nothing runs it now
+			op := answered[combinev1.PublishForkBranchResponse](t, e.step(s[0]), 200).GetOperation().GetOperationId()
+			change(e.leads)
+			next := e.start(e.routerCtx, e.provisioningEnv, e.grantWorld)
+			if err := next.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			next.Check(t.Context())
+			for a, err := e.st.GetWorkflowAction(t.Context(), op); err != nil || a.Open(); a, err = e.st.GetWorkflowAction(t.Context(), op) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			status := s[1]
+			status.Request = json.RawMessage(strings.ReplaceAll(string(status.Request), "op-push", op))
+			status.Route = strings.ReplaceAll(status.Route, "op-push", op)
+			e.step(status)
+			e.wantRemote("wi-1-change", "")
+		})
+	}
+	t.Run("removed right before the write", func(t *testing.T) {
+		e := leadsWorkflow(t)
+		e.beforeGit = func(_ context.Context, args []string) {
+			if args[0] == "push" {
+				t.Error("it was pushed")
+			}
+			e.leads.leads = leads("team-a") // while the branches of the forge are read
+		}
+		wantRefusal(t, e.act("publish-branch", e.publishRequest()), 403, codeConsent)
+		e.wantRemote("wi-1-change", "")
 	})
 }
 

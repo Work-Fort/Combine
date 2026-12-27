@@ -262,13 +262,12 @@ func (d *Backend) MergeByGrant(ctx context.Context, a *grants.Access, repo *doma
 		return nil, err
 	}
 	if lead {
-		// Whoever acts says that this commit was reviewed. A review that asks for
-		// changes to it still counts more.
+		// That whoever acts names this commit doesn't prove that somebody reviewed it.
 		verdicts, err := d.upstreamVerdicts(ctx, prs, repo, a.Repo.Ref, pr)
 		if err != nil {
 			return nil, err
 		}
-		if err := domain.CheckNoChangesRequested(verdicts, in.HeadSHA); err != nil {
+		if err := domain.CheckReviewed(verdicts, pr.Author, in.HeadSHA); err != nil {
 			return nil, err
 		}
 	}
@@ -434,7 +433,7 @@ func (d *Backend) MergeHere(ctx context.Context, repo *domain.Repo, in WorkflowM
 		if err != nil {
 			return nil, err
 		}
-		if err := domain.CheckNoChangesRequested(verdicts, in.HeadSHA); err != nil {
+		if err := domain.CheckReviewed(verdicts, pr.AuthorID, in.HeadSHA); err != nil {
 			return nil, err
 		}
 	}

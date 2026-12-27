@@ -48,9 +48,10 @@ func TestCheckChecks(t *testing.T) {
 		"skipped":                       {[]ForgeCheck{check("a", "skipped")}, []string{"a"}, true, true},
 		"none required, none there":     {nil, nil, true, true},
 		"none required, one failed":     {[]ForgeCheck{check("a", ForgeCheckFailure)}, nil, true, false},
+		"none required, all passed":     {[]ForgeCheck{check("a", ForgeCheckSuccess), check("b", "neutral")}, nil, true, true},
 		"rules unknown, none there":     {nil, nil, false, false},
-		"rules unknown, all passed":     {[]ForgeCheck{check("a", ForgeCheckSuccess)}, nil, false, true},
-		"rules unknown, one is running": {[]ForgeCheck{check("a", ForgeCheckSuccess), check("b", ForgeCheckPending)}, nil, false, false},
+		"rules unknown, all passed":     {[]ForgeCheck{check("a", ForgeCheckSuccess)}, nil, false, false},
+		"rules known in part, all good": {[]ForgeCheck{check("a", ForgeCheckSuccess)}, []string{"a"}, false, false},
 	} {
 		err := CheckChecks(c.checks, c.required, c.known)
 		if (err == nil) != c.want || err != nil && !(errors.Is(err, ErrChecksNeeded) && errors.Is(err, ErrMergeCeiling)) {

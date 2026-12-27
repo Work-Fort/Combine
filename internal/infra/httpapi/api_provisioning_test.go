@@ -75,20 +75,9 @@ type provisioningEnv struct {
 	next      []domain.Team
 	refreshes int
 	etag      int
-	// agents is what Hive says about single agents.
-	agents map[string]domain.HiveAgent
 	// routerCtx and routerAuth are what the router was made from.
 	routerCtx  context.Context
 	routerAuth *HTTPAuth
-}
-
-// Agent implements delegation.Agents.
-func (e *provisioningEnv) Agent(_ context.Context, id string) (domain.HiveAgent, error) {
-	a, ok := e.agents[id]
-	if !ok {
-		return a, domain.ErrNotFound
-	}
-	return a, nil
 }
 
 func hiveTeam(id string, people, agents int, projects ...string) domain.Team {
@@ -141,7 +130,7 @@ func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap fun
 	cfg.DataPath = dir
 	e.logger = logger
 	e.gate = delegation.NewGate(delegation.Config{
-		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer, Agents: e,
+		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer, Leads: bc.ProjectLeads,
 		Refresh: func(context.Context) error {
 			e.refreshes++
 			if e.next != nil {

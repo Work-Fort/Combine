@@ -12,7 +12,14 @@ The actor is whoever acts now. A Lead that uses the lasting access (forge grant)
 4. on the forge: the account and its rights, and that the repository still has the same ID, owner and visibility;
 5. the exact commit and target.
 
-All of it is checked again when a call that waited in a queue runs. Agents are looked up in Hive each time (`hive.Client.Agent`), so Combine needs the right to read agents there.
+All of it is checked again when a call that waited in a queue runs.
+
+**Agents.** Among agents, only a Lead of the repository's project can be acted for. Combine asks Hive's team directory (`GET /v1/directory/teams`, `lead_agent_ids` of exactly this project ID in exactly this team) on each call, when queued work runs, and once more right before each write. A stored copy counts only if Hive answers `304` to it at that moment. So:
+
+- A Lead may be working on another project now. An agent that works on this project but isn't its Lead is refused with `DELEGATION_DENIED`.
+- A Lead that was removed, disabled or moved while its work waited gets `CONSENT_MISSING`, and nothing is written. If Hive doesn't answer, it is `UNAVAILABLE` and can be tried again.
+- An agent can read how its own operations ended also after it stopped being a Lead.
+- `team:read` in Hive is enough. Combine doesn't read agent records: they have the names of projects, not their IDs.
 
 ## Operations
 
@@ -52,8 +59,8 @@ The order of the checks is: rights, `UPSTREAM_ONLY`, revision of the merge polic
 
 **The review:**
 
-- On `workflow-actions/merge`, `expected_head_sha` is the review: the authorized actor says with it which commit was approved. Flow holds the approval.
-- On the older routes Combine wants a recorded approval of exactly this commit by somebody other than the author of the pull request. A review in Combine keeps the commit of the source branch at that moment (`pull_request_reviews.head_sha`). For a pull request on the forge, a review there counts from an owner, member or collaborator, and so does one on the pull request in Combine between the same branches.
+- All routes, `workflow-actions/merge` included, need a recorded approval of exactly this commit by somebody other than the author of the pull request. `expected_head_sha` only names the commit and proves no review, and Flow doesn't yet guarantee one either. So the review must be in Combine or on the forge before Flow asks for the merge.
+- A review in Combine keeps the commit of the source branch at that moment (`pull_request_reviews.head_sha`). For a pull request on the forge, a review there counts from an owner, member or collaborator, and so does one on the pull request in Combine between the same branches.
 - The latest review of each person counts. If one asks for changes to this commit, nothing merges, on any of these routes.
 - Reviews from before this version have no commit and don't count. Review again.
 
@@ -61,7 +68,8 @@ The order of the checks is: rights, `UPSTREAM_ONLY`, revision of the merge polic
 
 - The checks that the branch rules of the forge require must be `success`, `neutral` or `skipped` for this commit.
 - If the rules require none, every check that the commit has must have passed. Having none at all is fine.
-- If the rules can't be read, at least one check must exist, and all must have passed.
+- If the rules can't be read, or not in full, nothing merges: a passed check doesn't show that no required one is missing. The account must be allowed to read the rules, and a forge plan that doesn't show them blocks these merges.
+- On GitHub, the rules are its rulesets (see [the forge port](2026-12-16-forge-port-design.md)). Combine doesn't read the older branch protection settings, so it doesn't know the checks that only those require. GitHub itself still enforces them when it merges, except for accounts that may bypass them.
 - A repository without an upstream has no checks.
 - `workflow-actions/merge` wants the checks under every merge policy when it merges on the forge.
 

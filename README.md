@@ -986,8 +986,9 @@ The right names one service, one operation and one Hive team by its ID:
 - `*`, admin status, patterns, groups, teams, bundles and `bundle:act-for-user` never
   give it, so each new team needs its own grants.
 - Without an active policy these calls are refused.
-- Only the workflow actions work for agents. Combine looks the agent up in Hive on every
-  call (`GET /v1/agents/{id}`), so Hive must allow Combine to read agents.
+- Among agents, only Leads of the repository's project can be acted for, and only by the
+  workflow actions. Combine asks Hive's team directory on every call and again right
+  before each write, so `team:read` in Hive is enough.
 - The person must be in Hive's teams, and the issuer must be exactly the one that
   their tokens carry. With `--oidc-issuer` alone that is the URL without a slash at
   the end. With `--oidc-jwks-url` it is the URL as configured.
@@ -1204,7 +1205,9 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 
 With `MERGE_POLICY_LEAD_APPROVES`, a merge into the main branch also needs an approval of
 exactly this commit by somebody other than the author, and passed checks on the forge.
-Reviews from before this rule don't count, so review again. See
+This holds for `workflow-actions/merge` too: its `expected_head_sha` is no review. If
+Combine can't read which checks the forge requires, it refuses the merge. Reviews from
+before this rule don't count, so review again. See
 [which reviews and checks count](docs/2026-12-27-workflow-actions-design.md#reviews-and-checks).
 
 `$TOKEN` is the OIDC token of the person; API keys, SSH keys and certificates

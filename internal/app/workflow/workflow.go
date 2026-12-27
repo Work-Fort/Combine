@@ -377,8 +377,9 @@ type attempt struct {
 	s    *Service
 	a    *domain.WorkflowAction
 	repo *domain.Repo
-	// actor is the ID of whoever acts.
+	// actor is the ID of whoever acts, and claim what the request says about them.
 	actor string
+	claim delegation.Claim
 }
 
 // write keeps the record of the write of an attempt. That it is sent is stored before
@@ -389,6 +390,10 @@ func (t *attempt) write(ctx context.Context) backend.Write {
 		Sent: func(base string) error {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			// The checks on the forge took a while.
+			if refused := t.s.cfg.Gate.StillLead(ctx, t.claim, t.repo.ProjectID); refused != nil {
+				return refused
 			}
 			t.a.SentAt, t.a.BaseSHA, t.a.UpdatedAt = t.s.cfg.Now(), base, t.s.cfg.Now()
 			err := t.s.cfg.Store.SaveWorkflowAction(save, t.a)
@@ -441,7 +446,7 @@ func (s *Service) run(id string) {
 
 func (t *attempt) do(ctx context.Context, j job) (proto.Message, error) {
 	s, b := t.s, j.base()
-	t.actor = b.claim.Actor.ID
+	t.actor, t.claim = b.claim.Actor.ID, b.claim
 	if !t.a.SentAt.IsZero() && b.use != nil {
 		return t.find(ctx, j)
 	}

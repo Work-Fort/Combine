@@ -32,24 +32,18 @@ func CheckReviewed(verdicts []ReviewVerdict, author, head string) error {
 	if head == "" {
 		return refused
 	}
-	if err := CheckNoChangesRequested(verdicts, head); err != nil {
-		return err
-	}
+	approved := false
 	for _, v := range latestVerdicts(verdicts) {
-		if v.Approved && v.By != "" && !strings.EqualFold(v.By, author) && strings.EqualFold(v.HeadSHA, head) {
-			return nil
-		}
-	}
-	return refused
-}
-
-// CheckNoChangesRequested returns a MergeCeilingError if the latest review of somebody
-// asks for changes to the commit head.
-func CheckNoChangesRequested(verdicts []ReviewVerdict, head string) error {
-	for _, v := range latestVerdicts(verdicts) {
-		if !v.Approved && strings.EqualFold(v.HeadSHA, head) {
+		switch {
+		case !strings.EqualFold(v.HeadSHA, head):
+		case !v.Approved:
 			return &MergeCeilingError{Reason: "A review asks for changes to this commit.", Cause: ErrReviewNeeded}
+		case v.By != "" && !strings.EqualFold(v.By, author):
+			approved = true
 		}
+	}
+	if !approved {
+		return refused
 	}
 	return nil
 }
@@ -77,11 +71,14 @@ func RequiredChecks(rules []ForgeBranchRule, branch, defaultBranch string) []str
 
 // CheckChecks returns a MergeCeilingError unless all required checks passed. Without
 // any required one, every check that the commit has must have passed: having none is
-// fine then. If known is false, the required ones could not be read, and at least one
-// check must have passed.
+// fine then. If known is false, the required ones could not be read, so nobody can tell
+// whether one is missing, and it always refuses.
 func CheckChecks(checks []ForgeCheck, required []string, known bool) error {
 	refused := func(what string) error {
 		return &MergeCeilingError{Reason: what, Cause: ErrChecksNeeded}
+	}
+	if !known {
+		return refused("Combine can't read which checks this branch needs, so it can't tell whether they passed.")
 	}
 	passed := func(c ForgeCheck) bool {
 		return c.State == ForgeCheckSuccess || c.State == "neutral" || c.State == "skipped"
@@ -108,9 +105,6 @@ func CheckChecks(checks []ForgeCheck, required []string, known bool) error {
 		if !passed(c) {
 			return refused("The check " + c.Name + " has not passed for this commit.")
 		}
-	}
-	if !known && len(checks) == 0 {
-		return refused("Combine can't read which checks this branch needs, and the commit has none.")
 	}
 	return nil
 }

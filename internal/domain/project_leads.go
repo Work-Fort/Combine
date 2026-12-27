@@ -28,21 +28,22 @@ var (
 // ProjectLeads has the Leads of each project at one moment.
 type ProjectLeads struct {
 	agents map[string][]string // by project ID
+	teams  map[string]string   // the ID of the team that owns a project, by project ID
 }
 
 // NewProjectLeads returns the Leads in teams. A project that several teams list
 // has no owner, so it has no Leads either. An agent that isn't in the team of the
 // project is no Lead, whatever Hive lists.
 func NewProjectLeads(teams []Team) ProjectLeads {
-	l := ProjectLeads{agents: map[string][]string{}}
+	l := ProjectLeads{agents: map[string][]string{}, teams: map[string]string{}}
 	owner := map[string]int{}
 	for i, t := range teams {
 		for _, p := range t.Projects {
 			if first, listed := owner[p.ID]; listed && first != i {
-				l.agents[p.ID] = nil
+				l.agents[p.ID], l.teams[p.ID] = nil, ""
 				continue
 			}
-			owner[p.ID] = i
+			owner[p.ID], l.teams[p.ID] = i, t.ID
 			for _, id := range p.LeadAgentIDs {
 				if t.hasAgent(id) {
 					l.agents[p.ID] = append(l.agents[p.ID], id)
@@ -64,12 +65,27 @@ func (l ProjectLeads) Has(who Principal, projectID string) bool {
 	return who.Kind == PrincipalAgent && who.ID != "" && projectID != "" && slices.Contains(l.agents[projectID], who.ID)
 }
 
+// HasIn is Has for a project that belongs to exactly the team with this ID.
+func (l ProjectLeads) HasIn(who Principal, teamID, projectID string) bool {
+	return teamID != "" && l.teams[projectID] == teamID && l.Has(who, projectID)
+}
+
 // CheckProjectLead asks Hive whether who is a Lead of exactly the project with
 // this ID now. who must come from a verified credential, never from what a request
 // says. It returns nil if so, ErrNotProjectLead if not, and
 // ErrProjectLeadsUnavailable if Hive can't be asked. Without a Hive (a nil dir)
 // nobody is a Lead.
 func CheckProjectLead(ctx context.Context, dir ProjectLeadDirectory, who Principal, projectID string) error {
+	return checkLead(ctx, dir, who, projectID, func(l ProjectLeads) bool { return l.Has(who, projectID) })
+}
+
+// CheckTeamProjectLead is CheckProjectLead for a project that must also belong to
+// exactly the team with this ID now.
+func CheckTeamProjectLead(ctx context.Context, dir ProjectLeadDirectory, who Principal, teamID, projectID string) error {
+	return checkLead(ctx, dir, who, projectID, func(l ProjectLeads) bool { return l.HasIn(who, teamID, projectID) })
+}
+
+func checkLead(ctx context.Context, dir ProjectLeadDirectory, who Principal, projectID string, is func(ProjectLeads) bool) error {
 	if dir == nil || who.Kind != PrincipalAgent || who.ID == "" || projectID == "" {
 		return ErrNotProjectLead
 	}
@@ -79,7 +95,7 @@ func CheckProjectLead(ctx context.Context, dir ProjectLeadDirectory, who Princip
 		return err
 	case err != nil:
 		return fmt.Errorf("%w: %w", ErrProjectLeadsUnavailable, err)
-	case !leads.Has(who, projectID):
+	case !is(leads):
 		return ErrNotProjectLead
 	}
 	return nil
