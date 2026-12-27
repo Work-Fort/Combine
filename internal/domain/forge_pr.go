@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
-// The pull request part of the forge port reads, reviews, merges and closes
-// pull requests on a repository's upstream forge. Adapters use the
+// The pull request part of the forge port reads, updates, reviews, merges and
+// closes pull requests on a repository's upstream forge. Adapters use the
 // repository's upstream token, which never leaves the daemon.
 
 var (
@@ -154,6 +155,29 @@ type ForgePRCloseRequest struct {
 	Comment string
 }
 
+// ForgePRUpdate changes a pull request. Nil fields stay as they are.
+type ForgePRUpdate struct {
+	// Base is the new target branch.
+	Base  *string
+	Title *string
+	// Body is the new description; empty clears it.
+	Body *string
+}
+
+// Validate returns an error matching ErrInvalidForgePRRequest if u changes
+// nothing, or sets an empty target branch or title.
+func (u ForgePRUpdate) Validate() error {
+	switch {
+	case u.Base == nil && u.Title == nil && u.Body == nil:
+		return fmt.Errorf("%w: base, title or body is required", ErrInvalidForgePRRequest)
+	case u.Base != nil && strings.TrimSpace(*u.Base) == "":
+		return fmt.Errorf("%w: base must not be empty", ErrInvalidForgePRRequest)
+	case u.Title != nil && strings.TrimSpace(*u.Title) == "":
+		return fmt.Errorf("%w: title must not be empty", ErrInvalidForgePRRequest)
+	}
+	return nil
+}
+
 // ForgePRs is the pull request part of the forge port. Adapters that cannot
 // do it return an error matching ErrUnsupported. Permission problems match
 // ErrForgeAccessDenied, unknown pull requests and branches ErrForgeNotFound.
@@ -162,6 +186,10 @@ type ForgePRs interface {
 	GetPullRequest(ctx context.Context, repo ForgeRepoRef, number int) (*ForgePR, error)
 	// ListPullRequests returns pull requests, newest first.
 	ListPullRequests(ctx context.Context, repo ForgeRepoRef, opts ForgePRListOptions) ([]ForgePR, error)
+	// UpdatePullRequest changes the target branch, title or body of a pull
+	// request and returns it as changed. Updates that upd.Validate or the
+	// forge refuses match ErrInvalidForgePRRequest.
+	UpdatePullRequest(ctx context.Context, repo ForgeRepoRef, number int, upd ForgePRUpdate) (*ForgePR, error)
 	// ReviewPullRequest submits a review.
 	ReviewPullRequest(ctx context.Context, repo ForgeRepoRef, number int, req ForgePRReviewRequest) (*ForgePRReviewResult, error)
 	// MergePullRequest merges a pull request if its head is req.HeadSHA. It

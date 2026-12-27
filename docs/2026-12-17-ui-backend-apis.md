@@ -9,7 +9,7 @@ The routes that Flow calls answer with the messages of
 `workfort/combine/v1/repo_api.proto`, as ProtoJSON with snake_case names:
 issues, issue comments, `/repos/{repo}/pulls` (list, get, create, update,
 merge), `/upstream/publish`, `/ci/checks`, the JSON form of
-`/ci/jobs/{id}/log`, `/upstream/prs` (list, get, review, merge, close), and `/upstream/issues`
+`/ci/jobs/{id}/log`, `/upstream/prs` (list, get, update, review, merge, close), and `/upstream/issues`
 (list, get, comment, close, reopen; `upstream_issues.proto`).
 
 - 64-bit integers are strings: `number`, comment and review `id`, `check_id`,

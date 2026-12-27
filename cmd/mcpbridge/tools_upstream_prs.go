@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
@@ -54,6 +55,43 @@ func registerUpstreamPRTools(s *server.MCPServer, client *apiClient) {
 				return errRes, nil
 			}
 			body, status, err := client.do(ctx, "GET", path, nil)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			return toolResult(body, status), nil
+		},
+	)
+
+	s.AddTool(
+		mcp.NewTool("combine_upstream_prs_update",
+			mcp.WithDescription("Change the base branch, title or body of a pull request on a repository's upstream forge (GitHub). "+
+				"At least one is required; the others stay as they are. Returns the changed pull request. "+
+				"Needs pr:write on the target branch and, with base, on the new base branch too."),
+			repoArg, numberArg,
+			mcp.WithString("base", mcp.Description("New base (target) branch")),
+			mcp.WithString("title", mcp.Description("New title")),
+			mcp.WithString("body", mcp.Description("New body, verbatim; empty clears it")),
+			onBehalfOfArg,
+		),
+		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			path, errRes := upstreamPRPath(request)
+			if errRes != nil {
+				return errRes, nil
+			}
+			req := &combinev1.PatchUpstreamPullRequestRequest{OnBehalfOf: request.GetString("on_behalf_of", "")}
+			for key, field := range map[string]**string{"base": &req.Base, "title": &req.Title, "body": &req.Body} {
+				if v, ok := request.GetArguments()[key]; ok && v != nil {
+					text, ok := v.(string)
+					if !ok {
+						return mcp.NewToolResultError(key + " must be a string"), nil
+					}
+					*field = &text
+				}
+			}
+			if req.Base == nil && req.Title == nil && req.Body == nil {
+				return mcp.NewToolResultError("base, title or body is required"), nil
+			}
+			body, status, err := client.do(ctx, "PATCH", path, req)
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}

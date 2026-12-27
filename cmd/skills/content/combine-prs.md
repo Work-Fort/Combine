@@ -35,7 +35,7 @@ description: Pull request workflow, diff/file inspection, inline reviews, and at
 
 Pull requests opened on a repository's GitHub upstream (Dependabot, external
 contributors) are handled through Combine, which uses the repository's upstream
-token. Reading needs `pr:read`; `review` and `close` need `pr:write`, `merge`
+token. Reading needs `pr:read`; `update`, `review` and `close` need `pr:write`, `merge`
 needs `pr:merge`, on the pull request's target branch.
 
 1. **Inspect:**
@@ -66,6 +66,15 @@ needs `pr:merge`, on the pull request's target branch.
    ```sh
    combine upstream prs close org/repo 12 --comment "Superseded by #13"
    ```
+
+5. **Change the base branch, title or body:**
+   ```sh
+   combine upstream prs update org/repo 12 --base master
+   combine upstream prs update org/repo 12 --title "New title" --body "New description"
+   ```
+   - Fields you leave out stay as they are; `--body ""` clears the body.
+   - `--base` needs `pr:write` on the new base branch too. `403 forbidden` names the branch.
+   - `400 invalid_request`: nothing to change, or GitHub refused it (no such branch, or a new base for a closed pull request).
 
 Review bodies, comments and commit messages are posted verbatim. `--on-behalf-of`
 (or the `X-WorkFort-Actor` header) is recorded in Combine's audit log only.

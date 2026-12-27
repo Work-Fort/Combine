@@ -279,6 +279,39 @@ func (f *Forge) ClosePullRequest(ctx context.Context, ref domain.ForgeRepoRef, n
 	return &c, nil
 }
 
+// UpdatePullRequest implements domain.ForgePRs. Like GitHub, it refuses a new
+// target branch for closed pull requests.
+func (f *Forge) UpdatePullRequest(ctx context.Context, ref domain.ForgeRepoRef, number int, upd domain.ForgePRUpdate) (*domain.ForgePR, error) {
+	if err := upd.Validate(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, err := f.prState(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	pr, err := p.get(number)
+	if err != nil {
+		return nil, err
+	}
+	if upd.Base != nil {
+		if pr.State != domain.ForgePRStateOpen {
+			return nil, fmt.Errorf("%w: cannot change the base branch of closed pull request #%d", domain.ErrInvalidForgePRRequest, number)
+		}
+		pr.TargetBranch = *upd.Base
+	}
+	if upd.Title != nil {
+		pr.Title = *upd.Title
+	}
+	if upd.Body != nil {
+		pr.Body = *upd.Body
+	}
+	pr.UpdatedAt = time.Now().UTC().Truncate(time.Second)
+	c := clone(*pr)
+	return &c, nil
+}
+
 // DeleteBranch implements domain.ForgePRs.
 func (f *Forge) DeleteBranch(ctx context.Context, ref domain.ForgeRepoRef, branch string) error {
 	f.mu.Lock()
