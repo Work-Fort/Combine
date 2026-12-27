@@ -12,6 +12,7 @@ import (
 	gitm "github.com/aymanbagabas/git-module"
 	"github.com/go-git/go-git/v5/plumbing/format/pktline"
 
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
@@ -76,7 +77,7 @@ func EnsureDefaultBranch(ctx context.Context, repoPath string) error {
 	}
 	// Rename the default branch to the first branch available
 	_, err = r.HEAD()
-	if err == git.ErrReferenceNotExist {
+	if err == domain.ErrReferenceNotExist {
 		branch := brs[0]
 		// Prefer "main" or "master" as the default branch
 		for _, b := range brs {
@@ -94,7 +95,7 @@ func EnsureDefaultBranch(ctx context.Context, repoPath string) error {
 			return err
 		}
 	}
-	if err != nil && err != git.ErrReferenceNotExist {
+	if err != nil && err != domain.ErrReferenceNotExist {
 		return err
 	}
 	return nil

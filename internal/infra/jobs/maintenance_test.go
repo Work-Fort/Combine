@@ -38,7 +38,7 @@ func runGitMaintenanceTestCmd(t *testing.T, dir string, args ...string) {
 
 func TestRunRepoMaintenance_EmptyAndPopulated(t *testing.T) {
 	emptyBare := filepath.Join(t.TempDir(), "empty.git")
-	if _, err := gitpkg.InitWithRefFormat(t.Context(), emptyBare, true, gitpkg.RefFormatReftable); err != nil {
+	if _, err := gitpkg.InitWithRefFormat(t.Context(), emptyBare, true, domain.RefFormatReftable); err != nil {
 		t.Fatalf("init empty bare repo: %v", err)
 	}
 	if err := RunRepoMaintenance(t.Context(), emptyBare); err != nil {
@@ -46,7 +46,7 @@ func TestRunRepoMaintenance_EmptyAndPopulated(t *testing.T) {
 	}
 
 	popBare := filepath.Join(t.TempDir(), "populated.git")
-	if _, err := gitpkg.InitWithRefFormat(t.Context(), popBare, true, gitpkg.RefFormatReftable); err != nil {
+	if _, err := gitpkg.InitWithRefFormat(t.Context(), popBare, true, domain.RefFormatReftable); err != nil {
 		t.Fatalf("init populated bare repo: %v", err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
@@ -93,7 +93,7 @@ func TestFullCloneAfterMaintenance(t *testing.T) {
 	root := t.TempDir()
 	bare := filepath.Join(root, "repo.git")
 	work := filepath.Join(root, "work")
-	if _, err := gitpkg.InitWithRefFormat(t.Context(), bare, true, gitpkg.RefFormatReftable); err != nil {
+	if _, err := gitpkg.InitWithRefFormat(t.Context(), bare, true, domain.RefFormatReftable); err != nil {
 		t.Fatalf("init bare repo: %v", err)
 	}
 	runGitMaintenanceTestCmd(t, root, "init", "-b", "main", work)
@@ -213,7 +213,7 @@ func TestGitMaintenance_OverlapGuard(t *testing.T) {
 	be := backend.New(ctx, st, backend.BackendConfig{
 		RepoDir:      filepath.Join(dp, "repos"),
 		DataDir:      dp,
-		GitRefFormat: gitpkg.RefFormatReftable,
+		GitRefFormat: domain.RefFormatReftable,
 	}, log.Default())
 	ctx = backend.WithContext(ctx, be)
 	ctx = domain.WithStoreContext(ctx, st)

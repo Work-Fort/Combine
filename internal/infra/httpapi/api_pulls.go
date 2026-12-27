@@ -393,7 +393,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 
 // writeMergeError answers a merge that was refused or failed.
 func writeMergeError(w http.ResponseWriter, err error) {
-	var moved *gitpkg.HeadMovedError
+	var moved *domain.HeadMovedError
 	switch {
 	case errors.Is(err, domain.ErrMergeCeiling):
 		writeMergeCeilingError(w, err)
@@ -416,7 +416,7 @@ var fullSHA = regexp.MustCompile(`^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 func isCommitSHA(s string) bool { return fullSHA.MatchString(s) }
 
 func mergePullRequestError(err error) (int, string) {
-	if errors.Is(err, gitpkg.ErrRefConflict) {
+	if errors.Is(err, domain.ErrRefConflict) {
 		return http.StatusConflict, "target branch moved concurrently, retry merge"
 	}
 	return http.StatusInternalServerError, "merge failed: " + err.Error()

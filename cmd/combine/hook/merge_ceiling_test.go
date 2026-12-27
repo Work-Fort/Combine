@@ -57,7 +57,7 @@ func TestPreReceiveMergeCeilingRepoGone(t *testing.T) {
 
 			t.Setenv(hooks.PersonEnv, "false")
 			var out bytes.Buffer
-			push := []hooks.HookArg{{OldSha: strings.Repeat("0", 40), NewSha: strings.Repeat("a", 40), RefName: "refs/heads/main"}}
+			push := []domain.HookArg{{OldSha: strings.Repeat("0", 40), NewSha: strings.Repeat("a", 40), RefName: "refs/heads/main"}}
 			if err := enforceMergeCeiling(ctx, be, "app", push, &out); !errors.Is(err, tt.wantErr) {
 				t.Errorf("push = %v, want %v", err, tt.wantErr)
 			}

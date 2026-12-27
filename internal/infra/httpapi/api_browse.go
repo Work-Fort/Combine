@@ -75,11 +75,11 @@ func openBrowseRepo(w http.ResponseWriter, r *http.Request) (string, *gitpkg.Rep
 // writeGitError maps errors of git browsing helpers.
 func writeGitError(w http.ResponseWriter, r *http.Request, err error, what string) {
 	switch {
-	case errors.Is(err, gitpkg.ErrRevisionNotExist), errors.Is(err, gitpkg.ErrReferenceNotExist):
+	case errors.Is(err, domain.ErrRevisionNotExist), errors.Is(err, domain.ErrReferenceNotExist):
 		writeAPIError(w, r, http.StatusNotFound, "ref_not_found", what+" not found")
-	case errors.Is(err, gitpkg.ErrFileNotFound):
+	case errors.Is(err, domain.ErrFileNotFound):
 		writeAPIError(w, r, http.StatusNotFound, "path_not_found", "path not found")
-	case errors.Is(err, gitpkg.ErrNotBlob):
+	case errors.Is(err, domain.ErrNotBlob):
 		writeAPIError(w, r, http.StatusBadRequest, "not_a_file", "path is not a file")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		writeAPIError(w, r, http.StatusGatewayTimeout, "timeout", "request timed out")
@@ -156,7 +156,7 @@ func handleListBranches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	def := repo.DefaultBranch()
-	writePlainList(w, r, http.StatusOK, protoList(refs, func(ref gitpkg.RefInfo) *combinev1.RepoBranch {
+	writePlainList(w, r, http.StatusOK, protoList(refs, func(ref domain.RefInfo) *combinev1.RepoBranch {
 		return &combinev1.RepoBranch{Name: ref.Name, Sha: ref.SHA, IsDefault: ref.Name == def}
 	}))
 }
@@ -171,7 +171,7 @@ func handleListTags(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, r, err, "tag")
 		return
 	}
-	writePlainList(w, r, http.StatusOK, protoList(refs, func(ref gitpkg.RefInfo) *combinev1.RepoTag {
+	writePlainList(w, r, http.StatusOK, protoList(refs, func(ref domain.RefInfo) *combinev1.RepoTag {
 		return &combinev1.RepoTag{Name: ref.Name, Sha: ref.SHA}
 	}))
 }
@@ -198,7 +198,7 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 	resp := &combinev1.ListRepoCommitsResponse{Ref: ref, Page: int32(page), Limit: int32(limit)}
 	sha, err := repo.ResolveCommit(ctx, ref)
 	if err != nil {
-		if !explicit && errors.Is(err, gitpkg.ErrRevisionNotExist) {
+		if !explicit && errors.Is(err, domain.ErrRevisionNotExist) {
 			// An empty repository has no commits yet.
 			writePlain(w, r, http.StatusOK, resp)
 			return
@@ -236,7 +236,7 @@ func handleGetCommit(w http.ResponseWriter, r *http.Request) {
 	commits, err := repo.CommitLog(ctx, []string{sha}, 0, 1)
 	if err != nil || len(commits) != 1 {
 		if err == nil {
-			err = gitpkg.ErrRevisionNotExist
+			err = domain.ErrRevisionNotExist
 		}
 		writeGitError(w, r, err, "commit")
 		return
@@ -521,14 +521,14 @@ func addCIStates(be *backend.Backend, items []*combinev1.PullRequest, repos map[
 	}
 }
 
-func commitToProto(c gitpkg.CommitInfo) *combinev1.RepoCommit {
+func commitToProto(c domain.CommitInfo) *combinev1.RepoCommit {
 	return &combinev1.RepoCommit{
 		Sha: c.SHA, ShortSha: c.ShortSHA, Message: c.Message, Author: c.Author, AuthorEmail: c.AuthorEmail,
 		Date: timestamppb.New(c.Date), Parents: c.Parents,
 	}
 }
 
-func fileLineToProto(l gitpkg.BlobLine) *combinev1.FileLine {
+func fileLineToProto(l domain.BlobLine) *combinev1.FileLine {
 	return &combinev1.FileLine{Line: int32(l.Line), Content: l.Content, Truncated: l.Truncated}
 }
 

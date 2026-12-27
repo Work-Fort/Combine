@@ -180,7 +180,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	// Seed bare upstream repo with main, an upstream-only branch, and tag v0.1.0.
 	upstreamBare := filepath.Join(t.TempDir(), "upstream.git")
-	if _, err := git.InitWithRefFormat(ctx, upstreamBare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, upstreamBare, true, domain.RefFormatFiles); err != nil {
 		t.Fatalf("init upstream bare: %v", err)
 	}
 	seedWork := filepath.Join(t.TempDir(), "seed")
@@ -350,7 +350,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	// 4. Tag conflict guard: if local v0.3.0 points elsewhere, upstream v0.3.0 returns ErrUpstreamConflict.
 	featOID, _ := localRepo.ShowRefVerify("refs/heads/feat/ship")
-	if err := localRepo.UpdateRefCAS(ctx, "refs/tags/v0.3.0", featOID, git.ZeroOID); err != nil {
+	if err := localRepo.UpdateRefCAS(ctx, "refs/tags/v0.3.0", featOID, domain.ZeroOID); err != nil {
 		t.Fatalf("create conflicting local tag: %v", err)
 	}
 	runTestGit(t, seedWork, "tag", "v0.3.0")

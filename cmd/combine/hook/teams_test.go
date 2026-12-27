@@ -8,7 +8,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -61,7 +60,7 @@ func TestPreReceiveTeamGrants(t *testing.T) {
 			t.Setenv("COMBINE_AUTH_PRINCIPAL_KIND", c.kind)
 			t.Setenv("COMBINE_AUTH_PRINCIPAL_ID", c.id)
 			cfg := &config.Config{Hive: config.HiveConfig{URL: c.url}}
-			err := enforcePreReceivePolicy(ctx, cfg, "app", []hooks.HookArg{{RefName: "refs/heads/main"}}, io.Discard)
+			err := enforcePreReceivePolicy(ctx, cfg, "app", []domain.HookArg{{RefName: "refs/heads/main"}}, io.Discard)
 			if (err == nil) != c.want {
 				t.Errorf("push: %v, want allowed = %v", err, c.want)
 			}
@@ -103,7 +102,7 @@ func TestPreReceiveNameTrust(t *testing.T) {
 		t.Setenv("COMBINE_AUTH_SUBJECT", c.subject)
 		t.Setenv("COMBINE_AUTH_NAME_TRUST", c.trust)
 		t.Setenv("COMBINE_AUTH_HUMAN", c.human)
-		err := enforcePreReceivePolicy(ctx, &config.Config{}, "app", []hooks.HookArg{{RefName: "refs/heads/main"}}, io.Discard)
+		err := enforcePreReceivePolicy(ctx, &config.Config{}, "app", []domain.HookArg{{RefName: "refs/heads/main"}}, io.Discard)
 		if (err == nil) != c.want {
 			t.Errorf("%+v: %v", c, err)
 		}

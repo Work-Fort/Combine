@@ -1,25 +1,5 @@
 package hooks
 
-import (
-	"context"
-	"io"
-)
-
-// HookArg is an argument to a git hook.
-type HookArg struct {
-	OldSha  string
-	NewSha  string
-	RefName string
-}
-
-// Hooks provides an interface for git server-side hooks.
-type Hooks interface {
-	PreReceive(ctx context.Context, stdout, stderr io.Writer, repo string, args []HookArg)
-	Update(ctx context.Context, stdout, stderr io.Writer, repo string, arg HookArg)
-	PostReceive(ctx context.Context, stdout, stderr io.Writer, repo string, args []HookArg)
-	PostUpdate(ctx context.Context, stdout, stderr io.Writer, repo string, args ...string)
-}
-
 // PersonEnv tells the hooks of a push whether the server found that a person
 // pushes ("true"), for the merge ceiling. Unset means no.
 const PersonEnv = "COMBINE_CALLER_IS_PERSON"

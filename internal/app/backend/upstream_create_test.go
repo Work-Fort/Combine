@@ -51,7 +51,7 @@ func newCreateUpstreamEnv(t *testing.T, forgeOpts ...fake.Option) *createUpstrea
 	t.Helper()
 	ctx := t.Context()
 	bare := filepath.Join(t.TempDir(), "upstream.git")
-	if _, err := git.InitWithRefFormat(ctx, bare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, bare, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	tokenFile := filepath.Join(t.TempDir(), "gh-token")

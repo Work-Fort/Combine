@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func commitFile(t *testing.T, work, name, content, msg string) {
@@ -17,7 +19,7 @@ func commitFile(t *testing.T, work, name, content, msg string) {
 }
 
 func TestRebaseBranches_ReplaysCommitsOntoDivergedBase(t *testing.T) {
-	for _, rf := range []string{RefFormatReftable, RefFormatFiles} {
+	for _, rf := range []string{domain.RefFormatReftable, domain.RefFormatFiles} {
 		t.Run(rf, func(t *testing.T) {
 			bare := filepath.Join(t.TempDir(), "rebase-"+rf+".git")
 			seedBareRepoWithCommit(t, bare, rf)
@@ -87,7 +89,7 @@ func TestRebaseBranches_ReplaysCommitsOntoDivergedBase(t *testing.T) {
 
 func TestRebaseBranches_FastForwardKeepsHashes(t *testing.T) {
 	bare := filepath.Join(t.TempDir(), "rebase-ff.git")
-	seedBareBranch(t, bare, RefFormatReftable)
+	seedBareBranch(t, bare, domain.RefFormatReftable)
 
 	r, err := Open(bare)
 	if err != nil {
@@ -111,7 +113,7 @@ func TestRebaseBranches_FastForwardKeepsHashes(t *testing.T) {
 
 func TestRebaseBranches_ConflictLeavesBaseUntouched(t *testing.T) {
 	bare := filepath.Join(t.TempDir(), "rebase-conflict.git")
-	seedBareRepoWithCommit(t, bare, RefFormatReftable)
+	seedBareRepoWithCommit(t, bare, domain.RefFormatReftable)
 
 	work := filepath.Join(t.TempDir(), "work")
 	runGitTestCmd(t, filepath.Dir(work), "clone", bare, work)

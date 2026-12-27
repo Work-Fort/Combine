@@ -16,7 +16,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
@@ -147,7 +146,7 @@ func InitViper() {
 	viper.SetDefault("jobs.upstream_sync", "@every 10m")
 
 	// Git
-	viper.SetDefault("git.ref_format", gitpkg.RefFormatReftable)
+	viper.SetDefault("git.ref_format", domain.RefFormatReftable)
 
 	// Upstream selective sync
 	viper.SetDefault("upstream.token_dir", "")
@@ -769,9 +768,9 @@ func FromViper() (*Config, error) {
 
 	gitRefFormat := strings.TrimSpace(viper.GetString("git.ref_format"))
 	if gitRefFormat == "" {
-		gitRefFormat = gitpkg.RefFormatReftable
+		gitRefFormat = domain.RefFormatReftable
 	}
-	if err := gitpkg.ValidateRefFormat(gitRefFormat); err != nil {
+	if err := domain.ValidateRefFormat(gitRefFormat); err != nil {
 		return nil, err
 	}
 
@@ -971,7 +970,7 @@ func DefaultConfig() *Config {
 			DataSource: filepath.Join(dp, "combine.db?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"),
 		},
 		Git: GitConfig{
-			RefFormat: gitpkg.RefFormatReftable,
+			RefFormat: domain.RefFormatReftable,
 		},
 		LFS: LFSConfig{
 			Enabled:    true,

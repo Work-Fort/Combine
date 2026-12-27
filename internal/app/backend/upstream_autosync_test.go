@@ -123,7 +123,7 @@ func newAutoSyncEnv(t *testing.T, mode string) *autoSyncEnv {
 	t.Helper()
 	ctx := t.Context()
 	upstreamBare := filepath.Join(t.TempDir(), "upstream.git")
-	if _, err := git.InitWithRefFormat(ctx, upstreamBare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, upstreamBare, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	seedWork := filepath.Join(t.TempDir(), "seed")

@@ -22,7 +22,7 @@ func (b *Backend) IsPullRequestMergeable(ctx context.Context, repoName, source, 
 // MergePullRequest performs the git merge for a PR using the specified strategy,
 // if the merge ceiling of the repository lets the caller in ctx. Unless headSHA
 // is empty, the source branch must be at that commit.
-func (b *Backend) MergePullRequest(ctx context.Context, repoName, source, target, headSHA string, method domain.MergeMethod, message string) (*git.MergeResult, error) {
+func (b *Backend) MergePullRequest(ctx context.Context, repoName, source, target, headSHA string, method domain.MergeMethod, message string) (*domain.MergeResult, error) {
 	if err := b.CheckMerge(ctx, repoName, target); err != nil {
 		return nil, err
 	}
@@ -61,15 +61,6 @@ func (b *Backend) PullRequestCommits(ctx context.Context, repoName, source, targ
 	return r.CommitsBetween(target, source)
 }
 
-// PullRequestFiles returns the list of changed files in a PR.
-func (b *Backend) PullRequestFiles(ctx context.Context, repoName, source, target string) ([]git.ChangedFile, error) {
-	r, err := b.OpenRepo(repoName)
-	if err != nil {
-		return nil, fmt.Errorf("open repo: %w", err)
-	}
-	return r.ChangedFilesBetween(target, source)
-}
-
 // PullRequestCommits are the commits a pull request's diff is between.
 type PullRequestCommits struct {
 	BaseSHA string
@@ -80,7 +71,7 @@ type PullRequestCommits struct {
 
 // ResolvePullRequestCommits returns the commits of a pull request: those
 // persisted when it was merged or closed, else its branches' tips. A
-// missing branch returns git.ErrRevisionNotExist.
+// missing branch returns domain.ErrRevisionNotExist.
 func (b *Backend) ResolvePullRequestCommits(ctx context.Context, repoName string, pr *domain.PullRequest) (*PullRequestCommits, error) {
 	r, err := b.OpenRepo(repoName)
 	if err != nil {

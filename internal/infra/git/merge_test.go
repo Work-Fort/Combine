@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func seedBareBranch(t *testing.T, barePath, refFormat string) {
@@ -25,7 +27,7 @@ func seedBareBranch(t *testing.T, barePath, refFormat string) {
 
 func TestMergeAndSquashBranches_Reftable(t *testing.T) {
 	bare := filepath.Join(t.TempDir(), "merge-reftable.git")
-	seedBareBranch(t, bare, RefFormatReftable)
+	seedBareBranch(t, bare, domain.RefFormatReftable)
 
 	r, err := Open(bare)
 	if err != nil {
@@ -69,7 +71,7 @@ func TestMergeAndSquashBranches_Reftable(t *testing.T) {
 }
 
 func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
-	for _, rf := range []string{RefFormatReftable, RefFormatFiles} {
+	for _, rf := range []string{domain.RefFormatReftable, domain.RefFormatFiles} {
 		t.Run(rf, func(t *testing.T) {
 			bare := filepath.Join(t.TempDir(), "cas-"+rf+".git")
 			seedBareBranch(t, bare, rf)
@@ -96,8 +98,8 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 				t.Fatalf("ShowRefVerify feat/one: %v", err)
 			}
 			err = r.UpdateRefCAS(t.Context(), "refs/heads/main", featHead, staleOld)
-			if !errors.Is(err, ErrRefConflict) {
-				t.Fatalf("expected ErrRefConflict, got %v", err)
+			if !errors.Is(err, domain.ErrRefConflict) {
+				t.Fatalf("expected domain.ErrRefConflict, got %v", err)
 			}
 
 			// Confirm the winning commit was not overwritten.
@@ -113,7 +115,7 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 }
 
 func TestDeleteRefCAS(t *testing.T) {
-	for _, rf := range []string{RefFormatReftable, RefFormatFiles} {
+	for _, rf := range []string{domain.RefFormatReftable, domain.RefFormatFiles} {
 		t.Run(rf, func(t *testing.T) {
 			bare := filepath.Join(t.TempDir(), "delete-"+rf+".git")
 			seedBareBranch(t, bare, rf)
@@ -131,8 +133,8 @@ func TestDeleteRefCAS(t *testing.T) {
 			}
 
 			// The ref moved concurrently: nothing is deleted.
-			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", mainHead); !errors.Is(err, ErrRefConflict) {
-				t.Fatalf("stale delete = %v, want ErrRefConflict", err)
+			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", mainHead); !errors.Is(err, domain.ErrRefConflict) {
+				t.Fatalf("stale delete = %v, want domain.ErrRefConflict", err)
 			}
 			if got, err := r.ShowRefVerify("refs/heads/feat/one"); err != nil || got != featHead {
 				t.Fatalf("feat/one after stale delete = %s, %v", got, err)
@@ -146,8 +148,8 @@ func TestDeleteRefCAS(t *testing.T) {
 			}
 
 			// A missing ref is a conflict too.
-			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", featHead); !errors.Is(err, ErrRefConflict) {
-				t.Fatalf("delete of a missing ref = %v, want ErrRefConflict", err)
+			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", featHead); !errors.Is(err, domain.ErrRefConflict) {
+				t.Fatalf("delete of a missing ref = %v, want domain.ErrRefConflict", err)
 			}
 		})
 	}

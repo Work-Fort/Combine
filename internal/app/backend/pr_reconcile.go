@@ -8,7 +8,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
@@ -35,7 +34,7 @@ type UpstreamMergedPR struct {
 // Failures are logged, never returned; it returns the numbers of the pull
 // requests it marked merged.
 func (d *Backend) ReconcileMergedPullRequestsByAncestry(ctx context.Context, repo *domain.Repo, targetBranch, oldOID, newOID string, actor *domain.Identity) []int64 {
-	if repo == nil || targetBranch == "" || oldOID == "" || newOID == "" || git.IsZeroHash(oldOID) || git.IsZeroHash(newOID) || oldOID == newOID {
+	if repo == nil || targetBranch == "" || oldOID == "" || newOID == "" || domain.IsZeroHash(oldOID) || domain.IsZeroHash(newOID) || oldOID == newOID {
 		return nil
 	}
 	logger := d.logger.With("repo", repo.Name, "target_branch", targetBranch, "old_oid", oldOID, "new_oid", newOID)
@@ -59,7 +58,7 @@ func (d *Backend) ReconcileMergedPullRequestsByAncestry(ctx context.Context, rep
 		}
 		head, err := r.ResolveCommit(ctx, "refs/heads/"+pr.SourceBranch)
 		if err != nil {
-			if !errors.Is(err, git.ErrRevisionNotExist) {
+			if !errors.Is(err, domain.ErrRevisionNotExist) {
 				logger.Warn("pull request reconciliation: resolving source branch failed", "pr_number", pr.Number, "source_branch", pr.SourceBranch, "err", err)
 			}
 			continue

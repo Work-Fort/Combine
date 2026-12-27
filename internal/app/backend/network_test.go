@@ -156,7 +156,7 @@ func newNetworkEnv(t *testing.T, apiURL string) *networkEnv {
 	dir := t.TempDir()
 	var logs bytes.Buffer
 	be := New(t.Context(), st, BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: git.RefFormatFiles, LocalMode: true,
+		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles, LocalMode: true,
 		UpstreamAllowedHosts: []string{"github.com", "example.com", "private.example", "10.9.9.9", "localhost"},
 		ForgeAdapters:        githubAdapter(apiURL),
 	}, log.NewWithOptions(&logs, log.Options{Level: log.DebugLevel}))

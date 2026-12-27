@@ -15,7 +15,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
@@ -227,17 +226,17 @@ func TestPostReceive_ReconcilesMergedPullRequests(t *testing.T) {
 	newMain := head(t, e.seedWork)
 	x.fetch(e.seedWork, "main:refs/heads/main")
 
-	post := func(args ...hooks.HookArg) {
+	post := func(args ...domain.HookArg) {
 		e.be.PostReceive(x.ctx, io.Discard, io.Discard, "app", args)
 	}
 	// Creating or deleting a branch merges nothing.
-	post(hooks.HookArg{RefName: "refs/heads/main", OldSha: git.ZeroOID, NewSha: newMain},
-		hooks.HookArg{RefName: "refs/heads/gone", OldSha: base, NewSha: git.ZeroOID},
-		hooks.HookArg{RefName: "refs/tags/v1", OldSha: base, NewSha: newMain})
+	post(domain.HookArg{RefName: "refs/heads/main", OldSha: domain.ZeroOID, NewSha: newMain},
+		domain.HookArg{RefName: "refs/heads/gone", OldSha: base, NewSha: domain.ZeroOID},
+		domain.HookArg{RefName: "refs/tags/v1", OldSha: base, NewSha: newMain})
 	x.wantOpen(feat, empty)
 	x.wantEvents()
 
-	post(hooks.HookArg{RefName: "refs/heads/main", OldSha: base, NewSha: newMain})
+	post(domain.HookArg{RefName: "refs/heads/main", OldSha: base, NewSha: newMain})
 	x.wantMerged(feat, base, featHead, nil, &x.author.ID)
 	x.wantOpen(empty)
 	x.wantEvents(feat.Number)
@@ -257,7 +256,7 @@ func newLocalPREnv(t *testing.T, edit func(*domain.Repo)) (*prEnv, *reconcileEnv
 		t.Fatal(err)
 	}
 	bare := e.be.repoPath("org/app")
-	if _, err := git.InitWithRefFormat(x.ctx, bare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(x.ctx, bare, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
@@ -433,7 +432,7 @@ func initPollRepo(t *testing.T, e *pollEnv, x *reconcileEnv) (work string) {
 	if err := os.RemoveAll(bare); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git.InitWithRefFormat(x.ctx, bare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(x.ctx, bare, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	work = filepath.Join(t.TempDir(), "work")

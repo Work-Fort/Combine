@@ -186,7 +186,7 @@ func TestResolveAndMergeBase(t *testing.T) {
 		}
 	}
 	for _, rev := range []string{"nope", "-x", "", "main:README.md"} {
-		if _, err := b.r.ResolveCommit(ctx, rev); !errors.Is(err, ErrRevisionNotExist) {
+		if _, err := b.r.ResolveCommit(ctx, rev); !errors.Is(err, domain.ErrRevisionNotExist) {
 			t.Errorf("ResolveCommit(%q) = %v", rev, err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestBlobLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.TotalLines != 20 || got.IsBinary || len(got.Lines) != 3 || got.Lines[0] != (BlobLine{Line: 2, Content: "linexx"}) ||
+	if got.TotalLines != 20 || got.IsBinary || len(got.Lines) != 3 || got.Lines[0] != (domain.BlobLine{Line: 2, Content: "linexx"}) ||
 		got.Lines[2].Line != 4 {
 		t.Errorf("BlobLines = %+v", got)
 	}
@@ -218,10 +218,10 @@ func TestBlobLines(t *testing.T) {
 	if err != nil || !got.IsBinary || len(got.Lines) != 0 {
 		t.Errorf("bin.dat = %+v, %v", got, err)
 	}
-	if _, err := b.r.BlobLines(ctx, b.c2, "missing.txt", 1, 2); !errors.Is(err, ErrFileNotFound) {
+	if _, err := b.r.BlobLines(ctx, b.c2, "missing.txt", 1, 2); !errors.Is(err, domain.ErrFileNotFound) {
 		t.Errorf("missing = %v", err)
 	}
-	if _, err := b.r.BlobLines(ctx, b.c2, "dir", 1, 2); !errors.Is(err, ErrNotBlob) {
+	if _, err := b.r.BlobLines(ctx, b.c2, "dir", 1, 2); !errors.Is(err, domain.ErrNotBlob) {
 		t.Errorf("dir = %v", err)
 	}
 	got, err = b.r.BlobLines(ctx, b.c2, "spaced name.txt", 5, 9)
@@ -237,11 +237,11 @@ func TestRefsAndLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(heads, []RefInfo{{Name: "feat", SHA: b.c3}, {Name: "main", SHA: b.c2}}) {
+	if !slices.Equal(heads, []domain.RefInfo{{Name: "feat", SHA: b.c3}, {Name: "main", SHA: b.c2}}) {
 		t.Errorf("heads = %+v", heads)
 	}
 	tags, err := b.r.ListRefs(ctx, "refs/tags/")
-	if err != nil || !slices.Equal(tags, []RefInfo{{Name: "v1", SHA: b.c1}}) {
+	if err != nil || !slices.Equal(tags, []domain.RefInfo{{Name: "v1", SHA: b.c1}}) {
 		t.Errorf("tags = %+v, %v", tags, err)
 	}
 	if b.r.DefaultBranch() != "main" {
@@ -268,7 +268,7 @@ func TestRefsAndLog(t *testing.T) {
 	if n, err := b.r.CountRevs(ctx, []string{b.c3, "^" + b.c2}); err != nil || n != 1 {
 		t.Errorf("CountRevs = %d, %v", n, err)
 	}
-	if _, err := b.r.CommitLog(ctx, []string{"nope"}, 0, 1); !errors.Is(err, ErrRevisionNotExist) {
+	if _, err := b.r.CommitLog(ctx, []string{"nope"}, 0, 1); !errors.Is(err, domain.ErrRevisionNotExist) {
 		t.Errorf("log of unknown rev = %v", err)
 	}
 }

@@ -19,7 +19,6 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -53,7 +52,7 @@ func newLFSTestRepo(t *testing.T, count int) (be *Backend, repo domain.Repo, str
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be = New(t.Context(), st, BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: git.RefFormatFiles,
+		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	r, err := be.CreateRepository(t.Context(), "app", nil, domain.RepoOptions{})
 	if err != nil {

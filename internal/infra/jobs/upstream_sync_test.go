@@ -43,7 +43,7 @@ func TestUpstreamSyncSweepsAutoRepos(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := git.InitWithRefFormat(ctx, filepath.Join(dir, "repos", name+".git"), true, git.RefFormatFiles); err != nil {
+		if _, err := git.InitWithRefFormat(ctx, filepath.Join(dir, "repos", name+".git"), true, domain.RefFormatFiles); err != nil {
 			t.Fatal(err)
 		}
 	}

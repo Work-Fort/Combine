@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -32,7 +31,7 @@ func TestAccessLogHTTP(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: git.RefFormatFiles,
+		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	ada, err := st.UpsertIdentity(t.Context(), "id-ada", "ada", "Ada", domain.IdentityTypeUser)
 	if err != nil {

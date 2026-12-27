@@ -19,9 +19,6 @@ import (
 // refs and commit logs. They run plumbing commands with the global Git
 // configuration disabled.
 
-// ErrNotBlob is returned when a path names something other than a file.
-var ErrNotBlob = errors.New("path is not a file")
-
 // MaxBlobLineBytes bounds the content of one line of BlobLines.
 const MaxBlobLineBytes = 64 << 10
 
@@ -50,15 +47,15 @@ func validRev(rev string) bool {
 }
 
 // ResolveCommit returns the commit ID rev names. Unknown revisions and
-// revisions that are not commits return ErrRevisionNotExist.
+// revisions that are not commits return domain.ErrRevisionNotExist.
 func (r *Repository) ResolveCommit(ctx context.Context, rev string) (string, error) {
 	if !validRev(rev) {
-		return "", ErrRevisionNotExist
+		return "", domain.ErrRevisionNotExist
 	}
 	out, err := r.command(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}").Output()
 	if err != nil {
 		if exitCode(err) == 1 || exitCode(err) == 128 {
-			return "", ErrRevisionNotExist
+			return "", domain.ErrRevisionNotExist
 		}
 		return "", fmt.Errorf("rev-parse: %w", err)
 	}
@@ -106,7 +103,7 @@ func (r *Repository) HasCommit(ctx context.Context, id string) bool {
 // they have none.
 func (r *Repository) MergeBaseOf(ctx context.Context, a, b string) (string, error) {
 	if !validRev(a) || !validRev(b) {
-		return "", ErrRevisionNotExist
+		return "", domain.ErrRevisionNotExist
 	}
 	out, err := r.command(ctx, "merge-base", "--end-of-options", a, b).Output()
 	if err != nil {
@@ -134,7 +131,7 @@ func (r *Repository) EmptyTree(ctx context.Context) (string, error) {
 // IDs, within lim. Renames are detected.
 func (r *Repository) StructuredDiff(ctx context.Context, from, to string, lim domain.DiffLimits) (*domain.StructuredDiff, error) {
 	if !validRev(from) || !validRev(to) {
-		return nil, ErrRevisionNotExist
+		return nil, domain.ErrRevisionNotExist
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -180,39 +177,24 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// BlobLine is a line of a file.
-type BlobLine struct {
-	Line    int    `json:"line"`
-	Content string `json:"content"`
-	// Truncated is true if Content holds only the first MaxBlobLineBytes.
-	Truncated bool `json:"truncated,omitempty"`
-}
-
-// BlobLines is a window of lines of a file.
-type BlobLines struct {
-	TotalLines int
-	IsBinary   bool
-	Lines      []BlobLine
-}
-
 // BlobLines returns lines start to end (1-based, inclusive) of the file at
 // path in commit, and the file's line count. Binary files have no lines.
-// Unknown paths return ErrFileNotFound, paths of directories or submodules
-// ErrNotBlob.
-func (r *Repository) BlobLines(ctx context.Context, commit, path string, start, end int) (*BlobLines, error) {
+// Unknown paths return domain.ErrFileNotFound, paths of directories or submodules
+// domain.ErrNotBlob.
+func (r *Repository) BlobLines(ctx context.Context, commit, path string, start, end int) (*domain.BlobLines, error) {
 	if !validRev(commit) || strings.ContainsAny(path, "\x00\n") {
-		return nil, ErrFileNotFound
+		return nil, domain.ErrFileNotFound
 	}
 	spec := commit + ":" + path
 	out, err := r.command(ctx, "cat-file", "-t", spec).Output()
 	if err != nil {
 		if exitCode(err) == 128 || exitCode(err) == 1 {
-			return nil, ErrFileNotFound
+			return nil, domain.ErrFileNotFound
 		}
 		return nil, fmt.Errorf("cat-file: %w", err)
 	}
 	if strings.TrimSpace(string(out)) != "blob" {
-		return nil, ErrNotBlob
+		return nil, domain.ErrNotBlob
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -238,9 +220,9 @@ func (r *Repository) BlobLines(ctx context.Context, commit, path string, start, 
 	return res, nil
 }
 
-func readBlobLines(rd io.Reader, start, end int) (*BlobLines, error) {
+func readBlobLines(rd io.Reader, start, end int) (*domain.BlobLines, error) {
 	br := bufio.NewReaderSize(rd, 64<<10)
-	res := &BlobLines{Lines: []BlobLine{}}
+	res := &domain.BlobLines{Lines: []domain.BlobLine{}}
 	head, err := br.Peek(binarySniffBytes)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return nil, err
@@ -276,7 +258,7 @@ func readBlobLines(rd io.Reader, start, end int) (*BlobLines, error) {
 		res.TotalLines = n
 		if n >= start && n <= end {
 			buf = bytes.TrimSuffix(buf, []byte("\n"))
-			line := BlobLine{Line: n}
+			line := domain.BlobLine{Line: n}
 			if len(buf) > MaxBlobLineBytes {
 				buf, line.Truncated = buf[:MaxBlobLineBytes], true
 			}
@@ -289,21 +271,15 @@ func readBlobLines(rd io.Reader, start, end int) (*BlobLines, error) {
 	}
 }
 
-// RefInfo is a branch or tag and the commit it points at.
-type RefInfo struct {
-	Name string
-	SHA  string
-}
-
 // ListRefs returns the refs under prefix (e.g. "refs/heads/") sorted by
 // name, without the prefix. Annotated tags are peeled to their commit.
-func (r *Repository) ListRefs(ctx context.Context, prefix string) ([]RefInfo, error) {
+func (r *Repository) ListRefs(ctx context.Context, prefix string) ([]domain.RefInfo, error) {
 	cmd := r.command(ctx, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(*objectname)", prefix)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("for-each-ref: %w", err)
 	}
-	refs := []RefInfo{}
+	refs := []domain.RefInfo{}
 	for _, line := range strings.Split(string(out), "\n") {
 		parts := strings.Split(line, "\x00")
 		if len(parts) != 3 {
@@ -313,30 +289,19 @@ func (r *Repository) ListRefs(ctx context.Context, prefix string) ([]RefInfo, er
 		if parts[2] != "" {
 			sha = parts[2]
 		}
-		refs = append(refs, RefInfo{Name: strings.TrimPrefix(parts[0], prefix), SHA: sha})
+		refs = append(refs, domain.RefInfo{Name: strings.TrimPrefix(parts[0], prefix), SHA: sha})
 	}
 	return refs, nil
-}
-
-// CommitInfo describes a commit.
-type CommitInfo struct {
-	SHA         string    `json:"sha"`
-	ShortSHA    string    `json:"short_sha"`
-	Message     string    `json:"message"`
-	Author      string    `json:"author"`
-	AuthorEmail string    `json:"author_email"`
-	Date        time.Time `json:"date"`
-	Parents     []string  `json:"parents"`
 }
 
 const logFormat = "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%B"
 
 // CommitLog returns up to limit commits reachable from revs after skipping skip,
 // newest first. revs may hold exclusions such as "^base".
-func (r *Repository) CommitLog(ctx context.Context, revs []string, skip, limit int) ([]CommitInfo, error) {
+func (r *Repository) CommitLog(ctx context.Context, revs []string, skip, limit int) ([]domain.CommitInfo, error) {
 	for _, rev := range revs {
 		if !validRev(strings.TrimPrefix(rev, "^")) {
-			return nil, ErrRevisionNotExist
+			return nil, domain.ErrRevisionNotExist
 		}
 	}
 	args := []string{"log", "-z", logFormat, "--skip=" + strconv.Itoa(skip), "-n", strconv.Itoa(limit), "--end-of-options"}
@@ -344,11 +309,11 @@ func (r *Repository) CommitLog(ctx context.Context, revs []string, skip, limit i
 	out, err := r.command(ctx, args...).Output()
 	if err != nil {
 		if exitCode(err) == 128 {
-			return nil, ErrRevisionNotExist
+			return nil, domain.ErrRevisionNotExist
 		}
 		return nil, fmt.Errorf("log: %w", err)
 	}
-	commits := []CommitInfo{}
+	commits := []domain.CommitInfo{}
 	for _, rec := range strings.Split(string(out), "\x00") {
 		if rec == "" {
 			continue
@@ -358,7 +323,7 @@ func (r *Repository) CommitLog(ctx context.Context, revs []string, skip, limit i
 			continue
 		}
 		date, _ := time.Parse(time.RFC3339, f[5])
-		c := CommitInfo{
+		c := domain.CommitInfo{
 			SHA: f[0], ShortSHA: f[1], Parents: strings.Fields(f[2]), Author: f[3], AuthorEmail: f[4],
 			Date: date, Message: strings.TrimRight(f[6], "\n"),
 		}
@@ -374,7 +339,7 @@ func (r *Repository) CommitLog(ctx context.Context, revs []string, skip, limit i
 func (r *Repository) CountRevs(ctx context.Context, revs []string) (int, error) {
 	for _, rev := range revs {
 		if !validRev(strings.TrimPrefix(rev, "^")) {
-			return 0, ErrRevisionNotExist
+			return 0, domain.ErrRevisionNotExist
 		}
 	}
 	args := append(append([]string{"rev-list", "--count", "--end-of-options"}, revs...), "--")

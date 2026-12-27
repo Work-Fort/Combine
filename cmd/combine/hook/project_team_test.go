@@ -62,9 +62,9 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 		t.Setenv("COMBINE_AUTH_SCOPES", "")
 		t.Setenv("COMBINE_AUTH_PRINCIPAL_KIND", domain.PrincipalAgent)
 		t.Setenv("COMBINE_AUTH_PRINCIPAL_ID", who)
-		var args []hooks.HookArg
+		var args []domain.HookArg
 		for _, ref := range refs {
-			args = append(args, hooks.HookArg{RefName: ref})
+			args = append(args, domain.HookArg{RefName: ref})
 		}
 		return enforcePreReceivePolicy(ctx, cfg, repo, args, io.Discard) == nil
 	}
@@ -135,7 +135,7 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 		if !push("bot", "org/app", ref) {
 			t.Errorf("the team rule refuses %s", ref)
 		}
-		err := enforceMergeCeiling(ctx, be, "org/app", []hooks.HookArg{{RefName: ref}}, io.Discard)
+		err := enforceMergeCeiling(ctx, be, "org/app", []domain.HookArg{{RefName: ref}}, io.Discard)
 		if (err == nil) != want || err != nil && !errors.Is(err, domain.ErrMergeCeiling) {
 			t.Errorf("the merge policy on %s: %v, want allowed %v", ref, err, want)
 		}

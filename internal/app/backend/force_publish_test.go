@@ -59,7 +59,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 	t.Helper()
 	ctx := t.Context()
 	f := &forceFixture{t: t, upstream: filepath.Join(t.TempDir(), "upstream.git")}
-	if _, err := git.InitWithRefFormat(ctx, f.upstream, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, f.upstream, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
@@ -86,7 +86,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 	f.be = New(ctx, st, BackendConfig{
 		RepoDir:              filepath.Join(dp, "repos"),
 		DataDir:              dp,
-		GitRefFormat:         git.RefFormatReftable,
+		GitRefFormat:         domain.RefFormatReftable,
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,
 		UpstreamCACert:       caFile,

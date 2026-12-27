@@ -12,7 +12,6 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // Bounds of the values that may be saved. They do not apply to flags, which
@@ -46,7 +45,7 @@ var (
 	schedule  = format{Type: combinev1.SettingValueType_SETTING_VALUE_TYPE_SCHEDULE, parse: parseSchedule}
 	refFormat = format{
 		Type:          combinev1.SettingValueType_SETTING_VALUE_TYPE_CHOICE,
-		AllowedValues: []string{git.RefFormatFiles, git.RefFormatReftable},
+		AllowedValues: []string{domain.RefFormatFiles, domain.RefFormatReftable},
 		parse:         parseRefFormat,
 	}
 )
@@ -74,7 +73,7 @@ var definitions = []Definition{
 	{domain.SettingGitMaintenanceWorkers, fmt.Sprintf("Repositories maintained at once (1 to %d), from the next run", MaxMaintenanceWorkers), "2", integer(1, MaxMaintenanceWorkers)},
 	{domain.SettingUpstreamSyncSchedule, "Cron schedule of the upstream sync of repositories whose sync mode is auto, or disabled", "@every 10m", schedule},
 	{domain.SettingMirrorPullSchedule, "Cron schedule for updating pull mirrors, or disabled", "@every 10m", schedule},
-	{domain.SettingGitRefFormat, "Ref storage of new and imported repositories (reftable or files)", git.RefFormatReftable, refFormat},
+	{domain.SettingGitRefFormat, "Ref storage of new and imported repositories (reftable or files)", domain.RefFormatReftable, refFormat},
 	{domain.SettingForgeDriftSchedule, "Cron schedule of the report of forge settings drift, or disabled", "@every 1h", schedule},
 	{
 		domain.SettingForgePublishIdentity, "Forge actors Combine publishes as, for the branch rule lockout guard: comma-separated [owner=]type:id (e.g. app:123456)", "",
@@ -218,7 +217,7 @@ func parseUpstreamTokenFiles(v string) (string, error) {
 }
 
 func parseRefFormat(v string) (string, error) {
-	return v, git.ValidateRefFormat(v)
+	return v, domain.ValidateRefFormat(v)
 }
 
 func parseWebBundleBudget(v string) (string, error) {

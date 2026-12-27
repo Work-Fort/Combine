@@ -27,7 +27,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 var (
@@ -328,7 +327,7 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsUnspecified() ||
 		cgnatPrefix.Contains(addr) ||
 		// IPv6 addresses that stand for an internal IPv4 address
-		addr.Is6() && webhook.ValidateIPBeforeDial(addr.AsSlice()) != nil
+		addr.Is6() && domain.IsInternalIP(addr.AsSlice())
 }
 
 func (d *Backend) repoSyncLock(name string) *sync.Mutex {
@@ -857,9 +856,9 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 		fullRef := "refs/heads/" + branch
 		localOID, exists := localHeads[fullRef]
 		if !exists {
-			change := RefSyncChange{Ref: fullRef, Action: "created", OldOID: git.ZeroOID, NewOID: remoteOID}
+			change := RefSyncChange{Ref: fullRef, Action: "created", OldOID: domain.ZeroOID, NewOID: remoteOID}
 			if !opts.DryRun {
-				if err := r.UpdateRefCAS(ctx, fullRef, remoteOID, git.ZeroOID); err != nil {
+				if err := r.UpdateRefCAS(ctx, fullRef, remoteOID, domain.ZeroOID); err != nil {
 					return res, err
 				}
 			}
@@ -899,11 +898,11 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 		localOID, exists := localTags[fullRef]
 		if !exists {
 			if !opts.DryRun {
-				if err := r.UpdateRefCAS(ctx, fullRef, remoteOID, git.ZeroOID); err != nil {
+				if err := r.UpdateRefCAS(ctx, fullRef, remoteOID, domain.ZeroOID); err != nil {
 					return res, err
 				}
 			}
-			res.Tags = append(res.Tags, RefSyncChange{Ref: fullRef, Action: "created", OldOID: git.ZeroOID, NewOID: remoteOID})
+			res.Tags = append(res.Tags, RefSyncChange{Ref: fullRef, Action: "created", OldOID: domain.ZeroOID, NewOID: remoteOID})
 			continue
 		}
 		if localOID == remoteOID {
@@ -980,7 +979,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 	commitOID, err := r.ShowRefVerify("refs/heads/" + branch)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
-		return nil, fmt.Errorf("%w: branch %q not found in repository: %w", git.ErrReferenceNotExist, branch, err)
+		return nil, fmt.Errorf("%w: branch %q not found in repository: %w", domain.ErrReferenceNotExist, branch, err)
 	}
 
 	isTrunk := matchesAnyGlob(repo.UpstreamPublicBranches, target) || (r.DefaultBranch() != "" && r.DefaultBranch() == target)
