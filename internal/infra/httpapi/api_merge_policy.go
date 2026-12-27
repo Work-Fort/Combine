@@ -21,6 +21,12 @@ const maxMergePolicyBody = 64 << 10
 // provisioningStatus is the HTTP status of each error code, as its contract
 // documents it.
 var provisioningStatus = map[commonv1.ProvisioningErrorCode]int{
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_IDEMPOTENCY_CONFLICT:  http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_RESOURCE_NAME_TAKEN:   http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_OUTCOME_UNKNOWN:       http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_RESOURCE_CHANGED:      http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_RESOURCE_IN_USE:       http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_MERGE_POLICY_DENIED:   http.StatusForbidden,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONFIRMATION_REQUIRED: http.StatusConflict,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_AUDIENCE_UNSUPPORTED:  http.StatusUnprocessableEntity,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_LIMIT_EXCEEDED:        http.StatusUnprocessableEntity,

@@ -19,10 +19,16 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/repofiles"
+	"github.com/Work-Fort/Combine/internal/infra/webhook"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const (
@@ -37,7 +43,10 @@ const (
 func delegationRule(service, team string) string {
 	return fmt.Sprintf(`{"principals": [%q], "grants": [
 		{"permission": "combine:delegate:repo-preview", "scope": {"team": %[2]q}},
-		{"permission": "combine:delegate:repo-create", "scope": {"team": %[2]q}}]}`, service, team)
+		{"permission": "combine:delegate:repo-create", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:webhook-create", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:repo-conditional-delete", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": %[2]q}}]}`, service, team)
 }
 
 // provisioningEnv has team-a with person-1 to person-9, agent-1, agent-2 and the
@@ -48,6 +57,10 @@ type provisioningEnv struct {
 	router http.Handler
 	gate   *delegation.Gate
 	teams  []domain.Team
+	// dir is the data directory.
+	dir     string
+	files   domain.RepoFiles
+	service *provisioning.Service
 	// next replaces teams in the next refresh, and refreshes counts them.
 	next      []domain.Team
 	refreshes int
@@ -70,8 +83,23 @@ func hiveTeam(id string, people, agents int, projects ...string) domain.Team {
 
 func newProvisioningEnv(t *testing.T, rules ...string) *provisioningEnv {
 	t.Helper()
-	e := &provisioningEnv{t: t, st: openTestStore(t)}
-	ctx, ha := newPolicyContext(t, config.DefaultConfig(), e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{}, log.New(io.Discard))
+	e := startProvisioningEnv(t, openTestStore(t), t.TempDir(), nil)
+	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
+	if rules == nil {
+		rules = []string{teamRule, delegationRule("service-flow", "team-a")}
+	}
+	e.policy(rules...)
+	return e
+}
+
+// startProvisioningEnv starts a server on what is in the store and in dir. wrap
+// may put something between it and the directories of the repositories.
+func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(domain.RepoFiles) domain.RepoFiles) *provisioningEnv {
+	t.Helper()
+	e := &provisioningEnv{t: t, st: st, dir: dir}
+	cfg := config.DefaultConfig()
+	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))
+	cfg.DataPath = dir
 	e.gate = delegation.NewGate(delegation.Config{
 		Policies: policy.ProviderFromContext(ctx), Store: e.st, Issuer: vectorIssuer,
 		Refresh: func(context.Context) error {
@@ -83,12 +111,22 @@ func newProvisioningEnv(t *testing.T, rules ...string) *provisioningEnv {
 			return nil
 		},
 	})
-	e.router = NewRouter(delegation.WithContext(ctx, e.gate), ha)
-	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
-	if rules == nil {
-		rules = []string{teamRule, delegationRule("service-flow", "team-a")}
+	e.files = repofiles.New(dir, repofiles.Git{
+		Init: func(ctx context.Context, path, format string) error {
+			_, err := git.InitWithRefFormat(ctx, path, true, format)
+			return err
+		},
+		HasRefs: git.HasRefs, SetHead: git.SetHead, WriteHooks: hooks.GenerateHooksWithPaths,
+	})
+	files := e.files
+	if wrap != nil {
+		files = wrap(files)
 	}
-	e.policy(rules...)
+	e.service = provisioning.New(provisioning.Config{
+		Gate: e.gate, Store: e.st, Files: files, Hooks: webhook.Rules{}, Forget: backend.FromContext(ctx).Forget,
+		RefFormat: func(context.Context) (string, error) { return "files", nil },
+	})
+	e.router = NewRouter(provisioning.WithContext(delegation.WithContext(ctx, e.gate), e.service), ha)
 	return e
 }
 
@@ -180,8 +218,8 @@ func blockedCodes(resp *combinev1.PreviewRepoProvisioningResponse) string {
 	return strings.Join(out, " ")
 }
 
-// create does what a call that creates a repository has to do first. The route
-// comes with a later item.
+// create does what every call that creates a repository does first, so that tests
+// of the audience create nothing.
 func (e *provisioningEnv) create(user string, req *combinev1.ProvisionRepoRequest) *delegation.Error {
 	claim, refused := delegation.Execution(req.GetContext())
 	if refused != nil {
@@ -359,14 +397,14 @@ func TestRepoAudienceContractVectors(t *testing.T) {
 						t.Fatal(err)
 					}
 					req.ExpectedAudienceDigest = digests[req.GetExpectedAudienceDigest()]
-					err := e.create(s.Caller, &req)
-					if s.Expect.HTTPStatus == http.StatusCreated {
-						if err != nil {
-							t.Errorf("step %d: %v", i, err)
-						}
-					} else if err == nil || err.Code != s.want(t).GetCode() || provisioningStatus[err.Code] != s.Expect.HTTPStatus {
-						t.Errorf("step %d: %v, want %s", i, err, s.Expect.Response)
+					w := e.post("/provisioning/repos", &req)
+					if w.Code != s.Expect.HTTPStatus {
+						t.Errorf("step %d = %d %s, want %d", i, w.Code, w.Body, s.Expect.HTTPStatus)
 					}
+					if s.Expect.HTTPStatus == http.StatusCreated {
+						continue // the last step
+					}
+					wantRefusal(t, w, s.Expect.HTTPStatus, s.want(t).GetCode())
 				}
 				e.nothingCreated()
 			}
