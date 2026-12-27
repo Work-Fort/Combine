@@ -36,15 +36,20 @@ func corePorts(ctx context.Context, cfg *config.Config, store domain.Store) doma
 		Resolver:  outbound.Resolver{},
 		Tokens:    tokenfile.Reader{},
 		LFS:       storage.LFS{Dir: filepath.Join(cfg.DataPath, "lfs")},
-		Webhooks: webhook.Webhooks{Store: store, Settings: webhook.Settings{
-			HTTPURL:       cfg.HTTP.PublicURL,
-			SSHURL:        cfg.SSH.PublicURL,
-			ReposDir:      reposDir,
-			InternalHosts: cfg.Webhook.InternalHosts,
-			CertFile:      cfg.Hive.Cert,
-			KeyFile:       cfg.Hive.Key,
-			CACertFile:    cfg.Hive.CACert,
-		}},
-		Tasks: task.NewManager(ctx),
+		Webhooks:  webhooks(cfg, store),
+		Tasks:     task.NewManager(ctx),
 	}
+}
+
+// webhooks connects the core to what makes, checks and sends webhook messages.
+func webhooks(cfg *config.Config, store domain.Store) webhook.Webhooks {
+	return webhook.Webhooks{Store: store, Settings: webhook.Settings{
+		HTTPURL:       cfg.HTTP.PublicURL,
+		SSHURL:        cfg.SSH.PublicURL,
+		ReposDir:      filepath.Join(cfg.DataPath, "repos"),
+		InternalHosts: cfg.Webhook.InternalHosts,
+		CertFile:      cfg.Hive.Cert,
+		KeyFile:       cfg.Hive.Key,
+		CACertFile:    cfg.Hive.CACert,
+	}}
 }

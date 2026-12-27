@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -67,6 +68,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
+	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, storedPolicy(cfg, store)))
 
 	cmd.SetContext(ctx)
 

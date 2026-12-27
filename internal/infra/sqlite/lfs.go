@@ -66,6 +66,9 @@ func sanitizePath(path string) string {
 // --- LFS Objects ---
 
 func createLFSObject(ctx context.Context, q querier, repoID int64, oid string, size int64) error {
+	if err := markRepoChanged(ctx, q, repoID); err != nil {
+		return err
+	}
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO lfs_objects (repo_id, oid, size, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`,
 		repoID, oid, size)
@@ -115,6 +118,9 @@ func deleteLFSObjectByOid(ctx context.Context, q querier, repoID int64, oid stri
 // --- LFS Locks ---
 
 func createLFSLockForIdentity(ctx context.Context, q querier, repoID int64, identityID, path, refname string) error {
+	if err := markRepoChanged(ctx, q, repoID); err != nil {
+		return err
+	}
 	path = sanitizePath(path)
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO lfs_locks (repo_id, identity_id, path, refname, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,

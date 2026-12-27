@@ -9,6 +9,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/health"
@@ -27,6 +28,8 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	policyProvider := policy.ProviderFromContext(ctx)
 	access := appaccess.FromContext(ctx)
 	gate := delegation.FromContext(ctx)
+	provisioner := provisioning.FromContext(ctx)
+	pushes := provisioning.PushesFromContext(ctx)
 	healthChecks := health.FromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +53,12 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			}
 			if gate != nil {
 				ctx = delegation.WithContext(ctx, gate)
+			}
+			if provisioner != nil {
+				ctx = provisioning.WithContext(ctx, provisioner)
+			}
+			if pushes != nil {
+				ctx = provisioning.WithPushes(ctx, pushes)
 			}
 			if healthChecks != nil {
 				ctx = health.WithContext(ctx, healthChecks)

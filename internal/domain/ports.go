@@ -238,6 +238,7 @@ type Store interface {
 	ForcePublishStore
 	SuperAdminAuditStore
 	DelegationAuditStore
+	ProvisioningStore
 	TeamDirectoryStore
 	PolicyBundleStore
 	ForgeDesiredStore

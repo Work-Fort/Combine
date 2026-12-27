@@ -24,6 +24,8 @@ type Error struct {
 	Code commonv1.ProvisioningErrorCode
 	// Message is safe to show to the caller and to whom it acts for.
 	Message string
+	// OperationID is the operation to reconcile, with OUTCOME_UNKNOWN.
+	OperationID string
 	// reason is for the audit trail and the log only.
 	reason string
 }

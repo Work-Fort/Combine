@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
@@ -276,6 +277,13 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 		switch {
 		case service == git.ReceivePackService:
+			if accessLevel < domain.ReadWriteAccess && repo != nil && authID.AuthMethod != "" && provisioning.PushesFromContext(ctx).MayStart(ctx, authID, repo.ID) {
+				// The hook checks that it is only this one push.
+				accessLevel = domain.ReadWriteAccess
+				ctx = domain.WithAccessLevelContext(ctx, accessLevel)
+				r = r.WithContext(ctx)
+				unreadable = false
+			}
 			if accessLevel < domain.ReadWriteAccess {
 				askCredentials(w, r)
 				renderUnauthorized(w, r)
@@ -429,6 +437,9 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 	}...)
 	cmd.Env = append(cmd.Env, domain.HookCallerEnv(backend.FromContext(ctx).CeilingCaller(ctx))...)
+	if repo := domain.RepoFromContext(ctx); repo != nil {
+		cmd.Env = append(cmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
+	}
 	if identity != nil {
 		cmd.Env = append(cmd.Env, []string{
 			"COMBINE_USERNAME=" + identity.Username,

@@ -61,6 +61,9 @@ func scanPullRequests(rows *sql.Rows) ([]*domain.PullRequest, error) {
 }
 
 func createPullRequest(ctx context.Context, q querier, pr *domain.PullRequest) error {
+	if err := markRepoUsed(ctx, q, pr.RepoID); err != nil {
+		return err
+	}
 	num, err := nextNumber(ctx, q, pr.RepoID)
 	if err != nil {
 		return err

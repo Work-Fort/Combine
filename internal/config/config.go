@@ -537,6 +537,14 @@ type OIDCConfig struct {
 	JWKSCacheFile string
 }
 
+// TokenIssuer returns the issuer that the tokens of people carry, exactly.
+func (c OIDCConfig) TokenIssuer() string {
+	if c.JWKSURL == "" {
+		return strings.TrimRight(c.Issuer, "/")
+	}
+	return c.Issuer
+}
+
 // Config is the configuration for Combine.
 type Config struct {
 	Name             string
