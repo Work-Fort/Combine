@@ -24,7 +24,7 @@ var (
 	ErrInvalidURL = errors.New("invalid webhook URL")
 )
 
-// CheckURL implements domain.Webhooks. It validates that a webhook URL is safe to use.
+// CheckURL implements domain.Webhooks. It validates that a URL is safe to use.
 // It checks:
 // - URL is properly formatted
 // - Scheme is http or https

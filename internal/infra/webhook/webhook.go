@@ -283,7 +283,7 @@ func (h Webhooks) send(ctx context.Context, w domain.Webhook, event domain.Webho
 	return domain.Redelivery{ID: id, ResponseStatus: resStatus, RequestError: reqErr}, err
 }
 
-// Send implements domain.Webhooks. It sends an event to the active webhooks that subscribe to it.
+// Send implements domain.Webhooks.
 func (h Webhooks) Send(ctx context.Context, payload domain.WebhookMessage) error {
 	webhooks, err := h.Store.ListWebhooksByRepoIDWhereEvent(ctx, payload.RepositoryID(), []int{int(payload.Event())})
 	if err != nil {
