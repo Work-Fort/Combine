@@ -10,10 +10,9 @@ import (
 	"testing"
 
 	"charm.land/log/v2"
-	"google.golang.org/protobuf/proto"
-
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/infra/policy"

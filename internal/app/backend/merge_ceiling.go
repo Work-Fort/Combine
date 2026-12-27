@@ -90,7 +90,7 @@ func (d *Backend) isMainBranch(repo *domain.Repo, branch string) bool {
 	if def == "" || def == branch {
 		return true
 	}
-	if _, err := r.ShowRefVerify("refs/heads/" + def); err != nil {
+	if _, err := r.RefID("refs/heads/" + def); err != nil {
 		return true
 	}
 	return repo.UpstreamURL != "" &&

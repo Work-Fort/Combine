@@ -9,6 +9,8 @@ import (
 	"net/http"
 
 	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // httpClient is a Git LFS client to communicate with a LFS source API.
@@ -57,7 +59,7 @@ func (c *httpClient) batch(ctx context.Context, operation string, objects []Poin
 	url := fmt.Sprintf("%s/objects/batch", c.endpoint.String())
 
 	// TODO: support ref
-	request := &BatchRequest{operation, c.transferNames(), nil, objects, HashAlgorithmSHA256}
+	request := &BatchRequest{operation, c.transferNames(), nil, objects, domain.LFSHashAlgorithm}
 
 	payload := new(bytes.Buffer)
 	err := json.NewEncoder(payload).Encode(request)

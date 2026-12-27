@@ -15,7 +15,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -379,13 +378,13 @@ func writeUpstreamError(w http.ResponseWriter, err error) {
 		writeMergeCeilingError(w, err)
 	case errors.Is(err, domain.ErrProjectLeadsUnavailable):
 		writeLeadsUnavailable(w, err)
-	case errors.Is(err, domain.ErrRepoNotFound), errors.Is(err, gitpkg.ErrReferenceNotExist):
+	case errors.Is(err, domain.ErrRepoNotFound), errors.Is(err, domain.ErrReferenceNotExist):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, domain.ErrRepoExist):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, backend.ErrTrunkProtected):
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
-	case errors.Is(err, backend.ErrUpstreamConflict), errors.Is(err, gitpkg.ErrRefConflict):
+	case errors.Is(err, backend.ErrUpstreamConflict), errors.Is(err, domain.ErrRefConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, backend.ErrUpstreamValidation):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

@@ -33,7 +33,7 @@ func TestLFSBatchDownloadChecksUnrecordedFiles(t *testing.T) {
 	cfg := &config.Config{DataPath: t.TempDir()}
 	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", strconv.FormatInt(repo.ID, 10)))
 	const content = "the right content"
-	good, err := lfs.GeneratePointer(strings.NewReader(content))
+	good, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}

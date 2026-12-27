@@ -14,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const forceRepo = "force-test"
@@ -59,7 +60,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 	t.Helper()
 	ctx := t.Context()
 	f := &forceFixture{t: t, upstream: filepath.Join(t.TempDir(), "upstream.git")}
-	if _, err := git.InitWithRefFormat(ctx, f.upstream, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, f.upstream, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
@@ -84,9 +85,8 @@ func newForceFixture(t *testing.T) *forceFixture {
 	f.store = st
 	dp := t.TempDir()
 	f.be = New(ctx, st, BackendConfig{
-		RepoDir:              filepath.Join(dp, "repos"),
-		DataDir:              dp,
-		GitRefFormat:         git.RefFormatReftable,
+		Ports:                testports.New(dp),
+		GitRefFormat:         domain.RefFormatReftable,
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,
 		UpstreamCACert:       caFile,
@@ -108,7 +108,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 		t.Fatal(err)
 	}
 	for _, b := range []string{"main", "trunk-2", "feat"} {
-		runTestGit(t, work, "push", "--force", r.Path, "HEAD:refs/heads/"+b)
+		runTestGit(t, work, "push", "--force", repoDir(r), "HEAD:refs/heads/"+b)
 	}
 	return f
 }

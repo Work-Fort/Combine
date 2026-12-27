@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,14 +41,11 @@ type Config struct {
 	Managed bool
 	// CACertFile is an optional PEM file to trust, whether or not Managed.
 	CACertFile string
-	// DataDir is where certificate files for git are kept.
-	DataDir string
+	// System is the environment and the certificate files.
+	System domain.NetworkSystem
 	// ServiceURLs are Combine's own and those of the services it uses. Their
 	// hosts are never reached through a saved proxy.
 	ServiceURLs []string
-	// HTTP connects to upstreams. If nil, the environment of the process does
-	// not count, and Transport fails.
-	HTTP domain.UpstreamHTTP
 }
 
 // Service reads and changes the network settings.
@@ -187,7 +182,7 @@ func Redact(proxy string) (string, bool) {
 // Snapshot returns the settings as they are now. An operation takes one when it
 // starts and uses it until it ends.
 func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
-	snap := &Snapshot{dataDir: s.cfg.DataDir}
+	snap := &Snapshot{system: s.cfg.System}
 	var n *domain.NetworkSettings
 	if s.cfg.Managed {
 		var err error
@@ -201,31 +196,22 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 		snap.caBundle = strings.Join(validCerts(n.CABundle), "")
 		proxies = httpproxy.Config{HTTPProxy: n.HTTPProxy, HTTPSProxy: n.HTTPSProxy, NoProxy: strings.Join(strings.Fields(n.NoProxy), ",")}
 		snap.direct = s.direct
-	} else if s.cfg.HTTP != nil {
-		proxies = s.cfg.HTTP.EnvironmentProxies()
+	} else {
+		proxies = s.cfg.System.EnvironmentProxies()
 	}
 	snap.proxy = proxies.ProxyFunc()
 	snap.secrets = secretsOf(proxies.HTTPProxy, proxies.HTTPSProxy)
 
 	if s.cfg.CACertFile != "" {
-		data, err := os.ReadFile(s.cfg.CACertFile)
+		data, err := s.cfg.System.ReadCACert(s.cfg.CACertFile)
 		if err != nil {
 			return nil, fmt.Errorf("read upstream CA cert: %w", err)
 		}
-		snap.caFile = string(data)
+		snap.caFile = data
 	}
 	snap.key = sha256.Sum256(fmt.Appendf(nil, "%t%q%q%q%q%q", snap.saved,
 		proxies.HTTPProxy, proxies.HTTPSProxy, proxies.NoProxy, snap.caBundle, snap.caFile))
 	return snap, nil
-}
-
-// Transport returns a transport for requests to any upstream, as snap says. Call
-// done after the last request.
-func (s *Service) Transport(snap *Snapshot) (t domain.HTTPTransport, done func(), err error) {
-	if s.cfg.HTTP == nil {
-		return nil, nil, errors.New("connections to upstreams over HTTP are not set up")
-	}
-	return s.cfg.HTTP.Transport(snap)
 }
 
 // validCerts returns the certificates in data, each in PEM. Anything else is
@@ -249,6 +235,3 @@ func validCerts(data string) []string {
 func canonicalHost(u *url.URL) string {
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
-
-// caDir is where WriteCAFile keeps its files.
-func caDir(dataDir string) string { return filepath.Join(dataDir, "upstream-ca") }

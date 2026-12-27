@@ -38,7 +38,7 @@ func TestLFSTransferUploadChecksContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	const content = "the right content"
-	p, err := lfs.GeneratePointer(strings.NewReader(content))
+	p, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestLFSTransferBatchChecksUnrecordedFiles(t *testing.T) {
 	}
 	strg := storage.NewLocalStorage(t.TempDir())
 	const content = "the right content"
-	good, err := lfs.GeneratePointer(strings.NewReader(content))
+	good, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestLFSTransferDownloadSessionRefusesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	const content = "anonymous content"
-	p, err := lfs.GeneratePointer(strings.NewReader(content))
+	p, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestLFSTransferLocksFollowBranchLimits(t *testing.T) {
 		}
 
 		content := "content of " + who
-		p, err := lfs.GeneratePointer(strings.NewReader(content + "\n"))
+		p, err := domain.GenerateLFSPointer(strings.NewReader(content + "\n"))
 		if err != nil {
 			t.Fatal(err)
 		}

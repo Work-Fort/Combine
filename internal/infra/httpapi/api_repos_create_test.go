@@ -16,6 +16,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestCreateRepoWithUpstreamAPI(t *testing.T) {
@@ -29,9 +31,9 @@ func TestCreateRepoWithUpstreamAPI(t *testing.T) {
 	if err := st.SetSetting(t.Context(), domain.SettingUpstreamTokenFiles, "acme="+tokenFile); err != nil {
 		t.Fatal(err)
 	}
-	tokens := settings.New(st, nil, log.Default()).WithUpstreamTokenDir(filepath.Dir(tokenFile))
+	tokens := settings.New(st, nil, log.Default()).WithUpstreamTokenDir(filepath.Dir(tokenFile), tokenfile.Reader{})
 	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Settings: tokens}, log.Default())
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir()), Settings: tokens}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) {
 		t.Helper()
 		got, resp := call(user, method, path, body)
@@ -102,7 +104,7 @@ func snapshot(t *testing.T, dir string) map[string]string {
 func TestCreateRepoRefused(t *testing.T) {
 	st := openTestStore(t)
 	repoDir := t.TempDir()
-	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{RepoDir: repoDir}, log.Default())
+	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{Ports: testports.Repos(repoDir)}, log.Default())
 	create := func(want int, body, contains string) {
 		t.Helper()
 		if got, resp := call("root", "POST", "/repos", body); got != want || !strings.Contains(resp, contains) {
@@ -151,7 +153,7 @@ func TestCreateRepoServerError(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	call := newPolicyAPIWith(t, openTestStore(t), policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{RepoDir: repoDir}, log.New(&logs))
+		backend.BackendConfig{Ports: testports.Repos(repoDir)}, log.New(&logs))
 	got, resp := call("root", "POST", "/repos", `{"name":"org/app"}`)
 	if got != 500 || strings.TrimSpace(resp) != `{"error":"failed to create repository"}` {
 		t.Errorf("create = %d %s, want a generic 500", got, resp)

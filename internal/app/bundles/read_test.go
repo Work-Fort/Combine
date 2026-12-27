@@ -73,7 +73,7 @@ func TestReadNeedsReceipt(t *testing.T) {
 		}
 
 		// A damaged file is a server error, not an unknown one.
-		if err := os.WriteFile(e.svc.objectPath("prj_1", sum("page")), []byte("pag"), 0o600); err != nil {
+		if err := os.WriteFile(e.disk.ObjectPath("prj_1", sum("page")), []byte("pag"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		var refused *Error
@@ -184,7 +184,7 @@ func TestOpenCover(t *testing.T) {
 		// Upload refuses other content already, but reading does not rely on it.
 		replaced := png + strings.Repeat(" ", len(svg)-len(png))
 		digest = upload("app_1", "cover.png", replaced, "image/png", "cover.png")
-		if err := os.WriteFile(e.svc.objectPath("prj_1", sum(replaced)), []byte(svg), 0o600); err != nil {
+		if err := os.WriteFile(e.disk.ObjectPath("prj_1", sum(replaced)), []byte(svg), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		missing("prj_1", "app_1", digest)

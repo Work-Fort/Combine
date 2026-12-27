@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +13,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type fakeLeads struct{ err error }
@@ -36,7 +35,7 @@ func TestPreReceiveLeadCeiling(t *testing.T) {
 	}
 	defer st.Close()
 	ctx, dir, hive := t.Context(), t.TempDir(), &fakeLeads{}
-	be := backend.New(ctx, st, backend.BackendConfig{DataDir: dir, RepoDir: filepath.Join(dir, "repos"), ProjectLeads: hive}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(dir), ProjectLeads: hive}, log.New(io.Discard))
 	for name, project := range map[string]string{"app": "prj_1", "free": ""} {
 		repo := &domain.Repo{Name: name, ProjectID: project, UpstreamURL: "https://git.example.test/a/b"}
 		if err := st.CreateRepo(ctx, repo); err != nil {
@@ -49,12 +48,12 @@ func TestPreReceiveLeadCeiling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mainRef := []hooks.HookArg{{RefName: "refs/heads/main"}}
-	mixed := []hooks.HookArg{{RefName: "refs/tags/v1"}, {RefName: "refs/heads/main"}}
+	mainRef := []domain.HookArg{{RefName: "refs/heads/main"}}
+	mixed := []domain.HookArg{{RefName: "refs/tags/v1"}, {RefName: "refs/heads/main"}}
 	refused := domain.ErrMergeCeiling
 	for name, c := range map[string]struct {
 		person, agent, principal, repo string
-		args                           []hooks.HookArg
+		args                           []domain.HookArg
 		down                           bool
 		want                           error
 	}{

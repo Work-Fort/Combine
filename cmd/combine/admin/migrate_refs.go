@@ -8,7 +8,7 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -32,7 +32,7 @@ func newMigrateRefsCmd() *cobra.Command {
 			if (repoName == "" && !allRepos) || (repoName != "" && allRepos) {
 				return fmt.Errorf("specify exactly one of --repo or --all")
 			}
-			if err := gitpkg.ValidateRefFormat(targetFmt); err != nil {
+			if err := domain.ValidateRefFormat(targetFmt); err != nil {
 				return err
 			}
 
@@ -60,14 +60,14 @@ func newMigrateRefsCmd() *cobra.Command {
 					continue
 				}
 
-				changed, err := gitpkg.MigrateRefs(ctx, repo.Path, targetFmt)
+				changed, err := repo.MigrateRefs(ctx, targetFmt)
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "%s: migrate failed: %v\n", name, err)
 					failed++
 					continue
 				}
 				if applyConfig {
-					if err := gitpkg.ApplyThroughputConfig(ctx, repo.Path); err != nil {
+					if err := repo.ApplyThroughputConfig(ctx); err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "%s: apply config failed: %v\n", name, err)
 						failed++
 						continue
@@ -89,7 +89,7 @@ func newMigrateRefsCmd() *cobra.Command {
 
 	migrateCmd.Flags().StringVar(&repoName, "repo", "", "Single repository name to migrate")
 	migrateCmd.Flags().BoolVar(&allRepos, "all", false, "Migrate all repositories")
-	migrateCmd.Flags().StringVar(&targetFmt, "format", gitpkg.RefFormatReftable, "Target Git ref format (reftable or files)")
+	migrateCmd.Flags().StringVar(&targetFmt, "format", domain.RefFormatReftable, "Target Git ref format (reftable or files)")
 	migrateCmd.Flags().BoolVar(&applyConfig, "apply-config", true, "Apply high-throughput local Git config to migrated repositories")
 
 	return migrateCmd

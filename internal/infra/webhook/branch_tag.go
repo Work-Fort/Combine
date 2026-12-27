@@ -6,7 +6,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // BranchTagEvent is a branch or tag event.
@@ -28,9 +27,9 @@ type BranchTagEvent struct {
 // NewBranchTagEvent sends a branch or tag event.
 func NewBranchTagEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, ref, before, after string) (BranchTagEvent, error) {
 	var event Event
-	if git.IsZeroHash(before) {
+	if domain.IsZeroHash(before) {
 		event = EventBranchTagCreate
-	} else if git.IsZeroHash(after) {
+	} else if domain.IsZeroHash(after) {
 		event = EventBranchTagDelete
 	} else {
 		return BranchTagEvent{}, fmt.Errorf("invalid branch or tag event: before=%q after=%q", before, after)
@@ -40,8 +39,8 @@ func NewBranchTagEvent(ctx context.Context, identity *domain.Identity, repo *dom
 		Ref:     ref,
 		Before:  before,
 		After:   after,
-		Created: git.IsZeroHash(before),
-		Deleted: git.IsZeroHash(after),
+		Created: domain.IsZeroHash(before),
+		Deleted: domain.IsZeroHash(after),
 		Common: Common{
 			EventType: event,
 			Repository: Repository{

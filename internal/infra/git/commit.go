@@ -1,19 +1,10 @@
 package git
 
 import (
-	"regexp"
-
 	"github.com/aymanbagabas/git-module"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
-
-// ZeroID is the zero hash.
-const ZeroID = git.EmptyID
-
-// IsZeroHash returns whether the hash is a zero hash.
-func IsZeroHash(h string) bool {
-	pattern := regexp.MustCompile(`^0{40,}$`)
-	return pattern.MatchString(h)
-}
 
 // Commit is a wrapper around git.Commit with helper methods.
 type Commit = git.Commit
@@ -30,4 +21,17 @@ func (cl Commits) Swap(i, j int) { cl[i], cl[j] = cl[j], cl[i] }
 // Less implements sort.Interface.
 func (cl Commits) Less(i, j int) bool {
 	return cl[i].Author.When.After(cl[j].Author.When)
+}
+
+func commitInfo(c *Commit) domain.CommitInfo {
+	info := domain.CommitInfo{
+		SHA: c.ID.String(), ShortSHA: c.ID.String()[:7], Message: c.Message,
+		Author: c.Author.Name, AuthorEmail: c.Author.Email, Date: c.Author.When,
+	}
+	for i := range c.ParentsCount() {
+		if id, err := c.ParentID(i); err == nil {
+			info.Parents = append(info.Parents, id.String())
+		}
+	}
+	return info
 }

@@ -20,7 +20,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestValidateAllowlistPattern_WildcardGuard(t *testing.T) {
@@ -66,18 +68,18 @@ func TestValidateUpstreamURL_SSRFAndHostPin(t *testing.T) {
 
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := ValidateUpstreamURL(ctx, tc.url, tc.allowedHosts, tc.allowPrivate, false); !errors.Is(err, ErrUpstreamValidation) {
+			if _, _, err := ValidateUpstreamURL(ctx, outbound.Resolver{}, tc.url, tc.allowedHosts, tc.allowPrivate, false); !errors.Is(err, ErrUpstreamValidation) {
 				t.Fatalf("expected ErrUpstreamValidation for %s (%s), got %v", tc.name, tc.url, err)
 			}
 		})
 	}
 
 	// Explicit allowPrivate=true permits pinned loopback test server; SSH SCP-style host pinning works cleanly.
-	host, scheme, err := ValidateUpstreamURL(ctx, "https://127.0.0.1:8443/org/repo.git", []string{"127.0.0.1"}, true, false)
+	host, scheme, err := ValidateUpstreamURL(ctx, outbound.Resolver{}, "https://127.0.0.1:8443/org/repo.git", []string{"127.0.0.1"}, true, false)
 	if err != nil || host != "127.0.0.1" || scheme != "https" {
 		t.Fatalf("expected pinned loopback with allowPrivate=true, got host=%q scheme=%q err=%v", host, scheme, err)
 	}
-	host, scheme, err = ValidateUpstreamURL(ctx, "git@github.com:org/repo.git", []string{"github.com"}, true, false)
+	host, scheme, err = ValidateUpstreamURL(ctx, outbound.Resolver{}, "git@github.com:org/repo.git", []string{"github.com"}, true, false)
 	if err != nil || host != "github.com" || scheme != "ssh" {
 		t.Fatalf("expected SCP SSH github.com, got host=%q scheme=%q err=%v", host, scheme, err)
 	}
@@ -180,7 +182,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	// Seed bare upstream repo with main, an upstream-only branch, and tag v0.1.0.
 	upstreamBare := filepath.Join(t.TempDir(), "upstream.git")
-	if _, err := git.InitWithRefFormat(ctx, upstreamBare, true, git.RefFormatFiles); err != nil {
+	if _, err := git.InitWithRefFormat(ctx, upstreamBare, true, domain.RefFormatFiles); err != nil {
 		t.Fatalf("init upstream bare: %v", err)
 	}
 	seedWork := filepath.Join(t.TempDir(), "seed")
@@ -223,8 +225,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
-		RepoDir:              filepath.Join(dp, "repos"),
-		DataDir:              dp,
+		Ports:                testports.New(dp),
 		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,
@@ -253,9 +254,9 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenRepo: %v", err)
 	}
-	localHeads, err := localRepo.ForEachRef(ctx, "refs/heads")
+	localHeads, err := localRepo.RefIDs(ctx, "refs/heads")
 	if err != nil {
-		t.Fatalf("ForEachRef: %v", err)
+		t.Fatalf("RefIDs: %v", err)
 	}
 	if _, hasPrivate := localHeads["refs/heads/private/upstream-wip"]; hasPrivate {
 		t.Fatal("private/upstream-wip should not have been imported")
@@ -290,7 +291,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	// 3. Create local scratch + feature branches inside Combine; promote ONLY feat/ship.
 	localWork := filepath.Join(t.TempDir(), "local")
-	runTestGit(t, filepath.Dir(localWork), "clone", localRepo.Path, localWork)
+	runTestGit(t, filepath.Dir(localWork), "clone", repoDir(localRepo), localWork)
 	runTestGit(t, localWork, "checkout", "-b", "wip/scratch")
 	if err := os.WriteFile(filepath.Join(localWork, "scratch.txt"), []byte("local only\n"), 0o644); err != nil {
 		t.Fatalf("write scratch: %v", err)
@@ -332,9 +333,9 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open upstream bare: %v", err)
 	}
-	upHeads, err := upRepo.ForEachRef(ctx, "refs/heads")
+	upHeads, err := upRepo.RefIDs(ctx, "refs/heads")
 	if err != nil {
-		t.Fatalf("upstream ForEachRef: %v", err)
+		t.Fatalf("upstream RefIDs: %v", err)
 	}
 	if _, ok := upHeads["refs/heads/feat/ship"]; !ok {
 		t.Fatal("expected feat/ship on upstream")
@@ -349,8 +350,8 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	}
 
 	// 4. Tag conflict guard: if local v0.3.0 points elsewhere, upstream v0.3.0 returns ErrUpstreamConflict.
-	featOID, _ := localRepo.ShowRefVerify("refs/heads/feat/ship")
-	if err := localRepo.UpdateRefCAS(ctx, "refs/tags/v0.3.0", featOID, git.ZeroOID); err != nil {
+	featOID, _ := localRepo.RefID("refs/heads/feat/ship")
+	if err := localRepo.UpdateRefCAS(ctx, "refs/tags/v0.3.0", featOID, domain.ZeroOID); err != nil {
 		t.Fatalf("create conflicting local tag: %v", err)
 	}
 	runTestGit(t, seedWork, "tag", "v0.3.0")
@@ -358,7 +359,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	if _, err := be.SyncUpstream(ctx, "combine-test", SyncOptions{}); !errors.Is(err, ErrUpstreamConflict) {
 		t.Fatalf("expected ErrUpstreamConflict for differing tag v0.3.0, got %v", err)
 	}
-	gotTag, _ := localRepo.ShowRefVerify("refs/tags/v0.3.0")
+	gotTag, _ := localRepo.RefID("refs/tags/v0.3.0")
 	if gotTag != featOID {
 		t.Fatalf("conflicting local tag v0.3.0 was overwritten: got %s want %s", gotTag, featOID)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestPolicyRepoName(t *testing.T) {
@@ -33,7 +34,7 @@ func TestPolicyRepoName(t *testing.T) {
 // with the rights on what it looks like.
 func TestCraftedRepoNamesKeepLimits(t *testing.T) {
 	st := openTestStore(t)
-	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{RepoDir: t.TempDir()}, log.Default())
+	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{Ports: testports.Repos(t.TempDir())}, log.Default())
 	expect := func(want int, user, method, path, body string) {
 		t.Helper()
 		if got, resp := call(user, method, path, body); got != want {

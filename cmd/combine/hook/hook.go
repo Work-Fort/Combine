@@ -83,7 +83,7 @@ var (
 		customHookPath := filepath.Join(cfg.DataPath, "hooks", cmdName)
 
 		var buf bytes.Buffer
-		opts := make([]hooks.HookArg, 0)
+		opts := make([]domain.HookArg, 0)
 		var changes []provisioning.RefChange
 
 		switch cmdName {
@@ -97,7 +97,7 @@ var (
 					logger.Error(fmt.Sprintf("invalid %s hook input", cmdName), "input", scanner.Text())
 					continue
 				}
-				opts = append(opts, hooks.HookArg{
+				opts = append(opts, domain.HookArg{
 					OldSha:  fields[0],
 					NewSha:  fields[1],
 					RefName: fields[2],
@@ -136,7 +136,7 @@ var (
 				break
 			}
 
-			hks.Update(ctx, stdout, stderr, repoName, hooks.HookArg{
+			hks.Update(ctx, stdout, stderr, repoName, domain.HookArg{
 				RefName: args[0],
 				OldSha:  args[1],
 				NewSha:  args[2],
@@ -235,7 +235,7 @@ func beginPush(ctx context.Context, repoName string, changes []provisioning.RefC
 // checkPreReceivePolicy refuses the push if the policy doesn't allow all of it.
 // first is set if it is allowed only as the first push of a new repository by the
 // person that it was created for: then beginPush must agree.
-func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []hooks.HookArg, stderr io.Writer) (first bool, err error) {
+func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []domain.HookArg, stderr io.Writer) (first bool, err error) {
 	var file func() (*policy.Policy, error)
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
@@ -295,7 +295,7 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 	return false, nil
 }
 
-func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName string, opts []domain.HookArg, stderr io.Writer) error {
 	if be == nil || repoName == "" {
 		return nil
 	}
@@ -323,7 +323,7 @@ func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName s
 // name that the push started with. If an unknown name were let through, a slow
 // push could get past the policy: start it, rename the repository meanwhile, and
 // the hook would find no policy under the old name.
-func enforceMergeCeiling(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+func enforceMergeCeiling(ctx context.Context, be *backend.Backend, repoName string, opts []domain.HookArg, stderr io.Writer) error {
 	caller := domain.HookCallerFrom(os.Getenv)
 	for _, opt := range opts {
 		if err := be.CheckPush(ctx, repoName, opt.RefName, caller); err != nil {

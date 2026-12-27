@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestForgeCICancelAPI(t *testing.T) {
@@ -27,7 +28,7 @@ func TestForgeCICancelAPI(t *testing.T) {
 
 	var logs bytes.Buffer
 	router := newPolicyRouter(t, openTestStore(t), policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true}, log.New(&logs))
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir())}, log.New(&logs))
 	expect := func(want int, user, method, path, body, contains string) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1"+path, strings.NewReader(body))

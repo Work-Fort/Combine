@@ -37,7 +37,8 @@ type Service struct {
 	static map[string]domain.StaticSetting
 	logger *log.Logger
 	// tokenDir is where upstream token files must be. See WithUpstreamTokenDir.
-	tokenDir string
+	tokenDir   string
+	tokenFiles domain.UpstreamTokenReader
 
 	// mu serializes changes, so listeners see them in order.
 	mu        sync.Mutex
@@ -55,8 +56,8 @@ func New(store domain.Store, static map[string]domain.StaticSetting, logger *log
 // in. Without it none are allowed. It is a startup option on purpose: whoever may
 // change settings must not be able to have other files of the server sent as a
 // credential.
-func (s *Service) WithUpstreamTokenDir(dir string) *Service {
-	s.tokenDir = dir
+func (s *Service) WithUpstreamTokenDir(dir string, files domain.UpstreamTokenReader) *Service {
+	s.tokenDir, s.tokenFiles = dir, files
 	return s
 }
 
@@ -67,7 +68,7 @@ func (s *Service) checkTokenFiles(value string) error {
 		return err
 	}
 	for _, path := range files.Paths() {
-		if err := domain.CheckUpstreamTokenPath(path, s.tokenDir); err != nil {
+		if err := domain.CheckUpstreamTokenPath(path, s.tokenDir, s.tokenFiles); err != nil {
 			return err
 		}
 	}
@@ -95,7 +96,7 @@ func (s *Service) UpstreamTokenFile(ctx context.Context, owner string) (string, 
 	if path == "" {
 		return "", nil
 	}
-	if err := domain.CheckUpstreamTokenPath(path, s.tokenDir); err != nil {
+	if err := domain.CheckUpstreamTokenPath(path, s.tokenDir, s.tokenFiles); err != nil {
 		s.logger.Error("skipping upstream token file", "setting", key, "owner", owner, "err", err)
 		return "", fmt.Errorf("setting %s: %w", key, err)
 	}

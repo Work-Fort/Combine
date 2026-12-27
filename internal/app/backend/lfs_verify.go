@@ -6,12 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"path/filepath"
-	"strconv"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
 // LFSProblem is something wrong with a stored LFS object.
@@ -36,7 +32,7 @@ func (d *Backend) VerifyLFSObjects(ctx context.Context, repoName string, repair 
 	if err != nil {
 		return 0, err
 	}
-	strg := storage.NewLocalStorage(filepath.Join(d.cfg.DataDir, "lfs", strconv.FormatInt(repo.ID, 10)))
+	strg := d.cfg.Ports.LFS.Repo(repo.ID)
 
 	// Rows come first: the file of a row that is already there must exist.
 	objs, err := d.store.ListLFSObjects(ctx, repo.ID)
@@ -49,7 +45,7 @@ func (d *Backend) VerifyLFSObjects(ctx context.Context, repoName string, repair 
 	}
 	rows := make(map[string]*domain.LFSObject, len(objs))
 	for _, obj := range objs {
-		name := path.Join("objects", lfs.Pointer{Oid: obj.Oid}.RelativePath())
+		name := path.Join("objects", domain.LFSPointer{Oid: obj.Oid}.RelativePath())
 		rows[name] = obj
 	}
 	onDisk := make(map[string]bool, len(names))
@@ -69,7 +65,7 @@ func (d *Backend) VerifyLFSObjects(ctx context.Context, repoName string, repair 
 		p := LFSProblem{Name: path.Base(name)}
 		fix := func() (string, error) { return "", errors.New("left as it is") }
 
-		found, info, err := lfs.HashObject(strg, name)
+		found, info, err := domain.HashLFSObject(strg, name)
 		row := rows[name]
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -116,17 +112,17 @@ func (d *Backend) VerifyLFSObjects(ctx context.Context, repoName string, repair 
 }
 
 // removeBadLFSObject moves a bad file aside and deletes its row.
-func (d *Backend) removeBadLFSObject(ctx context.Context, strg storage.Storage, repoID int64, name string, info fs.FileInfo) (string, error) {
+func (d *Backend) removeBadLFSObject(ctx context.Context, strg domain.LFSStorage, repoID int64, name string, info fs.FileInfo) (string, error) {
 	var aside string
 	err := d.store.Transaction(ctx, func(tx domain.Store) error {
 		// A misplaced file is not the one that the row of its ID stands for.
-		if oid := path.Base(name); name == path.Join("objects", lfs.Pointer{Oid: oid}.RelativePath()) {
+		if oid := path.Base(name); name == path.Join("objects", domain.LFSPointer{Oid: oid}.RelativePath()) {
 			if err := tx.DeleteLFSObjectByOid(ctx, repoID, oid); err != nil {
 				return err
 			}
 		}
 		var err error
-		aside, err = lfs.MoveAside(strg, name, info)
+		aside, err = domain.MoveLFSObjectAside(strg, name, info)
 		if err == nil && aside == "" {
 			err = errors.New("the file changed in the meantime, check again")
 		}

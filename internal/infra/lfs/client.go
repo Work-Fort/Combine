@@ -4,10 +4,12 @@ import (
 	"context"
 	"io"
 	"net/http"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // DownloadCallback gets called for every requested LFS object to process its content
-type DownloadCallback func(p Pointer, content io.ReadCloser, objectError error) error
+type DownloadCallback = domain.LFSDownload
 
 // UploadCallback gets called for every requested LFS object to provide its content
 type UploadCallback func(p Pointer, objectError error) (io.ReadCloser, error)

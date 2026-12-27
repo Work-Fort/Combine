@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // newPolicyAPI returns a function that calls a router as the named user.
@@ -64,9 +64,7 @@ func newPolicyRouterWithConfig(t *testing.T, cfg *config.Config, st domain.Store
 // newPolicyContext returns what NewRouter needs for newPolicyRouterWithConfig.
 func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) (context.Context, *HTTPAuth) {
 	t.Helper()
-	if cfg.DataPath = beCfg.DataDir; cfg.DataPath == "" {
-		cfg.DataPath = t.TempDir()
-	}
+	cfg.DataPath = t.TempDir()
 
 	users := map[string]auth.Identity{}
 	for _, u := range []string{"root", "kazw", "ops", "bot", "adm", "boss"} {
@@ -94,10 +92,10 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
 	ctx := config.WithContext(context.Background(), cfg)
-	if beCfg.RepoDir == "" {
-		beCfg.RepoDir = filepath.Join(cfg.DataPath, "repos")
+	if beCfg.Ports.Repos == nil {
+		beCfg.Ports = testports.Repos(t.TempDir())
 	}
-	beCfg.DataDir = cfg.DataPath
+	beCfg.Ports = testports.Fill(beCfg.Ports, cfg.DataPath)
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)

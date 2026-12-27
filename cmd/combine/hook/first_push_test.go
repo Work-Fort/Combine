@@ -11,7 +11,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -43,7 +42,7 @@ func TestPreReceiveFirstPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx = provisioning.WithPushes(ctx, provisioning.NewPushes(st, nil, anyoneMayStart{}, issuer))
-	branch := []hooks.HookArg{{RefName: "refs/heads/trunk", OldSha: strings.Repeat("0", 40), NewSha: strings.Repeat("a", 40)}}
+	branch := []domain.HookArg{{RefName: "refs/heads/trunk", OldSha: strings.Repeat("0", 40), NewSha: strings.Repeat("a", 40)}}
 
 	for name, c := range map[string]struct {
 		subject, kind, person, agent, human string

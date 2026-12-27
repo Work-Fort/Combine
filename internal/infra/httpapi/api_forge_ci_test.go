@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const ciTestSHA = "0123456789abcdef0123456789abcdef01234567"
@@ -68,7 +69,7 @@ func TestForgeCIAPI(t *testing.T) {
 
 	st := openTestStore(t)
 	router := newPolicyRouter(t, st, policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true}, log.Default())
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir())}, log.Default())
 	do := func(user, method, path, body, accept string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(context.Background(), method, "/api/v1"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+user)

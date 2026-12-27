@@ -1,11 +1,8 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +11,17 @@ import (
 // SettingUpstreamTokenFiles is the registry of upstream owners (GitHub orgs and
 // users) and the token file of each. It holds paths only, never tokens.
 const SettingUpstreamTokenFiles = "upstream_token_files"
+
+// UpstreamTokenReader is the port for the tokens that the server was given.
+type UpstreamTokenReader interface {
+	// RealPath follows the symlinks in path, whose last elements may not exist
+	// yet. A dangling symlink is an error, since its target is unknown.
+	RealPath(path string) (string, error)
+	// ReadToken returns the content of a token file as it is now.
+	ReadToken(path string) (string, error)
+	// FallbackToken is the token for owners without a file. It may be empty.
+	FallbackToken() string
+}
 
 // UpstreamTokenFiles says which token file to use for the repositories of an
 // upstream owner.
@@ -99,7 +107,7 @@ func (f UpstreamTokenFiles) Paths() []string {
 // CheckUpstreamTokenPath returns an error unless path is absolute and inside
 // dir, both as written and after following symlinks. The file need not exist
 // yet. An empty dir allows nothing.
-func CheckUpstreamTokenPath(path, dir string) error {
+func CheckUpstreamTokenPath(path, dir string, files UpstreamTokenReader) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("token file %q must be an absolute path", path)
 	}
@@ -110,11 +118,11 @@ func CheckUpstreamTokenPath(path, dir string) error {
 	if !insideDir(path, dir) {
 		return fmt.Errorf("token file %q must be inside the token directory %s", path, dir)
 	}
-	realDir, err := resolveSymlinks(dir)
+	realDir, err := files.RealPath(dir)
 	if err != nil {
 		return fmt.Errorf("resolve the token directory: %w", err)
 	}
-	realPath, err := resolveSymlinks(path)
+	realPath, err := files.RealPath(path)
 	if err != nil {
 		return fmt.Errorf("resolve token file %q: %w", path, err)
 	}
@@ -127,26 +135,6 @@ func CheckUpstreamTokenPath(path, dir string) error {
 func insideDir(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
-}
-
-// resolveSymlinks is filepath.EvalSymlinks for paths whose last elements may
-// not exist yet. A dangling symlink is an error, since its target is unknown.
-func resolveSymlinks(path string) (string, error) {
-	real, err := filepath.EvalSymlinks(path)
-	if !errors.Is(err, fs.ErrNotExist) {
-		return real, err
-	}
-	if _, statErr := os.Lstat(path); !errors.Is(statErr, fs.ErrNotExist) {
-		return "", err
-	}
-	parent := filepath.Dir(path)
-	if parent == path {
-		return "", err
-	}
-	if parent, err = resolveSymlinks(parent); err != nil {
-		return "", err
-	}
-	return filepath.Join(parent, filepath.Base(path)), nil
 }
 
 // String returns the form that ParseUpstreamTokenFiles accepts, with owners in

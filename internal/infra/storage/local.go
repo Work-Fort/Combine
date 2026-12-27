@@ -6,6 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // LocalStorage is a storage implementation that stores objects on the local
@@ -14,7 +17,20 @@ type LocalStorage struct {
 	root string
 }
 
-var _ Storage = (*LocalStorage)(nil)
+var _ domain.LFSStorage = (*LocalStorage)(nil)
+
+// LFS is the domain.LFSStorages that keeps files on the local filesystem.
+type LFS struct {
+	// Dir has a directory for each repository.
+	Dir string
+}
+
+var _ domain.LFSStorages = LFS{}
+
+// Repo implements domain.LFSStorages.
+func (l LFS) Repo(repoID int64) domain.LFSStorage {
+	return NewLocalStorage(filepath.Join(l.Dir, strconv.FormatInt(repoID, 10)))
+}
 
 // ErrInvalidName means that a name does not stay below the storage root.
 var ErrInvalidName = errors.New("invalid object name")
@@ -24,7 +40,7 @@ func NewLocalStorage(root string) *LocalStorage {
 	return &LocalStorage{root: root}
 }
 
-// Delete implements Storage.
+// Delete implements domain.LFSStorage.
 func (l *LocalStorage) Delete(name string) error {
 	name, err := l.resolve(name)
 	if err != nil {
@@ -33,16 +49,20 @@ func (l *LocalStorage) Delete(name string) error {
 	return os.Remove(name)
 }
 
-// Open implements Storage.
-func (l *LocalStorage) Open(name string) (Object, error) {
+// Open implements domain.LFSStorage.
+func (l *LocalStorage) Open(name string) (domain.LFSFile, error) {
 	name, err := l.resolve(name)
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(name)
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
-// Stat implements Storage.
+// Stat implements domain.LFSStorage.
 func (l *LocalStorage) Stat(name string) (fs.FileInfo, error) {
 	name, err := l.resolve(name)
 	if err != nil {
@@ -51,7 +71,16 @@ func (l *LocalStorage) Stat(name string) (fs.FileInfo, error) {
 	return os.Stat(name)
 }
 
-// Put implements Storage.
+// IsSameFile implements domain.LFSStorage.
+func (l *LocalStorage) IsSameFile(name string, info fs.FileInfo) (bool, error) {
+	now, err := l.Stat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && os.SameFile(now, info), err
+}
+
+// Put implements domain.LFSStorage.
 func (l *LocalStorage) Put(name string, r io.Reader) (int64, error) {
 	name, err := l.resolve(name)
 	if err != nil {
@@ -72,7 +101,7 @@ func (l *LocalStorage) Put(name string, r io.Reader) (int64, error) {
 	return n, err
 }
 
-// Exists implements Storage.
+// Exists implements domain.LFSStorage.
 func (l *LocalStorage) Exists(name string) (bool, error) {
 	name, err := l.resolve(name)
 	if err != nil {
@@ -88,7 +117,7 @@ func (l *LocalStorage) Exists(name string) (bool, error) {
 	return false, err
 }
 
-// List implements Storage.
+// List implements domain.LFSStorage.
 func (l *LocalStorage) List(dir string) ([]string, error) {
 	dir, err := l.resolve(dir)
 	if err != nil {
@@ -115,7 +144,7 @@ func (l *LocalStorage) List(dir string) ([]string, error) {
 	return names, err
 }
 
-// Rename implements Storage.
+// Rename implements domain.LFSStorage.
 func (l *LocalStorage) Rename(oldName, newName string) error {
 	oldName, err := l.resolve(oldName)
 	if err != nil {

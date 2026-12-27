@@ -28,6 +28,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const (
@@ -97,7 +98,8 @@ func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(d
 	t.Helper()
 	e := &provisioningEnv{t: t, st: st, dir: dir}
 	cfg := config.DefaultConfig()
-	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{DataDir: dir}, log.New(io.Discard))
+	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))
+	cfg.DataPath = dir
 	e.gate = delegation.NewGate(delegation.Config{
 		Policies: policy.ProviderFromContext(ctx), Store: e.st, Issuer: vectorIssuer,
 		Refresh: func(context.Context) error {

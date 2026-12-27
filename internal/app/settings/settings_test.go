@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 var alice = domain.SettingActor{ID: "sub-alice", Name: "alice", AuthMethod: "oidc"}
@@ -60,7 +61,7 @@ func eachStore(t *testing.T, fn func(t *testing.T, st domain.Store)) {
 }
 
 func newService(st domain.Store, static map[string]domain.StaticSetting) *settings.Service {
-	return settings.New(st, static, log.New(io.Discard)).WithUpstreamTokenDir("/s")
+	return settings.New(st, static, log.New(io.Discard)).WithUpstreamTokenDir("/s", tokenfile.Reader{})
 }
 
 // A default given at startup, as in local mode, is still only a default.
@@ -194,7 +195,7 @@ func TestUpstreamTokenDir(t *testing.T) {
 			t.Fatal(err)
 		}
 		var logged bytes.Buffer
-		s := settings.New(st, nil, log.New(&logged)).WithUpstreamTokenDir(dir)
+		s := settings.New(st, nil, log.New(&logged)).WithUpstreamTokenDir(dir, tokenfile.Reader{})
 
 		expect := func(s *settings.Service, owner, want string) {
 			t.Helper()
@@ -214,7 +215,7 @@ func TestUpstreamTokenDir(t *testing.T) {
 		}
 		expect(s, "ACME", inside)
 		// Nothing is allowed if the directory is not set.
-		expect(newService(st, nil).WithUpstreamTokenDir(""), "acme", "")
+		expect(newService(st, nil).WithUpstreamTokenDir("", tokenfile.Reader{}), "acme", "")
 
 		logged.Reset()
 		if err := st.SetSetting(ctx, key, "acme="+inside+",bad="+outside+",link="+link+","+inside); err != nil {

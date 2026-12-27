@@ -8,7 +8,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // PushEvent is a push event.
@@ -76,7 +75,7 @@ func NewPushEvent(ctx context.Context, identity *domain.Identity, repo *domain.R
 	payload.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
 
 	rev := after
-	if !git.IsZeroHash(before) {
+	if !domain.IsZeroHash(before) {
 		rev = fmt.Sprintf("%s..%s", before, after)
 	}
 

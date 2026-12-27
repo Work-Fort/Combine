@@ -95,7 +95,7 @@ func clientFor(ctx context.Context, u *url.URL) (*http.Client, error) {
 
 // checkDialAddress refuses connections to private and internal addresses.
 func checkDialAddress(_, address string, _ syscall.RawConn) error {
-	return checkAddress(address, isPrivateOrInternalIP)
+	return checkAddress(address, domain.IsInternalIP)
 }
 
 // checkInternalDialAddress is checkDialAddress for allowed internal hosts.
@@ -332,7 +332,7 @@ func getDefaultBranch(ctx context.Context, repo *domain.Repo) (string, error) {
 	ref, err := r.HEAD()
 	// XXX: we check for ErrReferenceNotExist here because we don't want to
 	// return an error if the repo is an empty repo.
-	if err != nil && !errors.Is(err, git.ErrReferenceNotExist) {
+	if err != nil && !errors.Is(err, domain.ErrReferenceNotExist) {
 		return "", err
 	}
 

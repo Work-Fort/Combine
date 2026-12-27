@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type stubValidator struct {
@@ -156,8 +157,7 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 	cfg.DataPath = t.TempDir()
 	logger := log.Default()
 	be := backend.New(context.Background(), st, backend.BackendConfig{
-		RepoDir: cfg.DataPath + "/repos",
-		DataDir: cfg.DataPath,
+		Ports: testports.WithRepos(cfg.DataPath, cfg.DataPath+"/repos"),
 	}, logger)
 
 	v := &stubValidator{

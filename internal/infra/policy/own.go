@@ -121,7 +121,7 @@ func (r *Repos) defaultBranch(name string) string {
 		repo, err := git.Open(filepath.Join(r.dir, filepath.FromSlash(name)+".git"))
 		if err == nil {
 			if b := repo.DefaultBranch(); b != "" {
-				if _, err := repo.ShowRefVerify("refs/heads/" + b); err == nil {
+				if _, err := repo.RefID("refs/heads/" + b); err == nil {
 					branch = b
 				}
 			}

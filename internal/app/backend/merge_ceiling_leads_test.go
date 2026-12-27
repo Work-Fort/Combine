@@ -153,7 +153,7 @@ func TestUpstreamURL_LeadCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range []string{"main", "trunk-2"} {
-		runTestGit(t, r.Path, "update-ref", "refs/heads/"+b, f.old+"~1")
+		runTestGit(t, repoDir(r), "update-ref", "refs/heads/"+b, f.old+"~1")
 	}
 	if _, err := f.be.SyncUpstream(lead, forceRepo, SyncOptions{}); err != nil {
 		t.Errorf("sync: %v", err)

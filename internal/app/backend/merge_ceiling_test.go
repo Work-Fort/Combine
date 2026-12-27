@@ -43,7 +43,7 @@ func setCeiling(t *testing.T, d *Backend, name string, c domain.MergeCeiling) {
 // the upstream, or make another one the default branch.
 var branchWriters = []string{
 	"UpdateRefCAS", "DeleteRefCAS", "MergeBranches", "SquashBranches", "RebaseBranches", "MergePullRequest", "DeleteBranch",
-	"SymbolicRef", "ApplySettings", `"push"`, `"update-ref"`, `"symbolic-ref"`, `"fetch"`,
+	"SymbolicRef", "SetDefaultBranch", "FetchMirror", "FetchUpstream", "PushUpstream", "DeleteUpstreamBranch", "ApplySettings", `"push"`, `"update-ref"`, `"symbolic-ref"`, `"fetch"`,
 }
 
 // uncheckedWriters are the functions that change a branch without asking the
@@ -53,6 +53,7 @@ var uncheckedWriters = map[string]string{
 	"internal/app/backend/upstream.go:initTrackedRepo":  "sets HEAD of a repository that is being created",
 	"internal/app/backend/mirror.go:UpdateMirror":       "the sync of a mirror",
 	"internal/infra/gitutil/git.go:EnsureDefaultBranch": "sets HEAD when no default branch exists, after a push that was checked",
+	"internal/app/provisioning/pushes.go:Begin":         "sets HEAD of an empty repository, in the hook that checked the push just before",
 }
 
 // Whatever changes a branch asks the merge ceiling. This fails when a new route
@@ -238,13 +239,13 @@ func TestSync_MergeCeiling(t *testing.T) {
 		}
 		// Combine is behind the upstream.
 		for _, b := range []string{"main", "trunk-2"} {
-			runTestGit(t, r.Path, "update-ref", "refs/heads/"+b, f.old+"~1")
+			runTestGit(t, repoDir(r), "update-ref", "refs/heads/"+b, f.old+"~1")
 		}
 		setCeiling(t, f.be, forceRepo, c)
 		if _, err := f.be.SyncUpstream(asAgent(t.Context()), forceRepo, SyncOptions{}); err != nil {
 			t.Fatalf("ceiling %d: sync: %v", c, err)
 		}
-		if got := runTestGit(t, r.Path, "rev-parse", "main"); got != f.old {
+		if got := runTestGit(t, repoDir(r), "rev-parse", "main"); got != f.old {
 			t.Errorf("ceiling %d: main is at %s after the sync, want %s", c, got, f.old)
 		}
 

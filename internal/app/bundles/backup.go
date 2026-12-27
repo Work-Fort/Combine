@@ -7,9 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
@@ -19,19 +16,7 @@ import (
 
 // The promoted folder holds what a backup needs besides the database: the file
 // index and the files of each build that is live on a channel or was before the
-// live one. The files are hard links, so the folder must be on the same volume.
-// Its objects are laid out like those of the bundles folder.
-
-// PromotedDir returns the folder to back up.
-func (s *Service) PromotedDir() string { return s.dir + "-promoted" }
-
-func (s *Service) promotedObjectPath(projectID, sha string) string {
-	return filepath.Join(s.PromotedDir(), "objects", projectID, sha[:2], sha)
-}
-
-func (s *Service) promotedIndexPath(projectID, digest string) string {
-	return filepath.Join(s.PromotedDir(), "index", projectID, digest+".json")
-}
+// live one.
 
 // wakeBackup makes Run update the promoted folder soon. It never blocks.
 func (s *Service) wakeBackup() {
@@ -45,7 +30,7 @@ func (s *Service) wakeBackup() {
 func (s *Service) updateBackup(ctx context.Context) bool {
 	err := s.syncPromoted(ctx)
 	if err != nil && ctx.Err() == nil {
-		s.logger.Error("failed to update the backup folder of promoted web bundles", "dir", s.PromotedDir(), "err", err)
+		s.logger.Error("failed to update the backup folder of promoted web bundles", "dir", s.files.PromotedDir(), "err", err)
 	}
 	return err == nil
 }
@@ -64,7 +49,7 @@ func (s *Service) syncPromoted(ctx context.Context) error {
 		// database is not restored yet, so leave them alone.
 		return nil
 	}
-	keep := make(map[string]bool)
+	files, manifests := make(map[domain.WebBundleFileKey]bool), make(map[domain.WebBundleFileKey]bool)
 	var errs []error
 	for _, b := range builds {
 		var m combinev1.WebBundleManifest
@@ -73,11 +58,11 @@ func (s *Service) syncPromoted(ctx context.Context) error {
 			return fmt.Errorf("decode the stored manifest of %s: %w", b.Digest, err)
 		}
 		for _, f := range m.GetFiles() {
-			path := s.promotedObjectPath(b.ProjectID, f.GetSha256())
-			if keep[path] {
+			key := domain.WebBundleFileKey{ProjectID: b.ProjectID, Hash: f.GetSha256()}
+			if files[key] {
 				continue
 			}
-			keep[path] = true
+			files[key] = true
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -85,34 +70,32 @@ func (s *Service) syncPromoted(ctx context.Context) error {
 				errs = append(errs, fmt.Errorf("file %s of %s: %w", f.GetSha256(), b.ProjectID, err))
 			}
 		}
-		index := s.promotedIndexPath(b.ProjectID, b.Digest)
-		keep[index] = true
-		if err := writeIfChanged(index, []byte(b.Manifest)); err != nil {
+		manifests[domain.WebBundleFileKey{ProjectID: b.ProjectID, Hash: b.Digest}] = true
+		if err := s.files.PromoteManifest(b.ProjectID, b.Digest, b.Manifest); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	// Last, so that the folder has the live builds at all times.
-	return errors.Join(append(errs, s.prunePromoted(keep))...)
+	return errors.Join(append(errs, s.files.PrunePromoted(files, manifests))...)
 }
 
 // linkPromoted makes both folders have the same good file.
 func (s *Service) linkPromoted(ctx context.Context, projectID string, c domain.WebBundleContent) error {
-	object, promoted := s.objectPath(projectID, c.SHA256), s.promotedObjectPath(projectID, c.SHA256)
 	ok, err := s.onDisk(projectID, c)
 	if err != nil {
 		return err
 	}
 	if ok {
-		return link(object, promoted)
+		return s.files.Promote(projectID, c.SHA256)
 	}
-	if err := verify(promoted, c.SHA256); err != nil {
+	if err := s.verifyPromoted(projectID, c.SHA256); err != nil {
 		return fmt.Errorf("missing or damaged, and not in the backup folder either: %w", err)
 	}
 	if err := s.locked(ctx, func(tx domain.Store) error {
 		if err := tx.CreateWebBundleObject(ctx, projectID, c.SHA256, c.Size, s.now()); err != nil {
 			return err
 		}
-		return link(promoted, object)
+		return s.files.Restore(projectID, c.SHA256)
 	}); err != nil {
 		return err
 	}
@@ -120,34 +103,8 @@ func (s *Service) linkPromoted(ctx context.Context, projectID string, c domain.W
 	return nil
 }
 
-// link makes newPath a hard link to oldPath, replacing any other file there.
-func link(oldPath, newPath string) error {
-	if err := os.MkdirAll(filepath.Dir(newPath), 0o750); err != nil {
-		return err
-	}
-	err := os.Link(oldPath, newPath)
-	if !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	want, err := os.Stat(oldPath)
-	if err != nil {
-		return err
-	}
-	if got, err := os.Lstat(newPath); err == nil && os.SameFile(want, got) {
-		return nil
-	}
-	temp := newPath + ".tmp"
-	if err := os.Remove(temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err := os.Link(oldPath, temp); err != nil {
-		return err
-	}
-	return os.Rename(temp, newPath)
-}
-
-func verify(path, sha string) error {
-	f, err := os.Open(path)
+func (s *Service) verifyPromoted(projectID, sha string) error {
+	f, err := s.files.OpenPromoted(projectID, sha)
 	if err != nil {
 		return err
 	}
@@ -157,30 +114,7 @@ func verify(path, sha string) error {
 		return err
 	}
 	if got := hex.EncodeToString(hash.Sum(nil)); got != sha {
-		return fmt.Errorf("%s has the SHA-256 %s", path, got)
+		return fmt.Errorf("%s has the SHA-256 %s", f.Name(), got)
 	}
 	return nil
-}
-
-func writeIfChanged(path string, content []byte) error {
-	if got, err := os.ReadFile(path); err == nil && string(got) == string(content) {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path+".tmp", content, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
-}
-
-// prunePromoted removes every file but those in keep.
-func (s *Service) prunePromoted(keep map[string]bool) error {
-	return filepath.WalkDir(s.PromotedDir(), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || keep[path] {
-			return err
-		}
-		return os.Remove(path)
-	})
 }

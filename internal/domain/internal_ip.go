@@ -1,0 +1,92 @@
+package domain
+
+import (
+	"bytes"
+	"net"
+)
+
+// IsInternalIP checks if an IP address is private, internal, or reserved.
+func IsInternalIP(ip net.IP) bool {
+	// Loopback addresses (127.0.0.0/8, ::1)
+	if ip.IsLoopback() {
+		return true
+	}
+
+	// Link-local addresses (169.254.0.0/16, fe80::/10)
+	// This blocks AWS/GCP/Azure metadata services
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return true
+	}
+
+	// Private addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7)
+	if ip.IsPrivate() {
+		return true
+	}
+
+	// Unspecified addresses (0.0.0.0, ::)
+	if ip.IsUnspecified() {
+		return true
+	}
+
+	// Multicast addresses
+	if ip.IsMulticast() {
+		return true
+	}
+
+	// IPv6 addresses that stand for an IPv4 address
+	if ip.To4() == nil && len(ip) == net.IPv6len {
+		switch {
+		case bytes.HasPrefix(ip, []byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}), // NAT64, 64:ff9b::/96
+			bytes.HasPrefix(ip, make([]byte, 12)): // IPv4-compatible, ::/96
+			return IsInternalIP(net.IPv4(ip[12], ip[13], ip[14], ip[15]))
+		case ip[0] == 0x20 && ip[1] == 0x02: // 6to4, 2002::/16
+			return IsInternalIP(net.IPv4(ip[2], ip[3], ip[4], ip[5]))
+		case bytes.HasPrefix(ip, []byte{0x00, 0x64, 0xff, 0x9b, 0, 1}), // local NAT64, 64:ff9b:1::/48
+			bytes.HasPrefix(ip, []byte{0x20, 0x01, 0, 0}): // Teredo, 2001::/32
+			return true
+		}
+	}
+
+	// Additional checks for IPv4
+	if ip4 := ip.To4(); ip4 != nil {
+		// 0.0.0.0/8 (current network)
+		if ip4[0] == 0 {
+			return true
+		}
+		// 100.64.0.0/10 (Shared Address Space)
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+		// 192.0.0.0/24 (IETF Protocol Assignments)
+		if ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 0 {
+			return true
+		}
+		// 192.0.2.0/24 (TEST-NET-1)
+		if ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 2 {
+			return true
+		}
+		// 198.18.0.0/15 (benchmarking)
+		if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+			return true
+		}
+		// 198.51.100.0/24 (TEST-NET-2)
+		if ip4[0] == 198 && ip4[1] == 51 && ip4[2] == 100 {
+			return true
+		}
+		// 203.0.113.0/24 (TEST-NET-3)
+		if ip4[0] == 203 && ip4[1] == 0 && ip4[2] == 113 {
+			return true
+		}
+		// 224.0.0.0/4 (Multicast - already handled by IsMulticast)
+		// 240.0.0.0/4 (Reserved for future use)
+		if ip4[0] >= 240 {
+			return true
+		}
+		// 255.255.255.255/32 (Broadcast)
+		if ip4[0] == 255 && ip4[1] == 255 && ip4[2] == 255 && ip4[3] == 255 {
+			return true
+		}
+	}
+
+	return false
+}

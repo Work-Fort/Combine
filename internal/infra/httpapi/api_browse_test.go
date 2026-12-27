@@ -22,6 +22,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type browseAPI struct {
@@ -73,7 +74,7 @@ func newBrowseAPI(t *testing.T) *browseAPI {
 	f.PutPRFiles(ref, forgetest.PROpen, forgetest.FixturePRFiles())
 	a := &browseAPI{t: t, repoDir: t.TempDir(), f: f}
 	a.router = newPolicyRouter(t, openTestStore(t), policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, RepoDir: a.repoDir}, log.New(&strings.Builder{}))
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.Repos(a.repoDir)}, log.New(&strings.Builder{}))
 	a.expect(200, "root", "PUT", "/policy", `{"combine": [
 		{"repo": "org/*", "principals": ["bot"], "capabilities": ["repo:read", "repo:write", "pr:read", "pr:write", "pr:merge"]},
 		{"repo": "org/app", "principals": ["ops"], "capabilities": ["repo:read", "pr:read"]},

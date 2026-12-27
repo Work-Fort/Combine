@@ -10,15 +10,8 @@ import (
 	"strings"
 
 	"github.com/aymanbagabas/git-module"
-)
 
-const (
-	// RefFormatReftable configures Git repositories to store refs using reftable.
-	RefFormatReftable = "reftable"
-	// RefFormatFiles configures Git repositories to store refs using loose files + packed-refs.
-	RefFormatFiles = "files"
-	// ZeroOID is the all-zeros Git object ID used for create-only CAS ref updates.
-	ZeroOID = "0000000000000000000000000000000000000000"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 var (
@@ -42,19 +35,9 @@ func Clone(src, dst string, opts ...git.CloneOptions) error {
 	return git.Clone(src, dst, opts...)
 }
 
-// ValidateRefFormat checks whether format is a supported Git ref backend.
-func ValidateRefFormat(format string) error {
-	switch format {
-	case RefFormatReftable, RefFormatFiles:
-		return nil
-	default:
-		return fmt.Errorf("unsupported git ref format %q (expected %q or %q)", format, RefFormatReftable, RefFormatFiles)
-	}
-}
-
 // Init initializes and opens a new git repository with the default reftable backend.
 func Init(path string, bare bool) (*Repository, error) {
-	return InitWithRefFormat(context.Background(), path, bare, RefFormatReftable)
+	return InitWithRefFormat(context.Background(), path, bare, domain.RefFormatReftable)
 }
 
 // InitWithRefFormat initializes (or opens if already cloned) a git repository
@@ -64,9 +47,9 @@ func InitWithRefFormat(ctx context.Context, path string, bare bool, refFormat st
 		path = strings.TrimSuffix(path, ".git") + ".git"
 	}
 	if refFormat == "" {
-		refFormat = RefFormatReftable
+		refFormat = domain.RefFormatReftable
 	}
-	if err := ValidateRefFormat(refFormat); err != nil {
+	if err := domain.ValidateRefFormat(refFormat); err != nil {
 		return nil, err
 	}
 
@@ -120,7 +103,7 @@ func repoRefFormat(ctx context.Context, repoPath string) (string, error) {
 // MigrateRefs converts repoPath to targetFormat ("reftable" or "files") if needed.
 // It returns true if a migration was performed, or false if already in targetFormat.
 func MigrateRefs(ctx context.Context, repoPath, targetFormat string) (bool, error) {
-	if err := ValidateRefFormat(targetFormat); err != nil {
+	if err := domain.ValidateRefFormat(targetFormat); err != nil {
 		return false, err
 	}
 	cur, err := repoRefFormat(ctx, repoPath)
@@ -219,13 +202,23 @@ func Open(path string) (*Repository, error) {
 	}, nil
 }
 
+// RefID returns the object ID of a full ref name such as
+// "refs/heads/main", or domain.ErrReferenceNotExist.
+func (r *Repository) RefID(ref string) (string, error) {
+	id, err := r.Repository.ShowRefVerify(ref)
+	if errors.Is(err, git.ErrReferenceNotExist) {
+		return "", domain.ErrReferenceNotExist
+	}
+	return id, err
+}
+
 // HEAD returns the HEAD reference for a repository.
 func (r *Repository) HEAD() (*Reference, error) {
 	rn, err := r.Repository.SymbolicRef(git.SymbolicRefOptions{Name: "HEAD"})
 	if err != nil {
 		return nil, err
 	}
-	hash, err := r.ShowRefVerify(rn)
+	hash, err := r.RefID(rn)
 	if err != nil {
 		return nil, err
 	}
@@ -370,8 +363,8 @@ func (r *Repository) IsAncestor(ctx context.Context, ancestor, descendant string
 	return false, fmt.Errorf("merge-base --is-ancestor: %w", err)
 }
 
-// ForEachRef returns a map of full refname -> object ID for refs matching prefix.
-func (r *Repository) ForEachRef(ctx context.Context, prefix string) (map[string]string, error) {
+// RefIDs returns a map of full refname -> object ID for refs matching prefix.
+func (r *Repository) RefIDs(ctx context.Context, prefix string) (map[string]string, error) {
 	args := []string{"for-each-ref", "--format=%(refname) %(objectname)"}
 	if prefix != "" {
 		args = append(args, prefix)
