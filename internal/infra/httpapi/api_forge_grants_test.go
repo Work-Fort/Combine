@@ -1002,6 +1002,7 @@ func TestSyncWithForgeGrant(t *testing.T) {
 
 // A private source has a token for the import, and the grant another one for later.
 func TestImportPrivateSourceWithForgeGrant(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) *sourceEnv {
 		t.Helper()
 		f := newPrivateForge(t)
