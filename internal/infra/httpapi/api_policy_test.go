@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,7 +64,9 @@ func newPolicyRouterWithConfig(t *testing.T, cfg *config.Config, st domain.Store
 // newPolicyContext returns what NewRouter needs for newPolicyRouterWithConfig.
 func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstrap policy.Bootstrap, beCfg backend.BackendConfig, logger *log.Logger) (context.Context, *HTTPAuth) {
 	t.Helper()
-	cfg.DataPath = t.TempDir()
+	if cfg.DataPath = beCfg.DataDir; cfg.DataPath == "" {
+		cfg.DataPath = t.TempDir()
+	}
 
 	users := map[string]auth.Identity{}
 	for _, u := range []string{"root", "kazw", "ops", "bot", "adm", "boss"} {
@@ -92,7 +95,7 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 
 	ctx := config.WithContext(context.Background(), cfg)
 	if beCfg.RepoDir == "" {
-		beCfg.RepoDir = t.TempDir()
+		beCfg.RepoDir = filepath.Join(cfg.DataPath, "repos")
 	}
 	beCfg.DataDir = cfg.DataPath
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))

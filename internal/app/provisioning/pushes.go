@@ -29,6 +29,9 @@ func NewPushes(store domain.Store, files domain.RepoFiles, rights domain.StartRi
 
 type pushesKey struct{}
 
+// PushesContextKey is for a context that values are set in, like that of SSH.
+func PushesContextKey() any { return pushesKey{} }
+
 // WithPushes returns a copy of ctx with p attached.
 func WithPushes(ctx context.Context, p *Pushes) context.Context {
 	return context.WithValue(ctx, pushesKey{}, p)

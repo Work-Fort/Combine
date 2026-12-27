@@ -14,6 +14,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
@@ -101,7 +102,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 }
 
 // ContextMiddleware adds the config, backend, store, policy provider, and logger to the session context.
-func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.Backend, policyProvider *policy.Provider, logger *log.Logger) func(ssh.Handler) ssh.Handler {
+func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.Backend, policyProvider *policy.Provider, pushes *provisioning.Pushes, logger *log.Logger) func(ssh.Handler) ssh.Handler {
 	return func(sh ssh.Handler) ssh.Handler {
 		return func(s ssh.Session) {
 			ctx := s.Context()
@@ -113,6 +114,7 @@ func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.B
 			if policyProvider != nil {
 				ctx.SetValue(policy.ProviderContextKey(), policyProvider)
 			}
+			ctx.SetValue(provisioning.PushesContextKey(), pushes)
 			sh(s)
 		}
 	}
