@@ -19,7 +19,14 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-const maxProvisioningBody = 256 << 10
+const (
+	maxProvisioningBody = 256 << 10
+
+	// delegationContract names the calls on behalf of others in the service manifest,
+	// and delegationBasePath is where they are served.
+	delegationContract = "workfort.common.v1.delegation"
+	delegationBasePath = "/api/v1/provisioning"
+)
 
 // RegisterProvisioningRoutes registers the routes that a service calls on behalf
 // of a person (combine/v1/repo_provisioning.proto). Each asks the
@@ -234,7 +241,10 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 			resp.BlockedReasons = append(resp.BlockedReasons, reason)
 		}
 	case *combinev1.PreviewRepoProvisioningRequest_ImportRef:
-		block("source_unsupported", "import_ref", "This server can't import repositories this way yet.")
+		info, reason := provisioning.FromContext(ctx).PreviewImportRef(ctx, claim, src.ImportRef)
+		if resp.Source = info; reason != nil {
+			resp.BlockedReasons = append(resp.BlockedReasons, reason)
+		}
 	}
 	if req.GetContribution() != nil {
 		block("contribution_unsupported", "contribution", "This server can't contribute through a fork yet.")
@@ -242,7 +252,9 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 	if req.GetForgeGrantId() != "" {
 		source := ""
 		if resp.GetSource() != nil {
-			source = req.GetPublicUrl()
+			if source = req.GetPublicUrl(); req.GetImportRef() != "" {
+				source = grants.FromContext(ctx).URL(resp.GetSource().GetProvider(), resp.GetSource().GetSourceName())
+			}
 		}
 		g, canPublish, refused := grants.FromContext(ctx).Preview(ctx, grants.Pending{
 			Grant: req.GetForgeGrantId(), Owner: domain.CredentialOwner{Issuer: claim.Issuer, Subject: claim.Actor.ID},

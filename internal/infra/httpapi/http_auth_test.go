@@ -21,7 +21,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -37,16 +36,6 @@ func (s *stubValidator) Validate(_ context.Context, _ string) (domain.Caller, er
 		return domain.Caller{}, s.err
 	}
 	return s.id, nil
-}
-
-func openTestStore(t *testing.T) domain.Store {
-	t.Helper()
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	return st
 }
 
 func TestHTTPAuth_OIDCAndErrors(t *testing.T) {

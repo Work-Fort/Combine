@@ -281,21 +281,6 @@ func (f *Forge) GetRepoByID(ctx context.Context, host, id string) (*domain.Forge
 	return r.info(ref)
 }
 
-// GetAccount implements domain.Forge.
-func (f *Forge) GetAccount(ctx context.Context, host string) (*domain.ForgeAccount, error) {
-	var u struct {
-		ID    int64  `json:"id"`
-		Login string `json:"login"`
-	}
-	if _, err := f.get(ctx, domain.ForgeRepoRef{Host: host}, "/user", nil, &u); err != nil {
-		return nil, err
-	}
-	if u.ID == 0 || u.Login == "" {
-		return nil, errors.New("GitHub answered without the account of the token")
-	}
-	return &domain.ForgeAccount{ID: strconv.FormatInt(u.ID, 10), Login: u.Login}, nil
-}
-
 func (r ghRepoInfo) info(repo domain.ForgeRepoRef) (*domain.ForgeRepoInfo, error) {
 	if r.ID == 0 {
 		return nil, errors.New("GitHub answered without the ID of the repository")
@@ -311,6 +296,21 @@ func (r ghRepoInfo) info(repo domain.ForgeRepoRef) (*domain.ForgeRepoInfo, error
 		out.Visibility = domain.ForgePrivate
 	}
 	return out, nil
+}
+
+// GetAccount implements domain.Forge. GitHub refuses it for the tokens of apps.
+func (f *Forge) GetAccount(ctx context.Context, repo domain.ForgeRepoRef) (*domain.ForgeAccount, error) {
+	var u struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+	}
+	if _, err := f.get(ctx, repo, "/user", nil, &u); err != nil {
+		return nil, err
+	}
+	if u.ID == 0 || u.Login == "" {
+		return nil, errors.New("GitHub answered without the account of the token")
+	}
+	return &domain.ForgeAccount{ID: strconv.FormatInt(u.ID, 10), Login: u.Login}, nil
 }
 
 // GetRepoSettings implements domain.Forge. GitHub only shows the merge

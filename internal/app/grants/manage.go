@@ -283,7 +283,7 @@ func (s *Service) verify(ctx context.Context, g *domain.ForgeGrant, target Targe
 		return failed(ctx, "use a forge", err)
 	}
 	ctx = domain.WithForgeToken(ctx, token)
-	account, err := forge.GetAccount(ctx, target.Ref.Host)
+	account, err := forge.GetAccount(ctx, target.Ref)
 	if err != nil {
 		return given(ctx, err)
 	}

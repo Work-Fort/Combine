@@ -24,7 +24,7 @@ func Imports(t *testing.T, s domain.Store) {
 			ID: uuid.NewString(), PlanID: "plan-1", RunID: run, StepID: step,
 			ProvisioningKey: domain.ProvisioningKey{CallerID: "flow", ActorIssuer: "https://id.example.test", ActorSubject: "person-1", TeamID: "tm_1", Operation: "delegate:import-start", Key: uuid.NewString()},
 			Caller:          domain.ImportCaller{Username: "flow", Scopes: []string{"a"}, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "flow"}},
-			Provider:        "github", SourceURL: "https://git.example.test/a/b", DefaultBranch: "trunk", Name: "orbit", Description: "An orbit", ProjectID: "prj-1",
+			ImportRef:       "imp_1", Provider: "github", SourceURL: "https://git.example.test/a/b", DefaultBranch: "trunk", Name: "orbit", Description: "An orbit", ProjectID: "prj-1",
 			Ceiling: 2, Audience: 1, AudienceDigest: "aud-1", Run: "r", GrantID: "grant-1", State: domain.ImportRunning, Phase: domain.ImportFetching, CreatedAt: at, UpdatedAt: at,
 		}
 	}
@@ -140,4 +140,42 @@ func Imports(t *testing.T, s domain.Store) {
 	if _, err := s.LockImport(ctx, gone.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("read one that isn't there: %v", err)
 	}
+}
+
+// ImportSources tests how s stores the sources of imports with a person's access.
+func ImportSources(t *testing.T, s domain.Store) {
+	t.Helper()
+	ctx := t.Context()
+	want := &domain.ImportSource{
+		Ref: uuid.NewString(), Owner: domain.CredentialOwner{Issuer: "https://id.example.test", Subject: "person-1"}, TeamID: "tm_1",
+		Provider: "github", URL: "https://git.example.test/a/b.git",
+		Repo: domain.ForgeRepoInfo{
+			ID: "gh-500", Ref: domain.ForgeRepoRef{Host: "git.example.test", Owner: "a", Name: "b"},
+			Visibility: domain.ForgePrivate, DefaultBranch: "trunk", CanPush: true,
+		},
+		Account: domain.ForgeAccount{ID: "acct-1", Login: "person-one"}, Credential: uuid.NewString(), CredentialRevision: 1,
+		CreatedAt: time.UnixMilli(1_800_000_000_123).UTC(), ExpiresAt: time.UnixMilli(1_800_003_600_123).UTC(),
+	}
+	if _, err := s.GetImportSource(ctx, want.Ref); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown source: %v", err)
+	}
+	if err := s.CreateImportSource(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	same := func() {
+		t.Helper()
+		if got, err := s.GetImportSource(ctx, want.Ref); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("source = %+v, %v, want %+v", got, err, want)
+		}
+	}
+	same()
+	if err := s.UseImportSource(ctx, want.Ref, "op-1", 2); err != nil {
+		t.Fatal(err)
+	}
+	want.OperationID, want.CredentialRevision = "op-1", 2
+	same()
+	if err := s.UseImportSource(ctx, want.Ref, "op-2", 3); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("used twice: %v", err)
+	}
+	same()
 }

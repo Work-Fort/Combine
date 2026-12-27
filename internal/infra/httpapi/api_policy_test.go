@@ -92,6 +92,13 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 			Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: u},
 		}
 	}
+	// People of Hive's teams.
+	for _, u := range []string{"person-1", "person-2"} {
+		users[u] = domain.Caller{
+			Subject: u, Username: u, Name: u, AuthMethod: "oidc", Type: domain.IdentityTypeUser,
+			Principal: domain.Principal{Kind: domain.PrincipalUser, ID: u},
+		}
+	}
 	users["scoped"] = domain.Caller{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 

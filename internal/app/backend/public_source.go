@@ -48,3 +48,18 @@ func (d *Backend) PublicForgeRepo(ctx context.Context, rawURL string) (*domain.F
 	}
 	return f.GetRepo(ctx, ref)
 }
+
+// PersonalForge returns a forge that sends this token and no other one. Nothing of the
+// server's own access is in it, and nobody else gets it.
+func (d *Backend) PersonalForge(provider string, token domain.ForgeToken) (domain.Forge, error) {
+	adapter := d.cfg.ForgeAdapters[provider]
+	if adapter == nil {
+		return nil, domain.Unsupported(provider, "asking with the token of a person")
+	}
+	if token.Reveal() == "" {
+		return nil, domain.ErrForgeAccessDenied // never an anonymous request instead
+	}
+	env := d.forgeEnv()
+	env.Token = func(context.Context, domain.ForgeRepoRef, string) (string, error) { return token.Reveal(), nil }
+	return adapter.NewForge(env)
+}

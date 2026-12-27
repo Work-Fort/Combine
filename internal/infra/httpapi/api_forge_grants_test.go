@@ -145,7 +145,7 @@ func newGrantEnv(t *testing.T) *grantEnv {
 func newGrantEnvOn(t *testing.T, st domain.Store) *grantEnv {
 	t.Helper()
 	g := newGrantWorld(t, "https://git.example.test")
-	e := &grantEnv{startProvisioningServer(t, st, t.TempDir(), nil, backend.BackendConfig{}, nil, g.connect(t)), g}
+	e := &grantEnv{startProvisioningServer(t, st, t.TempDir(), nil, backend.BackendConfig{}, nil, nil, g.connect(t)), g}
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	t.Cleanup(func() { e.wantNoToken() })
@@ -997,5 +997,124 @@ func TestSyncWithForgeGrant(t *testing.T) {
 		if main(e) != before {
 			t.Error("the commits are there")
 		}
+	})
+}
+
+// A private source has a token for the import, and the grant another one for later.
+func TestImportPrivateSourceWithForgeGrant(t *testing.T) {
+	setup := func(t *testing.T) *sourceEnv {
+		t.Helper()
+		f := newPrivateForge(t)
+		return newSources(t, importOptions{private: f, more: []func(context.Context, *provisioningEnv, *provisioning.Config) context.Context{
+			func(ctx context.Context, e *provisioningEnv, pc *provisioning.Config) context.Context {
+				be := backend.FromContext(ctx)
+				people := grants.New(grants.Config{
+					Store: e.st, Credentials: f.sources.Credentials, Gate: e.gate, Leads: &testLeads{}, Issuer: vectorIssuer,
+					Forge: be.PersonForge, Origins: map[string]string{"github": f.src.URL},
+				})
+				be.SetGrants(people)
+				pc.Grants, pc.CheckSync = people, backend.ValidateUpstreamSync
+				return grants.WithContext(ctx, people)
+			},
+		}})
+	}
+	give := func(e *sourceEnv) string {
+		e.t.Helper()
+		req := newRepoGrant()
+		req.Token, req.AllowedActions = markerToken, []combinev1.ForgeGrantAction{actSync}
+		req.Target = &combinev1.CreateForgeGrantRequest_RepositoryUrl{RepositoryUrl: e.src.URL + "/" + privateName}
+		return answered[combinev1.CreateForgeGrantResponse](e.t, e.postAs("person-1", "/forge-grants", req), 201).GetGrant().GetGrantId()
+	}
+	request := func(e *sourceEnv, ref, id string) *combinev1.StartImportRequest {
+		req := e.request(ref)
+		req.ForgeGrantId = id
+		return req
+	}
+	stored := func(e *sourceEnv, id string) *domain.ForgeGrant {
+		e.t.Helper()
+		g, err := e.st.LockForgeGrant(e.t.Context(), id)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		return g
+	}
+	usable := func(e *sourceEnv, id string) {
+		e.t.Helper()
+		c, err := e.st.LockForgeCredential(e.t.Context(), stored(e, id).Credential)
+		if err != nil || c.State == domain.CredentialEnded || len(c.Secret.Ciphertext) == 0 {
+			e.t.Errorf("the token of the grant = %+v, %v; want it kept", c, err)
+		}
+	}
+
+	t.Run("published", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		started, release := e.f.hold()
+		ref, id := e.source(), give(e)
+		preview := e.previewed(func(r *combinev1.PreviewRepoProvisioningRequest) {
+			r.Source, r.ForgeGrantId = &combinev1.PreviewRepoProvisioningRequest_ImportRef{ImportRef: ref}, id
+		})
+		if len(preview.GetBlockedReasons()) != 0 || preview.GetForgeGrant().GetGrantId() != id || preview.GetSource().GetSourceName() != privateName || preview.GetCanPublish() {
+			t.Errorf("preview = %v", preview)
+		}
+		op := answered[combinev1.StartImportResponse](t, e.post("/provisioning/imports", request(e, ref, id)), 202).GetOperation().GetOperationId()
+		<-started
+		if g := stored(e, id); g.State != domain.GrantPending || g.Operation != op || !g.Import {
+			t.Errorf("grant while the import runs = %+v", g)
+		}
+		again := answered[combinev1.StartImportResponse](t, e.post("/provisioning/imports", request(e, ref, id)), 202).GetOperation().GetOperationId()
+		if again != op {
+			t.Errorf("a repeated call has import %s, want %s", again, op)
+		}
+		release()
+		g := e.untilState(op, statePublished).GetForgeGrant()
+		if g.GetGrantId() != id || g.GetState() != grantActive || g.GetRepoId() == "" {
+			t.Errorf("grant = %v", g)
+		}
+		repo, err := e.st.GetRepoByName(t.Context(), "orbit")
+		if err != nil || !repo.UpstreamByGrant || repo.UpstreamURL != e.src.URL+"/"+privateName+".git" || !repo.Private {
+			t.Errorf("repository = %+v, %v", repo, err)
+		}
+		e.tokenGone(ref)
+		usable(e, id)
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		started, release := e.f.hold()
+		defer release()
+		ref, id := e.source(), give(e)
+		op := answered[combinev1.StartImportResponse](t, e.post("/provisioning/imports", request(e, ref, id)), 202).GetOperation().GetOperationId()
+		<-started
+		answered[combinev1.CancelImportResponse](t, e.cancelCall(op), 200)
+		if g := stored(e, id); g.State != domain.GrantPending || g.Operation != "" {
+			t.Errorf("grant = %+v, want it given back", g)
+		}
+		e.tokenGone(ref)
+		usable(e, id)
+	})
+	t.Run("a grant that can't be used leaves the reference", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		ref, id := e.source(), give(e)
+		wantRefusal(t, e.post("/provisioning/imports", request(e, ref, "unknown")), 403, codeConsent)
+		// Another repository took the name after the grant was given.
+		e.f.set(func() { e.f.repoID = 501 })
+		wantRefusal(t, e.post("/provisioning/imports", request(e, ref, id)), 403, codeConsent)
+		e.unused(ref)
+		e.nothingVisible("")
+	})
+	t.Run("another repository with this name", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t)
+		ref := e.source()
+		e.f.set(func() { e.f.repoID = 501 })
+		id := give(e)
+		wantRefusal(t, e.post("/provisioning/imports", request(e, ref, id)), 403, codeConsent)
+		if g := stored(e, id); g.State != domain.GrantPending || g.Operation != "" {
+			t.Errorf("grant = %+v", g)
+		}
+		e.unused(ref)
+		e.nothingVisible("")
 	})
 }

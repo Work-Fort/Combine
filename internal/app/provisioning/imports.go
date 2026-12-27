@@ -48,6 +48,8 @@ type Imports struct {
 	Limits func(context.Context) (domain.ImportLimits, error)
 	// Forge asks a known forge about a public repository, for previews.
 	Forge func(ctx context.Context, rawURL string) (*domain.ForgeRepoInfo, error)
+	// Private is for sources that a person can read. Without it they are refused.
+	Private *PrivateSources
 
 	// Now is the clock, Lease how long a worker keeps an import without a sign of
 	// life, and Every how often RunImports looks for work. All have defaults.
@@ -78,8 +80,10 @@ func notHere() *delegation.Error { return unavailable("This server can't do this
 
 // sourceURL returns the address to read. It refuses what can't be a public source,
 // without looking anything up.
-func sourceURL(raw string) (string, *delegation.Error) {
-	bad := func(message string) (string, *delegation.Error) { return "", invalid("public_url " + message) }
+func sourceURL(raw string) (string, *delegation.Error) { return httpsAddress("public_url", raw) }
+
+func httpsAddress(field, raw string) (string, *delegation.Error) {
+	bad := func(message string) (string, *delegation.Error) { return "", invalid(field + " " + message) }
 	if raw == "" || len(raw) > maxSourceURL || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
 		return bad("must be the HTTPS URL of a repository.")
 	}
@@ -95,7 +99,8 @@ func sourceURL(raw string) (string, *delegation.Error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// checkImport refuses what this version can't import, or never may.
+// checkImport refuses what this version can't import, or never may. It returns the
+// address of a public source.
 func checkImport(req *combinev1.StartImportRequest) (string, *delegation.Error) {
 	scope := req.GetRequestedAudience()
 	if refused := supportedAudience(scope, scope == commonv1.AudienceScope_AUDIENCE_SCOPE_TEAM); refused != nil {
@@ -111,15 +116,15 @@ func checkImport(req *combinev1.StartImportRequest) (string, *delegation.Error) 
 		return "", invalid("merge_policy must say who may merge into the main branch.")
 	}
 	switch req.GetSource().(type) {
-	case *combinev1.StartImportRequest_PublicUrl:
-	case *combinev1.StartImportRequest_ImportRef:
-		// This version gives out none, so there is none that can be used.
-		return "", refuse(commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_IMPORT_REF_INVALID, "The import reference can't be used.")
+	case *combinev1.StartImportRequest_PublicUrl, *combinev1.StartImportRequest_ImportRef:
 	default:
 		return "", invalid("A source is required.")
 	}
 	if req.GetContribution() != nil {
 		return "", unavailable("This server can't contribute through a fork yet.")
+	}
+	if _, private := req.GetSource().(*combinev1.StartImportRequest_ImportRef); private {
+		return "", nil
 	}
 	return sourceURL(req.GetPublicUrl())
 }
@@ -153,7 +158,14 @@ func (s *Service) StartImport(ctx context.Context, caller domain.Caller, req *co
 		}
 		if op == nil {
 			if op, refused = s.startImport(ctx, c, ask, req); refused != nil {
-				return nil, refused
+				// An equal call that was faster can be the reason.
+				other, conflict := s.find(ctx, c)
+				if conflict != nil {
+					return nil, conflict
+				}
+				if op = other; op == nil {
+					return nil, refused
+				}
 			}
 		}
 		if op != nil {
@@ -205,6 +217,9 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 		if refused := s.cfg.Grants.Usable(ctx, grant); refused != nil {
 			return nil, refused
 		}
+	}
+	if source == "" {
+		return s.startPrivate(ctx, c, op, i, req.GetImportRef(), grant, limits.Running)
 	}
 	found, refused := s.probe(ctx, source)
 	if refused != nil {

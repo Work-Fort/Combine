@@ -92,7 +92,7 @@ func (g *fakeGitHub) serve(t *testing.T) func(w http.ResponseWriter, r *http.Req
 		case "/repositories/1296269":
 			body = recorded("repo.json")
 		case "/user":
-			body = []byte(`{"id":583231,"login":"octocat"}`)
+			body = []byte(`{"login": "octo", "id": 583231, "type": "User"}`)
 		case "/repos/acme/app/rulesets":
 			if r.URL.Query().Get("includes_parents") != "true" || r.URL.Query().Get("per_page") != "100" {
 				t.Errorf("rulesets query = %s", r.URL.RawQuery)

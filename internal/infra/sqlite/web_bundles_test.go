@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -13,12 +11,12 @@ import (
 // ones keep the caller and the owner.
 func TestWebBundleUploaderMigration(t *testing.T) {
 	st := mustOpen(t)
-	if err := goose.DownTo(st.db, "migrations", 19); err != nil {
+	if err := migrateDown(t, st, 19); err != nil {
 		t.Fatal(err)
 	}
 	// Leave the schema complete for other tests, whatever happens here.
 	defer func() {
-		if err := goose.Up(st.db, "migrations"); err != nil {
+		if err := migrateUp(t, st); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -33,7 +31,7 @@ func TestWebBundleUploaderMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := goose.Up(st.db, "migrations"); err != nil {
+	if err := migrateUp(t, st); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,12 +71,12 @@ func TestWebBundleUploaderMigration(t *testing.T) {
 // release channel. Others keep the default for their name.
 func TestWebBundleChannelKindMigration(t *testing.T) {
 	st := mustOpen(t)
-	if err := goose.DownTo(st.db, "migrations", 28); err != nil {
+	if err := migrateDown(t, st, 28); err != nil {
 		t.Fatal(err)
 	}
 	// Leave the schema complete for other tests, whatever happens here.
 	defer func() {
-		if err := goose.Up(st.db, "migrations"); err != nil {
+		if err := migrateUp(t, st); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -89,7 +87,7 @@ func TestWebBundleChannelKindMigration(t *testing.T) {
 		('prj', 'app', 'live', 1, 'team', 's', 'n', 1), ('prj', 'app2', 'closed', 1, 'signed_in', 's', 'n', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.Up(st.db, "migrations"); err != nil {
+	if err := migrateUp(t, st); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []struct{ app, channel, visibility, kind string }{

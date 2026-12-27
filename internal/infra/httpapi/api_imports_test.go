@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
@@ -25,6 +27,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/publicgit"
 	"github.com/Work-Fort/Combine/tests/gitsource"
@@ -61,14 +64,21 @@ type importOptions struct {
 	limits *domain.ImportLimits
 	later  time.Duration
 	more   []func(context.Context, *provisioningEnv, *provisioning.Config) context.Context
+	// private is for sources with a token, and logs gets what the server logs.
+	private *privateForge
+	logs    io.Writer
 }
 
 // startImports starts a server that imports, on what is in st and dir.
 func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *importEnv {
 	t.Helper()
 	e := &importEnv{src: o.src, key: "k-import"}
+	var adapters map[string]domain.ForgeAdapter
 	e.later.Store(int64(o.later))
-	bc := backend.BackendConfig{UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true, UpstreamCACert: o.src.CAFile}
+	if o.private != nil {
+		adapters = map[string]domain.ForgeAdapter{"github": github.Adapter{APIURL: o.private.api.URL, NewTransport: outbound.NewTransport}}
+	}
+	bc := backend.BackendConfig{UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true, UpstreamCACert: o.src.CAFile, ForgeAdapters: adapters}
 	e.provisioningEnv = startProvisioningServer(t, st, dir, nil, bc, func(be *backend.Backend, files domain.ImportFiles) *provisioning.Imports {
 		im := &provisioning.Imports{
 			Files: files, Source: publicgit.Source{NewTransport: outbound.NewTransport}, Access: be.PublicSourceAccess(),
@@ -81,12 +91,15 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 		if o.source != nil {
 			im.Source = o.source(im.Source)
 		}
+		if o.private != nil {
+			im.Private = o.private.connect(t, st, dir, be, o.logs)
+		}
 		if o.limits != nil {
 			im.Limits = func(context.Context) (domain.ImportLimits, error) { return *o.limits, nil }
 		}
 		return im
-	}, o.more...)
-	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	}, o.logs, o.more...)
+	ctx, cancel := context.WithCancel(log.WithContext(context.WithoutCancel(t.Context()), e.logger))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -97,25 +110,12 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 	return e
 }
 
-// opening is held while a store opens, because the migrations have global state.
-var opening sync.Mutex
-
-func openImportStore(t *testing.T, dir string) domain.Store {
-	t.Helper()
-	opening.Lock()
-	defer opening.Unlock()
-	if dir == "" {
-		return openTestStore(t)
-	}
-	return openFileStore(t, dir)
-}
-
 func newImports(t *testing.T, o importOptions) *importEnv {
 	t.Helper()
 	if o.src == nil {
 		o.src = gitsource.New(t)
 	}
-	e := startImports(t, openImportStore(t, ""), t.TempDir(), o)
+	e := startImports(t, openTestStore(t), t.TempDir(), o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	return e
@@ -507,7 +507,7 @@ func TestImport(t *testing.T) {
 			status int
 			code   commonv1.ProvisioningErrorCode
 		}{
-			"import_ref":       {func(r *req) { r.Source = &combinev1.StartImportRequest_ImportRef{ImportRef: "imp-1"} }, 422, codeImportRef},
+			"private is off":   {func(r *req) { r.Source = &combinev1.StartImportRequest_ImportRef{ImportRef: "imp-1"} }, 503, codeUnavailable},
 			"contribution":     {func(r *req) { r.Contribution = &combinev1.RepoContribution{} }, 503, codeUnavailable},
 			"grant":            {func(r *req) { r.ForgeGrantId = "g" }, 503, codeUnavailable},
 			"no source":        {func(r *req) { r.Source = nil }, 400, codeInvalid},
@@ -811,7 +811,7 @@ func TestImportCrash(t *testing.T) {
 		src: src, files: func(f domain.ImportFiles) domain.ImportFiles { return importSteps{f, at} },
 		source: func(s domain.PublicSource) domain.PublicSource { return sourceSteps{s, at} },
 	}
-	e := startImports(t, openImportStore(t, dir), dir, o)
+	e := startImports(t, openFileStore(t, dir), dir, o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	ids := map[string]string{"publish": e.start()}
@@ -821,7 +821,7 @@ func TestImportCrash(t *testing.T) {
 	mu.Lock()
 	ending, dir = "cancel", t.TempDir()
 	mu.Unlock()
-	e = startImports(t, openImportStore(t, dir), dir, o)
+	e = startImports(t, openFileStore(t, dir), dir, o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	ids["cancel"], _ = e.waiting()
@@ -850,7 +850,7 @@ func TestImportCrash(t *testing.T) {
 			id := ids[ending]
 			var fetches atomic.Int32
 			// The lease of the server that is gone has run out.
-			next := startImports(t, openImportStore(t, dir), dir, importOptions{src: src, later: time.Minute, source: func(s domain.PublicSource) domain.PublicSource {
+			next := startImports(t, openFileStore(t, dir), dir, importOptions{src: src, later: time.Minute, source: func(s domain.PublicSource) domain.PublicSource {
 				return sourceSteps{s, func(string) error { fetches.Add(1); return nil }}
 			}})
 			if err := next.service.Recover(t.Context()); err != nil {

@@ -262,9 +262,10 @@ type Forge interface {
 	// GetRepoByID is GetRepo for the ForgeRepoInfo.ID of a repository, whatever its
 	// name is now. host is the web host of the forge.
 	GetRepoByID(ctx context.Context, host, id string) (*ForgeRepoInfo, error)
-	// GetAccount returns the account that the token belongs to, or a
+	// GetAccount returns the account that the token for repo belongs to. It
+	// returns ErrForgeAccessDenied if there is no token, or none of an account, and a
 	// ForgeRefusedError if the forge doesn't take the token.
-	GetAccount(ctx context.Context, host string) (*ForgeAccount, error)
+	GetAccount(ctx context.Context, repo ForgeRepoRef) (*ForgeAccount, error)
 	// GetRepoSettings returns ErrForgeRepoNotFound for an unknown repository.
 	GetRepoSettings(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoSettings, error)
 	// ListBranchRules returns the rules in force, sorted by name. It returns
@@ -297,7 +298,7 @@ type ForgeRepoInfo struct {
 	Ref           ForgeRepoRef
 	Visibility    ForgeVisibility
 	DefaultBranch string
-	// CanPush is whether the token could push to it. It is never consent.
+	// CanPush says that the token's account could push to it now. It is never consent.
 	CanPush bool
 	// CreatedAt is zero if the forge doesn't say.
 	CreatedAt time.Time
@@ -306,7 +307,8 @@ type ForgeRepoInfo struct {
 // ForgeAccount is an account on a forge.
 type ForgeAccount struct {
 	// ID never changes. It is the forge's own, and only to be compared.
-	ID    string
+	ID string
+	// Login is the current name.
 	Login string
 }
 

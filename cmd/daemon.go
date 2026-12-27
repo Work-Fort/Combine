@@ -349,7 +349,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	ctx = grants.WithContext(ctx, people)
 	files := repoFiles(cfg)
 	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhooks(cfg, store), Forget: be.Forget,
+		Gate: gate, Store: store, Files: files, Imports: imports(files, be, creds), Hooks: webhooks(cfg, store), Forget: be.Forget,
 		Grants: people, CheckSync: backend.ValidateUpstreamSync,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)

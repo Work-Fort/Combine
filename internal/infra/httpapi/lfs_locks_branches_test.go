@@ -19,17 +19,12 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Rules that limit repo:write to branches also limit locks, but not uploads.
 func TestLFSLocksFollowBranchLimits(t *testing.T) {
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := openTestStore(t)
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
 		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,

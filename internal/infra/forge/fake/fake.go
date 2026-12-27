@@ -154,7 +154,7 @@ func (f *Forge) account(ctx context.Context) (domain.ForgeAccount, string, error
 }
 
 // GetAccount implements domain.Forge.
-func (f *Forge) GetAccount(ctx context.Context, _ string) (*domain.ForgeAccount, error) {
+func (f *Forge) GetAccount(ctx context.Context, _ domain.ForgeRepoRef) (*domain.ForgeAccount, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -234,6 +234,7 @@ func (f *Forge) GetRepo(ctx context.Context, ref domain.ForgeRepoRef) (*domain.F
 	}
 	info := new(domain.ForgeRepoInfo)
 	*info = st.info
+	info.CanPush = info.CanPush && !f.hideBypass
 	if st.settings.DefaultBranch != nil {
 		info.DefaultBranch = *st.settings.DefaultBranch
 	}

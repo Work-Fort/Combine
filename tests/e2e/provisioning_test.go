@@ -124,6 +124,14 @@ func TestProvisioning(t *testing.T) {
 	if err := json.Unmarshal(claims, &token); err != nil {
 		t.Fatal(err)
 	}
+	// Without a key for them, the server takes no token of a person, and says so.
+	off := harness.NewAPIClient(d.HTTPAddr, aliceToken).DoRequest(t, "POST", "/api/v1/import-sources",
+		map[string]any{"source_url": "https://github.com/acme/private", "token": "made-up", "team_id": "tm_eng"})
+	answer, _ := io.ReadAll(off.Body)
+	_ = off.Body.Close()
+	if off.StatusCode != 503 || !strings.Contains(string(answer), "no key file") {
+		t.Errorf("import source without a key = %d %s", off.StatusCode, answer)
+	}
 	call := func(path string, body map[string]any) (int, map[string]any) {
 		t.Helper()
 		ctx := map[string]any{"actor_issuer": token.Iss, "actor_subject": "uuid-alice", "team_id": "tm_eng"}

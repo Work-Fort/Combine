@@ -16,18 +16,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Files without a row are checked before they are recorded, with their real size.
 func TestLFSBatchDownloadChecksUnrecordedFiles(t *testing.T) {
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := openTestStore(t)
 	repo := &domain.Repo{Name: "app"}
 	if err := st.CreateRepo(t.Context(), repo); err != nil {
 		t.Fatal(err)

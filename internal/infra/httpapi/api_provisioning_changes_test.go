@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
 const (
@@ -619,16 +618,6 @@ func (s steps) Clean(op string) error {
 
 func (s steps) Withdraw(op, name string) error {
 	return s.around("withdraw", func() error { return s.RepoFiles.Withdraw(op, name) })
-}
-
-func openFileStore(t *testing.T, dir string) domain.Store {
-	t.Helper()
-	st, err := sqlite.Open(filepath.Join(dir, "combine.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	return st
 }
 
 // A server that is cut off leaves what is on the disk at that moment. The next one

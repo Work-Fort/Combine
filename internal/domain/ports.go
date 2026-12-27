@@ -241,6 +241,7 @@ type Store interface {
 	ProvisioningStore
 	ImportStore
 	ForgeGrantStore
+	ImportSourceStore
 	TeamDirectoryStore
 	PolicyBundleStore
 	ForgeDesiredStore

@@ -3,8 +3,6 @@ package sqlite
 import (
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -18,12 +16,12 @@ func TestUpstreamEventTargetBranchMigration(t *testing.T) {
 	if _, err := st.EnsureUpstreamFeed(t.Context(), repo.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(st.db, "migrations", 26); err != nil {
+	if err := migrateDown(t, st, 26); err != nil {
 		t.Fatal(err)
 	}
 	// Leave the schema complete for other tests, whatever happens here.
 	defer func() {
-		if err := goose.Up(st.db, "migrations"); err != nil {
+		if err := migrateUp(t, st); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -32,7 +30,7 @@ func TestUpstreamEventTargetBranchMigration(t *testing.T) {
 		VALUES (?, 1, 'old', 'github', 'o/r', 'pull_request', 'merged', '', 1, 1, FALSE, '', '', '', '', '', 'feat', 'o/r', 7, 0, 0, '')`, repo.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.Up(st.db, "migrations"); err != nil {
+	if err := migrateUp(t, st); err != nil {
 		t.Fatal(err)
 	}
 	page, err := st.ListUpstreamEvents(t.Context(), repo.ID, 0, 10)

@@ -76,6 +76,8 @@ type RepoImport struct {
 	// checked again before the content becomes visible.
 	Caller ImportCaller
 
+	// ImportRef is the ImportSource that it reads, or empty for a public one.
+	ImportRef string
 	// Provider names the forge of the source, or is empty if it isn't a known one.
 	Provider string
 	// SourceURL is where the source was read, after redirects.
@@ -179,6 +181,45 @@ var (
 	ErrSourceTooLarge = errors.New("the source is over the size limit")
 )
 
+// ImportSource is a repository that a person can read with their own token, for
+// one import. The token itself is a ForgeCredential.
+type ImportSource struct {
+	// Ref is what others get to know. It is useless without the person.
+	Ref string
+	// Owner, TeamID, the account and the repository are what it is bound to.
+	Owner  CredentialOwner
+	TeamID string
+	// Provider names the forge.
+	Provider string
+	// URL is the address that Git reads.
+	URL string
+	// Repo and Account are what the forge said when the source was made.
+	Repo    ForgeRepoInfo
+	Account ForgeAccount
+	// Credential is the ID of the token, and CredentialRevision its revision once
+	// the import had started.
+	Credential         string
+	CredentialRevision int64
+	// OperationID is the import that used it, or empty.
+	OperationID string
+	CreatedAt   time.Time
+	// ExpiresAt is until when an import may start.
+	ExpiresAt time.Time
+}
+
+// Name is OWNER/REPO.
+func (s *ImportSource) Name() string { return s.Repo.Ref.Owner + "/" + s.Repo.Ref.Name }
+
+// ImportSourceStore persists import sources, which never include a token.
+type ImportSourceStore interface {
+	CreateImportSource(ctx context.Context, s *ImportSource) error
+	// GetImportSource returns ErrNotFound if there is none.
+	GetImportSource(ctx context.Context, ref string) (*ImportSource, error)
+	// UseImportSource gives the source to an import. It returns ErrNotFound if
+	// there is none that is unused.
+	UseImportSource(ctx context.Context, ref, operationID string, credentialRevision int64) error
+}
+
 // SourceAccess is how a PublicSource may reach servers.
 type SourceAccess struct {
 	// Check refuses an address that must not be read, and returns how to reach it.
@@ -207,4 +248,13 @@ type PublicSource interface {
 	// redirects and runs nothing. It stops with ErrSourceTooLarge above maxBytes.
 	// progress gets the bytes on the disk from time to time.
 	Fetch(ctx context.Context, access SourceAccess, rawURL string, staged StagedRepo, maxBytes int64, progress func(int64)) error
+}
+
+// SignedInSource is the port for reading a repository that needs a credential. It
+// gets none: run is what adds it.
+type SignedInSource interface {
+	// FetchWith is PublicSource.Fetch, but run runs the one Git command. run gives
+	// it a credential for exactly rawURL, and must not let it follow redirects.
+	FetchWith(ctx context.Context, access SourceAccess, rawURL string, staged StagedRepo, maxBytes int64, progress func(int64),
+		run func(ctx context.Context, call ForgeGitCall) error) error
 }

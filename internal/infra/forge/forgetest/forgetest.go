@@ -137,9 +137,24 @@ func Run(t *testing.T, h Harness) {
 	})
 
 	t.Run("Account", func(t *testing.T) {
-		got, err := h.Admin(t).GetAccount(t.Context(), h.Repo.Host)
-		if err != nil || got.ID == "" || got.Login == "" {
-			t.Errorf("account = %+v, %v", got, err)
+		got, err := h.Admin(t).GetAccount(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID == "" || got.Login == "" || got.ID == got.Login {
+			t.Errorf("account = %+v", got)
+		}
+		again, err := h.Admin(t).GetAccount(t.Context(), h.Repo)
+		if err != nil || *again != *got {
+			t.Errorf("account = %+v, %v, want %+v again", again, err, got)
+		}
+		if info, err := h.Admin(t).GetRepo(t.Context(), h.Repo); err != nil || !info.CanPush {
+			t.Errorf("an administrator can't push: %+v, %v", info, err)
+		}
+		if h.Restricted != nil {
+			if info, err := h.Restricted(t).GetRepo(t.Context(), h.Repo); err != nil || info.CanPush {
+				t.Errorf("a reader can push: %+v, %v", info, err)
+			}
 		}
 	})
 

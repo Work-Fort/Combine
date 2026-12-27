@@ -166,6 +166,19 @@ func (s *Service) Claim(ctx context.Context, id string, owner domain.CredentialO
 	return c, nil
 }
 
+// Claimable returns nil if owner could claim the credential now.
+func (s *Service) Claimable(ctx context.Context, id string, owner domain.CredentialOwner) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checked(ctx, func(tx domain.Store, _ *domain.ForgeCredentialState) error {
+		c, err := tx.LockForgeCredential(ctx, id)
+		if errors.Is(err, domain.ErrNotFound) || (err == nil && (c.Owner != owner || !s.claimable(c))) {
+			return ErrUnusable
+		}
+		return err
+	})
+}
+
 // End takes all access away and deletes the token. When it returns nil, no use
 // runs any more and a restore can't bring it back. ErrUnconfirmed means that use
 // has stopped but the call must be repeated. It must not be called from inside a

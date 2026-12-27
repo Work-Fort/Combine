@@ -205,8 +205,12 @@ func (s *Service) ParseURL(raw string) (Target, bool) {
 	return s.target(s.provider(u), strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git"))
 }
 
-// URL returns the address of a repository on the forge of provider.
+// URL returns the address of a repository on the forge of provider, or nothing if that
+// isn't configured.
 func (s *Service) URL(provider, fullName string) string {
+	if s == nil || s.origin(provider) == nil {
+		return ""
+	}
 	return s.origin(provider).String() + "/" + fullName + ".git"
 }
 
