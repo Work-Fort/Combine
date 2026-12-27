@@ -12,14 +12,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/repoproject"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
-func robot(name string) auth.Identity {
-	return auth.Identity{Subject: name, Username: name, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: name}}
+func robot(name string) domain.Caller {
+	return domain.Caller{Subject: name, Username: name, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: name}}
 }
 
 func TestService(t *testing.T) {
@@ -137,7 +136,7 @@ func TestSetProjectUnderMergePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	lead := robot("lead")
-	person := auth.Identity{Subject: "sub-1", AuthMethod: auth.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"}}
+	person := domain.Caller{Subject: "sub-1", AuthMethod: domain.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"}}
 	if err := st.ReplaceTeamDirectory(ctx, "e", []domain.Team{{
 		ID: "t1", Slug: "eng", Members: []domain.TeamMember{{Principal: lead.Principal}, {Principal: person.Principal}},
 		Projects: []domain.TeamProject{{ID: "prj_1"}, {ID: "prj_led", LeadAgentIDs: []string{"lead"}}},
@@ -145,8 +144,8 @@ func TestSetProjectUnderMergePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := repoproject.New(policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir}), be)
-	link := func(who auth.Identity, project string) error {
-		return s.SetProject(auth.ContextWithIdentity(context.WithoutCancel(ctx), who), who, "app", project)
+	link := func(who domain.Caller, project string) error {
+		return s.SetProject(domain.WithCaller(context.WithoutCancel(ctx), who), who, "app", project)
 	}
 	if _, err := be.CreateRepository(ctx, "app", nil, domain.RepoOptions{ProjectID: "prj_1"}); err != nil {
 		t.Fatal(err)

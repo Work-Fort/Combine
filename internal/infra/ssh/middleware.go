@@ -17,7 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
 	"github.com/Work-Fort/Combine/internal/infra/ssh/cmd"
@@ -69,7 +68,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 
 		// Set the auth'd identity, or anon, in the context
 		var identity *domain.Identity
-		var trust auth.NameTrust
+		var trust domain.NameTrust
 		if store := domain.StoreFromContext(ctx); pk != nil && store != nil {
 			var err error
 			if name := perms.Extensions["cert-principal"]; name != "" {
@@ -85,7 +84,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 		}
 		ctx.SetValue(domain.IdentityContextKey(), identity)
 		if identity != nil {
-			ctx.SetValue(auth.IdentityContextKey(), auth.Identity{
+			ctx.SetValue(domain.CallerContextKey(), domain.Caller{
 				Subject:    identity.ID,
 				Username:   identity.Username,
 				Name:       identity.DisplayName,

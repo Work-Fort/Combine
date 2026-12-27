@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 )
 
@@ -31,7 +30,7 @@ func (f *fakeLeads) CurrentProjectLeads(context.Context) (domain.ProjectLeads, e
 
 // asProven is a caller whose certificate proves the agent.
 func asProven(ctx context.Context, agent string) context.Context {
-	return auth.ContextWithIdentity(ctx, auth.Identity{
+	return domain.WithCaller(ctx, domain.Caller{
 		Subject: agent, Username: agent, AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
 		Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: agent},
 	})
@@ -51,7 +50,7 @@ func setProject(t *testing.T, d *Backend, name, project string) {
 
 func TestCeilingCaller(t *testing.T) {
 	ctx := t.Context()
-	key := auth.ContextWithIdentity(ctx, auth.Identity{
+	key := domain.WithCaller(ctx, domain.Caller{
 		Subject: "sub-1", AuthMethod: "ssh", Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"},
 	})
 	for name, c := range map[string]struct {

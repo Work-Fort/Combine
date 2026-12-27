@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
@@ -42,7 +41,7 @@ func newLeadWorld(t *testing.T, doc string) (*projectWorld, *fakeLeads) {
 	return w, f
 }
 
-func decision(p *policy.Policy, id auth.Identity, capability, repo string) string {
+func decision(p *policy.Policy, id domain.Caller, capability, repo string) string {
 	ok, err := p.Decide(policy.CallerOf(id), capability, repo, "main")
 	switch {
 	case errors.Is(err, domain.ErrProjectLeadsUnavailable) && !ok:
@@ -61,7 +60,7 @@ func TestLeadGrant(t *testing.T) {
 	eng = leading(leading(eng, "prj_1", "lead", "sub-alice"), "prj_2", "sibling")
 	// The synced copy says that everyone leads prj_1. It must not matter.
 	w.teams(time.Minute, leading(eng, "prj_1", "lead", "sibling", "member", "removed"))
-	check := func(when string, id auth.Identity, repo, want string) {
+	check := func(when string, id domain.Caller, repo, want string) {
 		t.Helper()
 		if got := decision(w.policy(), id, "pr:merge", repo); got != want {
 			t.Errorf("%s: %s merges in %s: %s, want %s", when, id.Subject, repo, got, want)

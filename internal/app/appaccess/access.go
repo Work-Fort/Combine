@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -41,7 +40,7 @@ func NewAccess(policies *policy.Provider, channels Channels, localOwner string) 
 // have signed in as a person, unless onBehalfOf names the OIDC subject of
 // someone else: only a service with the capability bundle:act-for-user may do
 // that. Errors wrap domain.ErrNoUser.
-func (a *Access) User(ctx context.Context, caller auth.Identity, onBehalfOf string) (domain.AppUser, error) {
+func (a *Access) User(ctx context.Context, caller domain.Caller, onBehalfOf string) (domain.AppUser, error) {
 	if onBehalfOf == "" {
 		if !caller.IsHuman() || caller.Subject == "" {
 			return domain.AppUser{}, fmt.Errorf("%w: sign in as a person", domain.ErrNoUser)
@@ -56,7 +55,7 @@ func (a *Access) User(ctx context.Context, caller auth.Identity, onBehalfOf stri
 
 // ActsForUsers reports whether caller is a service with the capability
 // bundle:act-for-user, which may name the user it acts for.
-func (a *Access) ActsForUsers(ctx context.Context, caller auth.Identity) bool {
+func (a *Access) ActsForUsers(ctx context.Context, caller domain.Caller) bool {
 	person := caller.IsHuman() || caller.Principal.Kind == domain.PrincipalUser
 	return a != nil && !person &&
 		a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForUser, "", "")

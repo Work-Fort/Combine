@@ -21,7 +21,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -187,7 +186,7 @@ func (e *provisioningEnv) create(user string, req *combinev1.ProvisionRepoReques
 	if refused != nil {
 		return refused
 	}
-	caller := auth.Identity{Subject: user, Username: user, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: user}}
+	caller := domain.Caller{Subject: user, Username: user, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: user}}
 	_, refused = e.gate.ConfirmAudience(e.t.Context(), caller, delegation.Request{
 		Operation: delegation.CreateRepo, Claim: claim, ProjectID: req.GetProjectId(), Target: req.GetRepo().GetName(),
 	}, req.GetRequestedAudience(), req.GetExpectedAudienceDigest())

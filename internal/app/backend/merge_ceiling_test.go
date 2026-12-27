@@ -14,18 +14,17 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
 func asPerson(ctx context.Context) context.Context {
-	return auth.ContextWithIdentity(ctx, auth.Identity{Subject: "sub-1", AuthMethod: auth.AuthMethodOIDC, Type: domain.IdentityTypeUser})
+	return domain.WithCaller(ctx, domain.Caller{Subject: "sub-1", AuthMethod: domain.AuthMethodOIDC, Type: domain.IdentityTypeUser})
 }
 
 func asAgent(ctx context.Context) context.Context {
-	return auth.ContextWithIdentity(ctx, auth.Identity{Subject: "lead-1", Username: "lead-1", AuthMethod: "mtls", Type: domain.IdentityTypeAgent})
+	return domain.WithCaller(ctx, domain.Caller{Subject: "lead-1", Username: "lead-1", AuthMethod: "mtls", Type: domain.IdentityTypeAgent})
 }
 
 func setCeiling(t *testing.T, d *Backend, name string, c domain.MergeCeiling) {
@@ -158,7 +157,7 @@ func TestCallerIsPerson(t *testing.T) {
 		return policy.WithProviderContext(ctx, policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true}))
 	}
 	agents := domain.Team{ID: "t1", Slug: "eng", Members: []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "sub-1"}}}}
-	apiKey := auth.ContextWithIdentity(ctx, auth.Identity{
+	apiKey := domain.WithCaller(ctx, domain.Caller{
 		Subject: "sub-1", AuthMethod: "apikey", Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"},
 	})
 	for name, c := range map[string]struct {

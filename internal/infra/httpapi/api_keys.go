@@ -9,7 +9,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 // RegisterKeyRoutes registers the SSH key management REST API routes.
@@ -71,7 +70,7 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authID, _ := auth.IdentityFromContext(ctx)
+	authID, _ := domain.CallerFromContext(ctx)
 	store := domain.StoreFromContext(ctx)
 	if err := store.AddIdentityPublicKey(ctx, identity.ID, pk, authID.Principal); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to add key"})

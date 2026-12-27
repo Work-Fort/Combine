@@ -19,7 +19,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -255,7 +254,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	var accessLevel domain.AccessLevel
 	// One snapshot for the whole command.
 	pol := policy.ActiveFromContext(ctx)
-	authID, hasAuth := auth.IdentityFromContext(ctx)
+	authID, hasAuth := domain.CallerFromContext(ctx)
 	if pol != nil {
 		if hasAuth {
 			switch {

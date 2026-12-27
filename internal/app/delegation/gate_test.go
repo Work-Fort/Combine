@@ -11,7 +11,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -26,7 +25,7 @@ const (
 	bot   = commonv1.ActingPrincipalKind_ACTING_PRINCIPAL_KIND_AGENT
 )
 
-var flow = auth.Identity{Subject: "flow", Username: "flow", AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "flow"}}
+var flow = domain.Caller{Subject: "flow", Username: "flow", AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "flow"}}
 
 // merge stands for the actions on work items, whose routes come later.
 var merge = delegation.Operation{

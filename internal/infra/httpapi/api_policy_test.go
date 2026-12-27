@@ -14,7 +14,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -66,9 +65,9 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 	t.Helper()
 	cfg.DataPath = t.TempDir()
 
-	users := map[string]auth.Identity{}
+	users := map[string]domain.Caller{}
 	for _, u := range []string{"root", "kazw", "ops", "bot", "adm", "boss"} {
-		users[u] = auth.Identity{Subject: "sub-" + u, Username: u, Name: u, AuthMethod: "oidc"}
+		users[u] = domain.Caller{Subject: "sub-" + u, Username: u, Name: u, AuthMethod: "oidc"}
 	}
 	// People signed in as themselves.
 	for _, u := range []string{"adm", "boss"} {
@@ -77,18 +76,18 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 		users[u] = id
 	}
 	// An agent with a certificate, which can be in a team.
-	users["robot"] = auth.Identity{
+	users["robot"] = domain.Caller{
 		Subject: "robot", Username: "robot", Name: "robot", AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
 		Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "robot"},
 	}
 	// Services with certificates.
 	for _, u := range []string{"service-flow", "service-other"} {
-		users[u] = auth.Identity{
+		users[u] = domain.Caller{
 			Subject: u, Username: u, Name: u, AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
 			Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: u},
 		}
 	}
-	users["scoped"] = auth.Identity{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
+	users["scoped"] = domain.Caller{Subject: "sub-kazw", Username: "kazw", Name: "kazw", AuthMethod: "oidc", Scopes: []string{"repo:read"}}
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
 	ctx := config.WithContext(context.Background(), cfg)

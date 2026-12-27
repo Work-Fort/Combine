@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -23,7 +22,7 @@ func CallerIsPerson(ctx context.Context) bool {
 // somebody that Hive doesn't list as an agent. What the request says about its
 // caller never counts.
 func CeilingCaller(ctx context.Context) domain.CeilingCaller {
-	id, ok := auth.IdentityFromContext(ctx)
+	id, ok := domain.CallerFromContext(ctx)
 	switch {
 	case !ok:
 		return domain.CeilingCaller{}
@@ -157,7 +156,7 @@ func (d *Backend) SetMergeCeiling(ctx context.Context, id int64, ceiling domain.
 		return nil, err
 	}
 	d.cache.Delete(after.Name)
-	caller, _ := auth.IdentityFromContext(ctx)
+	caller, _ := domain.CallerFromContext(ctx)
 	d.logger.Info("merge policy set", "audit", "merge_policy", "actor_id", caller.Subject, "actor_name", caller.Username, "repo", after.Name,
 		"old", int32(before.MergeCeiling), "new", int32(after.MergeCeiling), "revision", after.MergeCeilingRevision)
 	return after, nil

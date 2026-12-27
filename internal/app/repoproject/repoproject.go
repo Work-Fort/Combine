@@ -12,7 +12,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -47,7 +46,7 @@ func (s *Service) ProjectKnown(ctx context.Context, projectID string) bool {
 // its creator. It needs repo:create in the team of the project, but not repo:admin.
 // It never touches a repository that exists: the error is then
 // domain.ErrRepoExist.
-func (s *Service) Create(ctx context.Context, caller auth.Identity, owner *domain.Identity, name string, opts domain.RepoOptions) (*domain.Repo, error) {
+func (s *Service) Create(ctx context.Context, caller domain.Caller, owner *domain.Identity, name string, opts domain.RepoOptions) (*domain.Repo, error) {
 	if opts.ProjectID == "" {
 		return nil, ErrNoProject
 	}
@@ -64,7 +63,7 @@ func (s *Service) Create(ctx context.Context, caller auth.Identity, owner *domai
 // SetProject links the repository name to a project, or to none if projectID is
 // empty. It needs repo:admin on the repository, and repo:create in the team of the
 // new project.
-func (s *Service) SetProject(ctx context.Context, caller auth.Identity, name, projectID string) error {
+func (s *Service) SetProject(ctx context.Context, caller domain.Caller, name, projectID string) error {
 	name, err := cleanName(name)
 	if err != nil {
 		return err

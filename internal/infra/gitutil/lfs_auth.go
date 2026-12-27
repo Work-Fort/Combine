@@ -12,7 +12,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/jwk"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 )
@@ -61,8 +60,8 @@ func LFSAuthenticate(ctx context.Context, cmd ServiceCommand) error {
 	now := time.Now()
 	expiresIn := time.Minute * 5
 	expiresAt := now.Add(expiresIn)
-	authID, _ := auth.IdentityFromContext(ctx)
-	claims := LFSClaims{Principal: authID.Principal, NameVouched: authID.NameTrust == auth.NameVouched, RegisteredClaims: jwt.RegisteredClaims{
+	authID, _ := domain.CallerFromContext(ctx)
+	claims := LFSClaims{Principal: authID.Principal, NameVouched: authID.NameTrust == domain.NameVouched, RegisteredClaims: jwt.RegisteredClaims{
 		Subject:   fmt.Sprintf("%s#%s", identity.Username, identity.ID),
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
 		NotBefore: jwt.NewNumericDate(now),

@@ -152,9 +152,9 @@ func (r *MTLSReloader) TLSConfig() *tls.Config {
 // ExtractMTLSIdentity extracts an Identity from a verified TLS peer
 // certificate. When sanSuffix is non-empty, it finds a DNS SAN matching
 // <single-label><normalized-suffix>. Otherwise it falls back to Subject.CN.
-func ExtractMTLSIdentity(state *tls.ConnectionState, sanSuffix string) (Identity, error) {
+func ExtractMTLSIdentity(state *tls.ConnectionState, sanSuffix string) (domain.Caller, error) {
 	if state == nil || len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
-		return Identity{}, errors.New("client certificate required")
+		return domain.Caller{}, errors.New("client certificate required")
 	}
 	leaf := state.VerifiedChains[0][0]
 
@@ -171,23 +171,23 @@ func ExtractMTLSIdentity(state *tls.ConnectionState, sanSuffix string) (Identity
 			}
 		}
 		if name == "" {
-			return Identity{}, fmt.Errorf("client certificate missing DNS SAN with suffix %q", suffix)
+			return domain.Caller{}, fmt.Errorf("client certificate missing DNS SAN with suffix %q", suffix)
 		}
 	} else {
 		name = strings.TrimSpace(leaf.Subject.CommonName)
 		if name == "" {
-			return Identity{}, errors.New("client certificate missing subject common name")
+			return domain.Caller{}, errors.New("client certificate missing subject common name")
 		}
 	}
 
-	return Identity{
+	return domain.Caller{
 		Subject:    name,
 		Username:   name,
 		Name:       name,
 		AuthMethod: "mtls",
 		Type:       domain.IdentityTypeAgent,
 		Principal:  domain.Principal{Kind: domain.PrincipalAgent, ID: name},
-		NameTrust:  NameVouched,
+		NameTrust:  domain.NameVouched,
 	}, nil
 }
 

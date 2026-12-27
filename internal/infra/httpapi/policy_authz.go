@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -50,7 +49,7 @@ func authorizeRef(ctx context.Context, repo, ref string) bool {
 // authorizeBy checks the scopes of the credential for capability, and asks
 // allows if there is a policy.
 func authorizeBy(ctx context.Context, capability string, allows func(*policy.Policy, policy.Caller) bool) bool {
-	authID, hasAuth := auth.IdentityFromContext(ctx)
+	authID, hasAuth := domain.CallerFromContext(ctx)
 	if hasAuth && !policy.ScopeAllows(authID.Scopes, capability) {
 		return false
 	}

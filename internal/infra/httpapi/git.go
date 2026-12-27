@@ -23,7 +23,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	gitb "github.com/Work-Fort/Combine/internal/infra/git"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
@@ -209,7 +208,7 @@ func accessLevelFor(ctx context.Context, repoName string, identity *domain.Ident
 		return policyAccessLevel(ctx, repoName)
 	}
 	level := backend.FromContext(ctx).AccessLevelForIdentity(ctx, repoName, identity)
-	if authID, ok := auth.IdentityFromContext(ctx); ok && len(authID.Scopes) > 0 {
+	if authID, ok := domain.CallerFromContext(ctx); ok && len(authID.Scopes) > 0 {
 		level = min(level, policyAccessLevel(ctx, repoName))
 	}
 	return level
@@ -250,7 +249,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 		// Store identity in context
 		if authID.AuthMethod != "" {
-			ctx = auth.ContextWithIdentity(ctx, authID)
+			ctx = domain.WithCaller(ctx, authID)
 		}
 		ctx = domain.WithIdentityContext(ctx, identity)
 		r = r.WithContext(ctx)
@@ -435,7 +434,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 			"COMBINE_USERNAME=" + identity.Username,
 		}...)
 	}
-	if authID, ok := auth.IdentityFromContext(ctx); ok {
+	if authID, ok := domain.CallerFromContext(ctx); ok {
 		cmd.Env = append(cmd.Env,
 			"COMBINE_AUTH_SUBJECT="+authID.Subject,
 			"COMBINE_AUTH_NAME_TRUST="+string(authID.NameTrust),

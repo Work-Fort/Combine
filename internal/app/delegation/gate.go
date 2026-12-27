@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
@@ -103,7 +102,7 @@ func (g *Grant) MayCreate() bool {
 // Authorize makes the six checks of the contract for one call of caller, a
 // verified identity. Call it for every call, replays included, before anything
 // else. It records the outcome with both identities.
-func (g *Gate) Authorize(ctx context.Context, caller auth.Identity, req Request) (*Grant, *Error) {
+func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request) (*Grant, *Error) {
 	if g == nil || g.cfg.Policies == nil {
 		return nil, denied("this server does not act for others")
 	}
@@ -132,14 +131,14 @@ func (g *Gate) Authorize(ctx context.Context, caller auth.Identity, req Request)
 	return grant, nil
 }
 
-func mayDelegate(snap policy.Snapshot, caller auth.Identity, req Request) bool {
+func mayDelegate(snap policy.Snapshot, caller domain.Caller, req Request) bool {
 	// Without a policy everything is allowed elsewhere, but never this.
 	return snap.Policy != nil && policy.ScopeAllows(caller.Scopes, req.Operation.Permission) &&
 		snap.Policy.MayDelegate(policy.CallerOf(caller), req.Operation.Permission, req.Claim.TeamID)
 }
 
 // authorizeActor makes the checks after the one of the caller.
-func (g *Gate) authorizeActor(ctx context.Context, snap policy.Snapshot, caller auth.Identity, req Request) (*Grant, *Error) {
+func (g *Gate) authorizeActor(ctx context.Context, snap policy.Snapshot, caller domain.Caller, req Request) (*Grant, *Error) {
 	who := req.Claim.Actor
 	switch {
 	case who.Kind == domain.PrincipalAgent && req.Claim.Issuer != AgentIssuer:
@@ -206,7 +205,7 @@ func (g *Gate) actor(ctx context.Context, snap policy.Snapshot, req Request) (po
 		return policy.Caller{}, denied("Hive has no such person")
 	}
 	// As if they were signed in, but without the groups of their token.
-	id, err := principal.Preview(policy.WithProviderContext(ctx, g.cfg.Policies), g.cfg.Store, auth.Identity{Subject: who.ID, Principal: who}, who.Kind, true)
+	id, err := principal.Preview(policy.WithProviderContext(ctx, g.cfg.Policies), g.cfg.Store, domain.Caller{Subject: who.ID, Principal: who}, who.Kind, true)
 	if err != nil {
 		return policy.Caller{}, denied("the person can't be resolved: " + err.Error())
 	}
@@ -245,7 +244,7 @@ func (g *Gate) refresh(ctx context.Context) (policy.Snapshot, error) {
 	return g.cfg.Policies.Snapshot(ctx), err
 }
 
-func (g *Gate) log(ctx context.Context, caller auth.Identity, req Request, refused *Error) {
+func (g *Gate) log(ctx context.Context, caller domain.Caller, req Request, refused *Error) {
 	fields := []any{
 		"operation", req.Operation.Permission, "caller", caller.Subject, "actor_issuer", req.Claim.Issuer, "actor", req.Claim.Actor.ID,
 		"actor_kind", req.Claim.Actor.Kind, "team", req.Claim.TeamID, "project", req.ProjectID, "target", req.Target,
@@ -258,7 +257,7 @@ func (g *Gate) log(ctx context.Context, caller auth.Identity, req Request, refus
 	logger.Info("allowed a call on behalf of someone else", fields...)
 }
 
-func (g *Gate) record(ctx context.Context, caller auth.Identity, req Request, refused *Error) error {
+func (g *Gate) record(ctx context.Context, caller domain.Caller, req Request, refused *Error) error {
 	g.log(ctx, caller, req, refused)
 	c := req.Claim
 	a := &domain.DelegationAudit{

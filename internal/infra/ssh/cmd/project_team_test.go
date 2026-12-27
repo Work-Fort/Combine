@@ -12,7 +12,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
@@ -61,7 +60,7 @@ func TestGitCommandsForProjectTeam(t *testing.T) {
 		if service == "git-receive-pack" {
 			c = GitReceivePackCommand()
 		}
-		c.SetContext(auth.ContextWithIdentity(ctx, auth.Identity{Subject: who, Username: who, AuthMethod: "ssh", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: who}}))
+		c.SetContext(domain.WithCaller(ctx, domain.Caller{Subject: who, Username: who, AuthMethod: "ssh", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: who}}))
 		c.SetArgs([]string{repo})
 		c.SetIn(strings.NewReader("0000"))
 		c.SetOut(io.Discard)

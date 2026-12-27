@@ -16,7 +16,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -402,7 +401,7 @@ func TestSharedPolicySave_DelegatedFilePolicy(t *testing.T) {
 	send := func(method, body string) (int, string) {
 		req := httptest.NewRequestWithContext(t.Context(), method, "/policy/shared", strings.NewReader(body))
 		ctx := policy.WithProviderContext(domain.WithStoreContext(req.Context(), st), provider)
-		ctx = auth.ContextWithIdentity(ctx, auth.Identity{Subject: "ops", Username: "ops"})
+		ctx = domain.WithCaller(ctx, domain.Caller{Subject: "ops", Username: "ops"})
 		w := httptest.NewRecorder()
 		router := mux.NewRouter()
 		RegisterSharedPolicyRoutes(router)

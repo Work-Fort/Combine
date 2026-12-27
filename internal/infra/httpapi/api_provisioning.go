@@ -14,7 +14,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 const maxProvisioningBody = 256 << 10
@@ -73,7 +72,7 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 	validName := domain.ValidateRepo(name) == nil && domain.SanitizeRepo(name) == name
 
 	gate := delegation.FromContext(ctx)
-	caller, _ := auth.IdentityFromContext(ctx)
+	caller, _ := domain.CallerFromContext(ctx)
 	grant, refused := gate.Authorize(ctx, caller, delegation.Request{
 		Operation: delegation.PreviewRepo, Claim: claim, ProjectID: req.GetProjectId(), Target: name,
 	})

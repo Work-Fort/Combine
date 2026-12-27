@@ -11,7 +11,6 @@ import (
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
@@ -116,7 +115,7 @@ func count(n policy.AudienceCount) string {
 // it with the digest that the person confirmed. Call it right before each such
 // write, whatever was checked before. If the digest differs, it asks Hive for its
 // teams once, because agents that the person confirmed may be missing here.
-func (g *Gate) ConfirmAudience(ctx context.Context, caller auth.Identity, req Request, scope commonv1.AudienceScope, confirmed string) (*Grant, *Error) {
+func (g *Gate) ConfirmAudience(ctx context.Context, caller domain.Caller, req Request, scope commonv1.AudienceScope, confirmed string) (*Grant, *Error) {
 	grant, refused := g.Authorize(ctx, caller, req)
 	if refused != nil {
 		return nil, refused

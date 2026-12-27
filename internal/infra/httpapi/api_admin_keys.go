@@ -96,7 +96,7 @@ func apiKeyFailure(w http.ResponseWriter, r *http.Request, msg string, err error
 	writeAPIKeyError(w, http.StatusInternalServerError, msg)
 }
 
-func logAPIKey(r *http.Request, msg string, by auth.Identity, principal string, keyID int64) {
+func logAPIKey(r *http.Request, msg string, by domain.Caller, principal string, keyID int64) {
 	log.FromContext(r.Context()).Info(msg, "by", by.CanonicalName(), "by_id", by.Subject, "auth_method", by.AuthMethod,
 		"principal", principal, "key_id", keyID)
 }

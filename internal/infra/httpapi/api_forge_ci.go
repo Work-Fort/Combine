@@ -17,7 +17,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 // registerForgeCIRoutes registers the CI routes of a repository's upstream
@@ -204,7 +203,7 @@ func ciAuthorizer(ctx context.Context, name string) backend.ForgeCIAuthorizer {
 
 // ciActor returns the authenticated caller, for the audit trail.
 func ciActor(ctx context.Context) (id, name string) {
-	if id, ok := auth.IdentityFromContext(ctx); ok {
+	if id, ok := domain.CallerFromContext(ctx); ok {
 		return id.Subject, id.CanonicalName()
 	}
 	if id := domain.IdentityFromContext(ctx); id != nil {

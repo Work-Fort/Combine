@@ -24,7 +24,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
@@ -97,7 +96,7 @@ func writePolicyDocument(w http.ResponseWriter, r *http.Request, status int, m p
 type policyRequest struct {
 	provider *policy.Provider
 	snap     policy.Snapshot
-	id       auth.Identity
+	id       domain.Caller
 }
 
 func (p *policyRequest) holds(capability string) bool {
@@ -134,7 +133,7 @@ func (p *policyRequest) auditRefusal(r *http.Request, reason string) {
 // policy is active: the legacy fallback never grants policy access.
 func authorizePolicy(w http.ResponseWriter, r *http.Request, caps []string) (*policyRequest, bool) {
 	ctx := r.Context()
-	id, ok := auth.IdentityFromContext(ctx)
+	id, ok := domain.CallerFromContext(ctx)
 	provider := policy.ProviderFromContext(ctx)
 	if ok && provider != nil {
 		// Writes must be computed against the newest revision.
@@ -573,7 +572,7 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	id, err := principal.Preview(ctx, domain.StoreFromContext(ctx),
-		auth.Identity{Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes}, body.Kind, body.Human)
+		domain.Caller{Subject: body.Subject, Username: body.Username, Groups: body.Groups, Scopes: body.Scopes}, body.Kind, body.Human)
 	resp := &combinev1.CheckCombinePolicyResponse{
 		Allowed: proto.Bool(false), Subject: id.Subject, Username: id.Username,
 		Source: string(req.snap.Source), Revision: req.snap.Revision,
@@ -598,7 +597,7 @@ func handleCheckPolicy(w http.ResponseWriter, r *http.Request) {
 		resp.SuperAdmin = req.snap.Policy.IsSuperAdmin(caller)
 		resp.Teams = req.snap.Teams.Of(caller.Principal)
 		var notes []string
-		if id.NameTrust == auth.NameForeign {
+		if id.NameTrust == domain.NameForeign {
 			notes = append(notes, "the username is the ID of another identity and matches nothing")
 		}
 		if req.holds(policy.CapPolicyAdmin) {
