@@ -262,7 +262,7 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 
 ## Calls on Behalf of Someone Else
 
-The routes under `/api/v1/provisioning/` take a context that names a person, the issuer of their sign-in and a Hive team. Combine checks the service's right and the person's own rights on every call, repeats included.
+The routes under `/api/v1/provisioning/` and `/api/v1/workflow-actions/` take a context that names a person, the issuer of their sign-in and a Hive team. Combine checks the service's right and the person's own rights on every call, repeats included.
 
 - Grant the right per service, operation and team. Nothing else gives it: not `*`, admin status, a pattern, group, team, bundle or `bundle:act-for-user`. A new team needs its own grants.
 
@@ -276,13 +276,21 @@ The routes under `/api/v1/provisioning/` take a context that names a person, the
   {"permission": "combine:delegate:import-start", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:import-status", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:import-cancel", "scope": {"team": "tm_7"}},
-  {"permission": "combine:delegate:import-resume", "scope": {"team": "tm_7"}}
+  {"permission": "combine:delegate:import-resume", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-publish-branch", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-pr-open", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-pr-update", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-merge", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-status", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-revoke-publication", "scope": {"team": "tm_7"}}
 ]}
 ```
 
 - `actor_issuer` must equal the `iss` of the person's tokens exactly. With only `--oidc-issuer` that has no slash at the end.
 - `403` `DELEGATION_DENIED` never says which check failed; the reason is in the table `delegation_audit` and the log. `503` `UNAVAILABLE` means that Combine doesn't know the team or project yet: try again.
-- Without an active policy, and for agents, these calls are refused.
+- Without an active policy these calls are refused. Only `/api/v1/workflow-actions/` works for agents; Combine looks them up in Hive each time.
+- `POST /api/v1/workflow-actions/publish-branch`, `/upstream-pull-requests`, `/upstream-pull-requests/update` and `/merge` act for a work item with a person's forge grant. The actor also needs `repo:write`, `pr:write` or `pr:merge`. `/operations/{id}/status` says how a call went, and `/revoke-publication` leaves a grant only syncing. Repeat a call with the same `idempotency_key` after `OUTCOME_UNKNOWN`. On `HEAD_CHANGED`, review the new commit first.
+- With the merge policy "Lead approves", a merge into the main branch by any route needs passed checks and an approval of exactly that commit. On `/workflow-actions/merge` the `expected_head_sha` is the approval; elsewhere it is a recorded review by somebody other than the author.
 - `POST /api/v1/provisioning/preview` changes nothing. `blocked_reasons` says what stands in the way. `audience` counts everyone with access by the rules, administrators included. Its `digest` changes only if who has access, or how, changes.
 - `POST /api/v1/provisioning/imports` starts an import of a `public_url` in the background and answers `202`; `/imports/{id}/status`, `/cancel` and `/resume` go with it, each with its own right. Combine reads the source without credentials (`SOURCE_NOT_PUBLIC` otherwise), and doesn't fetch LFS objects or submodules. In `WAITING_FOR_CONFIRMATION` the audience changed: resume with the new digest before `staged_until`. Start a replacement only after `staged_disposed_at`. Limits: the settings `import_max_size`, `import_max_duration` and `import_max_concurrent`.
 - `POST /api/v1/provisioning/repos` and `/webhooks` create; `/repos/{id}/conditional-delete` and `/webhooks/{id}/conditional-delete` remove what the same key created, if nobody used or changed it. Repeat a call with the same `idempotency_key` to get the original answer, also after a timeout or `OUTCOME_UNKNOWN`. Never use a new key for that.
@@ -298,7 +306,7 @@ The routes under `/api/v1/provisioning/` take a context that names a person, the
 | `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
 | `bundle:act-for-user` | Open apps on behalf of a user (see App Access); for Pylon alone |
 | `bundle:upload-for-owner` | Name the owner that a web bundle is uploaded for (see Uploading Web Bundles for an Owner); for Nexus alone |
-| `delegate:repo-preview`, `delegate:repo-create`, `delegate:webhook-create`, `delegate:repo-conditional-delete`, `delegate:webhook-conditional-delete`, `delegate:import-start`, `delegate:import-status`, `delegate:import-cancel`, `delegate:import-resume` | Preview or create repositories, add webhooks, remove unused ones, or start, read, cancel or resume imports on behalf of a person, for one Hive team; none implies another (see Calls on Behalf of Someone Else); for Flow alone |
+| `delegate:repo-preview`, `delegate:repo-create`, `delegate:webhook-create`, `delegate:repo-conditional-delete`, `delegate:webhook-conditional-delete`, `delegate:import-start`, `delegate:import-status`, `delegate:import-cancel`, `delegate:import-resume`, `delegate:workflow-publish-branch`, `delegate:workflow-pr-open`, `delegate:workflow-pr-update`, `delegate:workflow-merge`, `delegate:workflow-status`, `delegate:workflow-revoke-publication` | Preview or create repositories, add webhooks, remove unused ones, start, read, cancel or resume imports, or publish, open pull requests, merge, read these actions and stop publishing on behalf of a person or a Lead, for one Hive team; none implies another (see Calls on Behalf of Someone Else); for Flow alone |
 
 `policy:*`, `agent-key:manage`, `bundle:act-for-user` and `bundle:upload-for-owner` only work in rules with `"repo": "*"` and no `branches`.
 

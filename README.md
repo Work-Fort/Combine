@@ -953,8 +953,8 @@ never adds this rule by itself:
 
 ### Calls on behalf of someone else
 
-A service such as Flow can call the routes under `/api/v1/provisioning/` for a person
-who isn't signed in to Combine. Its request names the person, the issuer of their
+A service such as Flow can call the routes under `/api/v1/provisioning/` and
+`/api/v1/workflow-actions/` for a person who isn't signed in to Combine. Its request names the person, the issuer of their
 sign-in and the Hive team (`workfort/common/v1/delegation.proto`). On every call,
 repeated ones included, Combine checks the service's right to do this and then the
 person's own rights. The service's other rights never count for the person.
@@ -971,16 +971,23 @@ The right names one service, one operation and one Hive team by its ID:
   {"permission": "combine:delegate:import-start", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:import-status", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:import-cancel", "scope": {"team": "tm_7"}},
-  {"permission": "combine:delegate:import-resume", "scope": {"team": "tm_7"}}
+  {"permission": "combine:delegate:import-resume", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-publish-branch", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-pr-open", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-pr-update", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-merge", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-status", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:workflow-revoke-publication", "scope": {"team": "tm_7"}}
 ]}
 ```
 
 - None of these rights implies another, so a service that may start an import can't
-  read, cancel or resume one.
+  read, cancel or resume one, and one that may publish can't merge.
 - `*`, admin status, patterns, groups, teams, bundles and `bundle:act-for-user` never
   give it, so each new team needs its own grants.
-- Without an active policy these calls are refused, and so are calls for agents, which
-  this version can't look up in Hive.
+- Without an active policy these calls are refused.
+- Only the workflow actions work for agents. Combine looks the agent up in Hive on every
+  call (`GET /v1/agents/{id}`), so Hive must allow Combine to read agents.
 - The person must be in Hive's teams, and the issuer must be exactly the one that
   their tokens carry. With `--oidc-issuer` alone that is the URL without a slash at
   the end. With `--oidc-jwks-url` it is the URL as configured.
@@ -1119,6 +1126,27 @@ in with OIDC:
   visibility. It checks every minute, asks GitHub every 15 minutes, and checks everything
   again before each use.
 
+#### Actions for a work item
+
+With such a grant, a service publishes and merges for a work item, on behalf of a person
+or of a Lead that acts as itself:
+
+| Call (`POST /api/v1/workflow-actions/...`) | Needs `combine:delegate:` | The actor needs | Does |
+|---|---|---|---|
+| `publish-branch` | `workflow-publish-branch` | `repo:write` | Pushes exactly the reviewed commit to a branch, never with force |
+| `upstream-pull-requests` | `workflow-pr-open` | `pr:write` | Opens a pull request on the forge |
+| `upstream-pull-requests/update` | `workflow-pr-update` | `pr:write` | Changes its title and text |
+| `merge` | `workflow-merge` | `pr:merge` | Merges a pull request, in Combine or on the forge |
+| `operations/{id}/status` | `workflow-status` | to be the same actor | Says how one of these calls went |
+| `revoke-publication` | `workflow-revoke-publication` | to own the grant | Takes everything but syncing out of the grant |
+
+- After `OUTCOME_UNKNOWN` or a timeout, repeat the call with the same key. Combine looks
+  for what happened and never opens a second pull request.
+- The default branch only changes by a merge. The one exception is the first push into a
+  repository that Combine created empty (`create_default_branch`).
+
+See [the design](docs/2026-12-27-workflow-actions-design.md).
+
 ### Saving
 
 A HuJSON draft is stored as it is, while `PUT /api/v1/policy` and `combine policy
@@ -1173,6 +1201,11 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -d '{"merge_policy": "MERGE_POLICY_HUMAN_ONLY", "expected_revision": "0"}' \
   https://combine.example.com/api/v1/provisioning/repos/<id>/merge-policy
 ```
+
+With `MERGE_POLICY_LEAD_APPROVES`, a merge into the main branch also needs an approval of
+exactly this commit by somebody other than the author, and passed checks on the forge.
+Reviews from before this rule don't count, so review again. See
+[which reviews and checks count](docs/2026-12-27-workflow-actions-design.md#reviews-and-checks).
 
 `$TOKEN` is the OIDC token of the person; API keys, SSH keys and certificates
 don't prove that a person is calling. `<id>` is the `id` of the repository in

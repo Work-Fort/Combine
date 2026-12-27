@@ -56,7 +56,7 @@ type grantWorld struct {
 	be     *backend.Backend
 	origin string
 	leads  *testLeads
-	logs   *bytes.Buffer
+	logs   *syncBuffer
 	later  atomic.Int64
 	// gitTokens are the tokens that git ran with, and beforeGit runs before each call.
 	gitTokens []string
@@ -106,7 +106,7 @@ func (g *grantWorld) RunWithToken(ctx context.Context, origin, repository string
 
 func newGrantWorld(t *testing.T, origin string) *grantWorld {
 	return &grantWorld{
-		origin: origin, leads: &testLeads{}, logs: &bytes.Buffer{},
+		origin: origin, leads: &testLeads{}, logs: &syncBuffer{},
 		forge: fake.New(fake.WithAccounts(map[string]domain.ForgeAccount{personToken: {ID: "acct-1", Login: "person-one"}})),
 	}
 }

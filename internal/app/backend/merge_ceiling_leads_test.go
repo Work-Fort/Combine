@@ -208,6 +208,10 @@ func TestForgePRMerge_LeadCeiling(t *testing.T) {
 		t.Errorf("with a review of another commit: %v", err)
 	}
 	approve(head)
+	if err := merge("lead", "pr:merge"); !errors.Is(err, domain.ErrChecksNeeded) {
+		t.Errorf("without the required check: %v", err)
+	}
+	e.f.PutChecks(prRef, head, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckSuccess}})
 	if err := merge("lead", "pr:merge"); err != nil {
 		t.Errorf("Lead: %v", err)
 	}

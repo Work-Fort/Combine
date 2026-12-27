@@ -9,7 +9,7 @@ It is not the choice of merge *methods* (`allow_squash_merge` and so on), which 
 | Policy | Merge into the main branch | Push to the main branch | Publish to the upstream |
 |---|---|---|---|
 | Not set | usual rights | usual rights | usual rights |
-| `MERGE_POLICY_LEAD_APPROVES` | a person or a Lead of the project, with the usual rights (Flow checks review and checks) | a person or a Lead of the project, with the usual rights | main branch: a person or a Lead of the project, with the usual rights; other branches: usual rights |
+| `MERGE_POLICY_LEAD_APPROVES` | a person or a Lead of the project, with the usual rights (needs a [review of the commit and passed checks](2026-12-27-workflow-actions-design.md#reviews-and-checks)) | a person or a Lead of the project, with the usual rights | main branch: a person or a Lead of the project, with the usual rights; other branches: usual rights |
 | `MERGE_POLICY_HUMAN_ONLY` | a person with the usual rights | a person with the usual rights | main branch: a person with the usual rights; other branches: usual rights |
 | `MERGE_POLICY_UPSTREAM_ONLY` | nobody, into any branch | nobody | nobody, any branch, deleting included |
 | A value this version doesn't know | nobody, into any branch | nobody | nobody |

@@ -920,3 +920,30 @@ func TestRevokePublication(t *testing.T) {
 	}
 	e.wantEnded(e.grant.ID, domain.GrantRevoked)
 }
+
+// Calls at the same time with one key do one thing, and with two keys not the same twice.
+func TestWorkflowActionsAtOnce(t *testing.T) {
+	e := leadsWorkflow(t)
+	e.push(e.head, "wi-1-change")
+	const calls = 6
+	answers := make(chan *httptest.ResponseRecorder, calls)
+	for i := range calls {
+		req := e.prRequest()
+		if i%2 == 1 {
+			req.IdempotencyKey = "k-other"
+		}
+		go func() { answers <- e.act("upstream-pull-requests", req) }()
+	}
+	var opened int
+	for range calls {
+		w := <-answers
+		if w.Code == 200 {
+			opened++
+			continue
+		}
+		wantRefusal(t, w, 409, codeNameTaken)
+	}
+	if n := e.forge.PRCount(forgeOrbit); n != 1 || opened != calls/2 {
+		t.Errorf("%d pull requests, %d calls say that they opened it", n, opened)
+	}
+}
