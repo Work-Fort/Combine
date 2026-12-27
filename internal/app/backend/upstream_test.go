@@ -21,8 +21,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 func TestValidateAllowlistPattern_WildcardGuard(t *testing.T) {
@@ -217,11 +217,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+currentToken))
 	})
 
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer st.Close() //nolint:errcheck
+	st := teststore.Open(t)
 
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{

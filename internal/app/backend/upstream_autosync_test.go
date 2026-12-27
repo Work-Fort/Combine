@@ -14,8 +14,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 // recordSyncs replaces the poller's release sync with one that records the
@@ -143,11 +143,7 @@ func newAutoSyncEnv(t *testing.T, mode string) *autoSyncEnv {
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:ghp_secret"))
 	})
 
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
 		Ports:                testports.New(dp),

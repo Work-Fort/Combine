@@ -16,8 +16,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 func asPerson(ctx context.Context) context.Context {
@@ -149,11 +149,7 @@ func TestCallerIsPerson(t *testing.T) {
 	be := &Backend{cfg: BackendConfig{Ports: testports.New(t.TempDir())}}
 	ctx := t.Context()
 	withPolicy := func(ctx context.Context, team ...domain.Team) context.Context {
-		st, err := sqlite.Open("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = st.Close() })
+		st := teststore.Open(t)
 		pol, err := policy.Parse([]byte(`{}`))
 		if err != nil {
 			t.Fatal(err)

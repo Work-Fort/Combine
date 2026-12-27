@@ -9,8 +9,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 // pausedStore calls after once a repository has been read.
@@ -30,11 +30,7 @@ func (s *pausedStore) GetRepoByName(ctx context.Context, name string) (*domain.R
 
 // A request that read the record before the change must not put it back.
 func TestSetPrivateIsNotUndoneByTheCache(t *testing.T) {
-	db, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := teststore.Open(t)
 	st := &pausedStore{Store: db}
 	dir := t.TempDir()
 	be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))

@@ -32,6 +32,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 type obj = map[string]any
@@ -257,12 +258,7 @@ type pollEnv struct {
 func eachStore(t *testing.T, fn func(t *testing.T, st domain.Store)) {
 	t.Helper()
 	t.Run("sqlite", func(t *testing.T) {
-		st, err := infra.Open("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer st.Close()
-		fn(t, st)
+		fn(t, teststore.Open(t))
 	})
 	t.Run("postgres", func(t *testing.T) {
 		dsn := os.Getenv("COMBINE_TEST_POSTGRES_DSN")
@@ -1333,11 +1329,7 @@ func TestUpstreamEvents_RateLimits(t *testing.T) {
 }
 
 func TestUpstreamEvents_TokenStaysOnAllowedHost(t *testing.T) {
-	st, err := infra.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := teststore.Open(t)
 	e := newPollEnv(t, st)
 
 	var hits int
@@ -1589,11 +1581,7 @@ func TestUpstreamEvents_PullRequestTargetBranch(t *testing.T) {
 // A repository whose provider has no adapter is refused, not polled or read
 // through another one.
 func TestUnknownForgeProviderRefused(t *testing.T) {
-	st, err := infra.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := teststore.Open(t)
 	e := newPollEnv(t, st)
 	e.be.cfg.ForgeAdapters = map[string]domain.ForgeAdapter{"other": github.Adapter{APIURL: e.g.srv.URL, NewTransport: outbound.NewTransport}}
 	e.restart()
