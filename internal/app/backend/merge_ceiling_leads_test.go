@@ -7,6 +7,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // fakeLeads is what Hive says about Leads now.
@@ -49,6 +50,7 @@ func setProject(t *testing.T, d *Backend, name, project string) {
 }
 
 func TestCeilingCaller(t *testing.T) {
+	be := &Backend{cfg: BackendConfig{Ports: testports.New(t.TempDir())}}
 	ctx := t.Context()
 	key := domain.WithCaller(ctx, domain.Caller{
 		Subject: "sub-1", AuthMethod: "ssh", Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"},
@@ -63,7 +65,7 @@ func TestCeilingCaller(t *testing.T) {
 		"agent without a proof": {asAgent(ctx), domain.CeilingCaller{}},
 		"key of a person":       {key, domain.CeilingCaller{}},
 	} {
-		if got := CeilingCaller(c.ctx); got != c.want {
+		if got := be.CeilingCaller(c.ctx); got != c.want {
 			t.Errorf("%s = %+v", name, got)
 		}
 	}

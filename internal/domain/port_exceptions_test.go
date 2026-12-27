@@ -6,16 +6,6 @@ package domain_test
 // list; a new use needs a port. An entry that isn't needed any more fails the
 // test.
 var portExceptions = map[string]string{
-	// policy, sign-in, webhooks, tasks, health and settings in the core
-	"wi_a66d21de": `
-internal/app/appaccess/access.go internal/infra/policy CallerOf CapActForUser*2 ProjectOwner Provider*2 Teams*2
-internal/app/backend/merge_ceiling.go internal/infra/policy ActiveFromContext
-internal/app/delegation/audience.go internal/infra/policy AudienceCount*4 RepoAudience
-internal/app/delegation/audience.go internal/infra/principal People
-internal/app/delegation/gate.go internal/infra/policy Caller*9 CallerOf*2 CapDelegateRepoCreate CapDelegateRepoPreview Provider ScopeAllows Snapshot*6 Teams*2 WithProviderContext
-internal/app/delegation/gate.go internal/infra/principal Preview
-internal/app/repoproject/repoproject.go internal/infra/policy CallerOf*2 CapRepoCreate*2 Provider*2
-`,
 	// the API, SSH, jobs, commands and other adapters that use an adapter directly
 	"wi_efee2aba": `
 cmd/combine/admin/admin.go internal/config FromContext

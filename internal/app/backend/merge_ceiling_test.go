@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func asPerson(ctx context.Context) context.Context {
@@ -137,6 +138,7 @@ func writersIn(body ast.Node) (writes []string, checks bool) {
 }
 
 func TestCallerIsPerson(t *testing.T) {
+	be := &Backend{cfg: BackendConfig{Ports: testports.New(t.TempDir())}}
 	ctx := t.Context()
 	withPolicy := func(ctx context.Context, team ...domain.Team) context.Context {
 		st, err := sqlite.Open("")
@@ -171,9 +173,12 @@ func TestCallerIsPerson(t *testing.T) {
 		"an agent of Hive":       {withPolicy(asPerson(ctx), agents), false},
 		"signed in, with policy": {withPolicy(asPerson(ctx)), true},
 	} {
-		if got := CallerIsPerson(c.ctx); got != c.want {
+		if got := be.CallerIsPerson(c.ctx); got != c.want {
 			t.Errorf("%s: person = %t", name, got)
 		}
+	}
+	if (&Backend{}).CallerIsPerson(asPerson(ctx)) {
+		t.Error("a process without policies takes somebody for a person")
 	}
 }
 

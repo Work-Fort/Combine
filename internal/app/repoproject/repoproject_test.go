@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -175,5 +176,102 @@ func TestSetProjectUnderMergePolicy(t *testing.T) {
 		if err := link(person, project); err != nil {
 			t.Errorf("person links to %q: %v", project, err)
 		}
+	}
+}
+
+// copies counts how often a decision reads the rules and teams.
+type copies struct {
+	domain.Policies
+	n int
+}
+
+func (c *copies) Current(ctx context.Context) domain.Rules {
+	c.n++
+	return c.Policies.Current(ctx)
+}
+
+// Every refusal comes before any write.
+func TestRefusalsWriteNothing(t *testing.T) {
+	const rules = `{"combine": [{"repo": "*", "principals": ["lead", "sub-1"], "capabilities": ["repo:admin", "repo:create"]},
+		{"repo": "*", "principals": ["reader"], "capabilities": ["repo:read"]}]}`
+	lead := robot("lead")
+	limited := robot("lead")
+	limited.AuthMethod, limited.Scopes = "apikey", []string{"repo:read"}
+	noCreate := robot("lead")
+	noCreate.AuthMethod, noCreate.Scopes = "apikey", []string{"repo:admin"}
+	sameName := domain.Caller{
+		Subject: "sub-2", Username: "lead", AuthMethod: domain.AuthMethodOIDC, Type: domain.IdentityTypeUser,
+		NameTrust: domain.NameForeign, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-2"},
+	}
+	for name, c := range map[string]struct {
+		caller  domain.Caller
+		project string
+		age     time.Duration // of the copy of the teams
+		policy  string
+		allowed bool
+	}{
+		"allowed":                     {lead, "prj_2", 0, rules, true},
+		"unknown project":             {lead, "prj_gone", 0, rules, false},
+		"project of several teams":    {lead, "prj_both", 0, rules, false},
+		"old copy of the teams":       {lead, "prj_2", domain.DefaultHiveTeamStaleAfter + time.Minute, rules, false},
+		"key for reading":             {limited, "prj_2", 0, rules, false},
+		"key without repo:create":     {noCreate, "prj_2", 0, rules, false},
+		"name of somebody else":       {sameName, "prj_2", 0, rules, false},
+		"nobody":                      {domain.Caller{}, "prj_2", 0, rules, false},
+		"no rights on the repository": {robot("reader"), "prj_2", 0, rules, false},
+		"no policy":                   {lead, "prj_2", 0, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			st, err := sqlite.Open("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if c.policy != "" {
+				pol, err := policy.Parse([]byte(c.policy))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := policy.Save(ctx, st, pol, 0, "t", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.ReplaceTeamDirectory(ctx, "e", []domain.Team{
+				{ID: "t1", Slug: "eng", Members: []domain.TeamMember{{Principal: lead.Principal}}, Projects: []domain.TeamProject{{ID: "prj_1"}, {ID: "prj_2"}, {ID: "prj_both"}}},
+				{ID: "t2", Slug: "ops", Projects: []domain.TeamProject{{ID: "prj_both"}}},
+			}, time.Now().Add(-c.age)); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(t.TempDir(), dir)}, log.New(io.Discard))
+			if _, err := be.CreateRepository(ctx, "app", nil, domain.RepoOptions{ProjectID: "prj_1"}); err != nil {
+				t.Fatal(err)
+			}
+			read := &copies{Policies: policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir})}
+			s := repoproject.New(read, be)
+
+			err = s.SetProject(ctx, c.caller, "app", c.project)
+			if c.allowed != (err == nil) || !c.allowed && !errors.Is(err, repoproject.ErrForbidden) {
+				t.Errorf("link: %v", err)
+			}
+			if read.n != 1 {
+				t.Errorf("the link was decided with %d copies of the rules, not one", read.n)
+			}
+			_, err = s.Create(ctx, c.caller, nil, "new", domain.RepoOptions{ProjectID: c.project})
+			if c.allowed != (err == nil) || !c.allowed && !errors.Is(err, repoproject.ErrForbidden) {
+				t.Errorf("create: %v", err)
+			}
+			if c.allowed {
+				return
+			}
+			repos, err := st.ListRepos(ctx)
+			if err != nil || len(repos) != 1 || repos[0].ProjectID != "prj_1" {
+				t.Errorf("after refusals: %+v, %v", repos, err)
+			}
+			if onDisk, err := os.ReadDir(dir); err != nil || len(onDisk) != 1 {
+				t.Errorf("on disk after refusals: %v, %v", onDisk, err)
+			}
+		})
 	}
 }

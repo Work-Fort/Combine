@@ -528,7 +528,7 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 			}
 		}
 		if trimmed != oldURL {
-			if err := checkUpstreamURLChange(ctx, repo); err != nil {
+			if err := d.checkUpstreamURLChange(ctx, repo); err != nil {
 				return nil, err
 			}
 		}
@@ -848,7 +848,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 	if err := d.checkMergeCeiling(ctx, name, branchWrite{
 		change: domain.BranchPublish, branch: target,
 		upstreamDefault: func() string { return d.detectUpstreamDefaultBranch(ctx, repo.UpstreamURL, conn) },
-	}, CeilingCaller(ctx)); err != nil {
+	}, d.CeilingCaller(ctx)); err != nil {
 		upstreamPublishTotal.WithLabelValues("denied").Inc()
 		return nil, err
 	}

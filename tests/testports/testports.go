@@ -58,6 +58,9 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 	if p.Webhooks == nil {
 		p.Webhooks = webhooks{}
 	}
+	if p.Policies == nil {
+		p.Policies = policies{}
+	}
 	if p.Tasks == nil {
 		p.Tasks = task.NewManager(context.Background())
 	}

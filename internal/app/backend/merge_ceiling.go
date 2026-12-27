@@ -8,30 +8,35 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // CallerIsPerson reports whether the credential in ctx proves that a person is
 // calling, see CeilingCaller.
-func CallerIsPerson(ctx context.Context) bool {
-	return CeilingCaller(ctx).Person
+func (d *Backend) CallerIsPerson(ctx context.Context) bool {
+	return d.CeilingCaller(ctx).Person
 }
 
 // CeilingCaller returns what the credential in ctx proves to a merge ceiling: that
 // a person is calling, or which agent of Hive. A person is an OIDC sign-in of
 // somebody that Hive doesn't list as an agent. What the request says about its
 // caller never counts.
-func CeilingCaller(ctx context.Context) domain.CeilingCaller {
+func (d *Backend) CeilingCaller(ctx context.Context) domain.CeilingCaller {
 	id, ok := domain.CallerFromContext(ctx)
 	switch {
 	case !ok:
 		return domain.CeilingCaller{}
-	case id.IsHuman() && id.Subject != "" && !policy.ActiveFromContext(ctx).HasAgent(id.Subject):
+	case id.IsHuman() && id.Subject != "" && !d.mayBeAgent(ctx, id.Subject):
 		return domain.CeilingCaller{Person: true}
 	case id.Principal.Kind == domain.PrincipalAgent:
 		return domain.CeilingCaller{AgentID: id.Principal.ID}
 	}
 	return domain.CeilingCaller{}
+}
+
+// mayBeAgent reports whether Hive lists id as an agent. A process that can't know,
+// such as a command, never takes anyone for a person.
+func (d *Backend) mayBeAgent(ctx context.Context, id string) bool {
+	return d.cfg.Ports.Policies == nil || d.cfg.Ports.Policies.Current(ctx).HasAgent(id)
 }
 
 // branchWrite is a change to a branch, for checkMergeCeiling.
@@ -99,7 +104,7 @@ func (d *Backend) isMainBranch(repo *domain.Repo, branch string) bool {
 // repository in Combine, as far as its merge ceiling goes. MergePullRequest
 // checks it again.
 func (d *Backend) CheckMerge(ctx context.Context, name, target string) error {
-	return d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchMerge, branch: target}, CeilingCaller(ctx))
+	return d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchMerge, branch: target}, d.CeilingCaller(ctx))
 }
 
 // CheckPush reports whether a push may change ref, a full name such as
@@ -118,8 +123,8 @@ func (d *Backend) CheckPush(ctx context.Context, name, ref string, caller domain
 // a person does it, if its ceiling limits who may merge. The sync would
 // otherwise bring in whatever the caller put there, without a review. That goes for
 // Leads too: they may merge, but not choose what the main branch follows.
-func checkUpstreamURLChange(ctx context.Context, repo *domain.Repo) error {
-	if repo.MergeCeiling == domain.MergeCeilingUnset || CallerIsPerson(ctx) {
+func (d *Backend) checkUpstreamURLChange(ctx context.Context, repo *domain.Repo) error {
+	if repo.MergeCeiling == domain.MergeCeilingUnset || d.CallerIsPerson(ctx) {
 		return nil
 	}
 	return &domain.MergeCeilingError{Reason: "Only a person may change the upstream of this repository, because of its merge policy."}
@@ -128,8 +133,8 @@ func checkUpstreamURLChange(ctx context.Context, repo *domain.Repo) error {
 // checkProjectChange refuses to link a repository to another project, or to none,
 // unless a person does it, if its ceiling limits who may merge. An agent could
 // otherwise choose a project that it leads, and then merge as its Lead.
-func checkProjectChange(ctx context.Context, repo *domain.Repo) error {
-	if repo.MergeCeiling == domain.MergeCeilingUnset || CallerIsPerson(ctx) {
+func (d *Backend) checkProjectChange(ctx context.Context, repo *domain.Repo) error {
+	if repo.MergeCeiling == domain.MergeCeilingUnset || d.CallerIsPerson(ctx) {
 		return nil
 	}
 	return &domain.MergeCeilingError{Reason: "Only a person may change the project of this repository, because of its merge policy."}

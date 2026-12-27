@@ -240,10 +240,10 @@ func TestLeadGrantInAudience(t *testing.T) {
 	a := audience("prj_1")
 	something, files := a.Everyone()
 	others, open := a.Others()
-	if something || files || others != (policy.AudienceCount{People: 1}) || open { // the super admin
+	if something || files || others != (domain.AudienceCount{People: 1}) || open { // the super admin
 		t.Errorf("everyone = %t, %t, others = %+v, %t", something, files, others, open)
 	}
-	if !a.WholeTeam() || a.Team() != (policy.AudienceCount{Agents: 2}) {
+	if !a.WholeTeam() || a.Team() != (domain.AudienceCount{Agents: 2}) {
 		t.Errorf("team = %+v", a.Team())
 	}
 	// A new project has no Leads, so what the Lead may do makes the difference.

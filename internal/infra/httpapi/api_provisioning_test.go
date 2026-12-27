@@ -22,6 +22,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const (
@@ -72,7 +73,7 @@ func newProvisioningEnv(t *testing.T, rules ...string) *provisioningEnv {
 	e := &provisioningEnv{t: t, st: openTestStore(t)}
 	ctx, ha := newPolicyContext(t, config.DefaultConfig(), e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{}, log.New(io.Discard))
 	e.gate = delegation.NewGate(delegation.Config{
-		Policies: policy.ProviderFromContext(ctx), Store: e.st, Issuer: vectorIssuer,
+		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer,
 		Refresh: func(context.Context) error {
 			e.refreshes++
 			if e.next != nil {
@@ -434,7 +435,7 @@ func TestPreviewProvisioning(t *testing.T) {
 		st := openTestStore(t)
 		ctx, ha := newPolicyContext(t, config.DefaultConfig(), st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{}, log.New(io.Discard))
 		for name, gate := range map[string]*delegation.Gate{
-			"gate": delegation.NewGate(delegation.Config{Policies: policy.ProviderFromContext(ctx), Store: st, Issuer: vectorIssuer}), "no gate": nil,
+			"gate": delegation.NewGate(delegation.Config{Policies: testports.People(policy.ProviderFromContext(ctx), st), Store: st, Issuer: vectorIssuer}), "no gate": nil,
 		} {
 			e := &provisioningEnv{t: t, st: st, router: NewRouter(delegation.WithContext(ctx, gate), ha)}
 			e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"))

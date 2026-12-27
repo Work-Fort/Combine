@@ -66,12 +66,7 @@ type Teams struct {
 
 type projectOwner struct {
 	slug string
-	ProjectOwner
-}
-
-// ProjectOwner names a project and the team that owns it, for display.
-type ProjectOwner struct {
-	ProjectName, TeamID, TeamDisplayName string
+	domain.ProjectOwner
 }
 
 // NewTeams indexes dir. enabled is false when no Hive is configured.
@@ -96,7 +91,7 @@ func NewTeams(enabled bool, dir domain.TeamDirectory, settings domain.TeamSyncSe
 				delete(t.owners, p.ID)
 				continue
 			}
-			t.owners[p.ID] = projectOwner{team.Slug, ProjectOwner{ProjectName: p.Name, TeamID: team.ID, TeamDisplayName: team.DisplayName}}
+			t.owners[p.ID] = projectOwner{team.Slug, domain.ProjectOwner{ProjectName: p.Name, TeamID: team.ID, TeamDisplayName: team.DisplayName}}
 		}
 	}
 	return t
@@ -193,9 +188,9 @@ func (t *Teams) HasProject(projectID string) bool {
 }
 
 // Owner returns who owns a project. It is zero unless HasProject is true.
-func (t *Teams) Owner(projectID string) ProjectOwner {
+func (t *Teams) Owner(projectID string) domain.ProjectOwner {
 	if !t.HasProject(projectID) {
-		return ProjectOwner{}
+		return domain.ProjectOwner{}
 	}
 	return t.owners[projectID].ProjectOwner
 }

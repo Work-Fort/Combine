@@ -12,7 +12,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (
@@ -27,19 +26,19 @@ var (
 // Service creates repositories for projects and changes the project of
 // repositories. Without a policy nobody may do either.
 type Service struct {
-	policies *policy.Provider
+	policies domain.Policies
 	repos    *backend.Backend
 }
 
 // New returns a Service that reads the policy anew for every call.
-func New(policies *policy.Provider, repos *backend.Backend) *Service {
+func New(policies domain.Policies, repos *backend.Backend) *Service {
 	return &Service{policies: policies, repos: repos}
 }
 
 // ProjectKnown reports whether exactly one team owns the project now, by a copy
 // of the teams that is not too old.
 func (s *Service) ProjectKnown(ctx context.Context, projectID string) bool {
-	return s.policies.Snapshot(ctx).Teams.HasProject(projectID)
+	return s.policies.Current(ctx).HasProject(projectID)
 }
 
 // Create creates the repository name for the project opts.ProjectID, with owner as
@@ -54,8 +53,8 @@ func (s *Service) Create(ctx context.Context, caller domain.Caller, owner *domai
 	if err != nil {
 		return nil, err
 	}
-	if !s.policies.Snapshot(ctx).Policy.MayCreateFor(policy.CallerOf(caller), name, opts.ProjectID) {
-		return nil, fmt.Errorf("%w: creating a repository for this project needs %s in the team that owns it", ErrForbidden, policy.CapRepoCreate)
+	if !s.policies.Current(ctx).MayCreateFor(caller, name, opts.ProjectID) {
+		return nil, fmt.Errorf("%w: creating a repository for this project needs %s in the team that owns it", ErrForbidden, domain.CapRepoCreate)
 	}
 	return s.repos.CreateRepository(ctx, name, owner, opts)
 }
@@ -68,8 +67,8 @@ func (s *Service) SetProject(ctx context.Context, caller domain.Caller, name, pr
 	if err != nil {
 		return err
 	}
-	if !s.policies.Snapshot(ctx).Policy.MaySetProject(policy.CallerOf(caller), name, projectID) {
-		return fmt.Errorf("%w: linking a repository to a project needs repo:admin on it, and %s in the team that owns the project", ErrForbidden, policy.CapRepoCreate)
+	if !s.policies.Current(ctx).MaySetProject(caller, name, projectID) {
+		return fmt.Errorf("%w: linking a repository to a project needs repo:admin on it, and %s in the team that owns the project", ErrForbidden, domain.CapRepoCreate)
 	}
 	repo, err := s.repos.Repository(ctx, name)
 	if err != nil {

@@ -298,7 +298,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		"COMBINE_PUBLIC_KEY=" + ak,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 	}
-	envs = append(envs, domain.HookCallerEnv(backend.CeilingCaller(ctx))...)
+	envs = append(envs, domain.HookCallerEnv(be.CeilingCaller(ctx))...)
 
 	if identity != nil {
 		envs = append(envs,

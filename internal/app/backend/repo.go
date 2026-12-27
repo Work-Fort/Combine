@@ -515,7 +515,7 @@ func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID s
 		if current.ProjectID == projectID {
 			return nil
 		}
-		if err := checkProjectChange(ctx, current); err != nil {
+		if err := d.checkProjectChange(ctx, current); err != nil {
 			return err
 		}
 		return tx.SetRepoProject(ctx, repo.ID, projectID)

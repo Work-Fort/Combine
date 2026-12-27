@@ -13,8 +13,8 @@ import (
 // admin status gives any of them. The one that is acted for needs their own right
 // as well.
 const (
-	CapDelegateRepoPreview = delegatePrefix + "repo-preview"
-	CapDelegateRepoCreate  = delegatePrefix + "repo-create"
+	CapDelegateRepoPreview = domain.CapDelegateRepoPreview
+	CapDelegateRepoCreate  = domain.CapDelegateRepoCreate
 
 	delegatePrefix = "delegate:"
 )

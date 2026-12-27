@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // Channels says which channels their team opened to every signed-in user.
@@ -20,7 +19,7 @@ type Channels interface {
 // project, and every signed-in user for the builds that are or were promoted on
 // a channel that the team opened. A nil *Access lets nobody open anything.
 type Access struct {
-	policies *policy.Provider
+	policies domain.Policies
 	channels Channels
 	owner    string
 }
@@ -32,7 +31,7 @@ var _ domain.AppAccess = (*Access)(nil)
 // localOwner is the OIDC subject of the owner of a local server without a Hive,
 // who then counts as a member of the team of every project, and nobody else of
 // any. Leave it empty anywhere else.
-func NewAccess(policies *policy.Provider, channels Channels, localOwner string) *Access {
+func NewAccess(policies domain.Policies, channels Channels, localOwner string) *Access {
 	return &Access{policies: policies, channels: channels, owner: localOwner}
 }
 
@@ -48,7 +47,7 @@ func (a *Access) User(ctx context.Context, caller domain.Caller, onBehalfOf stri
 		return domain.AppUser{Subject: caller.Subject}, nil
 	}
 	if !a.ActsForUsers(ctx, caller) {
-		return domain.AppUser{}, fmt.Errorf("%w: naming a user requires a service with %s", domain.ErrNoUser, policy.CapActForUser)
+		return domain.AppUser{}, fmt.Errorf("%w: naming a user requires a service with %s", domain.ErrNoUser, domain.CapActForUser)
 	}
 	return domain.AppUser{Subject: onBehalfOf}, nil
 }
@@ -58,7 +57,7 @@ func (a *Access) User(ctx context.Context, caller domain.Caller, onBehalfOf stri
 func (a *Access) ActsForUsers(ctx context.Context, caller domain.Caller) bool {
 	person := caller.IsHuman() || caller.Principal.Kind == domain.PrincipalUser
 	return a != nil && !person &&
-		a.policies.Snapshot(ctx).Policy.Allows(policy.CallerOf(caller), policy.CapActForUser, "", "")
+		a.policies.Current(ctx).Allows(caller, domain.CapActForUser, "", "")
 }
 
 // MayOpen implements domain.AppAccess. A build that was never promoted is only
@@ -100,17 +99,14 @@ func (a *Access) Viewer(ctx context.Context, user domain.AppUser) Viewer {
 	if a == nil || user.Subject == "" {
 		return Viewer{}
 	}
-	v := Viewer{own: a.Projects(ctx, user), signedIn: true, local: a.owner != ""}
-	if !v.local {
-		v.teams = a.policies.Snapshot(ctx).Teams
-	}
-	return v
+	own := a.Projects(ctx, user)
+	return Viewer{own: own, teams: own.teams, signedIn: true, local: a.owner != ""}
 }
 
 // Viewer is a user who looks at a list. The zero value sees nothing.
 type Viewer struct {
 	own             Projects
-	teams           *policy.Teams
+	teams           domain.Rules // nil if local
 	signedIn, local bool
 }
 
@@ -121,14 +117,17 @@ func (v Viewer) MaySee(projectID, visibility string) bool {
 
 // Owner returns the names of a project and of the team that owns it. They are
 // empty on a local server without a Hive.
-func (v Viewer) Owner(projectID string) policy.ProjectOwner {
+func (v Viewer) Owner(projectID string) domain.ProjectOwner {
+	if v.teams == nil {
+		return domain.ProjectOwner{}
+	}
 	return v.teams.Owner(projectID)
 }
 
 // mayBeOpened reports whether what a team opened counts for this user. It only
 // does while the project has a team, which could close it again.
 func (v Viewer) mayBeOpened(projectID string) bool {
-	return v.signedIn && projectID != "" && (v.local || v.teams.HasProject(projectID))
+	return v.signedIn && projectID != "" && (v.local || v.teams != nil && v.teams.HasProject(projectID))
 }
 
 // Projects returns the projects of the teams that user is a member of: they
@@ -142,7 +141,7 @@ func (a *Access) Projects(ctx context.Context, user domain.AppUser) Projects {
 		return Projects{all: user.Subject == a.owner}
 	}
 	return Projects{
-		teams: a.policies.Snapshot(ctx).Teams,
+		teams: a.policies.Current(ctx),
 		who:   domain.Principal{Kind: domain.PrincipalUser, ID: user.Subject},
 	}
 }
@@ -151,13 +150,13 @@ func (a *Access) Projects(ctx context.Context, user domain.AppUser) Projects {
 // Use it for one request only.
 type Projects struct {
 	all   bool
-	teams *policy.Teams
+	teams domain.Rules // nil if there are none
 	who   domain.Principal
 }
 
 // Has reports whether the set contains a project. It takes constant time.
 func (p Projects) Has(projectID string) bool {
-	return projectID != "" && (p.all || p.teams.OwnsProject(p.who, projectID))
+	return projectID != "" && (p.all || p.teams != nil && p.teams.OwnsProject(p.who, projectID))
 }
 
 // IDs returns the sorted IDs of the projects in the set. all is set instead if
@@ -165,6 +164,9 @@ func (p Projects) Has(projectID string) bool {
 func (p Projects) IDs() (ids []string, all bool) {
 	if p.all {
 		return nil, true
+	}
+	if p.teams == nil {
+		return []string{}, false
 	}
 	return p.teams.ProjectsOf(p.who), false
 }
@@ -178,7 +180,7 @@ func (a *Access) OwnsProject(ctx context.Context, who domain.Principal, projectI
 	case who.Kind == domain.PrincipalUser:
 		return a.Projects(ctx, domain.AppUser{Subject: who.ID}).Has(projectID)
 	}
-	return a.policies.Snapshot(ctx).Teams.OwnsProject(who, projectID)
+	return a.policies.Current(ctx).OwnsProject(who, projectID)
 }
 
 type contextKey struct{}

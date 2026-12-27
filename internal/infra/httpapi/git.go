@@ -428,7 +428,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		"COMBINE_REPO_PATH=" + dir,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 	}...)
-	cmd.Env = append(cmd.Env, domain.HookCallerEnv(backend.CeilingCaller(ctx))...)
+	cmd.Env = append(cmd.Env, domain.HookCallerEnv(backend.FromContext(ctx).CeilingCaller(ctx))...)
 	if identity != nil {
 		cmd.Env = append(cmd.Env, []string{
 			"COMBINE_USERNAME=" + identity.Username,

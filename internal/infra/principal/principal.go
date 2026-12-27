@@ -205,6 +205,13 @@ func Certificate(ctx context.Context, store domain.Store, name string) (*domain.
 	return ident, domain.NameVouched, err
 }
 
+// Person returns the person with the OIDC subject id as if they were signed in, but
+// without the groups of their token. It stores nothing.
+func Person(ctx context.Context, store domain.Store, id string) (domain.Caller, error) {
+	who := domain.Principal{Kind: domain.PrincipalUser, ID: id}
+	return Preview(ctx, store, domain.Caller{Subject: id, Principal: who}, who.Kind, true)
+}
+
 // Preview completes a hypothetical caller as a real request would, without
 // storing anything. human asks about an OIDC sign-in, and kind
 // domain.PrincipalAgent about a client certificate. Otherwise it is about the

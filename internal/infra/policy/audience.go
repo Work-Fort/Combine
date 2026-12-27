@@ -46,13 +46,10 @@ type RepoAudience struct {
 	open     map[string]capabilitySet
 	everyone capabilitySet
 	// fort counts everyone in Hive's teams.
-	fort AudienceCount
+	fort domain.AudienceCount
 }
 
-// AudienceCount counts the people and agents of an audience.
-type AudienceCount struct{ People, Agents int }
-
-func (c *AudienceCount) add(who domain.Principal) {
+func countOne(c *domain.AudienceCount, who domain.Principal) {
 	if who.Kind == domain.PrincipalAgent {
 		c.Agents++
 	} else {
@@ -105,7 +102,7 @@ func (p *Policy) Audience(people *People, repo, teamID string) *RepoAudience {
 		for _, m := range t.Members {
 			if !seen[m.Principal] {
 				seen[m.Principal] = true
-				a.fort.add(m.Principal)
+				countOne(&a.fort, m.Principal)
 			}
 			if t.ID != teamID {
 				continue
@@ -240,10 +237,10 @@ func (a *RepoAudience) WholeTeam() bool {
 }
 
 // Team counts the members of the team who have access.
-func (a *RepoAudience) Team() (n AudienceCount) {
+func (a *RepoAudience) Team() (n domain.AudienceCount) {
 	for who, caps := range a.team {
 		if len(caps) > 0 {
-			n.add(who)
+			countOne(&n, who)
 		}
 	}
 	return n
@@ -251,15 +248,15 @@ func (a *RepoAudience) Team() (n AudienceCount) {
 
 // Others counts those outside the team who have access and whom the rules name.
 // open reports whether there may be more, whom Combine can't list.
-func (a *RepoAudience) Others() (n AudienceCount, open bool) {
+func (a *RepoAudience) Others() (n domain.AudienceCount, open bool) {
 	for who := range a.others {
-		n.add(who)
+		countOne(&n, who)
 	}
 	return n, len(a.open) > 0
 }
 
 // Fort counts everyone in Hive's teams.
-func (a *RepoAudience) Fort() AudienceCount { return a.fort }
+func (a *RepoAudience) Fort() domain.AudienceCount { return a.fort }
 
 // Digest identifies the audience, for the kind of audience that was asked for: who
 // has access, and how. Nothing else changes it, such as rules for other
