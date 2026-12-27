@@ -1,6 +1,7 @@
 package repoproject_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -114,5 +115,66 @@ func TestService(t *testing.T) {
 	link("lead", "org/app", "", nil)
 	if reads("dev", "org/app") {
 		t.Error("the team still has access after the link was removed")
+	}
+}
+
+// Under a merge policy, an agent with every right that a link needs still can't
+// choose the project, and so the Leads.
+func TestSetProjectUnderMergePolicy(t *testing.T) {
+	ctx := t.Context()
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	dir := t.TempDir()
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(t.TempDir(), dir)}, log.New(io.Discard))
+	pol, err := policy.Parse([]byte(`{"combine": [{"repo": "*", "principals": ["lead", "sub-1"], "capabilities": ["repo:admin", "repo:create"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Save(ctx, st, pol, 0, "t", ""); err != nil {
+		t.Fatal(err)
+	}
+	lead := robot("lead")
+	person := auth.Identity{Subject: "sub-1", AuthMethod: auth.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"}}
+	if err := st.ReplaceTeamDirectory(ctx, "e", []domain.Team{{
+		ID: "t1", Slug: "eng", Members: []domain.TeamMember{{Principal: lead.Principal}, {Principal: person.Principal}},
+		Projects: []domain.TeamProject{{ID: "prj_1"}, {ID: "prj_led", LeadAgentIDs: []string{"lead"}}},
+	}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s := repoproject.New(policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir}), be)
+	link := func(who auth.Identity, project string) error {
+		return s.SetProject(auth.ContextWithIdentity(context.WithoutCancel(ctx), who), who, "app", project)
+	}
+	if _, err := be.CreateRepository(ctx, "app", nil, domain.RepoOptions{ProjectID: "prj_1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, project := range []string{"prj_led", "prj_1"} {
+		if err := link(lead, project); err != nil {
+			t.Fatalf("without a merge policy: %v", err)
+		}
+	}
+	repo, err := st.GetRepoByName(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMergeCeiling(ctx, domain.MergeCeilingChange{RepoID: repo.ID, Ceiling: domain.MergeCeilingLead, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	var refused *domain.MergeCeilingError
+	for _, project := range []string{"prj_led", ""} {
+		if err := link(lead, project); !errors.As(err, &refused) {
+			t.Errorf("agent links to %q: %v", project, err)
+		}
+	}
+	if got, err := st.GetRepoByName(ctx, "app"); err != nil || got.ProjectID != "prj_1" {
+		t.Errorf("after refusals: %+v, %v", got, err)
+	}
+	for _, project := range []string{"prj_led", ""} {
+		if err := link(person, project); err != nil {
+			t.Errorf("person links to %q: %v", project, err)
+		}
 	}
 }

@@ -146,6 +146,7 @@ type FakeHive struct {
 	rev         int
 	teams       map[string][]Member
 	projects    map[string][]string
+	leads       map[string][]string
 	raw         string
 	full, unmod int
 }
@@ -154,7 +155,7 @@ type FakeHive struct {
 // certified as "combine".
 func StartFakeHive(t *testing.T, ca *CA) *FakeHive {
 	t.Helper()
-	h := &FakeHive{teams: map[string][]Member{}, projects: map[string][]string{}}
+	h := &FakeHive{teams: map[string][]Member{}, projects: map[string][]string{}, leads: map[string][]string{}}
 	srv := httptest.NewUnstartedServer(h)
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	certFile, keyFile := ca.Issue(t, "hive")
@@ -183,6 +184,14 @@ func (h *FakeHive) SetProjects(slug string, ids ...string) {
 	defer h.mu.Unlock()
 	h.rev++
 	h.projects[slug] = ids
+}
+
+// SetLeads replaces the Leads of a project.
+func (h *FakeHive) SetLeads(project string, agents ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.rev++
+	h.leads[project] = agents
 }
 
 // Break makes every answer the given body until called with "".
@@ -236,7 +245,11 @@ func (h *FakeHive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for slug, members := range h.teams {
 		projects := []map[string]any{}
 		for _, id := range h.projects[slug] {
-			projects = append(projects, map[string]any{"id": id, "name": "project " + id})
+			project := map[string]any{"id": id, "name": "project " + id}
+			if len(h.leads[id]) > 0 {
+				project["lead_agent_ids"] = h.leads[id]
+			}
+			projects = append(projects, project)
 		}
 		teams = append(teams, map[string]any{
 			"id": "tm_" + slug, "slug": slug, "display_name": slug, "sharkfin_handle": nil, "members": members, "projects": projects,

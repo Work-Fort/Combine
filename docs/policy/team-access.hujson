@@ -17,6 +17,12 @@
 				{"permission": "combine:repo:create", "scope": {"repo": "self"}},
 			],
 		},
+		// The Leads of a project may also merge, if you uncomment this rule. Hive is
+		// asked each time who is a Lead of exactly this project. README.md, "Extra
+		// rights for the Leads of a project", explains it.
+		// {"id": "project-lead-access", "principals": ["*"], "grants": [
+		// 	{"permission": "combine:pr:merge", "scope": {"repo": "self:lead"}}
+		// ]},
 	],
 	// Someone in no team gets nothing from the rule.
 	"tests": [

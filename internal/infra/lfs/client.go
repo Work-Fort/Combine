@@ -20,10 +20,10 @@ type Client interface {
 	Upload(ctx context.Context, objects []Pointer, callback UploadCallback) error
 }
 
-// NewClient returns a new Git LFS client that sends its requests with hc.
-func NewClient(e Endpoint, hc *http.Client) Client {
+// NewClient returns a new Git LFS client that sends its requests with t.
+func NewClient(e Endpoint, t http.RoundTripper) Client {
 	if e.Scheme == "http" || e.Scheme == "https" {
-		return newHTTPClient(e, hc)
+		return newHTTPClient(e, &http.Client{Transport: t})
 	}
 	// TODO: support ssh client
 	return nil

@@ -25,7 +25,7 @@ func (r Remote) Connect(endpoint string, net domain.UpstreamNetwork) (domain.LFS
 	if err != nil {
 		return nil, nil, fmt.Errorf("create LFS client: %w", err)
 	}
-	client := NewClient(ep, hc)
+	client := NewClient(ep, hc.Transport)
 	if client == nil {
 		hc.CloseIdleConnections()
 		return nil, nil, domain.ErrLFSEndpointUnsupported

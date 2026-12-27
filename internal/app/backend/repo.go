@@ -502,10 +502,27 @@ func (d *Backend) SetProjectName(ctx context.Context, repoName, name string) err
 }
 
 // SetProject links repo to a Hive project, or to none if projectID is empty. This
-// changes who has access: package repoproject checks the rights.
+// changes who has access: package repoproject checks the rights. If the merge
+// ceiling limits who may merge, only a person may do it.
 func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID string) error {
 	defer d.cache.Delete(repo.Name)
-	return d.store.SetRepoProject(ctx, repo.ID, projectID)
+	return d.store.Transaction(ctx, func(tx domain.Store) error {
+		// The caller's copy may come from the cache, without the latest ceiling.
+		current, err := tx.GetRepoByID(ctx, repo.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrRepoNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if current.ProjectID == projectID {
+			return nil
+		}
+		if err := checkProjectChange(ctx, current); err != nil {
+			return err
+		}
+		return tx.SetRepoProject(ctx, repo.ID, projectID)
+	})
 }
 
 // computeUpdatedAt returns the best "updated at" time for a repository.

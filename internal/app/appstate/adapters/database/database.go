@@ -1,10 +1,11 @@
-package appstate
+// Package database keeps the tables of the app state module, on PostgreSQL or
+// SQLite.
+package database
 
 import (
 	"context"
 	"database/sql"
 	"embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
 
 	// Database drivers.
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -24,13 +27,19 @@ const versionTable = "app_state_schema_version"
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-type store struct {
-	db       *sql.DB
-	postgres bool
+// Store implements appstate.Store with connections of its own.
+type Store struct {
+	reader
+	db *sql.DB
 }
 
-func openStore(ctx context.Context, dsn string) (_ *store, err error) {
-	s := &store{postgres: strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")}
+var _ appstate.Store = (*Store)(nil)
+
+// Open connects to a postgres:// URL or an SQLite DSN, and migrates the module's
+// tables.
+func Open(ctx context.Context, dsn string) (_ *Store, err error) {
+	s := &Store{}
+	s.postgres = strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 	if s.postgres {
 		s.db, err = sql.Open("pgx", dsn)
 	} else {
@@ -44,6 +53,7 @@ func openStore(ctx context.Context, dsn string) (_ *store, err error) {
 			_ = s.db.Close()
 		}
 	}()
+	s.q = s.db
 	s.db.SetMaxOpenConns(10)
 	if !s.postgres {
 		s.db.SetMaxOpenConns(1)
@@ -59,7 +69,7 @@ func openStore(ctx context.Context, dsn string) (_ *store, err error) {
 	return s, nil
 }
 
-func migrations(s *store) (*goose.Provider, error) {
+func migrations(s *Store) (*goose.Provider, error) {
 	dialect := goose.DialectSQLite3
 	if s.postgres {
 		dialect = goose.DialectPostgres
@@ -82,12 +92,13 @@ func sqliteDSN(dsn string) string {
 	return dsn + sep + "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
 }
 
-func (s *store) close() error { return s.db.Close() }
+// Close closes the connections.
+func (s *Store) Close() error { return s.db.Close() }
 
 // bind numbers the ? placeholders of a query for PostgreSQL. Queries here have
 // no other question marks.
-func (s *store) bind(query string) string {
-	if !s.postgres {
+func (r reader) bind(query string) string {
+	if !r.postgres {
 		return query
 	}
 	var b strings.Builder
@@ -100,90 +111,72 @@ func (s *store) bind(query string) string {
 	return b.String()
 }
 
-type slot struct {
-	id, userID               string
-	projectID, appID, digest string
-	label                    string
-	revision                 int64
-	conflicts                int32
-	createdAt, updatedAt     int64 // Unix microseconds
-
-	// Of a copy; empty otherwise.
-	originSlotID, originDigest string
-	sharedByID, sharedByName   string
-}
-
 // slotColumns are what scan reads. A conflict is a snapshot without a revision.
 const slotColumns = `id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at,
 	origin_slot_id, origin_digest, shared_by_id, shared_by_name,
 	(SELECT COUNT(*) FROM app_state_snapshots c WHERE c.slot_id = app_state_slots.id AND c.revision = 0)`
 
-func (s *slot) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&s.id, &s.userID, &s.projectID, &s.appID, &s.digest, &s.label, &s.revision, &s.createdAt, &s.updatedAt,
-		&s.originSlotID, &s.originDigest, &s.sharedByID, &s.sharedByName, &s.conflicts)
+func scanSlot(s *appstate.Slot, row interface{ Scan(...any) error }) error {
+	return row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.AppID, &s.Digest, &s.Label, &s.Revision, &s.CreatedAt, &s.UpdatedAt,
+		&s.OriginSlotID, &s.OriginDigest, &s.SharedByID, &s.SharedByName, &s.Conflicts)
 }
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (s *store) insertSlot(ctx context.Context, db execer, sl slot) error {
-	_, err := db.ExecContext(ctx, s.bind(`INSERT INTO app_state_slots
+// InsertSlot saves a new slot.
+func (s *Store) InsertSlot(ctx context.Context, sl appstate.Slot) error {
+	return s.insertSlot(ctx, s.db, sl)
+}
+
+func (r reader) insertSlot(ctx context.Context, db execer, sl appstate.Slot) error {
+	_, err := db.ExecContext(ctx, r.bind(`INSERT INTO app_state_slots
 		(id, user_id, project_id, app_id, bundle_digest, label, current_revision, created_at, updated_at, label_fold,
 		origin_slot_id, origin_digest, shared_by_id, shared_by_name)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		sl.id, sl.userID, sl.projectID, sl.appID, sl.digest, sl.label, sl.revision, sl.createdAt, sl.updatedAt, strings.ToLower(sl.label),
-		sl.originSlotID, sl.originDigest, sl.sharedByID, sl.sharedByName)
+		sl.ID, sl.UserID, sl.ProjectID, sl.AppID, sl.Digest, sl.Label, sl.Revision, sl.CreatedAt, sl.UpdatedAt, strings.ToLower(sl.Label),
+		sl.OriginSlotID, sl.OriginDigest, sl.SharedByID, sl.SharedByName)
 	if err != nil {
 		return fmt.Errorf("insert slot: %w", err)
 	}
 	return nil
 }
 
-// slotFilter selects slots of one user. Empty fields match everything.
-type slotFilter struct {
-	userID                   string
-	projectID, appID, digest string
-	labelQuery               string // lower case
-	conflicts                bool   // only slots with a conflict
-	after                    *pagePosition
-	limit                    int
-}
-
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// listSlots returns the last updated slots first.
-func (s *store) listSlots(ctx context.Context, f slotFilter) ([]slot, error) {
-	query, args := `SELECT `+slotColumns+` FROM app_state_slots WHERE user_id = ?`, []any{f.userID}
+// ListSlots returns the last updated slots first.
+func (s *Store) ListSlots(ctx context.Context, f appstate.SlotFilter) ([]appstate.Slot, error) {
+	query, args := `SELECT `+slotColumns+` FROM app_state_slots WHERE user_id = ?`, []any{f.UserID}
 	for _, c := range []struct{ column, value string }{
-		{"project_id", f.projectID}, {"app_id", f.appID}, {"bundle_digest", f.digest},
+		{"project_id", f.ProjectID}, {"app_id", f.AppID}, {"bundle_digest", f.Digest},
 	} {
 		if c.value != "" {
 			query += ` AND ` + c.column + ` = ?`
 			args = append(args, c.value)
 		}
 	}
-	if f.labelQuery != "" {
+	if f.LabelQuery != "" {
 		query += ` AND label_fold LIKE ? ESCAPE '\'`
-		args = append(args, "%"+likeEscaper.Replace(f.labelQuery)+"%")
+		args = append(args, "%"+likeEscaper.Replace(f.LabelQuery)+"%")
 	}
-	if f.conflicts {
+	if f.Conflicts {
 		query += ` AND EXISTS (SELECT 1 FROM app_state_snapshots c WHERE c.slot_id = app_state_slots.id AND c.revision = 0)`
 	}
-	if f.after != nil {
+	if f.After != nil {
 		query += ` AND (updated_at, id) < (?, ?)`
-		args = append(args, f.after.updatedAt, f.after.id)
+		args = append(args, f.After.At, f.After.ID)
 	}
 	query += ` ORDER BY updated_at DESC, id DESC LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, s.bind(query), append(args, f.limit)...)
+	rows, err := s.db.QueryContext(ctx, s.bind(query), append(args, f.Limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list slots: %w", err)
 	}
 	defer rows.Close()
-	var out []slot
+	var out []appstate.Slot
 	for rows.Next() {
-		var sl slot
-		if err := sl.scan(rows); err != nil {
+		var sl appstate.Slot
+		if err := scanSlot(&sl, rows); err != nil {
 			return nil, fmt.Errorf("list slots: %w", err)
 		}
 		out = append(out, sl)
@@ -191,46 +184,17 @@ func (s *store) listSlots(ctx context.Context, f slotFilter) ([]slot, error) {
 	return out, rows.Err()
 }
 
-func (s *store) renameSlot(ctx context.Context, userID, slotID, label string, now int64) (*slot, error) {
-	var sl slot
-	err := sl.scan(s.db.QueryRowContext(ctx, s.bind(`UPDATE app_state_slots SET label = ?, label_fold = ?, updated_at = ?
+// RenameSlot returns ErrNotFound for a slot of someone else.
+func (s *Store) RenameSlot(ctx context.Context, userID, slotID, label string, now int64) (*appstate.Slot, error) {
+	var sl appstate.Slot
+	err := scanSlot(&sl, s.db.QueryRowContext(ctx, s.bind(`UPDATE app_state_slots SET label = ?, label_fold = ?, updated_at = ?
 		WHERE id = ? AND user_id = ? RETURNING `+slotColumns),
 		label, strings.ToLower(label), now, slotID, userID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errNotFound
+		return nil, appstate.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("rename slot: %w", err)
 	}
 	return &sl, nil
-}
-
-// pagePosition is the last entry of a page.
-type pagePosition struct {
-	updatedAt int64 // or created, whichever the list is sorted by
-	id        string
-}
-
-func (p pagePosition) token() string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(p.updatedAt, 10) + " " + p.id))
-}
-
-// parsePageToken returns nil for the first page.
-func parsePageToken(token string) (*pagePosition, error) {
-	if token == "" {
-		return nil, nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil {
-		return nil, err
-	}
-	at, id, ok := strings.Cut(string(raw), " ")
-	if !ok || !plainText(id) {
-		return nil, errors.New("malformed page token")
-	}
-	updatedAt, err := strconv.ParseInt(at, 10, 64)
-	if err != nil {
-		return nil, err
-	}
-	return &pagePosition{updatedAt, id}, nil
 }

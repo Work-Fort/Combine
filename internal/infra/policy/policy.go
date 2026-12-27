@@ -128,6 +128,8 @@ type Policy struct {
 	bundles *Bundles
 	// repos finds out what some rules depend on, likewise.
 	repos *Repos
+	// leads finds out who is a Lead now, likewise.
+	leads *leadCheck
 }
 
 // Rule grants permissions to matching principals, in one of two forms: either
@@ -456,34 +458,48 @@ func (p *Policy) groupSet(c Caller) map[string]struct{} {
 // token scopes: use Allows to authorize a call. Default is deny if policy is nil
 // or nothing matches.
 func (p *Policy) Can(c Caller, capability, repo, branch string) bool {
-	return p.can(c, capability, target{repo: repo, branch: branch})
+	return p.can(c, capability, target{repo: repo, branch: branch}) == yes
 }
 
-func (p *Policy) can(c Caller, capability string, t target) bool {
+func (p *Policy) can(c Caller, capability string, t target) answer {
 	if p == nil {
-		return false
+		return no
 	}
 	if _, valid := KnownCapabilities[capability]; !valid {
-		return false
+		return no
 	}
 
 	c = p.settle(c)
 	if !explicitOnly(capability) && p.IsBootstrap(c) {
-		return true
+		return yes
 	}
 
 	t = p.forCaller(c, capability, t)
 	if capability == CapRepoCreate && !t.isOwn() {
-		return false
+		return no
 	}
 
-	groupSet := p.groupSet(c)
+	// Rules for Leads come last, because they have to ask Hive.
+	t.assumeLead = true
+	groupSet, forLeads := p.groupSet(c), false
 	for rule := range p.plainRules() {
 		if rule.gives(capability, t) && p.matchesPrincipal(rule.Principals, c, groupSet) {
-			return true
+			if rule.Repo != scopeLead {
+				return yes
+			}
+			forLeads = true
 		}
 	}
-	return len(p.bundleGrants(c, groupSet, capability, t, true).Sources) > 0
+	bundles := p.bundleGrants(c, groupSet, capability, t, true)
+	switch {
+	case len(bundles.Sources) > 0:
+		return yes
+	case forLeads:
+		return p.isLead(c, capability, t)
+	case bundles.Unknown:
+		return unknown
+	}
+	return no
 }
 
 // WithBootstrap returns a copy of p that honors the bootstrap principals b.

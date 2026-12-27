@@ -110,7 +110,7 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 		return nil, fmt.Errorf("%w: repository %q has no upstream_url configured", ErrUpstreamValidation, name)
 	}
 	// Main branches are refused below, for everyone.
-	if err := d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPublish, branch: target}, CallerIsPerson(ctx)); err != nil {
+	if err := d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPublish, branch: target}, CeilingCaller(ctx)); err != nil {
 		return nil, err
 	}
 	r, err := d.OpenRepo(name)

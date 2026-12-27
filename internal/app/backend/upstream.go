@@ -849,7 +849,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 	if err := d.checkMergeCeiling(ctx, name, branchWrite{
 		change: domain.BranchPublish, branch: target,
 		upstreamDefault: func() string { return d.detectUpstreamDefaultBranch(ctx, repo.UpstreamURL, conn) },
-	}, CallerIsPerson(ctx)); err != nil {
+	}, CeilingCaller(ctx)); err != nil {
 		upstreamPublishTotal.WithLabelValues("denied").Inc()
 		return nil, err
 	}

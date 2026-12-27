@@ -73,7 +73,7 @@ func newPolicyCmd() *cobra.Command {
 			if cfg.PolicyFile != "" {
 				file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 			}
-			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos")})
+			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos"), Leads: cmd.ProjectLeads(cfg, store)})
 			if err != nil {
 				return err
 			}

@@ -40,6 +40,9 @@ type BackendConfig struct {
 	Forge domain.Forge
 	// Ports are the adapters for Git, files and other servers.
 	Ports domain.Ports
+	// ProjectLeads asks Hive who the Leads of projects are, for the merge ceiling.
+	// Nil means that there is no Hive, so nobody is a Lead.
+	ProjectLeads domain.ProjectLeadDirectory
 }
 
 // Backend is the Combine backend that handles users, repositories, and

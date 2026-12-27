@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -86,8 +85,23 @@ type ForgeUnavailableError struct {
 	Status int
 }
 
+// serverErrorText has the usual names of the statuses that mean a server failed.
+var serverErrorText = map[int]string{
+	500: "Internal Server Error",
+	501: "Not Implemented",
+	502: "Bad Gateway",
+	503: "Service Unavailable",
+	504: "Gateway Timeout",
+	505: "HTTP Version Not Supported",
+	506: "Variant Also Negotiates",
+	507: "Insufficient Storage",
+	508: "Loop Detected",
+	510: "Not Extended",
+	511: "Network Authentication Required",
+}
+
 func (e *ForgeUnavailableError) Error() string {
-	status := strings.TrimSpace(fmt.Sprintf("%d %s", e.Status, http.StatusText(e.Status)))
+	status := strings.TrimSpace(fmt.Sprintf("%d %s", e.Status, serverErrorText[e.Status]))
 	return fmt.Sprintf("%s answered %s; try again shortly", e.Forge, status)
 }
 

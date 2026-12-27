@@ -57,6 +57,8 @@ func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, domain.ErrMergeCeiling):
 		writeMergeCeilingError(w, err)
+	case errors.Is(err, domain.ErrProjectLeadsUnavailable):
+		writeLeadsUnavailable(w, err)
 	case errors.Is(err, backend.ErrForgePRForbidden):
 		writePRError(w, http.StatusForbidden, "forbidden", err)
 	case errors.As(err, &mismatch):
@@ -160,7 +162,7 @@ func prActor(r *http.Request, onBehalfOf string) backend.ForgePRActor {
 // prAuthorizer checks capabilities of the caller on branches of name.
 func prAuthorizer(r *http.Request, name string) backend.ForgePRAuthorizer {
 	ctx := r.Context()
-	return func(capability, branch string) bool { return authorize(ctx, capability, name, branch) }
+	return func(capability, branch string) (bool, error) { return decide(ctx, capability, name, branch) }
 }
 
 func handleForgePRList(w http.ResponseWriter, r *http.Request) {

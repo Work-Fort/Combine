@@ -43,7 +43,7 @@ var orbitUpstream = domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name:
 
 const vectorSHA = "1111111111111111111111111111111111111111"
 
-func newMergePolicyEnv(t *testing.T, upstream bool) *mergePolicyEnv {
+func newMergePolicyEnv(t *testing.T, upstream bool, leads ...domain.ProjectLeadDirectory) *mergePolicyEnv {
 	t.Helper()
 	ctx := t.Context()
 	e := &mergePolicyEnv{t: t, st: openTestStore(t), forge: fake.New()}
@@ -57,8 +57,12 @@ func newMergePolicyEnv(t *testing.T, upstream bool) *mergePolicyEnv {
 		}
 	}
 	dir := t.TempDir()
-	e.router = newPolicyRouter(t, e.st, policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"sub-boss"}},
-		backend.BackendConfig{Forge: e.forge, UpstreamAllowPrivate: true, Ports: testports.Repos(dir), GitRefFormat: domain.RefFormatFiles}, log.Default())
+	var hive domain.ProjectLeadDirectory
+	if len(leads) > 0 {
+		hive = leads[0]
+	}
+	e.router = newPolicyRouter(t, e.st, policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"sub-boss"}, HiveTeams: hive != nil, Leads: hive},
+		backend.BackendConfig{ProjectLeads: hive, Forge: e.forge, UpstreamAllowPrivate: true, Ports: testports.Repos(dir), GitRefFormat: domain.RefFormatFiles}, log.Default())
 	e.want(http.StatusOK, "root", "PUT", "/policy", `{"combine": [
 		{"repo": "*", "principals": ["robot", "adm"], "capabilities": ["*"]},
 		{"repo": "orbit", "principals": ["ops"], "capabilities": ["repo:read", "pr:read"]}]}`)

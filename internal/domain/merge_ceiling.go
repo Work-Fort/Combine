@@ -18,8 +18,8 @@ type MergeCeiling int32
 const (
 	// MergeCeilingUnset leaves it to the usual rights.
 	MergeCeilingUnset MergeCeiling = 0
-	// MergeCeilingLead also leaves it to the usual rights in Combine. Flow checks
-	// reviews and checks.
+	// MergeCeilingLead lets only a person or a Lead of the repository's project
+	// change the main branch. Flow checks reviews and checks.
 	MergeCeilingLead MergeCeiling = 1
 	// MergeCeilingHuman lets only a person change the main branch.
 	MergeCeilingHuman MergeCeiling = 2
@@ -40,11 +40,36 @@ var ErrMergeCeilingStale = errors.New("the merge policy has another revision")
 var ErrMergeCeiling = errors.New("merge policy")
 
 // MergeCeilingError is an ErrMergeCeiling with the reason to show.
-type MergeCeilingError struct{ Reason string }
+type MergeCeilingError struct {
+	Reason string
+	// Cause is ErrNotProjectLead if a Lead could have made the change.
+	Cause error
+}
 
 func (e *MergeCeilingError) Error() string { return e.Reason }
 
-func (e *MergeCeilingError) Unwrap() error { return ErrMergeCeiling }
+func (e *MergeCeilingError) Unwrap() []error {
+	if e.Cause == nil {
+		return []error{ErrMergeCeiling}
+	}
+	return []error{ErrMergeCeiling, e.Cause}
+}
+
+// CeilingCaller is what the credential of a caller proves to a merge ceiling: a
+// person, an agent, or nothing (the zero value). Nobody is both.
+type CeilingCaller struct {
+	Person bool
+	// AgentID is the ID in Hive of a verified agent.
+	AgentID string
+}
+
+// Principal returns the agent as a principal, or the zero value.
+func (c CeilingCaller) Principal() Principal {
+	if c.Person || c.AgentID == "" {
+		return Principal{}
+	}
+	return Principal{Kind: PrincipalAgent, ID: c.AgentID}
+}
 
 // BranchChange is a way to change a branch.
 type BranchChange int
@@ -60,12 +85,23 @@ const (
 
 // Check returns a MergeCeilingError if c refuses change. person says whether the
 // credential of the caller proves that a person is calling. isMain says whether
-// the change is to the main branch; it is only called when that decides.
-func (c MergeCeiling) Check(change BranchChange, person bool, isMain func() bool) error {
+// the change is to the main branch, and lead is CheckProjectLead for the caller
+// and the project of the repository. Both are only called when they decide. If
+// lead can't tell, Check returns its ErrProjectLeadsUnavailable.
+func (c MergeCeiling) Check(change BranchChange, person bool, isMain func() bool, lead func() error) error {
 	var reason string
 	switch c {
-	case MergeCeilingUnset, MergeCeilingLead:
+	case MergeCeilingUnset:
 		return nil
+	case MergeCeilingLead:
+		if person || !isMain() {
+			return nil
+		}
+		err := lead()
+		if !errors.Is(err, ErrNotProjectLead) {
+			return err
+		}
+		return &MergeCeilingError{Reason: "Only a person or a Lead of the repository's project may change the main branch here.", Cause: ErrNotProjectLead}
 	case MergeCeilingHuman:
 		if person || !isMain() {
 			return nil

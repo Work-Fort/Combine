@@ -79,8 +79,8 @@ var sharedCapabilities = []sharedCapability{
 var sharedScopeKeys = []*policyv1.ScopeKey{
 	{
 		Key: scopeRepo, Label: "Repository", ValueSyntax: "glob",
-		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\". \"self\" stands for the repositories whose Hive project belongs to a team of the person or agent who asks; for a repository named self, write [s]elf.",
-		Examples:    []string{"proto", "flow*", scopeSelf, "*"},
+		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\". \"self\" stands for the repositories whose Hive project belongs to a team of the person or agent who asks; for a repository named self, write [s]elf. \"self:lead\" stands for the repositories whose Hive project the agent who asks is a Lead of; Hive is asked each time.",
+		Examples:    []string{"proto", "flow*", scopeSelf, scopeLead, "*"},
 	},
 	{
 		Key: scopeBranch, Label: "Branch", ValueSyntax: "glob",

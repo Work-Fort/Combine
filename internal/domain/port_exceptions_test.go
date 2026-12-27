@@ -42,35 +42,6 @@ internal/app/repoproject/repoproject.go internal/infra/auth Identity*2
 internal/app/repoproject/repoproject.go internal/infra/policy CallerOf*2 CapRepoCreate*2 Provider*2
 internal/app/repoproject/repoproject.go internal/infra/utils SanitizeRepo*2 ValidateRepo
 `,
-	// SQL and HTTP in the app state, bundle and network modules
-	"wi_d83c22c2": `
-internal/app/appstate/appstate.go net/http CrossOriginProtection NewCrossOriginProtection Request*4 StatusBadRequest StatusNotFound
-internal/app/appstate/appstate.go os File
-internal/app/appstate/deletions.go os File O_APPEND O_CREATE O_WRONLY Open OpenFile ReadFile Stat
-internal/app/appstate/deletions.go syscall EWOULDBLOCK Flock LOCK_NB LOCK_SH*2
-internal/app/appstate/files.go os CreateTemp Mkdir Open ReadDir Remove*3 Rename Stat
-internal/app/appstate/http.go net/http Error Handler HandlerFunc*2 MaxBytesError MaxBytesReader NewServeMux Request*19 ResponseWriter*4 StatusForbidden*2 StatusInternalServerError*2 StatusOK StatusRequestEntityTooLarge StatusUnsupportedMediaType
-internal/app/appstate/limits.go net/http StatusConflict StatusInsufficientStorage*2 StatusTooManyRequests
-internal/app/appstate/runtime.go net/http StatusConflict*2 StatusRequestEntityTooLarge StatusServiceUnavailable StatusUnprocessableEntity*2
-internal/app/appstate/runtime.go os File Open Remove
-internal/app/appstate/runtime_http.go net/http HandlerFunc MaxBytesReader Request*9 ResponseWriter*7 ServeMux StatusForbidden*2 StatusRequestEntityTooLarge
-internal/app/appstate/runtime_store.go database/sql ErrNoRows*3 NullInt64 NullString Row Rows Tx
-internal/app/appstate/share.go net/http StatusConflict*2 StatusUnprocessableEntity
-internal/app/appstate/share.go os Open Remove
-internal/app/appstate/share_store.go database/sql ErrNoRows*4
-internal/app/appstate/storage.go os CreateTemp Mkdir Remove*2 Rename Stat
-internal/app/appstate/store.go database/sql DB ErrNoRows Open*2 Result
-internal/app/appstate/store.go embed FS
-internal/app/appstate/store.go github.com/jackc/pgx/v5/stdlib import
-internal/app/appstate/store.go github.com/pressly/goose/v3 DialectPostgres DialectSQLite3 NewProvider Provider WithDisableGlobalRegistry WithTableName
-internal/app/appstate/store.go io/fs Sub
-internal/app/appstate/store.go modernc.org/sqlite import
-internal/app/appstate/transfer.go os Open Remove*3
-internal/app/appstate/transfer.go path/filepath WalkDir
-internal/app/appstate/transfer.go syscall LOCK_EX
-internal/app/bundles/read.go net/http DetectContentType
-internal/domain/forge_ci.go net/http StatusText
-`,
 	// the API, SSH, jobs, commands and other adapters that use an adapter directly
 	"wi_efee2aba": `
 cmd/combine/admin/admin.go internal/config FromContext
@@ -83,7 +54,7 @@ cmd/combine/admin/policy.go internal/infra/policy AnySuperAdmin Bootstrap*2 Call
 cmd/combine/admin/token.go internal/infra/auth GenerateAPIKey
 cmd/combine/hook/hook.go internal/config Config FromContext
 cmd/combine/hook/hook.go internal/infra/auth Identity NameTrust
-cmd/combine/hook/hook.go internal/infra/hooks PersonEnv PostReceiveHook*2 PostUpdateHook PreReceiveHook*2 UpdateHook
+cmd/combine/hook/hook.go internal/infra/hooks PostReceiveHook*2 PostUpdateHook PreReceiveHook*2 UpdateHook
 cmd/combine/hook/hook.go internal/infra/policy Bootstrap CallerOf LoadFile Policy*2 Resolve
 cmd/combine/hook/hook.go os/exec CommandContext
 cmd/policy/policy.go internal/infra/policy LoadFile RunTestsFile
@@ -160,7 +131,6 @@ internal/infra/httpapi/git.go internal/config FromContext*4
 internal/infra/httpapi/git.go internal/infra/auth ContextWithIdentity IdentityFromContext*2
 internal/infra/httpapi/git.go internal/infra/git UpdateServerInfo
 internal/infra/httpapi/git.go internal/infra/gitutil EnsureDefaultBranch ReceivePackService*7 Service*5 ServiceCommand*2 UploadArchiveService UploadPackService*5 WritePktline
-internal/infra/httpapi/git.go internal/infra/hooks PersonEnv
 internal/infra/httpapi/git.go internal/infra/lfs ErrorResponse*5
 internal/infra/httpapi/git.go internal/infra/policy ActiveFromContext*2
 internal/infra/httpapi/git.go internal/infra/principal ErrNameTaken
@@ -205,7 +175,6 @@ internal/infra/ssh/cmd/cmd.go internal/config FromContext
 internal/infra/ssh/cmd/git.go internal/config FromContext
 internal/infra/ssh/cmd/git.go internal/infra/auth IdentityFromContext
 internal/infra/ssh/cmd/git.go internal/infra/gitutil EnsureDefaultBranch EnsureWithin ErrInvalidRepo*6 ErrInvalidRequest*2 ErrNotAuthed*6 ErrSystemMalfunction*4 LFSAuthenticateService*2 LFSTransferService*3 ReceivePackService*2 Service*2 ServiceCommand UploadArchiveService*3 UploadPackService*2
-internal/infra/ssh/cmd/git.go internal/infra/hooks PersonEnv
 internal/infra/ssh/cmd/git.go internal/infra/lfs OperationDownload*3 OperationUpload*3
 internal/infra/ssh/cmd/git.go internal/infra/policy ActiveFromContext CallerOf*4
 internal/infra/ssh/cmd/git.go internal/infra/sshutils MarshalAuthorizedKey PublicKeyFromContext*2 SessionFromContext

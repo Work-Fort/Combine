@@ -34,6 +34,9 @@ checks this for all Go code outside tests.
 - **`sqlite` and `postgres` use `forgecreds`,** the SQL for stored forge
   credentials that both databases share. Nothing else may use it except `cmd`.
 - **`httpapi` uses `web`,** the built web UI that it serves.
+- **`internal/app/appstate` has its ports itself,** and its adapters in
+  `internal/app/appstate/adapters`, because it will move to a service of its own.
+  They use nothing else of Combine, and only `cmd` connects them.
 - **Logging and Prometheus counters** stay usable in the core. A logger is
   passed in, and counters live in memory until the `stats` adapter serves them.
 - **The clock and random numbers** aren't behind ports either.

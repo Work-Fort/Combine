@@ -275,3 +275,20 @@ type WebBundleStore interface {
 	// WebBundleUsage returns the bytes stored plus those that uploads reserve.
 	WebBundleUsage(ctx context.Context) (int64, error)
 }
+
+// WebBundleCoverType returns the media type of an image that may be a cover, by
+// the first bytes of its content, or "" for anything else. 14 bytes are enough.
+func WebBundleCoverType(head []byte) string {
+	has := func(at int, magic string) bool {
+		return len(head) >= at+len(magic) && string(head[at:at+len(magic)]) == magic
+	}
+	switch {
+	case has(0, "\x89PNG\r\n\x1a\n"):
+		return "image/png"
+	case has(0, "\xff\xd8\xff"):
+		return "image/jpeg"
+	case has(0, "RIFF") && has(8, "WEBPVP"):
+		return "image/webp"
+	}
+	return ""
+}

@@ -11,28 +11,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"iter"
+	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"charm.land/log/v2"
 )
-
-// tables are all tables of the module, each after those it refers to.
-var tables = []string{
-	"app_state_slots",
-	"app_state_objects",
-	"app_state_snapshots",
-	"app_state_snapshot_files",
-	"app_state_writes",
-	"app_state_write_files",
-	"app_state_invitations",
-	"app_state_deletions",
-}
 
 const (
 	archiveFormat = 1
@@ -46,8 +34,11 @@ const (
 
 // Offline is what the commands need that work on the module without a server.
 type Offline struct {
-	DSN, Dir string // as in Options
-	Logger   *log.Logger
+	// OpenStore opens the tables, and migrates them. It is called once no server
+	// uses the files.
+	OpenStore func(ctx context.Context) (Store, error)
+	Files     Files
+	Logger    *log.Logger
 }
 
 // manifest is the first entry of an archive.
@@ -70,18 +61,19 @@ type Totals struct {
 // open returns a module that nothing else uses at the same time. All known
 // deletions are applied.
 func (o Offline) open(ctx context.Context) (*Module, error) {
-	folder, err := lockFolder(o.Dir, syscall.LOCK_EX)
+	lock, err := o.Files.Lock(true)
 	if err != nil {
 		return nil, fmt.Errorf("open the app state folder: %w", err)
 	}
+	store, err := o.OpenStore(ctx)
+	if err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
 	m := &Module{
-		storage: &storage{dir: o.Dir, recheck: storageRecheck, logger: o.Logger},
-		logger:  o.Logger, now: time.Now, stop: func() {}, folder: folder,
+		store: store, files: o.Files, lock: lock,
+		logger: o.Logger, now: time.Now, stop: func() {},
 	}
-	if m.store, err = openStore(ctx, o.DSN); err != nil {
-		return nil, errors.Join(err, folder.Close())
-	}
-	if err := m.prepare(ctx); err != nil {
+	if err := m.Prepare(ctx); err != nil {
 		return nil, errors.Join(err, m.Close())
 	}
 	return m, nil
@@ -96,7 +88,7 @@ func (o Offline) Export(ctx context.Context, w io.Writer, skipDamaged bool) (tot
 	}
 	defer func() { err = errors.Join(err, m.Close()) }()
 
-	version, err := m.store.version(ctx)
+	version, err := m.store.Version(ctx)
 	if err != nil {
 		return total, err
 	}
@@ -104,14 +96,13 @@ func (o Offline) Export(ctx context.Context, w io.Writer, skipDamaged bool) (tot
 	if err := writeJSON(out, manifestName, manifest{archiveFormat, version}); err != nil {
 		return total, err
 	}
-	objects, err := m.store.objects(ctx)
+	objects, err := m.savedObjects(ctx)
 	if err != nil {
 		return total, err
 	}
 	// Files first, so that an import changes the database only at its end.
-	for _, name := range sortedKeys(objects) {
-		folder, sha, _ := strings.Cut(name, "/")
-		size, err := exportFile(ctx, out, m.storage.objectIn(folder, sha), name)
+	for _, name := range slices.Sorted(maps.Keys(objects)) {
+		size, err := m.exportFile(ctx, out, name)
 		if errors.Is(err, errDamaged) {
 			if objects[name] {
 				total.Damaged = append(total.Damaged, name)
@@ -127,8 +118,8 @@ func (o Offline) Export(ctx context.Context, w io.Writer, skipDamaged bool) (tot
 	if n := len(total.Damaged); n > 0 && !skipDamaged {
 		return total, fmt.Errorf("%d stored files are missing or damaged, such as %s", n, total.Damaged[0])
 	}
-	for _, table := range tables {
-		n, err := m.store.exportTable(ctx, out, table)
+	for _, table := range m.store.Tables() {
+		n, err := m.exportTable(ctx, out, table)
 		if err != nil {
 			return total, fmt.Errorf("export %s: %w", table, err)
 		}
@@ -143,11 +134,11 @@ func (o Offline) Export(ctx context.Context, w io.Writer, skipDamaged bool) (tot
 var errDamaged = errors.New("the file is missing or damaged")
 
 // exportFile checks a file before it adds it.
-func exportFile(ctx context.Context, out *tar.Writer, path, name string) (int64, error) {
+func (m *Module) exportFile(ctx context.Context, out *tar.Writer, name string) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	f, err := os.Open(path)
+	f, err := m.files.Open(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, errDamaged
 	}
@@ -160,7 +151,7 @@ func exportFile(ctx context.Context, out *tar.Writer, path, name string) (int64,
 	if err != nil {
 		return 0, err
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != filepath.Base(path) {
+	if hex.EncodeToString(hash.Sum(nil)) != path.Base(name) {
 		return 0, errDamaged
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -193,17 +184,22 @@ func writeJSON(out *tar.Writer, name string, v any) error {
 	return writeEntry(out, name, content)
 }
 
+// savedObjects returns the names of all contents that the store knows, and whether a
+// snapshot has them.
+func (m *Module) savedObjects(ctx context.Context) (map[string]bool, error) {
+	objects, err := m.store.Objects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(objects))
+	for _, o := range objects {
+		out[ObjectName(o.UserID, o.SHA256)] = o.Kept
+	}
+	return out, nil
+}
+
 // exportTable writes a table as JSON lines, in entries of a limited size.
-func (s *store) exportTable(ctx context.Context, out *tar.Writer, table string) (count int, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT * FROM `+table)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	columns, err := rows.Columns()
-	if err != nil {
-		return 0, err
-	}
+func (m *Module) exportTable(ctx context.Context, out *tar.Writer, table string) (count int, err error) {
 	var chunk bytes.Buffer
 	flush := func() error {
 		if chunk.Len() == 0 {
@@ -213,33 +209,15 @@ func (s *store) exportTable(ctx context.Context, out *tar.Writer, table string) 
 		return writeEntry(out, "tables/"+table+".jsonl", chunk.Bytes())
 	}
 	lines := json.NewEncoder(&chunk)
-	for rows.Next() {
-		values, into := make([]any, len(columns)), make([]any, len(columns))
-		for i := range values {
-			into[i] = &values[i]
-		}
-		if err := rows.Scan(into...); err != nil {
-			return 0, err
-		}
-		row := make(map[string]any, len(columns))
-		for i, c := range columns {
-			switch values[i].(type) {
-			case string, int64:
-				row[c] = values[i]
-			default:
-				return 0, fmt.Errorf("column %s has a %T", c, values[i])
-			}
-		}
+	if err := m.store.ExportRows(ctx, table, func(row map[string]any) error {
 		if err := lines.Encode(row); err != nil {
-			return 0, err
+			return err
 		}
 		if count++; chunk.Len() >= chunkBytes {
-			if err := flush(); err != nil {
-				return 0, err
-			}
+			return flush()
 		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return 0, err
 	}
 	return count, flush()
@@ -253,19 +231,17 @@ func (o Offline) Import(ctx context.Context, r io.Reader) (total Totals, err err
 		return total, err
 	}
 	defer func() { err = errors.Join(err, m.Close()) }()
-	if msg, err := m.storage.test(); msg != "" {
+	if msg, err := m.files.Check(); msg != "" {
 		return total, errors.Join(errors.New(msg), err)
 	}
-	for _, table := range tables {
-		var n int
-		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
-			return total, err
-		}
-		if n > 0 && table != "app_state_deletions" {
-			return total, errors.New("there is app state in the database already; an import needs a module without any")
-		}
+	empty, err := m.store.Empty(ctx)
+	if err != nil {
+		return total, err
 	}
-	existing, err := m.storage.files()
+	if !empty {
+		return total, errors.New("there is app state in the database already; an import needs a module without any")
+	}
+	existing, err := m.files.Objects()
 	if err != nil {
 		return total, err
 	}
@@ -279,10 +255,7 @@ func (o Offline) Import(ctx context.Context, r io.Reader) (total Totals, err err
 		if committed {
 			return
 		}
-		for name := range files {
-			folder, sha, _ := strings.Cut(name, "/")
-			err = errors.Join(err, os.Remove(m.storage.objectIn(folder, sha)))
-		}
+		err = errors.Join(err, m.files.Remove(slices.Collect(maps.Keys(files))))
 	}()
 	if total, err = m.importArchive(ctx, tar.NewReader(r), files); err != nil {
 		return total, fmt.Errorf("nothing was imported: %w", err)
@@ -303,7 +276,7 @@ func (m *Module) importArchive(ctx context.Context, in *tar.Reader, files map[st
 	if err := readJSON(in, manifestName, &first); err != nil {
 		return total, err
 	}
-	version, err := m.store.version(ctx)
+	version, err := m.store.Version(ctx)
 	if err != nil {
 		return total, err
 	}
@@ -312,74 +285,99 @@ func (m *Module) importArchive(ctx context.Context, in *tar.Reader, files map[st
 			first.Format, first.SchemaVersion, archiveFormat, version)
 	}
 
-	var sqlTx tx
-	var bytes int64
-	rows := 0
-	columns := make(map[string][]string)
-	for {
-		if err := ctx.Err(); err != nil {
-			return total, err
-		}
-		h, err := in.Next()
-		if errors.Is(err, io.EOF) {
-			return total, errors.New("the archive is not complete")
-		}
-		if err != nil {
-			return total, err
-		}
-		if match := fileEntry.FindStringSubmatch(h.Name); match != nil && sqlTx.Tx == nil {
-			name := match[1]
-			folder, sha, _ := strings.Cut(name, "/")
-			if _, ok := files[name]; ok {
-				return total, fmt.Errorf("%s is there twice", h.Name)
-			}
-			temp, err := m.storage.receive(sha, h.Size, in)
-			if err != nil {
-				return total, fmt.Errorf("%s: %w", h.Name, err)
-			}
-			if err := m.storage.keep(temp, m.storage.objectIn(folder, sha)); err != nil {
-				return total, errors.Join(err, os.Remove(temp))
-			}
-			files[name] = h.Size
-			bytes += h.Size
-			continue
-		}
-		if sqlTx.Tx == nil {
-			begun, err := m.store.db.BeginTx(ctx, nil)
-			if err != nil {
-				return total, fmt.Errorf("begin transaction: %w", err)
-			}
-			defer begun.Rollback() //nolint: errcheck // no effect after the commit
-			sqlTx = tx{begun, m.store}
-		}
-		if h.Name == endName {
-			if err := decodeJSON(in, h, &total); err != nil {
-				return total, err
-			}
-			break
-		}
-		table := strings.TrimSuffix(strings.TrimPrefix(h.Name, "tables/"), ".jsonl")
-		if h.Name != "tables/"+table+".jsonl" || !slices.Contains(tables, table) {
-			return total, fmt.Errorf("the archive has an unexpected entry %q", h.Name)
-		}
-		if columns[table] == nil {
-			if columns[table], err = sqlTx.columns(ctx, table); err != nil {
-				return total, err
-			}
-		}
-		n, err := sqlTx.importRows(ctx, table, columns[table], in)
-		if err != nil {
-			return total, fmt.Errorf("import %s: %w", table, err)
-		}
-		rows += n
-	}
-	if rows != total.Rows || len(files) != total.Files || bytes != total.Bytes {
-		return total, errors.New("the archive does not have all that it should")
-	}
-	if err := sqlTx.checkFiles(ctx, files, total.Damaged); err != nil {
+	h, size, err := m.importFiles(ctx, in, files)
+	if err != nil {
 		return total, err
 	}
-	return total, sqlTx.Commit()
+	// All of the tables in one transaction, which starts after the files.
+	err = m.store.Import(ctx, func(tx ImportTx) error {
+		rows := 0
+		for h.Name != endName {
+			table := strings.TrimSuffix(strings.TrimPrefix(h.Name, "tables/"), ".jsonl")
+			if h.Name != "tables/"+table+".jsonl" || !slices.Contains(m.store.Tables(), table) {
+				return fmt.Errorf("the archive has an unexpected entry %q", h.Name)
+			}
+			n, err := tx.InsertRows(ctx, table, readRows(in))
+			if err != nil {
+				return fmt.Errorf("import %s: %w", table, err)
+			}
+			rows += n
+			if h, err = nextEntry(ctx, in); err != nil {
+				return err
+			}
+		}
+		if err := decodeJSON(in, h, &total); err != nil {
+			return err
+		}
+		if rows != total.Rows || len(files) != total.Files || size != total.Bytes {
+			return errors.New("the archive does not have all that it should")
+		}
+		return checkImported(ctx, tx, files, total.Damaged)
+	})
+	return total, err
+}
+
+// importFiles stores the files at the start of an archive. It returns the entry
+// after them, and their size.
+func (m *Module) importFiles(ctx context.Context, in *tar.Reader, files map[string]int64) (next *tar.Header, size int64, err error) {
+	for {
+		h, err := nextEntry(ctx, in)
+		if err != nil {
+			return nil, 0, err
+		}
+		match := fileEntry.FindStringSubmatch(h.Name)
+		if match == nil {
+			return h, size, nil
+		}
+		name := match[1]
+		if _, ok := files[name]; ok {
+			return nil, 0, fmt.Errorf("%s is there twice", h.Name)
+		}
+		sha := path.Base(name)
+		temp, err := m.files.Receive(sha, checked(sha, h.Size, in))
+		if err != nil {
+			return nil, 0, fmt.Errorf("%s: %w", h.Name, err)
+		}
+		if err := m.files.Keep(temp, name); err != nil {
+			return nil, 0, errors.Join(err, m.files.Discard(temp))
+		}
+		files[name] = h.Size
+		size += h.Size
+	}
+}
+
+func nextEntry(ctx context.Context, in *tar.Reader) (*tar.Header, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h, err := in.Next()
+	if errors.Is(err, io.EOF) {
+		return nil, errors.New("the archive is not complete")
+	}
+	return h, err
+}
+
+// readRows reads the JSON lines of an entry.
+func readRows(in io.Reader) iter.Seq2[map[string]any, error] {
+	return func(yield func(map[string]any, error) bool) {
+		lines := json.NewDecoder(in)
+		lines.UseNumber()
+		for {
+			var row map[string]any
+			err := lines.Decode(&row)
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			for column, v := range row {
+				if number, ok := v.(json.Number); ok && err == nil {
+					row[column], err = number.Int64()
+				}
+			}
+			if !yield(row, err) || err != nil {
+				return
+			}
+		}
+	}
 }
 
 func readJSON(in *tar.Reader, name string, into any) error {
@@ -400,90 +398,24 @@ func decodeJSON(in io.Reader, h *tar.Header, into any) error {
 	return nil
 }
 
-func (t tx) columns(ctx context.Context, table string) ([]string, error) {
-	rows, err := t.QueryContext(ctx, `SELECT * FROM `+table+` WHERE 1 = 0`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-	return columns, rows.Err()
-}
-
-func (t tx) importRows(ctx context.Context, table string, columns []string, in io.Reader) (count int, err error) {
-	insert, err := t.PrepareContext(ctx, t.s.bind(`INSERT INTO `+table+` (`+strings.Join(columns, `, `)+`)
-		VALUES (?`+strings.Repeat(`, ?`, len(columns)-1)+`)`+onConflict(table)))
-	if err != nil {
-		return 0, err
-	}
-	defer insert.Close()
-	lines := json.NewDecoder(in)
-	lines.UseNumber()
-	for {
-		var row map[string]any
-		if err := lines.Decode(&row); errors.Is(err, io.EOF) {
-			return count, nil
-		} else if err != nil {
-			return count, err
-		}
-		if len(row) != len(columns) {
-			return count, errors.New("a row has other columns than the table")
-		}
-		values := make([]any, len(columns))
-		for i, c := range columns {
-			switch v := row[c].(type) {
-			case string:
-				values[i] = v
-			case json.Number:
-				if values[i], err = v.Int64(); err != nil {
-					return count, err
-				}
-			default:
-				return count, fmt.Errorf("a row has no valid %s", c)
-			}
-		}
-		if _, err := insert.ExecContext(ctx, values...); err != nil {
-			return count, err
-		}
-		count++
-	}
-}
-
-// onConflict lets the target know some of the deletions already.
-func onConflict(table string) string {
-	if table == "app_state_deletions" {
-		return ` ON CONFLICT DO NOTHING`
-	}
-	return ""
-}
-
-// checkFiles makes sure that every file of a snapshot is there with its size, or
+// checkImported makes sure that every file of a snapshot is there with its size, or
 // was known to be damaged.
-func (t tx) checkFiles(ctx context.Context, files map[string]int64, damaged []string) error {
+func checkImported(ctx context.Context, tx ImportTx, files map[string]int64, damaged []string) error {
 	known := make(map[string]bool, len(damaged))
 	for _, name := range damaged {
 		known[name] = true
 	}
-	rows, err := t.QueryContext(ctx, `SELECT DISTINCT user_id, sha256, size FROM app_state_snapshot_files`)
+	objects, err := tx.SnapshotObjects(ctx)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var userID, sha string
-		var size int64
-		if err := rows.Scan(&userID, &sha, &size); err != nil {
-			return err
-		}
-		name := userFolder(userID) + "/" + sha
-		if got, ok := files[name]; (!ok || got != size) && !known[name] {
+	for _, o := range objects {
+		name := ObjectName(o.UserID, o.SHA256)
+		if got, ok := files[name]; (!ok || got != o.Size) && !known[name] {
 			return fmt.Errorf("the archive lacks the file %s", name)
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 // Cleanup finds files in the storage folder that the database does not know, as
@@ -495,93 +427,25 @@ func (o Offline) Cleanup(ctx context.Context, remove bool) (count int, size int6
 		return 0, 0, err
 	}
 	defer func() { err = errors.Join(err, m.Close()) }()
-	known, err := m.store.objects(ctx)
+	known, err := m.savedObjects(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	files, err := m.storage.files()
+	files, err := m.files.Objects()
 	if err != nil {
 		return 0, 0, err
 	}
+	var unknown []string
 	for name, bytes := range files {
-		if _, ok := known[name]; ok {
-			continue
+		if _, ok := known[name]; !ok {
+			unknown = append(unknown, name)
+			size += bytes
 		}
-		if remove {
-			folder, sha, _ := strings.Cut(name, "/")
-			if err := os.Remove(m.storage.objectIn(folder, sha)); err != nil {
-				return count, size, err
-			}
-		}
-		count++
-		size += bytes
 	}
-	return count, size, nil
-}
-
-// files returns the sizes of all stored contents, by <user folder>/<SHA-256>.
-func (s *storage) files() (map[string]int64, error) {
-	files := make(map[string]int64)
-	root := filepath.Join(s.dir, objectsDir)
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if path == root && errors.Is(err, fs.ErrNotExist) {
-			return fs.SkipAll
+	if remove {
+		if err := m.files.Remove(unknown); err != nil {
+			return 0, 0, err
 		}
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) != 3 || !isSHA256(parts[2]) || parts[1] != parts[2][:2] {
-			return nil // not ours
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		files[parts[0]+"/"+parts[2]] = info.Size()
-		return nil
-	})
-	return files, err
-}
-
-// objects returns all contents, by <user folder>/<SHA-256>, and whether a
-// snapshot has them.
-func (s *store) objects(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT o.user_id, o.sha256, EXISTS (SELECT 1 FROM app_state_snapshot_files f
-		WHERE f.user_id = o.user_id AND f.sha256 = o.sha256) FROM app_state_objects o`)
-	if err != nil {
-		return nil, fmt.Errorf("list objects: %w", err)
 	}
-	defer rows.Close()
-	out := make(map[string]bool)
-	for rows.Next() {
-		var userID, sha string
-		var kept bool
-		if err := rows.Scan(&userID, &sha, &kept); err != nil {
-			return nil, fmt.Errorf("list objects: %w", err)
-		}
-		out[userFolder(userID)+"/"+sha] = kept
-	}
-	return out, rows.Err()
-}
-
-func (s *store) version(ctx context.Context) (int64, error) {
-	provider, err := migrations(s)
-	if err != nil {
-		return 0, err
-	}
-	return provider.GetDBVersion(ctx)
-}
-
-func sortedKeys(m map[string]bool) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
+	return len(unknown), size, nil
 }

@@ -182,7 +182,7 @@ func (p *Policy) sources(c Caller, capability string, resource map[string]string
 		if h.stale {
 			continue
 		}
-		if matched := p.matchingPrincipal(h.principals, c, groups); matched != "" && p.covers(h, c) {
+		if matched := p.matchingPrincipal(h.principals, c, groups); matched != "" && p.covers(h, c) == yes {
 			out = append(out, h.source(matched))
 		}
 	}

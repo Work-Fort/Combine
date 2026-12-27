@@ -1,8 +1,9 @@
-package appstate
+package appstate_test
 
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -10,7 +11,10 @@ import (
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
+	"github.com/pressly/goose/v3"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
 )
 
 func (e *env) refuseWrite(g *combinev1.AppStateGrant, revision int64, key string, status int, code string, pairs ...string) *combinev1.AppStateError {
@@ -25,6 +29,14 @@ func (e *env) refuseWrite(g *combinev1.AppStateGrant, revision int64, key string
 		e.Errorf("Retry-After = %q, body = %v", got, &se)
 	}
 	return &se
+}
+
+func (e *env) write(user, key string) (w *appstate.Write, err error) {
+	err = e.store.Locked(e.Context(), user, func(tx appstate.Tx) error {
+		w, err = tx.WriteByKey(e.Context(), user, key)
+		return err
+	})
+	return w, err
 }
 
 func (e *env) usage(want int64) {
@@ -46,7 +58,7 @@ func TestKeepSnapshots(t *testing.T) {
 		e.limits.KeepSnapshots = 3
 		g, other := e.slotOf("ann", "one"), e.slotOf("ann", "two")
 		first := e.save(g, 0, "k0", "a", "content 0", "same", "same")
-		firstWrite, err := e.m.store.write(e.Context(), e.m.store.db, `idempotency_key = ?`, "k0")
+		firstWrite, err := e.write("ann", "k0")
 		if err != nil {
 			e.Fatal(err)
 		}
@@ -63,7 +75,7 @@ func TestKeepSnapshots(t *testing.T) {
 		if got := e.load(g).GetRevision(); got != 6 {
 			e.Errorf("revision = %d, want 6", got)
 		}
-		if _, err := e.m.store.snapshot(e.Context(), e.m.store.db, `s.id = ?`, kept); err != nil {
+		if _, err := e.store.SnapshotByID(e.Context(), kept); err != nil {
 			e.Errorf("conflict: %v", err)
 		}
 		e.want(e.runtime("GET", "snapshots/"+first.GetId()+"/files/"+sum("same"), g, nil, nil), http.StatusNotFound, "not_found", nil)
@@ -73,7 +85,7 @@ func TestKeepSnapshots(t *testing.T) {
 			e.Errorf("retry = %v, want %v", again, first)
 		}
 		var done combinev1.CompleteAppStateWriteResponse
-		e.want(e.complete(g, firstWrite.id), http.StatusOK, "", &done)
+		e.want(e.complete(g, firstWrite.ID), http.StatusOK, "", &done)
 		if done.GetSnapshot().GetId() != first.GetId() || done.GetSnapshot().GetRevision() != 1 {
 			e.Errorf("retry = %v, want %v", &done, first)
 		}
@@ -184,8 +196,8 @@ func TestTotalBudget(t *testing.T) {
 		e.save(grants[1], 0, "small", "a", "01234")
 
 		// Writes that were given up reserve nothing.
-		now := e.m.now
-		e.m.now = func() time.Time { return now().Add(writeTTL) }
+		now := e.m.Clock()
+		e.m.SetClock(func() time.Time { return now().Add(appstate.WriteTTL) })
 		e.usage(5)
 	})
 }
@@ -194,8 +206,8 @@ func TestWritesPerMinute(t *testing.T) {
 	onStores(t, func(e *env) {
 		e.limits.SlotWritesPerMinute = 2
 		g, two := e.slotOf("ann", "one"), e.slotOf("ann", "two")
-		now := e.m.now()
-		e.m.now = func() time.Time { return now }
+		now := e.m.Clock()()
+		e.m.SetClock(func() time.Time { return now })
 		e.save(g, 0, "k1", "a", "1")
 		now = now.Add(20 * time.Second)
 		e.save(g, 1, "k2", "a", "2")
@@ -238,6 +250,14 @@ func TestNoConflictWithoutGrant(t *testing.T) {
 	})
 }
 
+func (e *env) migrations() (*goose.Provider, error) {
+	dialect := goose.DialectSQLite3
+	if e.postgres() {
+		dialect = goose.DialectPostgres
+	}
+	return goose.NewProvider(dialect, e.tables(), os.DirFS("adapters/database/migrations"), goose.WithTableName(versionTable), goose.WithDisableGlobalRegistry(true))
+}
+
 // The tables of the version before get their sizes, and both directions work.
 func TestMigrateLimits(t *testing.T) {
 	onStores(t, func(e *env) {
@@ -249,7 +269,7 @@ func TestMigrateLimits(t *testing.T) {
 		e.begin(g, 1, "open", index("a", "123"))
 		e.usage(18)
 
-		p, err := migrations(e.m.store)
+		p, err := e.migrations()
 		if err != nil {
 			e.Fatal(err)
 		}
@@ -267,8 +287,8 @@ func TestMigrateLimits(t *testing.T) {
 		if again := e.begin(g, 0, "k1", index("a", "12345", "b", "12345")); !proto.Equal(again.GetSnapshot(), snap) {
 			e.Errorf("retry = %v", again)
 		}
-		w, err := e.m.store.write(e.Context(), e.m.store.db, `idempotency_key = ?`, "k1")
-		if err != nil || w.resultRevision != 1 || w.finishedAt != snap.GetCreatedAt().AsTime().UnixMicro() {
+		w, err := e.write("ann", "k1")
+		if err != nil || w.ResultRevision != 1 || w.FinishedAt != snap.GetCreatedAt().AsTime().UnixMicro() {
 			e.Errorf("write = %+v, %v", w, err)
 		}
 	})

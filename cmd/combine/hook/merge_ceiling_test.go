@@ -12,7 +12,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -55,7 +54,7 @@ func TestPreReceiveMergeCeilingRepoGone(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			t.Setenv(hooks.PersonEnv, "false")
+			t.Setenv(domain.HookPersonEnv, "false")
 			var out bytes.Buffer
 			push := []domain.HookArg{{OldSha: strings.Repeat("0", 40), NewSha: strings.Repeat("a", 40), RefName: "refs/heads/main"}}
 			if err := enforceMergeCeiling(ctx, be, "app", push, &out); !errors.Is(err, tt.wantErr) {

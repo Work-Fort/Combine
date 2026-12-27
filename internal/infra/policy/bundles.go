@@ -436,6 +436,9 @@ type BundleDecision struct {
 	// Stale is set if a privileged grant would allow it, but the copy of the
 	// bundles is too old ("bundles_stale").
 	Stale bool
+	// Unknown is set if a grant for Leads might allow it, but Hive can't say who
+	// is one.
+	Unknown bool
 }
 
 // BundleGrants returns every grant from a bundle that lets c exercise capability
@@ -452,10 +455,26 @@ func (p *Policy) BundleGrants(c Caller, capability, repo, branch string) BundleD
 // bundleGrants is BundleGrants for a settled caller and its groups. With first
 // set, it stops at the first source.
 func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability string, t target, first bool) (d BundleDecision) {
-	for h := range p.bundleHits(capability, t) {
-		matched := p.matchingPrincipal(h.principals, c, groups)
+	// Grants for Leads come last, because they have to ask Hive.
+	hits := slices.Collect(p.bundleHits(capability, t))
+	slices.SortStableFunc(hits, func(a, b hit) int {
 		switch {
-		case matched == "" || !p.covers(h, c):
+		case a.lead == b.lead:
+			return 0
+		case a.lead:
+			return 1
+		}
+		return -1
+	})
+	for _, h := range hits {
+		matched := p.matchingPrincipal(h.principals, c, groups)
+		if matched == "" {
+			continue
+		}
+		switch covers := p.covers(h, c); {
+		case covers == no:
+		case covers == unknown:
+			d.Unknown = true
 		case h.stale:
 			d.Stale = true
 		default:
@@ -501,7 +520,7 @@ func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 				}
 				if !yield(hit{
 					principals: a.Principals, source: source, stale: stale,
-					own: ownOnly(capability, a.Scope, g.grant.GetScope()), capability: capability, target: t,
+					own: ownOnly(capability, a.Scope, g.grant.GetScope()), lead: leadOnly(a.Scope, g.grant.GetScope()), capability: capability, target: t,
 				}) {
 					return false
 				}

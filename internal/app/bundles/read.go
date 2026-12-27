@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
@@ -88,11 +87,7 @@ func coverType(r io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	switch t := http.DetectContentType(head); t {
-	case "image/png", "image/jpeg", "image/webp":
-		return t, nil
-	}
-	return "", nil
+	return domain.WebBundleCoverType(head), nil
 }
 
 // openFile opens the file that the index of m lists under exactly path.
