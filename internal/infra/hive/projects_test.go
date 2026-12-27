@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -97,7 +98,7 @@ func TestParseProjects(t *testing.T) {
 		return out
 	}
 	dir, err := parseDirectory([]byte(directoryJSON(t, "e", project("prj_1", "prj_2"))))
-	if err != nil || !slices.Equal(dir.teams[0].Projects, []domain.TeamProject{{ID: "prj_1", Name: "Pong"}, {ID: "prj_2", Name: "Pong"}}) {
+	if err != nil || !reflect.DeepEqual(dir.teams[0].Projects, []domain.TeamProject{{ID: "prj_1", Name: "Pong", LeadAgentIDs: []string{}}, {ID: "prj_2", Name: "Pong", LeadAgentIDs: []string{}}}) {
 		t.Fatalf("directory = %+v, %v", dir, err)
 	}
 	for name, body := range map[string]string{
@@ -189,8 +190,8 @@ func TestSyncSharedProject(t *testing.T) {
 
 	// The list changes although Hive's ETag does not.
 	if err := st.ReplaceTeamDirectory(ctx, "e1b", []domain.Team{
-		{ID: "id-a", Slug: "a", Projects: []domain.TeamProject{{ID: "prj_x", Name: "prj_x"}}},
-		{ID: "id-b", Slug: "b", Projects: []domain.TeamProject{{ID: "prj_x", Name: "prj_x"}}},
+		{ID: "id-a", Slug: "a", Projects: []domain.TeamProject{{ID: "prj_x", Name: "prj_x", LeadAgentIDs: []string{}}}},
+		{ID: "id-b", Slug: "b", Projects: []domain.TeamProject{{ID: "prj_x", Name: "prj_x", LeadAgentIDs: []string{}}}},
 	}, clock); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestSyncRepeatedProject(t *testing.T) {
 		for _, team := range dir.Teams {
 			got = append(got, team.Projects...)
 		}
-		if want := []domain.TeamProject{{ID: "prj_x", Name: "X"}, {ID: "prj_b", Name: "B"}}; !slices.Equal(got, want) {
+		if want := []domain.TeamProject{{ID: "prj_x", Name: "X", LeadAgentIDs: []string{}}, {ID: "prj_b", Name: "B", LeadAgentIDs: []string{}}}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: projects = %v, want %v", step, got, want)
 		}
 	}

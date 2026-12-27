@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,7 +81,7 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 }
 
 // get returns the body at path, or nil if it still has the given ETag. what
-// names it in errors.
+// names it in errors. A 304 that names another ETag is an error.
 func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, error) {
 	hc, err := auth.NewMTLSHTTPClient(c.cfg.CertFile, c.cfg.KeyFile, c.cfg.CACertFile, requestTimeout)
 	if err != nil {
@@ -110,6 +111,9 @@ func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, erro
 
 	switch {
 	case resp.StatusCode == http.StatusNotModified && etag != "":
+		if tag := strings.Trim(strings.TrimPrefix(resp.Header.Get("ETag"), "W/"), `"`); tag != "" && tag != etag {
+			return nil, errors.New("hive answered 304 for another ETag")
+		}
 		return nil, nil
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, errors.New("hive returned 403: grant Combine team:read in Hive")
@@ -130,7 +134,8 @@ func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, erro
 // JSON leaves out empty lists, so a team's missing or null members mean an empty
 // team. A missing teams list is only an empty directory if team_count is 0:
 // without a count it must not read as "no teams". A Hive that does not send
-// projects yet looks like one whose teams own none. A project that several teams
+// projects yet looks like one whose teams own none, and without lead_agent_ids a
+// project has no Leads. A project that several teams
 // list is no reason to stop every team update: policy.NewTeams gives it no owner.
 // Neither is one that a team lists more than once: only its first entry is kept.
 func parseDirectory(body []byte) (*directory, error) {
@@ -181,14 +186,29 @@ func parseDirectory(body []byte) (*directory, error) {
 			projects[id]++
 			switch projects[id] {
 			case 1:
-				team.Projects = append(team.Projects, domain.TeamProject{ID: id, Name: p.GetName()})
+				team.Projects = append(team.Projects, domain.TeamProject{ID: id, Name: p.GetName(), LeadAgentIDs: leadIDs(p.GetLeadAgentIds())})
 			case 2:
+				// Which entry has the right Leads is unknown.
+				i := slices.IndexFunc(team.Projects, func(p domain.TeamProject) bool { return p.ID == id })
+				team.Projects[i].LeadAgentIDs = []string{}
 				out.repeated = append(out.repeated, fmt.Sprintf("%s (team %s)", id, t.GetSlug()))
 			}
 		}
 		out.teams = append(out.teams, team)
 	}
 	return out, nil
+}
+
+// leadIDs returns the usable IDs among ids. It is never nil, which would mean that
+// Combine did not look for them.
+func leadIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && strings.TrimSpace(id) == id {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // hasTeams reports whether body has a teams list. The decoded type can't tell

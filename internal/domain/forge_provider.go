@@ -64,11 +64,14 @@ type ForgeAdapter interface {
 	NewEvents(env ForgeEnv) (ForgeEvents, error)
 }
 
+// HTTPTransport sends one HTTP request and returns the answer.
+type HTTPTransport = http.RoundTripper
+
 // ForgeEnv is what Combine gives an adapter to reach its forge.
 type ForgeEnv struct {
 	// NewTransport returns a transport with connections of its own that
 	// follows the network settings and refuses private addresses.
-	NewTransport func() http.RoundTripper
+	NewTransport func() HTTPTransport
 	// CheckAPI refuses an API that tokens must not be sent to.
 	CheckAPI func(api ForgeAPI) error
 	// Token returns the token for a repository's owner, which is empty for

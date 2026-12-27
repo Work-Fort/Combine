@@ -1,4 +1,4 @@
-package backend
+package upstreamhttp
 
 import (
 	"context"
@@ -12,14 +12,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/app/network"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // apiTransport connects to the API host of a forge. Each request uses the network
 // settings of that moment.
 type apiTransport struct {
-	network      *network.Service
-	allowPrivate bool
+	access domain.UpstreamAPIAccess
 
 	mu     sync.Mutex
 	key    apiTransportKey
@@ -35,11 +34,11 @@ type apiTransportKey struct {
 
 // RoundTrip implements http.RoundTripper.
 func (t *apiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	snap, err := t.network.Snapshot(r.Context())
+	route, err := t.access.Route(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	tr, err := t.transport(snap, r.URL)
+	tr, err := t.transport(route, r.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -48,25 +47,25 @@ func (t *apiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // transport returns the transport for u. When the settings have changed, it
 // makes a new one and closes the idle connections of the old one.
-func (t *apiTransport) transport(snap *network.Snapshot, u *url.URL) (*http.Transport, error) {
-	key := apiTransportKey{settings: snap.Key(), scheme: u.Scheme, host: u.Host}
+func (t *apiTransport) transport(route domain.UpstreamRoute, u *url.URL) (*http.Transport, error) {
+	key := apiTransportKey{settings: route.Key(), scheme: u.Scheme, host: u.Host}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.active != nil && t.key == key {
 		return t.active, nil
 	}
 
-	proxy, err := snap.ProxyURL(u)
+	proxy, err := route.ProxyURL(u)
 	if err != nil {
 		return nil, err
 	}
-	tlsConfig, err := snap.TLSConfig()
+	tlsCfg, err := tlsConfig(route)
 	if err != nil {
 		return nil, err
 	}
 	tr := &http.Transport{
 		DialContext:           t.dialPublic,
-		TLSClientConfig:       tlsConfig,
+		TLSClientConfig:       tlsCfg,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       90 * time.Second,
@@ -79,8 +78,8 @@ func (t *apiTransport) transport(snap *network.Snapshot, u *url.URL) (*http.Tran
 		// the host behind it instead.
 		host := u.Hostname()
 		tr.DialContext = func(ctx context.Context, netw, address string) (net.Conn, error) {
-			if !t.allowPrivate {
-				if err := checkPublicHost(ctx, host, true); err != nil {
+			if t.access.CheckHost != nil {
+				if err := t.access.CheckHost(ctx, host); err != nil {
 					return nil, err
 				}
 			}
@@ -98,20 +97,17 @@ func newDialer() *net.Dialer {
 	return &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 }
 
-// dialPublic dials address, unless it is private and that is not allowed.
+// dialPublic dials address, unless the access refuses it.
 func (t *apiTransport) dialPublic(ctx context.Context, netw, address string) (net.Conn, error) {
 	dialer := newDialer()
-	if !t.allowPrivate {
+	if t.access.CheckAddr != nil {
 		// Checked on the resolved address, so DNS rebinding cannot bypass it.
 		dialer.Control = func(_, address string, _ syscall.RawConn) error {
 			ap, err := netip.ParseAddrPort(address)
 			if err != nil {
 				return fmt.Errorf("parse dial address: %w", err)
 			}
-			if isBlockedIP(ap.Addr()) {
-				return fmt.Errorf("blocked connection to address %s", ap.Addr())
-			}
-			return nil
+			return t.access.CheckAddr(ap.Addr())
 		}
 	}
 	return dialer.DialContext(ctx, netw, address)

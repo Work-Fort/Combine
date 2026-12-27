@@ -8,8 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"os"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -19,16 +18,6 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/text/unicode/norm"
 	"google.golang.org/protobuf/types/known/timestamppb"
-)
-
-// Error codes of workfort/combine/v1/app_state.proto that writes use.
-const (
-	codeStaleRevision = "stale_revision"
-	codeTooLarge      = "too_large"
-	codeInvalidState  = "invalid_state"
-	codeHashMismatch  = "hash_mismatch"
-	codeMissingFiles  = "missing_files"
-	codeKeyReused     = "key_reused"
 )
 
 const (
@@ -48,30 +37,80 @@ const (
 	deleteBatch = 200
 )
 
-var errStorage = &apiError{http.StatusServiceUnavailable, codeStorageUnavailable, "app state cannot be stored right now"}
-
 var errInvalidKey = invalid("idempotency_key must have 1 to %d printable ASCII characters", maxKeyLength)
 
 func validKey(key string) bool {
 	return key != "" && len(key) <= maxKeyLength && !strings.ContainsFunc(key, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
-func tooLarge(format string, args ...any) error {
-	return &apiError{http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf(format, args...)}
+// Load returns the current snapshot of the slot of a grant, or nil while the slot is
+// empty.
+func (m *Module) Load(ctx context.Context, g *combinev1.AppStateGrant) (*combinev1.AppStateSnapshot, error) {
+	s, err := m.checkGrant(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	return m.load(ctx, s)
 }
 
-func invalidState(format string, args ...any) error {
-	return &apiError{http.StatusUnprocessableEntity, codeInvalidState, fmt.Sprintf(format, args...)}
+// OpenFile opens a file of a snapshot of the slot of a grant, and returns its size.
+func (m *Module) OpenFile(ctx context.Context, g *combinev1.AppStateGrant, snapshotID, sha string) (io.ReadCloser, int64, error) {
+	s, err := m.checkGrant(ctx, g)
+	if err != nil {
+		return nil, 0, err
+	}
+	return m.openFile(ctx, s, snapshotID, sha)
 }
 
-func hashMismatch(format string, args ...any) error {
-	return &apiError{http.StatusUnprocessableEntity, codeHashMismatch, fmt.Sprintf(format, args...)}
+// BeginWrite declares a write to the slot of the request's grant, resumes it, or
+// returns its result. origins are the web origins that the gateway passed on.
+func (m *Module) BeginWrite(ctx context.Context, origins []string, req *combinev1.BeginAppStateWriteRequest) (*combinev1.BeginAppStateWriteResponse, error) {
+	s, err := m.checkWriter(ctx, req.GetGrant(), origins)
+	if err != nil {
+		return nil, err
+	}
+	return m.beginWrite(ctx, s, req)
+}
+
+// StoreFile keeps one file of a write if it has the declared size and SHA-256.
+// length is that of body, or -1 if unknown.
+func (m *Module) StoreFile(ctx context.Context, g *combinev1.AppStateGrant, origins []string, writeID, sha string, length int64, body io.Reader) (*combinev1.UploadAppStateFileResponse, error) {
+	s, err := m.checkWriter(ctx, g, origins)
+	if err != nil {
+		return nil, err
+	}
+	return m.storeFile(ctx, s, writeID, sha, length, body)
+}
+
+// CompleteWrite makes a write the current snapshot of the slot of a grant.
+func (m *Module) CompleteWrite(ctx context.Context, g *combinev1.AppStateGrant, origins []string, writeID string) (*combinev1.AppStateSnapshot, error) {
+	s, err := m.checkWriter(ctx, g, origins)
+	if err != nil {
+		return nil, err
+	}
+	return m.completeWrite(ctx, s, writeID)
+}
+
+// checkWriter is checkGrant for writes. If the gateway passes on the Origin of
+// the app's request, it must be the host of the grant.
+func (m *Module) checkWriter(ctx context.Context, g *combinev1.AppStateGrant, origins []string) (*Slot, error) {
+	s, err := m.checkGrant(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Scheme != "https" && u.Scheme != "http" || !strings.EqualFold(u.Hostname(), g.GetHost()) {
+			return nil, refuse(CodeForbidden, "writes must come from the host of the grant")
+		}
+	}
+	return s, nil
 }
 
 // checkGrant returns the slot that a grant is for. The slot must be the user's
 // and of the build, and the user must still be allowed to use the build. Every
 // call checks this again, and never says what did not match.
-func (m *Module) checkGrant(ctx context.Context, g *combinev1.AppStateGrant) (*slot, error) {
+func (m *Module) checkGrant(ctx context.Context, g *combinev1.AppStateGrant) (*Slot, error) {
 	if g == nil {
 		return nil, invalid("grant is required")
 	}
@@ -79,28 +118,28 @@ func (m *Module) checkGrant(ctx context.Context, g *combinev1.AppStateGrant) (*s
 		return nil, invalid("grant.host must be a host name without scheme or port")
 	}
 	if g.GetUserId() == "" || !plainText(g.GetUserId()) || !plainText(g.GetSlotId()) {
-		return nil, errNotFound
+		return nil, ErrNotFound
 	}
-	s, err := m.store.slot(ctx, m.store.db, g.GetUserId(), g.GetSlotId())
+	s, err := m.store.Slot(ctx, g.GetUserId(), g.GetSlotId())
 	if err != nil {
 		return nil, err
 	}
 	b := g.GetBuild()
-	if s.projectID != b.GetProjectId() || s.appID != b.GetAppId() || s.digest != b.GetBundleDigest() {
-		return nil, errNotFound
+	if s.ProjectID != b.GetProjectId() || s.AppID != b.GetAppId() || s.Digest != b.GetBundleDigest() {
+		return nil, ErrNotFound
 	}
-	if err := m.mayUse(ctx, s.userID, s.projectID, s.appID, s.digest); err != nil {
+	if err := m.mayUse(ctx, s.UserID, s.ProjectID, s.AppID, s.Digest); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
 // load returns nil while the slot is empty.
-func (m *Module) load(ctx context.Context, s *slot) (*combinev1.AppStateSnapshot, error) {
-	if s.revision == 0 {
+func (m *Module) load(ctx context.Context, s *Slot) (*combinev1.AppStateSnapshot, error) {
+	if s.Revision == 0 {
 		return nil, nil
 	}
-	snap, err := m.store.currentSnapshot(ctx, s.id)
+	snap, err := m.store.CurrentSnapshot(ctx, s.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -108,27 +147,27 @@ func (m *Module) load(ctx context.Context, s *slot) (*combinev1.AppStateSnapshot
 }
 
 // openFile opens a file of one of the slot's snapshots.
-func (m *Module) openFile(ctx context.Context, s *slot, snapshotID, sha string) (*os.File, int64, error) {
-	if !plainText(snapshotID) || !isSHA256(sha) {
-		return nil, 0, errNotFound
+func (m *Module) openFile(ctx context.Context, s *Slot, snapshotID, sha string) (io.ReadCloser, int64, error) {
+	if !plainText(snapshotID) || !IsSHA256(sha) {
+		return nil, 0, ErrNotFound
 	}
-	size, err := m.store.fileSize(ctx, s.id, snapshotID, sha)
+	size, err := m.store.FileSize(ctx, s.ID, snapshotID, sha)
 	if err != nil {
 		return nil, 0, err
 	}
-	if ok, err := m.storage.has(s.userID, sha, size); err != nil || !ok {
-		if m.storage.problem() != "" {
+	if ok, err := m.files.Has(ObjectName(s.UserID, sha), size); err != nil || !ok {
+		if m.files.Problem() != "" {
 			return nil, 0, errStorage
 		}
 		return nil, 0, errors.Join(errors.New("a stored file is missing or damaged"), err)
 	}
-	f, err := os.Open(m.storage.objectPath(s.userID, sha))
+	f, err := m.files.Open(ObjectName(s.UserID, sha))
 	return f, size, err
 }
 
 // beginWrite declares a write, resumes it, or returns its result. The slot does
 // not change until the write is complete.
-func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAppStateWriteRequest) (*combinev1.BeginAppStateWriteResponse, error) {
+func (m *Module) beginWrite(ctx context.Context, s *Slot, req *combinev1.BeginAppStateWriteRequest) (*combinev1.BeginAppStateWriteResponse, error) {
 	if req.ExpectedRevision == nil || req.GetExpectedRevision() < 0 {
 		return nil, invalid("expected_revision is required and must not be negative")
 	}
@@ -144,29 +183,29 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 	if err != nil {
 		return nil, err
 	}
-	if m.storage.problem() != "" {
+	if m.files.Problem() != "" {
 		return nil, errStorage
 	}
 
 	now := m.now()
-	next := write{
-		id: uuid.NewString(), userID: s.userID, slotID: s.id, key: key,
-		fingerprint:      fingerprint(s.id, req.GetExpectedRevision(), files),
-		expectedRevision: req.GetExpectedRevision(), state: writeOpen, size: size,
-		createdAt: now.UnixMicro(), expiresAt: now.Add(writeTTL).UnixMicro(),
+	next := Write{
+		ID: uuid.NewString(), UserID: s.UserID, SlotID: s.ID, Key: key,
+		Fingerprint:      fingerprint(s.ID, req.GetExpectedRevision(), files),
+		ExpectedRevision: req.GetExpectedRevision(), State: WriteOpen, Size: size,
+		CreatedAt: now.UnixMicro(), ExpiresAt: now.Add(writeTTL).UnixMicro(),
 	}
 	resp := &combinev1.BeginAppStateWriteResponse{}
-	err = m.store.locked(ctx, s.userID, func(tx tx) error {
-		current, err := m.store.slot(ctx, tx, s.userID, s.id)
+	err = m.store.Locked(ctx, s.UserID, func(tx Tx) error {
+		current, err := tx.Slot(ctx, s.UserID, s.ID)
 		if err != nil {
 			return err // deleted meanwhile
 		}
-		w, err := m.store.write(ctx, tx, `user_id = ? AND idempotency_key = ?`, s.userID, key)
+		w, err := tx.WriteByKey(ctx, s.UserID, key)
 		if err != nil {
 			return err
 		}
-		if w != nil && w.expiresAt <= now.UnixMicro() {
-			if err := tx.deleteWrite(ctx, w.id); err != nil {
+		if w != nil && w.ExpiresAt <= now.UnixMicro() {
+			if err := tx.DeleteWrite(ctx, w.ID); err != nil {
 				return err
 			}
 			w = nil
@@ -174,53 +213,53 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 		switch {
 		case w == nil:
 			w = &next
-			if err := m.checkRate(ctx, tx, limits, s.id, now); err != nil {
+			if err := m.checkRate(ctx, tx, limits, s.ID, now); err != nil {
 				return err
 			}
 			var freed int64
-			if current.revision == next.expectedRevision {
-				if _, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1, now.UnixMicro()); err != nil {
+			if current.Revision == next.ExpectedRevision {
+				if _, freed, err = tx.OldSnapshots(ctx, s.ID, limits.KeepSnapshots-1, now.UnixMicro()); err != nil {
 					return err
 				}
 			}
-			if err := m.checkSpace(ctx, tx, limits, s.userID, size, freed, true, now); err != nil {
+			if err := m.checkSpace(ctx, tx, limits, s.UserID, size, freed, true, now); err != nil {
 				return err
 			}
-			if err := tx.insertWrite(ctx, next, files); err != nil {
+			if err := tx.InsertWrite(ctx, next, files); err != nil {
 				return err
 			}
-		case w.fingerprint != next.fingerprint:
-			return &apiError{http.StatusConflict, codeKeyReused, "the idempotency key was used for a different write"}
-		case w.state != writeOpen:
+		case w.Fingerprint != next.Fingerprint:
+			return &Error{Code: CodeKeyReused, Message: "the idempotency key was used for a different write"}
+		case w.State != WriteOpen:
 			resp.Snapshot, err = m.result(ctx, tx, w, files)
 			return err
 		default:
-			if err := tx.extendWrite(ctx, w.id, next.expiresAt); err != nil {
+			if err := tx.ExtendWrite(ctx, w.ID, next.ExpiresAt); err != nil {
 				return err
 			}
 		}
 
-		contents, err := m.store.contents(ctx, tx, w.id)
+		contents, err := tx.Contents(ctx, w.ID)
 		if err != nil {
 			return err
 		}
 		for _, c := range contents {
-			if c.present {
-				ok, err := m.storage.has(s.userID, c.sha256, c.size)
+			if c.Present {
+				ok, err := m.files.Has(ObjectName(s.UserID, c.SHA256), c.Size)
 				if err != nil {
 					return err
 				}
 				if ok {
 					continue
 				}
-				m.logger.Error("a stored app state file is missing or damaged; asking for it again", "sha256", c.sha256)
-				if err := tx.setPresent(ctx, w.id, c.sha256, false); err != nil {
+				m.logger.Error("a stored app state file is missing or damaged; asking for it again", "sha256", c.SHA256)
+				if err := tx.SetPresent(ctx, w.ID, c.SHA256, false); err != nil {
 					return err
 				}
 			}
-			resp.MissingSha256 = append(resp.MissingSha256, c.sha256)
+			resp.MissingSha256 = append(resp.MissingSha256, c.SHA256)
 		}
-		resp.WriteId, resp.ExpiresAt = w.id, timestamppb.New(time.UnixMicro(next.expiresAt))
+		resp.WriteId, resp.ExpiresAt = w.ID, timestamppb.New(time.UnixMicro(next.ExpiresAt))
 		return nil
 	})
 	if err != nil {
@@ -231,15 +270,15 @@ func (m *Module) beginWrite(ctx context.Context, s *slot, req *combinev1.BeginAp
 
 // result is the answer to every retry of a finished write, also after its
 // snapshot was removed. files are those of the write, if the retry has them.
-func (m *Module) result(ctx context.Context, q rowQuerier, w *write, files []file) (*combinev1.AppStateSnapshot, error) {
-	if w.state == writeStale {
-		return nil, staleError(w.snapshotID, w.resultRevision)
+func (m *Module) result(ctx context.Context, q Reader, w *Write, files []File) (*combinev1.AppStateSnapshot, error) {
+	if w.State == WriteStale {
+		return nil, staleError(w.SnapshotID, w.ResultRevision)
 	}
-	snap, err := m.store.snapshot(ctx, q, `s.id = ?`, w.snapshotID)
-	if errors.Is(err, errNotFound) {
-		snap, err = &snapshot{
-			id: w.snapshotID, slotID: w.slotID, revision: w.resultRevision,
-			baseRevision: w.expectedRevision, createdAt: w.finishedAt, files: files,
+	snap, err := q.SnapshotByID(ctx, w.SnapshotID)
+	if errors.Is(err, ErrNotFound) {
+		snap, err = &Snapshot{
+			ID: w.SnapshotID, SlotID: w.SlotID, Revision: w.ResultRevision,
+			BaseRevision: w.ExpectedRevision, CreatedAt: w.FinishedAt, Files: files,
 		}, nil
 	}
 	if err != nil {
@@ -250,9 +289,9 @@ func (m *Module) result(ctx context.Context, q rowQuerier, w *write, files []fil
 
 // storeFile keeps one file of a write if it has the declared size and SHA-256.
 // length is that of body, or -1 if unknown.
-func (m *Module) storeFile(ctx context.Context, s *slot, writeID, sha string, length int64, body io.Reader) (*combinev1.UploadAppStateFileResponse, error) {
-	if !plainText(writeID) || !isSHA256(sha) {
-		return nil, errNotFound
+func (m *Module) storeFile(ctx context.Context, s *Slot, writeID, sha string, length int64, body io.Reader) (*combinev1.UploadAppStateFileResponse, error) {
+	if !plainText(writeID) || !IsSHA256(sha) {
+		return nil, ErrNotFound
 	}
 	done, err := m.alone(ctx, writeID+"/"+sha)
 	if err != nil {
@@ -260,65 +299,65 @@ func (m *Module) storeFile(ctx context.Context, s *slot, writeID, sha string, le
 	}
 	defer done()
 
-	if _, err := m.store.slotWrite(ctx, m.store.db, s.id, writeID, m.now().UnixMicro()); err != nil {
+	if _, err := m.store.SlotWrite(ctx, s.ID, writeID, m.now().UnixMicro()); err != nil {
 		return nil, err
 	}
-	contents, err := m.store.contents(ctx, m.store.db, writeID)
+	contents, err := m.store.Contents(ctx, writeID)
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(contents, func(c content) bool { return c.sha256 == sha })
+	i := slices.IndexFunc(contents, func(c Content) bool { return c.SHA256 == sha })
 	if i < 0 {
-		return nil, errNotFound
+		return nil, ErrNotFound
 	}
 	c := contents[i]
-	if length >= 0 && length != c.size {
-		return nil, hashMismatch("the body has %d bytes, not the declared %d", length, c.size)
+	if length >= 0 && length != c.Size {
+		return nil, hashMismatch("the body has %d bytes, not the declared %d", length, c.Size)
 	}
-	if m.storage.problem() != "" {
+	if m.files.Problem() != "" {
 		return nil, errStorage
 	}
 	// The file is received in full even if the user has it in another slot, so
 	// that the answer does not tell.
-	temp, err := m.storage.receive(sha, c.size, body)
+	temp, err := m.files.Receive(sha, checked(sha, c.Size, body))
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(temp) //nolint: errcheck // gone once it is moved
+	defer m.files.Discard(temp) //nolint: errcheck // gone once it is moved
 
 	// The file is complete, so keep it even if the client has gone away.
 	ctx = context.WithoutCancel(ctx)
-	err = m.store.locked(ctx, s.userID, func(tx tx) error {
+	err = m.store.Locked(ctx, s.UserID, func(tx Tx) error {
 		now := m.now()
-		w, err := m.store.slotWrite(ctx, tx, s.id, writeID, now.UnixMicro())
+		w, err := tx.SlotWrite(ctx, s.ID, writeID, now.UnixMicro())
 		if err != nil {
 			return err
 		}
-		if w.state != writeOpen {
-			return errNotFound
+		if w.State != WriteOpen {
+			return ErrNotFound
 		}
-		if err := tx.setPresent(ctx, writeID, sha, true); err != nil {
+		if err := tx.SetPresent(ctx, writeID, sha, true); err != nil {
 			return err
 		}
-		if err := tx.extendWrite(ctx, writeID, now.Add(writeTTL).UnixMicro()); err != nil {
+		if err := tx.ExtendWrite(ctx, writeID, now.Add(writeTTL).UnixMicro()); err != nil {
 			return err
 		}
-		return m.storage.keep(temp, m.storage.objectPath(s.userID, sha))
+		return m.files.Keep(temp, ObjectName(s.UserID, sha))
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &combinev1.UploadAppStateFileResponse{Sha256: sha, Size: c.size}, nil
+	return &combinev1.UploadAppStateFileResponse{Sha256: sha, Size: c.Size}, nil
 }
 
 // completeWrite makes a write the slot's current snapshot in one step, and
 // removes old snapshots. If the slot moved on since the write's revision, it
 // keeps the write as a conflict instead, and leaves everything else as it is.
-func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*combinev1.AppStateSnapshot, error) {
+func (m *Module) completeWrite(ctx context.Context, s *Slot, writeID string) (*combinev1.AppStateSnapshot, error) {
 	if !plainText(writeID) {
-		return nil, errNotFound
+		return nil, ErrNotFound
 	}
-	if m.storage.problem() != "" {
+	if m.files.Problem() != "" {
 		return nil, errStorage
 	}
 	limits, err := m.limits(ctx)
@@ -328,25 +367,25 @@ func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*c
 	var snap *combinev1.AppStateSnapshot
 	var conflict error
 	removed := false
-	err = m.store.locked(ctx, s.userID, func(tx tx) error {
+	err = m.store.Locked(ctx, s.UserID, func(tx Tx) error {
 		now := m.now()
-		w, err := m.store.slotWrite(ctx, tx, s.id, writeID, now.UnixMicro())
+		w, err := tx.SlotWrite(ctx, s.ID, writeID, now.UnixMicro())
 		if err != nil {
 			return err
 		}
-		if w.state != writeOpen {
+		if w.State != WriteOpen {
 			snap, err = m.result(ctx, tx, w, nil)
 			return err
 		}
-		contents, err := m.store.contents(ctx, tx, w.id)
+		contents, err := tx.Contents(ctx, w.ID)
 		if err != nil {
 			return err
 		}
 		missing := 0
 		for _, c := range contents {
-			ok := c.present
+			ok := c.Present
 			if ok {
-				if ok, err = m.storage.has(s.userID, c.sha256, c.size); err != nil {
+				if ok, err = m.files.Has(ObjectName(s.UserID, c.SHA256), c.Size); err != nil {
 					return err
 				}
 			}
@@ -355,57 +394,63 @@ func (m *Module) completeWrite(ctx context.Context, s *slot, writeID string) (*c
 			}
 		}
 		if missing > 0 {
-			return &apiError{http.StatusConflict, codeMissingFiles, fmt.Sprintf("%d of %d files are not sent yet; begin again to list them", missing, len(contents))}
+			return refuse(CodeMissingFiles, "%d of %d files are not sent yet; begin again to list them", missing, len(contents))
 		}
 
-		current, err := m.store.slot(ctx, tx, s.userID, s.id)
+		current, err := tx.Slot(ctx, s.UserID, s.ID)
 		if err != nil {
 			return err
 		}
-		next := snapshot{id: uuid.NewString(), slotID: s.id, baseRevision: w.expectedRevision, createdAt: now.UnixMicro(), size: w.size}
-		stale := current.revision != w.expectedRevision
+		next := Snapshot{ID: uuid.NewString(), SlotID: s.ID, BaseRevision: w.ExpectedRevision, CreatedAt: now.UnixMicro(), Size: w.Size}
+		stale := current.Revision != w.ExpectedRevision
 		var old []string
 		var freed int64
 		if !stale {
-			next.revision = current.revision + 1
-			if old, freed, err = m.store.oldSnapshots(ctx, tx, s.id, limits.KeepSnapshots-1, now.UnixMicro()); err != nil {
+			next.Revision = current.Revision + 1
+			if old, freed, err = tx.OldSnapshots(ctx, s.ID, limits.KeepSnapshots-1, now.UnixMicro()); err != nil {
 				return err
 			}
 		}
 		// Again, because a conflict takes more space than was expected at the
 		// start, and the limits may have changed. If it does not fit, the write
 		// stays open, so that it can still be completed once there is room.
-		if err := m.checkSpace(ctx, tx, limits, s.userID, w.size, freed, false, now); err != nil {
+		if err := m.checkSpace(ctx, tx, limits, s.UserID, w.Size, freed, false, now); err != nil {
 			return err
 		}
-		if err := tx.insertSnapshot(ctx, w.id, next); err != nil {
+		if err := tx.InsertSnapshot(ctx, w.ID, next); err != nil {
 			return err
 		}
 		if stale {
-			conflict = staleError(next.id, current.revision)
-			return tx.finishWrite(ctx, w.id, writeStale, next.id, current.revision, now)
+			conflict = staleError(next.ID, current.Revision)
+			return finishWrite(ctx, tx, w, WriteStale, next.ID, current.Revision, now)
 		}
-		if err := tx.switchSlot(ctx, next); err != nil {
+		if err := tx.SwitchSlot(ctx, next); err != nil {
 			return err
 		}
-		if err := tx.deleteSnapshots(ctx, old); err != nil {
+		if err := tx.DeleteSnapshots(ctx, old); err != nil {
 			return err
 		}
 		removed = len(old) > 0
-		stored, err := m.store.snapshot(ctx, tx, `s.id = ?`, next.id)
+		stored, err := tx.SnapshotByID(ctx, next.ID)
 		if err != nil {
 			return err
 		}
 		snap = stored.proto()
-		return tx.finishWrite(ctx, w.id, writeComplete, next.id, next.revision, now)
+		return finishWrite(ctx, tx, w, WriteComplete, next.ID, next.Revision, now)
 	})
 	if err != nil {
 		return nil, err
 	}
 	if removed {
-		m.deleteUnused(ctx, s.userID)
+		m.deleteUnused(ctx, s.UserID)
 	}
 	return snap, conflict
+}
+
+func finishWrite(ctx context.Context, tx Tx, w *Write, state, snapshotID string, revision int64, now time.Time) error {
+	w.State, w.SnapshotID, w.ResultRevision = state, snapshotID, revision
+	w.FinishedAt, w.ExpiresAt = now.UnixMicro(), now.Add(resultTTL).UnixMicro()
+	return tx.FinishWrite(ctx, *w)
 }
 
 // deleteUnused deletes the user's contents that nothing uses any more. What
@@ -414,20 +459,24 @@ func (m *Module) deleteUnused(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
 	for more := true; more; {
 		// Without the folder, the files would be forgotten and stay.
-		if msg, _ := m.storage.test(); msg != "" {
+		if msg, _ := m.files.Check(); msg != "" {
 			m.logger.Warn("cannot delete unused app state now; trying again later", "problem", msg)
 			return
 		}
-		err := m.store.locked(ctx, userID, func(tx tx) error {
-			shas, err := tx.unusedObjects(ctx, userID, deleteBatch)
+		err := m.store.Locked(ctx, userID, func(tx Tx) error {
+			shas, err := tx.UnusedObjects(ctx, userID, deleteBatch)
 			more = len(shas) == deleteBatch
 			if err != nil || len(shas) == 0 {
 				return err
 			}
-			if err := m.storage.remove(userID, shas); err != nil {
+			objects := make([]string, len(shas))
+			for i, sha := range shas {
+				objects[i] = ObjectName(userID, sha)
+			}
+			if err := m.files.Remove(objects); err != nil {
 				return err
 			}
-			return tx.deleteObjects(ctx, userID, shas)
+			return tx.DeleteObjects(ctx, userID, shas)
 		})
 		if err != nil {
 			m.logger.Error("failed to delete unused app state; trying again later", "err", err)
@@ -438,34 +487,32 @@ func (m *Module) deleteUnused(ctx context.Context, userID string) {
 
 // sweep repeats what failed earlier, drops expired writes, and deletes contents that nothing uses.
 func (m *Module) sweep(ctx context.Context) error {
-	if err := m.prepare(ctx); err != nil {
+	if err := m.Prepare(ctx); err != nil {
 		return err
 	}
 	if err := m.retryRecords(ctx); err != nil {
 		m.logger.Error("failed to catch up with app state deletions; trying again later", "err", err)
 	}
 	now := m.now().UnixMicro()
-	expired, err := m.store.expiredWrites(ctx, now)
+	expired, err := m.store.ExpiredWrites(ctx, now)
 	if err != nil {
 		return err
 	}
 	for _, w := range expired {
-		if err := m.store.locked(ctx, w.userID, func(tx tx) error {
-			// Unless it was extended meanwhile.
-			_, err := tx.exec(ctx, `DELETE FROM app_state_writes WHERE id = ? AND expires_at <= ?`, w.id, now)
-			return err
+		if err := m.store.Locked(ctx, w.UserID, func(tx Tx) error {
+			return tx.DeleteExpiredWrite(ctx, w.ID, now)
 		}); err != nil {
 			return fmt.Errorf("drop expired write: %w", err)
 		}
 	}
-	users, err := m.store.usersWithUnusedObjects(ctx)
+	users, err := m.store.UsersWithUnusedObjects(ctx)
 	if err != nil {
 		return err
 	}
 	for _, userID := range users {
 		m.deleteUnused(ctx, userID)
 	}
-	return m.storage.removeStale()
+	return m.files.RemoveStale(writeTTL)
 }
 
 // Start cleans up now and then until Close.
@@ -495,11 +542,11 @@ func (m *Module) Start() {
 
 // checkFiles applies the path rules of app_state.proto and the limits. It
 // returns the files sorted by path, and their total size.
-func checkFiles(in []*combinev1.AppStateFile, l Limits) ([]file, int64, error) {
+func checkFiles(in []*combinev1.AppStateFile, l Limits) ([]File, int64, error) {
 	if len(in) > l.SnapshotFiles {
 		return nil, 0, tooLarge("a snapshot can have at most %d files, not %d", l.SnapshotFiles, len(in))
 	}
-	files := make([]file, 0, len(in))
+	files := make([]File, 0, len(in))
 	sizes := make(map[string]int64)
 	var total int64
 	for _, f := range in {
@@ -507,7 +554,7 @@ func checkFiles(in []*combinev1.AppStateFile, l Limits) ([]file, int64, error) {
 		if problem := pathProblem(p); problem != "" {
 			return nil, 0, invalidState("the path %q %s", p, problem)
 		}
-		if !isSHA256(sha) {
+		if !IsSHA256(sha) {
 			return nil, 0, invalidState("the sha256 of %q must be 64 lowercase hex characters", p)
 		}
 		if size < 0 {
@@ -522,12 +569,12 @@ func checkFiles(in []*combinev1.AppStateFile, l Limits) ([]file, int64, error) {
 			return nil, 0, tooLarge("a snapshot can have at most %d bytes", l.SnapshotBytes)
 		}
 		total += size
-		files = append(files, file{p, sha, size})
+		files = append(files, File{p, sha, size})
 	}
-	slices.SortFunc(files, func(a, b file) int { return cmp.Compare(a.path, b.path) })
+	slices.SortFunc(files, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
 	for i := 1; i < len(files); i++ {
-		if files[i].path == files[i-1].path {
-			return nil, 0, invalidState("the path %q is there twice", files[i].path)
+		if files[i].Path == files[i-1].Path {
+			return nil, 0, invalidState("the path %q is there twice", files[i].Path)
 		}
 	}
 	return files, total, nil
@@ -550,22 +597,22 @@ func pathProblem(p string) string {
 	return ""
 }
 
-func fingerprint(slotID string, revision int64, files []file) string {
+func fingerprint(slotID string, revision int64, files []File) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%q %d\n", slotID, revision)
 	for _, f := range files {
-		fmt.Fprintf(h, "%q %s %d\n", f.path, f.sha256, f.size)
+		fmt.Fprintf(h, "%q %s %d\n", f.Path, f.SHA256, f.Size)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (s *snapshot) proto() *combinev1.AppStateSnapshot {
+func (s *Snapshot) proto() *combinev1.AppStateSnapshot {
 	out := &combinev1.AppStateSnapshot{
-		Id: s.id, SlotId: s.slotID, Revision: s.revision, BaseRevision: s.baseRevision, Conflict: s.revision == 0,
-		CreatedAt: timestamppb.New(time.UnixMicro(s.createdAt)),
+		Id: s.ID, SlotId: s.SlotID, Revision: s.Revision, BaseRevision: s.BaseRevision, Conflict: s.Revision == 0,
+		CreatedAt: timestamppb.New(time.UnixMicro(s.CreatedAt)),
 	}
-	for _, f := range s.files {
-		out.Files = append(out.Files, &combinev1.AppStateFile{Path: f.path, Sha256: f.sha256, Size: f.size})
+	for _, f := range s.Files {
+		out.Files = append(out.Files, &combinev1.AppStateFile{Path: f.Path, Sha256: f.SHA256, Size: f.Size})
 	}
 	return out
 }

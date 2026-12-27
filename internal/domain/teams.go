@@ -39,6 +39,10 @@ type TeamMember struct {
 type TeamProject struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// LeadAgentIDs are the agents that were Leads of the project at the last sync.
+	// They must never allow anything: ask ProjectLeadDirectory, which uses them
+	// only if Hive confirms them. Nil only in a copy stored before Combine kept them.
+	LeadAgentIDs []string `json:"lead_agent_ids"`
 }
 
 // Team is a team owned by Hive.

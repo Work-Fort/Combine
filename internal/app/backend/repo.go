@@ -171,12 +171,12 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			return err
 		}
 
-		httpClient, err := net.HTTPClient()
+		transport, closeIdle, err := d.network.Transport(net)
 		if err != nil {
 			return err
 		}
-		defer httpClient.CloseIdleConnections()
-		client := lfs.NewClient(ep, httpClient)
+		defer closeIdle()
+		client := lfs.NewClient(ep, transport)
 		if client == nil {
 			d.logger.Warn("failed to create lfs client: unsupported endpoint", "endpoint", endpoint)
 			return nil
@@ -540,10 +540,27 @@ func (d *Backend) SetProjectName(ctx context.Context, repoName, name string) err
 }
 
 // SetProject links repo to a Hive project, or to none if projectID is empty. This
-// changes who has access: package repoproject checks the rights.
+// changes who has access: package repoproject checks the rights. If the merge
+// ceiling limits who may merge, only a person may do it.
 func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID string) error {
 	defer d.cache.Delete(repo.Name)
-	return d.store.SetRepoProject(ctx, repo.ID, projectID)
+	return d.store.Transaction(ctx, func(tx domain.Store) error {
+		// The caller's copy may come from the cache, without the latest ceiling.
+		current, err := tx.GetRepoByID(ctx, repo.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrRepoNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if current.ProjectID == projectID {
+			return nil
+		}
+		if err := checkProjectChange(ctx, current); err != nil {
+			return err
+		}
+		return tx.SetRepoProject(ctx, repo.ID, projectID)
+	})
 }
 
 // Forget drops what is cached about the repository with this name. Call it after a

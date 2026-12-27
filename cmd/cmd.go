@@ -17,7 +17,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/infra/hive"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
 )
 
 // ChainedInitBackendContext chains the root command's PersistentPreRunE
@@ -63,9 +65,11 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
 		UpstreamCACert:       cfg.Upstream.CACert,
+		UpstreamHTTP:         upstreamhttp.Connector{},
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(""),
+		ProjectLeads:         ProjectLeads(cfg, store),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
@@ -74,6 +78,19 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	cmd.SetContext(ctx)
 
 	return nil
+}
+
+func hiveConfig(cfg *config.Config) hive.Config {
+	return hive.Config{URL: cfg.Hive.URL, CertFile: cfg.Hive.Cert, KeyFile: cfg.Hive.Key, CACertFile: cfg.Hive.CACert}
+}
+
+// ProjectLeads returns what asks Hive who the Leads of projects are, or nil if no
+// Hive is configured.
+func ProjectLeads(cfg *config.Config, store domain.TeamDirectoryStore) domain.ProjectLeadDirectory {
+	if cfg.Hive.URL == "" {
+		return nil
+	}
+	return hive.NewLeads(hiveConfig(cfg), store)
 }
 
 // CloseStoreContext closes the store context.

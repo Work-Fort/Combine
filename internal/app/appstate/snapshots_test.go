@@ -1,4 +1,4 @@
-package appstate
+package appstate_test
 
 import (
 	"fmt"
@@ -79,7 +79,7 @@ func TestListSnapshots(t *testing.T) {
 func TestSnapshotPaging(t *testing.T) {
 	onStores(t, func(e *env) {
 		// Equal times, so that the ID has to break ties.
-		e.m.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+		e.m.SetClock(func() time.Time { return time.Unix(1_800_000_000, 0) })
 		g := e.slotOf("ann", "one")
 		for i := range 5 {
 			e.save(g, int64(i), fmt.Sprint("k", i), "a", fmt.Sprint(i), "b", "same", "c", "same")

@@ -1,4 +1,4 @@
-package appstate
+package appstate_test
 
 import (
 	"fmt"
@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
 )
 
 func (e *env) deleteAll(user string) {
@@ -30,7 +32,7 @@ func (e *env) reopen() *env {
 
 func (e *env) sql(query string, args ...any) {
 	e.Helper()
-	if _, err := e.m.store.db.ExecContext(e.Context(), e.m.store.bind(query), args...); err != nil {
+	if _, err := e.tables().ExecContext(e.Context(), query, args...); err != nil {
 		e.Fatal(err)
 	}
 }
@@ -153,7 +155,7 @@ func TestDeleteBreaksOff(t *testing.T) {
 	onStores(t, func(e *env) {
 		for i, finish := range []func(*env){
 			func(e *env) {
-				if err := e.m.sweep(e.Context()); err != nil {
+				if err := e.m.Sweep(e.Context()); err != nil {
 					e.Error(err)
 				}
 			},
@@ -161,8 +163,8 @@ func TestDeleteBreaksOff(t *testing.T) {
 		} {
 			g := e.slotOf("ann", "one")
 			e.save(g, 0, fmt.Sprint("k", i), "a", "one", "b", "two")
-			if err := e.m.store.locked(e.Context(), "ann", func(tx tx) error {
-				_, err := tx.deleteSlots(e.Context(), "ann", "", 1)
+			if err := e.store.Locked(e.Context(), "ann", func(tx appstate.Tx) error {
+				_, err := tx.DeleteSlots(e.Context(), "ann", "", 1)
 				return err
 			}); err != nil {
 				e.Fatal(err)
@@ -171,7 +173,7 @@ func TestDeleteBreaksOff(t *testing.T) {
 			e = e.reopen()
 			finish(e)
 			e.stored(0)
-			if records, _, err := e.m.storage.readRecords(); err != nil || records[g.GetSlotId()] != 1 {
+			if records, _, err := e.files.Records(); err != nil || records[g.GetSlotId()] != 1 {
 				e.Errorf("records = %v (%v)", records, err)
 			}
 		}
@@ -269,7 +271,7 @@ func TestDeleteAllClearsAcceptLabels(t *testing.T) {
 		e.ok("bob", "POST", "invitations/"+inv+"/accept", acceptBody("key", "bob's name for it"), &combinev1.AcceptAppStateInvitationResponse{})
 		count := func() (n int) {
 			e.Helper()
-			if err := e.m.store.db.QueryRowContext(e.Context(), e.m.store.bind(`SELECT COUNT(*) FROM app_state_invitations WHERE accept_label <> ''`)).Scan(&n); err != nil {
+			if err := e.tables().QueryRowContext(e.Context(), `SELECT COUNT(*) FROM app_state_invitations WHERE accept_label <> ''`).Scan(&n); err != nil {
 				e.Fatal(err)
 			}
 			return n
@@ -296,7 +298,7 @@ func TestDeleteAllBothWays(t *testing.T) {
 			var wg sync.WaitGroup
 			for _, user := range []string{"ann", "bob"} {
 				wg.Go(func() {
-					if err := e.m.deleteAll(e.Context(), user); err != nil {
+					if err := e.m.DeleteAll(e.Context(), user); err != nil {
 						e.Errorf("%s: %v", user, err)
 					}
 				})
@@ -319,7 +321,7 @@ func TestRestoredBackup(t *testing.T) {
 		restore := func(e *env) {
 			e.sql(`DELETE FROM app_state_deletions`)
 			b := gone.GetBuild()
-			if err := e.m.store.insertSlot(e.Context(), e.m.store.db, slot{id: gone.GetSlotId(), userID: "ann", projectID: b.GetProjectId(), appID: b.GetAppId(), digest: b.GetBundleDigest(), label: "gone"}); err != nil {
+			if err := e.store.InsertSlot(e.Context(), appstate.Slot{ID: gone.GetSlotId(), UserID: "ann", ProjectID: b.GetProjectId(), AppID: b.GetAppId(), Digest: b.GetBundleDigest(), Label: "gone"}); err != nil {
 				e.Fatal(err)
 			}
 		}
@@ -364,7 +366,7 @@ func TestRestoredBackup(t *testing.T) {
 			e.Fatal(err)
 		}
 		e = e.reopen()
-		if got, _, err := e.m.storage.readRecords(); err != nil || got[gone.GetSlotId()] == 0 {
+		if got, _, err := e.files.Records(); err != nil || got[gone.GetSlotId()] == 0 {
 			e.Errorf("records = %v (%v)", got, err)
 		}
 	})
@@ -382,10 +384,10 @@ func TestRecordsCatchUp(t *testing.T) {
 		if err := os.Rename(away, e.dir); err != nil {
 			e.Fatal(err)
 		}
-		if err := e.m.sweep(e.Context()); err != nil {
+		if err := e.m.Sweep(e.Context()); err != nil {
 			e.Error(err)
 		}
-		if got, _, err := e.m.storage.readRecords(); err != nil || got[g.GetSlotId()] == 0 {
+		if got, _, err := e.files.Records(); err != nil || got[g.GetSlotId()] == 0 {
 			e.Errorf("records = %v (%v)", got, err)
 		}
 	})

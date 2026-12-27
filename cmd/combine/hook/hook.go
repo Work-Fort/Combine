@@ -240,7 +240,7 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos")})
+	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos"), Leads: cmd.ProjectLeads(cfg, domain.StoreFromContext(ctx))})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return false, err
@@ -265,7 +265,12 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 	caller.Human = os.Getenv("COMBINE_AUTH_HUMAN") == "true"
 
 	for _, opt := range opts {
-		if !pol.AllowsRef(caller, repoName, opt.RefName) {
+		allowed, err := pol.DecideRef(caller, repoName, opt.RefName)
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot decide whether %q may push %s to %s: %v\n", username, opt.RefName, repoName, err)
+			return false, fmt.Errorf("policy undecided on push to %s: %w", opt.RefName, err)
+		}
+		if !allowed {
 			if repoID := pushedRepoID(); repoID != 0 && len(opts) == 1 &&
 				provisioning.IsFirstPush([]provisioning.RefChange{{Ref: opt.RefName, Old: opt.OldSha, New: opt.NewSha}}) &&
 				provisioning.PushesFromContext(ctx).MayStart(ctx, id, repoID) {
@@ -311,9 +316,9 @@ func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName s
 // push could get past the policy: start it, rename the repository meanwhile, and
 // the hook would find no policy under the old name.
 func enforceMergeCeiling(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
-	person := os.Getenv(hooks.PersonEnv) == "true"
+	caller := domain.HookCallerFrom(os.Getenv)
 	for _, opt := range opts {
-		if err := be.CheckPush(ctx, repoName, opt.RefName, person); err != nil {
+		if err := be.CheckPush(ctx, repoName, opt.RefName, caller); err != nil {
 			fmt.Fprintf(stderr, "merge policy: cannot push %s to %s: %v\n", opt.RefName, repoName, err)
 			return fmt.Errorf("merge policy refused push to %s: %w", opt.RefName, err)
 		}

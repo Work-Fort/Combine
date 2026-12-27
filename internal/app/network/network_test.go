@@ -17,6 +17,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/internal/infra/upstreamhttp"
 )
 
 func clearProxyEnv(t *testing.T) {
@@ -37,6 +38,7 @@ func newService(t *testing.T, cfg Config) (*Service, *bytes.Buffer) {
 	t.Cleanup(func() { _ = st.Close() })
 	var logs bytes.Buffer
 	cfg.DataDir = t.TempDir()
+	cfg.HTTP = upstreamhttp.Connector{}
 	return New(st, cfg, log.New(&logs)), &logs
 }
 

@@ -519,6 +519,14 @@ func TestPreviewAudience(t *testing.T) {
 			t.Errorf("fort = %v", fort)
 		}
 	})
+	t.Run("Leads may merge", func(t *testing.T) {
+		e := newProvisioningEnv(t, teamRule, flow, `{"id": "project-lead-access", "principals": ["*"], "grants": [
+			{"permission": "combine:pr:merge", "scope": {"repo": "self:lead"}}]}`)
+		a := e.previewed(nil)
+		if blockedCodes(a) != "" || a.GetAudience().GetHumanCount() != 9 || a.GetAudience().GetAgentCount() != 2 {
+			t.Errorf("answer = %v", a)
+		}
+	})
 	t.Run("the team can't read", func(t *testing.T) {
 		e := newProvisioningEnv(t, `{"principals": ["*"], "grants": [{"permission": "combine:repo:create", "scope": {"repo": "self"}}]}`, flow)
 		if resp := e.previewed(nil); blockedCodes(resp) != "audience_unsupported@requested_audience" {

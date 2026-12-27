@@ -31,28 +31,31 @@ func TestMergeCeilingCheck(t *testing.T) {
 	type call struct {
 		change       BranchChange
 		person, main bool
+		lead         error
 	}
 	// What each ceiling allows; everything else is refused.
 	all := []call{}
 	for _, ch := range []BranchChange{merge, push, publish} {
 		for _, person := range []bool{true, false} {
 			for _, main := range []bool{true, false} {
-				all = append(all, call{ch, person, main})
+				for _, lead := range []error{nil, ErrNotProjectLead, ErrProjectLeadsUnavailable} {
+					all = append(all, call{ch, person, main, lead})
+				}
 			}
 		}
 	}
-	feature := map[call]bool{{push, true, false}: true, {push, false, false}: true}
+	feature := func(c call) bool { return c.change == push && !c.main }
 	for c, allowed := range map[MergeCeiling]func(call) bool{
 		MergeCeilingUnset:    func(call) bool { return true },
-		MergeCeilingLead:     func(call) bool { return true },
+		MergeCeilingLead:     func(c call) bool { return c.person || !c.main || c.lead == nil },
 		MergeCeilingHuman:    func(c call) bool { return c.person || !c.main },
-		MergeCeilingUpstream: func(c call) bool { return feature[c] },
-		4:                    func(c call) bool { return feature[c] },
-		-1:                   func(c call) bool { return feature[c] },
+		MergeCeilingUpstream: func(c call) bool { return feature(c) },
+		4:                    func(c call) bool { return feature(c) },
+		-1:                   func(c call) bool { return feature(c) },
 	} {
 		for _, in := range all {
-			err := c.Check(in.change, in.person, func() bool { return in.main })
-			if (err == nil) != allowed(in) || err != nil && !errors.Is(err, ErrMergeCeiling) {
+			err := c.Check(in.change, in.person, func() bool { return in.main }, func() error { return in.lead })
+			if (err == nil) != allowed(in) || err != nil && errors.Is(err, ErrMergeCeiling) == (c == MergeCeilingLead && in.lead == ErrProjectLeadsUnavailable) {
 				t.Errorf("ceiling %d, %+v = %v", c, in, err)
 			}
 		}

@@ -1,4 +1,4 @@
-package appstate
+package appstate_test
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
 )
 
 func build(project, app, digest string) *combinev1.AppStateBuild {
@@ -223,7 +225,7 @@ func TestShareRefusals(t *testing.T) {
 		snap := e.save(g, 0, "k1", "a", "x")
 		path := "snapshots/" + snap.GetId() + "/share"
 		e.rights["dan"] = map[string]bool{}
-		many := make([]string, maxRecipients+1)
+		many := make([]string, appstate.MaxRecipients+1)
 		for i := range many {
 			many[i] = fmt.Sprint("user", i)
 		}
@@ -253,7 +255,7 @@ func TestShareRefusals(t *testing.T) {
 		}
 
 		// The sender can shorten the time, not extend it. Sharing again renews.
-		short := e.m.now().Add(time.Hour)
+		short := e.m.Clock()().Add(time.Hour)
 		for _, c := range []struct{ ask, want time.Time }{{short, short}, {short.Add(1000 * time.Hour), time.Time{}}} {
 			var resp combinev1.ShareAppStateSnapshotResponse
 			e.ok("ann", "POST", path, encode(&combinev1.ShareAppStateSnapshotRequest{RecipientUserIds: []string{"bob"}, ExpiresAt: timestamppb.New(c.ask)}), &resp)
@@ -294,7 +296,7 @@ func TestAcceptThatFails(t *testing.T) {
 		e.rights["bob"]["prj_1"] = true
 		e.stored(2)
 
-		object := e.m.storage.objectPath("ann", sum("other"))
+		object := e.object("ann", sum("other"))
 		if err := os.WriteFile(object, []byte("wrong"), 0o600); err != nil {
 			e.Fatal(err)
 		}
@@ -305,14 +307,14 @@ func TestAcceptThatFails(t *testing.T) {
 		}
 
 		// Access and space can go while the files are copied, too.
-		access := e.m.access
+		access := e.m.Access()
 		calls := 0
-		e.m.access = accessFunc(func() (bool, error) { calls++; return calls == 1, nil })
+		e.m.SetAccess(accessFunc(func() (bool, error) { calls++; return calls == 1, nil }))
 		fails(404, "not_found")
 		if calls != 2 {
 			e.Errorf("access was checked %d times, want 2", calls)
 		}
-		e.m.access = access
+		e.m.SetAccess(access)
 		e.stored(2)
 
 		e.content(grantFor("bob", e.accept("bob", inv.GetId(), "key")), "other")
@@ -351,8 +353,8 @@ func TestCloseInvitations(t *testing.T) {
 		closed(withdrawn)
 
 		expired := e.share("ann", snap.GetId(), "bob")[0].GetId()
-		now := e.m.now
-		e.m.now = func() time.Time { return now().Add(e.limits.InvitationTTL + time.Hour) }
+		now := e.m.Clock()
+		e.m.SetClock(func() time.Time { return now().Add(e.limits.InvitationTTL + time.Hour) })
 		closed(expired)
 
 		for state, want := range map[string]string{"declined": declined, "withdrawn": withdrawn, "expired": expired, "pending": "", "accepted": ""} {
@@ -428,8 +430,8 @@ func TestKeepSharedSnapshots(t *testing.T) {
 
 		// An expired one keeps nothing.
 		e.share("ann", e.load(g).GetId(), "cat")
-		now := e.m.now
-		e.m.now = func() time.Time { return now().Add(e.limits.InvitationTTL + time.Hour) }
+		now := e.m.Clock()
+		e.m.SetClock(func() time.Time { return now().Add(e.limits.InvitationTTL + time.Hour) })
 		e.save(g, 6, "k6", "a", "later6")
 		e.save(g, 7, "k7", "a", "later7")
 		e.stored(2 + 1)

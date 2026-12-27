@@ -2,7 +2,6 @@ package policy
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -14,7 +13,7 @@ import (
 )
 
 // This file decides about grants that depend on the repository: those for the
-// caller's own repositories (scopeSelf), and those for every branch but the
+// caller's own repositories (scopeSelf; leads.go has those for Leads), and those for every branch but the
 // default one (branchNotDefault).
 //
 // A repository is a caller's own if it has a Hive project and the caller is in
@@ -49,6 +48,7 @@ type Repos struct {
 
 	mu       sync.Mutex
 	projects map[string]string
+	failed   map[string]error
 	defaults map[string]string
 	linked   []string
 	listed   bool
@@ -56,13 +56,19 @@ type Repos struct {
 
 // NewRepos returns a Repos for the repositories of store, whose files are in dir.
 func NewRepos(ctx context.Context, store RepoReader, dir string) *Repos {
-	return &Repos{ctx: ctx, store: store, dir: dir, projects: map[string]string{}, defaults: map[string]string{}}
+	return &Repos{ctx: ctx, store: store, dir: dir, projects: map[string]string{}, failed: map[string]error{}, defaults: map[string]string{}}
 }
 
 // project returns the ID of the Hive project of a repository, or "".
 func (r *Repos) project(name string) string {
+	id, _ := r.lookUpProject(name)
+	return id
+}
+
+// lookUpProject is project, but it returns an error if the project can't be read.
+func (r *Repos) lookUpProject(name string) (string, error) {
 	if r == nil || name == "" {
-		return ""
+		return "", nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -72,12 +78,13 @@ func (r *Repos) project(name string) string {
 		switch {
 		case err == nil:
 			id = repo.ProjectID
-		case !errors.Is(err, domain.ErrRepoNotFound) && !errors.Is(err, domain.ErrNotFound):
+		case !errNoRepo(err):
 			log.Error("cannot read the project of a repository, so its team gets no access", "repo", name, "err", err)
+			r.failed[name] = err
 		}
 		r.projects[name] = id
 	}
-	return id
+	return id, r.failed[name]
 }
 
 // linkedProjects returns the IDs of all projects that have a repository.
@@ -166,14 +173,29 @@ func (p *Policy) withDefaultBranch(t target) target {
 	return t
 }
 
-// covers reports whether h applies to c, one of its principals.
-func (p *Policy) covers(h hit, c Caller) bool { return !h.own || p.owns(c, h.capability, h.target) }
+// covers reports whether h applies to c, one of its principals. Only a grant for
+// Leads can be unknown.
+func (p *Policy) covers(h hit, c Caller) answer {
+	switch {
+	case h.own && !p.owns(c, h.capability, h.target):
+		return no
+	case h.lead:
+		return p.isLead(c, h.capability, h.target)
+	}
+	return yes
+}
 
 // ownOnly reports whether a grant with these scopes gives capability only on the
 // caller's own repositories or projects.
 func ownOnly(capability string, scopes ...map[string]string) bool {
 	return capability == CapRepoCreate ||
 		slices.ContainsFunc(scopes, func(s map[string]string) bool { return s[scopeRepo] == scopeSelf })
+}
+
+// callerBound reports whether it depends on the caller what a grant with these
+// scopes is for.
+func callerBound(capability string, scopes ...map[string]string) bool {
+	return ownOnly(capability, scopes...) || leadOnly(scopes...)
 }
 
 // isOwn reports whether t is the caller's own.
@@ -193,8 +215,11 @@ func (p *pattern) onBranch(t target) bool {
 
 // onRepo reports whether p, a repository pattern, matches the repository of t.
 func (p *pattern) onRepo(t target) bool {
-	if p.text == scopeSelf {
+	switch p.text {
+	case scopeSelf:
 		return t.isOwn()
+	case scopeLead:
+		return t.assumeOwn || t.assumeLead
 	}
 	return p.Match(t.repo)
 }
@@ -217,14 +242,14 @@ func (p *Policy) MaySetProject(c Caller, repo, projectID string) bool {
 }
 
 // dependsOnOwner reports whether rules or bundle assignments of p give something
-// only to the team that owns a repository or project.
+// only to the team that owns a repository or project, or to its Leads.
 func (p *Policy) dependsOnOwner() bool {
 	for r := range p.plainRules() {
-		if r.Repo == scopeSelf || slices.Contains(r.Capabilities, CapRepoCreate) {
+		if isCallerScope(r.Repo) || slices.Contains(r.Capabilities, CapRepoCreate) {
 			return true
 		}
 	}
 	return slices.ContainsFunc(p.BundleAssignments, func(a BundleAssignment) bool {
-		return ownOnly("", a.Scope) || slices.ContainsFunc(p.bundles.rights(a), func(r right) bool { return r.ownRepos() })
+		return callerBound("", a.Scope) || slices.ContainsFunc(p.bundles.rights(a), func(r right) bool { return r.ownRepos() })
 	})
 }

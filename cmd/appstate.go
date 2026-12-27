@@ -17,6 +17,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/appstate"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/database"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/folder"
+	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/httpapi"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -30,19 +33,29 @@ import (
 // startAppState opens the module for app state and adds its API, health check and
 // metrics to the returned context. This file is all that connects it to Combine.
 func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, set *settings.Service, users userNames, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
+	store, err := database.Open(ctx, cfg.DB.DataSource)
+	if err != nil {
+		return ctx, nil, fmt.Errorf("appstate: %w", err)
+	}
 	m, err := appstate.Open(ctx, appstate.Options{
-		DSN:            cfg.DB.DataSource,
-		Dir:            cfg.AppStateDir(),
+		Store:  store,
+		Files:  folder.New(cfg.AppStateDir(), logger),
+		Access: buildAccess{appaccess.FromContext(ctx), builds},
+		Name:   users.name,
+		Limits: appStateLimits(set),
+		Logger: logger,
+	})
+	if err != nil {
+		return ctx, nil, err
+	}
+	handler, err := httpapi.New(m, httpapi.Options{
 		User:           signedInUser,
 		Gateway:        appGateway(appaccess.FromContext(ctx)),
-		Access:         buildAccess{appaccess.FromContext(ctx), builds},
-		Name:           users.name,
-		Limits:         appStateLimits(set),
 		TrustedOrigins: cfg.HTTP.CORS.AllowedOrigins,
 		Logger:         logger,
 	})
 	if err != nil {
-		return ctx, nil, err
+		return ctx, nil, errors.Join(err, m.Close())
 	}
 	checks.Register("app-state", func(context.Context) health.Result {
 		if problem := m.StorageProblem(); problem != "" {
@@ -53,7 +66,7 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 	})
 	m.Start()
 	ctx = stats.WithAppState(ctx, m)
-	return web.WithModule(ctx, appstate.PathPrefix, m.Handler()), m, nil
+	return web.WithModule(ctx, httpapi.PathPrefix, handler), m, nil
 }
 
 // appStateLimits reads the limits from Combine's settings, in the database.
@@ -251,5 +264,15 @@ func NewAppStateCmd() *cobra.Command {
 func offlineAppState(c *cobra.Command) appstate.Offline {
 	cfg := config.FromContext(c.Context())
 	logger := log.FromContext(c.Context())
-	return appstate.Offline{DSN: cfg.DB.DataSource, Dir: cfg.AppStateDir(), Logger: logger}
+	return appstate.Offline{
+		OpenStore: func(ctx context.Context) (appstate.Store, error) {
+			store, err := database.Open(ctx, cfg.DB.DataSource)
+			if err != nil {
+				return nil, err
+			}
+			return store, nil
+		},
+		Files:  folder.New(cfg.AppStateDir(), logger),
+		Logger: logger,
+	}
 }

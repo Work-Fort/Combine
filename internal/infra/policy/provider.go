@@ -37,10 +37,12 @@ type Snapshot struct {
 	Bundles *Bundles
 	// Repos is what Policy looks up repositories in.
 	Repos *Repos
+	// leads is what Policy asks who is a Lead.
+	leads *leadCheck
 }
 
-func (s Snapshot) with(t *Teams, b *Bundles, r *Repos) Snapshot {
-	s.Teams, s.Bundles, s.Repos = t, b, r
+func (s Snapshot) with(t *Teams, b *Bundles, r *Repos, l *leadCheck) Snapshot {
+	s.Teams, s.Bundles, s.Repos, s.leads = t, b, r, l
 	s.Policy = s.Attach(s.Policy)
 	return s
 }
@@ -48,7 +50,7 @@ func (s Snapshot) with(t *Teams, b *Bundles, r *Repos) Snapshot {
 // Attach returns a copy of p, such as a draft, that is evaluated against the
 // teams, bundles and repositories of s.
 func (s Snapshot) Attach(p *Policy) *Policy {
-	return p.WithTeams(s.Teams).WithBundles(s.Bundles).WithRepos(s.Repos)
+	return p.WithTeams(s.Teams).WithBundles(s.Bundles).WithRepos(s.Repos).withLeads(s.leads)
 }
 
 // Store is the persistence that policy evaluation reads.
@@ -76,7 +78,8 @@ func Resolve(ctx context.Context, store Store, file func() (*Policy, error), boo
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return snap.with(teams, bundles, NewRepos(ctx, store, bootstrap.RepoDir)), nil
+	repos := NewRepos(ctx, store, bootstrap.RepoDir)
+	return snap.with(teams, bundles, repos, newLeadCheck(repos, bootstrap)), nil
 }
 
 func resolvePolicy(ctx context.Context, store domain.PolicyStore, file func() (*Policy, error), bootstrap Bootstrap) (Snapshot, error) {
@@ -144,7 +147,8 @@ func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.policySnapshot(ctx).with(p.currentTeams(ctx), p.currentBundles(ctx), NewRepos(ctx, p.store, p.bootstrap.RepoDir))
+	repos := NewRepos(ctx, p.store, p.bootstrap.RepoDir)
+	return p.policySnapshot(ctx).with(p.currentTeams(ctx), p.currentBundles(ctx), repos, newLeadCheck(repos, p.bootstrap))
 }
 
 // currentTeams keeps the last copy if the database cannot be read; the copy

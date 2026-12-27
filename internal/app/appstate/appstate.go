@@ -7,6 +7,10 @@
 // Combine, and is imported only by cmd, which connects the two.
 // TestModuleIsSeparate checks that.
 //
+// This package has the rules, and the ports to what does I/O. The folder adapters
+// implements them: database has the tables, folder the files, and httpapi serves
+// the API.
+//
 // The messages, path rules and error codes are in workfort/combine/v1.
 package appstate
 
@@ -14,8 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"os"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,40 +32,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// PathPrefix is where the API is served.
-const PathPrefix = "/combine/v1/app-state/"
-
-// Error codes of AppStateError that are not in workfort/combine/v1/app_state.proto.
-const (
-	codeNotFound           = "not_found"
-	codeInvalidRequest     = "invalid_request"
-	codeForbidden          = "forbidden"
-	codeStorageUnavailable = "storage_unavailable"
-	codeInternal           = "internal"
-)
-
 const (
 	defaultPageSize = 50
 	maxPageSize     = 200
 	maxLabelLength  = 100 // characters
 	maxIDLength     = 200 // bytes
 )
-
-// apiError is a refusal that the caller gets to see.
-type apiError struct {
-	status  int
-	code    string
-	message string
-}
-
-func (e *apiError) Error() string { return e.code + ": " + e.message }
-
-// errNotFound never says whether the thing exists.
-var errNotFound = &apiError{http.StatusNotFound, codeNotFound, "not found"}
-
-func invalid(format string, args ...any) error {
-	return &apiError{http.StatusBadRequest, codeInvalidRequest, fmt.Sprintf(format, args...)}
-}
 
 // Access decides who may use which build.
 type Access interface {
@@ -73,18 +48,9 @@ type Access interface {
 
 // Options configures the module.
 type Options struct {
-	// DSN is a postgres:// URL or an SQLite DSN. The module opens its own
-	// connections.
-	DSN string
-	// Dir is the storage folder. It must exist, because it can be a volume of
-	// its own: creating it would hide that the volume is missing.
-	Dir string
-	// User returns the immutable user ID of the person who signed in, or
-	// false if the credentials do not prove that a person is calling.
-	User func(*http.Request) (string, bool)
-	// Gateway reports whether the app gateway is calling, which may load and
-	// write the slot of a user it names. If nil, nobody may.
-	Gateway func(*http.Request) bool
+	// Store has the tables. The module closes it.
+	Store Store
+	Files Files
 	// Access may be nil: then nobody may use any build.
 	Access Access
 	// Name returns the name of a user to show to other users, or "" if it is not
@@ -92,66 +58,54 @@ type Options struct {
 	Name func(ctx context.Context, userID string) (string, error)
 	// Limits returns the limits that apply now.
 	Limits func(context.Context) (Limits, error)
-	// TrustedOrigins are web origins, besides the API's own, whose pages may
-	// change app state.
-	TrustedOrigins []string
-	Logger         *log.Logger
+	Logger *log.Logger
 }
 
-// Module is the running module.
+// Module is the running module. Its methods for a user take the ID of who signed
+// in, and those for the app gateway check the grant each time.
 type Module struct {
-	store   *store
-	storage *storage
-	access  Access
-	user    func(*http.Request) (string, bool)
-	gateway func(*http.Request) bool
-	name    func(ctx context.Context, userID string) (string, error)
-	limits  func(context.Context) (Limits, error)
-	csrf    *http.CrossOriginProtection
-	logger  *log.Logger
-	now     func() time.Time
-	stop    func() // ends what Start began
+	store  Store
+	files  Files
+	access Access
+	name   func(ctx context.Context, userID string) (string, error)
+	limits func(context.Context) (Limits, error)
+	logger *log.Logger
+	now    func() time.Time
+	stop   func() // ends what Start began
 
 	mu        sync.Mutex
 	receiving map[string]chan struct{} // files being received, closed when done
 
 	recordsMu     sync.Mutex
-	prepared      atomic.Bool // see prepare
+	prepared      atomic.Bool // see Prepare
 	recordsBehind bool        // the file of deletions lacks some
-	folder        *os.File    // the storage folder, locked
+	lock          io.Closer   // of the files
 }
 
-// Open migrates the module's tables. An unusable storage folder is not an
-// error: it is logged, StorageProblem reports it, and new state is refused.
+// Open starts the module, and closes the store if it fails. Unusable files are not
+// an error: that is logged, StorageProblem reports it, and new state is refused.
 func Open(ctx context.Context, opts Options) (*Module, error) {
-	if opts.User == nil || opts.Limits == nil || opts.Logger == nil {
-		return nil, errors.New("appstate: User, Limits and Logger are required")
+	if opts.Store == nil || opts.Files == nil || opts.Limits == nil || opts.Logger == nil {
+		err := errors.New("appstate: Store, Files, Limits and Logger are required")
+		if opts.Store != nil {
+			err = errors.Join(err, opts.Store.Close())
+		}
+		return nil, err
 	}
 	m := &Module{
-		storage: &storage{dir: opts.Dir, recheck: storageRecheck, logger: opts.Logger},
-		access:  opts.Access,
-		user:    opts.User,
-		gateway: opts.Gateway,
-		name:    opts.Name,
-		limits:  opts.Limits,
-		csrf:    http.NewCrossOriginProtection(),
-		logger:  opts.Logger,
-		now:     time.Now,
-		stop:    func() {},
+		store:  opts.Store,
+		files:  opts.Files,
+		access: opts.Access,
+		name:   opts.Name,
+		limits: opts.Limits,
+		logger: opts.Logger,
+		now:    time.Now,
+		stop:   func() {},
 
 		receiving: make(map[string]chan struct{}),
 	}
-	for _, origin := range opts.TrustedOrigins {
-		if err := m.csrf.AddTrustedOrigin(origin); err != nil {
-			opts.Logger.Warn("not trusting a web origin to change app state", "origin", origin, "err", err)
-		}
-	}
-	var err error
-	if m.store, err = openStore(ctx, opts.DSN); err != nil {
-		return nil, fmt.Errorf("appstate: %w", err)
-	}
-	m.storage.problem()
-	if err := m.prepare(ctx); errors.Is(err, errStorage) {
+	m.files.Problem()
+	if err := m.Prepare(ctx); errors.Is(err, errStorage) {
 		opts.Logger.Error("no app state is served until its folder can be read, because it says what was deleted", "err", err)
 	} else if err != nil {
 		return nil, errors.Join(fmt.Errorf("appstate: %w", err), m.Close())
@@ -159,24 +113,25 @@ func Open(ctx context.Context, opts Options) (*Module, error) {
 	return m, nil
 }
 
-// Close stops cleaning up and closes the module's database connections.
+// Close stops cleaning up and closes the store.
 func (m *Module) Close() error {
 	m.stop()
-	err := m.store.close()
+	err := m.store.Close()
 	m.recordsMu.Lock()
 	defer m.recordsMu.Unlock()
-	if m.folder != nil {
-		err = errors.Join(err, m.folder.Close())
-		m.folder = nil
+	if m.lock != nil {
+		err = errors.Join(err, m.lock.Close())
+		m.lock = nil
 	}
 	return err
 }
 
 // StorageProblem says in plain words why new state is refused, or returns "". The
 // text is safe to show without authentication.
-func (m *Module) StorageProblem() string { return m.storage.problem() }
+func (m *Module) StorageProblem() string { return m.files.Problem() }
 
-func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.ListAppStateSlotsRequest) (*combinev1.ListAppStateSlotsResponse, error) {
+// ListSlots lists the slots of a user.
+func (m *Module) ListSlots(ctx context.Context, userID string, req *combinev1.ListAppStateSlotsRequest) (*combinev1.ListAppStateSlotsResponse, error) {
 	if req.GetAppId() != "" && req.GetProjectId() == "" {
 		return nil, invalid("app_id needs project_id")
 	}
@@ -199,15 +154,15 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 	}
 
 	// One more than the page tells whether there is another.
-	slots, err := m.store.listSlots(ctx, slotFilter{
-		userID:     userID,
-		projectID:  req.GetProjectId(),
-		appID:      req.GetAppId(),
-		digest:     req.GetBundleDigest(),
-		labelQuery: strings.ToLower(req.GetLabelQuery()),
-		conflicts:  req.GetConflictsOnly(),
-		after:      after,
-		limit:      size + 1,
+	slots, err := m.store.ListSlots(ctx, SlotFilter{
+		UserID:     userID,
+		ProjectID:  req.GetProjectId(),
+		AppID:      req.GetAppId(),
+		Digest:     req.GetBundleDigest(),
+		LabelQuery: strings.ToLower(req.GetLabelQuery()),
+		Conflicts:  req.GetConflictsOnly(),
+		After:      after,
+		Limit:      size + 1,
 	})
 	if err != nil {
 		return nil, err
@@ -216,7 +171,7 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 	if len(slots) > size {
 		slots = slots[:size]
 		last := slots[size-1]
-		resp.NextPageToken = pagePosition{last.updatedAt, last.id}.token()
+		resp.NextPageToken = Position{last.UpdatedAt, last.ID}.token()
 	}
 	for _, s := range slots {
 		resp.Slots = append(resp.Slots, s.proto())
@@ -225,7 +180,7 @@ func (m *Module) listSlots(ctx context.Context, userID string, req *combinev1.Li
 }
 
 // page checks the paging fields of a request.
-func page(pageSize int32, token string) (size int, after *pagePosition, err error) {
+func page(pageSize int32, token string) (size int, after *Position, err error) {
 	size = int(pageSize)
 	switch {
 	case size < 0:
@@ -251,13 +206,14 @@ func checkBuild(field string, build *combinev1.AppStateBuild) error {
 			return invalid("%s.%s is missing or not valid", field, f.name)
 		}
 	}
-	if !isSHA256(build.GetBundleDigest()) {
+	if !IsSHA256(build.GetBundleDigest()) {
 		return invalid("%s.bundle_digest must be 64 lowercase hex characters", field)
 	}
 	return nil
 }
 
-func (m *Module) createSlot(ctx context.Context, userID string, req *combinev1.CreateAppStateSlotRequest) (*combinev1.AppStateSlot, error) {
+// CreateSlot creates an empty slot for a build that the user may use.
+func (m *Module) CreateSlot(ctx context.Context, userID string, req *combinev1.CreateAppStateSlotRequest) (*combinev1.AppStateSlot, error) {
 	build := req.GetBuild()
 	if err := checkBuild("build", build); err != nil {
 		return nil, err
@@ -269,58 +225,59 @@ func (m *Module) createSlot(ctx context.Context, userID string, req *combinev1.C
 	if err := m.mayUse(ctx, userID, build.GetProjectId(), build.GetAppId(), build.GetBundleDigest()); err != nil {
 		return nil, err
 	}
-	if m.storage.problem() != "" {
+	if m.files.Problem() != "" {
 		return nil, errStorage
 	}
 
 	now := m.now().UnixMicro()
-	s := slot{
+	s := Slot{
 		// Only hex digits and hyphens, so an ID also fits in a host name.
-		id:        uuid.NewString(),
-		userID:    userID,
-		projectID: build.GetProjectId(),
-		appID:     build.GetAppId(),
-		digest:    build.GetBundleDigest(),
-		label:     label,
-		createdAt: now,
-		updatedAt: now,
+		ID:        uuid.NewString(),
+		UserID:    userID,
+		ProjectID: build.GetProjectId(),
+		AppID:     build.GetAppId(),
+		Digest:    build.GetBundleDigest(),
+		Label:     label,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
-	if err := m.store.insertSlot(ctx, m.store.db, s); err != nil {
+	if err := m.store.InsertSlot(ctx, s); err != nil {
 		return nil, err
 	}
 	return s.proto(), nil
 }
 
-func (m *Module) renameSlot(ctx context.Context, userID, slotID, label string) (*combinev1.AppStateSlot, error) {
+// RenameSlot renames a slot of the user.
+func (m *Module) RenameSlot(ctx context.Context, userID, slotID, label string) (*combinev1.AppStateSlot, error) {
 	label, err := checkLabel(label)
 	if err != nil {
 		return nil, err
 	}
-	s, err := m.store.renameSlot(ctx, userID, slotID, label, m.now().UnixMicro())
+	s, err := m.store.RenameSlot(ctx, userID, slotID, label, m.now().UnixMicro())
 	if err != nil {
 		return nil, err
 	}
 	return s.proto(), nil
 }
 
-func (s slot) proto() *combinev1.AppStateSlot {
+func (s Slot) proto() *combinev1.AppStateSlot {
 	out := &combinev1.AppStateSlot{
-		Id:              s.id,
-		Build:           &combinev1.AppStateBuild{ProjectId: s.projectID, AppId: s.appID, BundleDigest: s.digest},
-		Label:           s.label,
-		CreatedAt:       timestamppb.New(time.UnixMicro(s.createdAt)),
-		UpdatedAt:       timestamppb.New(time.UnixMicro(s.updatedAt)),
-		CurrentRevision: s.revision,
-		ConflictCount:   s.conflicts,
+		Id:              s.ID,
+		Build:           &combinev1.AppStateBuild{ProjectId: s.ProjectID, AppId: s.AppID, BundleDigest: s.Digest},
+		Label:           s.Label,
+		CreatedAt:       timestamppb.New(time.UnixMicro(s.CreatedAt)),
+		UpdatedAt:       timestamppb.New(time.UnixMicro(s.UpdatedAt)),
+		CurrentRevision: s.Revision,
+		ConflictCount:   s.Conflicts,
 	}
-	if s.originDigest != "" {
+	if s.OriginDigest != "" {
 		out.ForkedFrom = &combinev1.AppStateOrigin{
-			SlotId: s.originSlotID,
-			Build:  &combinev1.AppStateBuild{ProjectId: s.projectID, AppId: s.appID, BundleDigest: s.originDigest},
+			SlotId: s.OriginSlotID,
+			Build:  &combinev1.AppStateBuild{ProjectId: s.ProjectID, AppId: s.AppID, BundleDigest: s.OriginDigest},
 		}
 	}
-	if s.sharedByID != "" {
-		out.SharedBy = &combinev1.AppStateUser{UserId: s.sharedByID, DisplayName: s.sharedByName}
+	if s.SharedByID != "" {
+		out.SharedBy = &combinev1.AppStateUser{UserId: s.SharedByID, DisplayName: s.SharedByName}
 	}
 	return out
 }
@@ -339,6 +296,7 @@ func plainText(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
-func isSHA256(s string) bool {
+// IsSHA256 reports whether s has the form of a SHA-256 in lowercase hex.
+func IsSHA256(s string) bool {
 	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
 }

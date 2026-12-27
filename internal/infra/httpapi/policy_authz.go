@@ -23,10 +23,20 @@ func policyRepoName(repo string) (string, bool) {
 }
 
 func authorize(ctx context.Context, capability, repo, branch string) bool {
+	allowed, err := decide(ctx, capability, repo, branch)
+	return allowed && err == nil
+}
+
+// decide is authorize, but it returns domain.ErrProjectLeadsUnavailable if the
+// answer depends on who is a Lead and nobody can say now.
+func decide(ctx context.Context, capability, repo, branch string) (allowed bool, err error) {
 	repo, ok := policyRepoName(repo)
-	return ok && authorizeBy(ctx, capability, func(pol *policy.Policy, c policy.Caller) bool {
-		return pol.Allows(c, capability, repo, branch)
+	allowed = ok && authorizeBy(ctx, capability, func(pol *policy.Policy, c policy.Caller) bool {
+		var may bool
+		may, err = pol.Decide(c, capability, repo, branch)
+		return may
 	})
+	return allowed, err
 }
 
 // authorizeRef reports whether the caller may write to ref of repo, as
@@ -57,11 +67,22 @@ func authorizeBy(ctx context.Context, capability string, allows func(*policy.Pol
 }
 
 func checkPolicy(w http.ResponseWriter, r *http.Request, capability, repo, branch string) bool {
-	if !authorize(r.Context(), capability, repo, branch) {
+	allowed, err := decide(r.Context(), capability, repo, branch)
+	if err != nil {
+		writeLeadsUnavailable(w, err)
+		return false
+	}
+	if !allowed {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return false
 	}
 	return true
+}
+
+// writeLeadsUnavailable answers a request that depends on who is a Lead while Hive
+// can't be asked.
+func writeLeadsUnavailable(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error(), "code": "unavailable"})
 }
 
 func policyAccessLevel(ctx context.Context, repo string) domain.AccessLevel {
