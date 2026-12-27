@@ -186,6 +186,34 @@ func TestProjectTeamAccess(t *testing.T) {
 	}
 	push("human only", "refs/heads/main", false)
 	push("human only, a branch", "refs/heads/feat/human", true)
+
+	// Lead approves: Hive is asked at each push, whatever the last sync said.
+	if _, err := db.Exec(t.Context(), `UPDATE repos SET merge_ceiling = 1, merge_ceiling_revision = 2 WHERE name = 'app'`); err != nil {
+		t.Fatal(err)
+	}
+	push("not a Lead", "refs/heads/main", false)
+	hive.SetLeads("prj_2", "bot")
+	push("Lead of another project", "refs/heads/main", false)
+	hive.SetLeads("prj_1", "bot")
+	push("Lead", "refs/heads/main", true)
+	hive.Break("{}")
+	push("Lead, Hive broken", "refs/heads/main", false)
+	push("Lead, Hive broken, a branch", "refs/heads/feat/broken", true)
+	hive.Break("")
+	hive.SetLeads("prj_1", "other")
+	push("removed Lead", "refs/heads/main", false)
+	harness.GitAddCommit(t, dir, "mixed.txt", "m\n", "mixed")
+	for transport, x := range map[string][2]any{
+		"https": {bot.https, "https://" + mtlsAddr + "/app.git"},
+		"ssh":   {bot.ssh, "ssh://127.0.0.1:" + sshPort(d.SSHAddr) + "/app.git"},
+	} {
+		if tryGit(t, dir, x[0].([]string), "push", x[1].(string), "HEAD:refs/heads/feat/mixed", "HEAD:refs/heads/main") {
+			t.Errorf("removed Lead pushes main with a branch over %s", transport)
+		}
+		if tryGit(t, dir, nil, "--git-dir="+d.DataDir+"/repos/app.git", "show-ref", "--verify", "refs/heads/feat/mixed") {
+			t.Errorf("a refused push over %s left a branch", transport)
+		}
+	}
 	save(string(doc), "3")
 	hive.SetProjects("eng")
 	hive.SetProjects("ops", "prj_1")

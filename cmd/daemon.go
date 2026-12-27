@@ -231,6 +231,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		SuperAdmins: cfg.BootstrapSuperAdmins,
 		HiveTeams:   cfg.Hive.URL != "",
 		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
+		Leads:       ProjectLeads(cfg, store),
 	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
@@ -403,12 +404,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Hive team sync. Off until a Hive URL is configured.
 	if cfg.Hive.URL != "" {
-		client, err := hive.NewClient(hive.Config{
-			URL:        cfg.Hive.URL,
-			CertFile:   cfg.Hive.Cert,
-			KeyFile:    cfg.Hive.Key,
-			CACertFile: cfg.Hive.CACert,
-		})
+		client, err := hive.NewClient(hiveConfig(cfg))
 		if err != nil {
 			return fmt.Errorf("configure hive team sync: %w", err)
 		}

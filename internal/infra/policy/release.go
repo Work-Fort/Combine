@@ -149,13 +149,14 @@ func fixedStart(pattern string) string {
 	return nodes[0].Text
 }
 
-// ownRepos reports whether r is only for the repositories of the caller's teams.
-func (r right) ownRepos() bool { return slices.Contains(r.repos, scopeSelf) }
+// ownRepos reports whether r is only for the repositories of the caller's teams, or
+// of the projects that the caller leads.
+func (r right) ownRepos() bool { return slices.ContainsFunc(r.repos, isCallerScope) }
 
 // namesRepos reports whether a repository pattern starts with a letter or digit.
-// scopeSelf names no repository.
+// scopeSelf and scopeLead name no repository.
 func namesRepos(pattern string) bool {
-	if pattern == scopeSelf {
+	if isCallerScope(pattern) {
 		return false
 	}
 	start := fixedStart(pattern)
@@ -301,7 +302,7 @@ func (r right) compile() (compiledRight, error) {
 
 // matchesRepo reports whether c may cover repo: any may be someone's own.
 func (c compiledRight) matchesRepo(repo string) bool {
-	return !slices.ContainsFunc(c.repos, func(p *pattern) bool { return p.text != scopeSelf && !p.Match(repo) })
+	return !slices.ContainsFunc(c.repos, func(p *pattern) bool { return !isCallerScope(p.text) && !p.Match(repo) })
 }
 
 // allowsBranch reports whether one pattern of every list satisfies ok.

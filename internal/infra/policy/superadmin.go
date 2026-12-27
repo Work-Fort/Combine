@@ -41,6 +41,8 @@ type Bootstrap struct {
 	// RepoDir has the files of the repositories, for rules that depend on the
 	// default branch. Without it, those match no branch.
 	RepoDir string
+	// Leads asks Hive who the Leads of projects are, for rules with "self:lead".
+	Leads domain.ProjectLeadDirectory
 }
 
 func (b Bootstrap) empty() bool { return len(b.Admins) == 0 && len(b.SuperAdmins) == 0 }
@@ -134,17 +136,29 @@ func (p *Policy) AllowsOutsideBranches(c Caller, repo string) bool {
 // "refs/heads/main". Everything but a branch, also an empty ref, needs
 // AllowsOutsideBranches.
 func (p *Policy) AllowsRef(c Caller, repo, ref string) bool {
+	return p.allows(c, capRepoWrite, refTarget(repo, ref))
+}
+
+// refTarget returns the target of a write to ref.
+func refTarget(repo, ref string) target {
 	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && branch != "" {
-		return p.Allows(c, "repo:write", repo, branch)
+		return target{repo: repo, branch: branch}
 	}
-	return p.AllowsOutsideBranches(c, repo)
+	return target{repo: repo, mode: modeOutsideBranches}
 }
 
 func (p *Policy) allows(c Caller, capability string, t target) bool {
+	return p.decide(c, capability, t) == yes
+}
+
+func (p *Policy) decide(c Caller, capability string, t target) answer {
 	if _, known := KnownCapabilities[capability]; !known || !ScopeAllows(c.Scopes, capability) {
-		return false
+		return no
 	}
-	return !explicitOnly(capability) && p.IsSuperAdmin(c) || p.can(c, capability, t)
+	if !explicitOnly(capability) && p.IsSuperAdmin(c) {
+		return yes
+	}
+	return p.can(c, capability, t)
 }
 
 // AllowsOwner reports whether the policy lets owner, whom a trusted service

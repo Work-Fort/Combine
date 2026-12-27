@@ -125,7 +125,7 @@ func (s *Syncer) sync(ctx context.Context) error {
 	var etag string
 	stored, err := s.store.GetTeamDirectory(ctx)
 	switch {
-	case err == nil && !stored.CheckedAt.IsZero() && !lacksProjects(stored.Teams):
+	case err == nil && !stored.CheckedAt.IsZero() && !incomplete(stored.Teams):
 		etag = stored.ETag
 	case err != nil && !errors.Is(err, domain.ErrInvalidTeamDirectory):
 		return err
@@ -199,10 +199,12 @@ func sharedProjects(teams []domain.Team) []string {
 	return out
 }
 
-// lacksProjects reports whether an older version of Combine stored teams. It
-// left out the projects, so the same ETag must not confirm its copy.
-func lacksProjects(teams []domain.Team) bool {
-	return slices.ContainsFunc(teams, func(t domain.Team) bool { return t.Projects == nil })
+// incomplete reports whether an older version of Combine stored teams. It left
+// out the projects or their Leads, so the same ETag must not confirm its copy.
+func incomplete(teams []domain.Team) bool {
+	return slices.ContainsFunc(teams, func(t domain.Team) bool {
+		return t.Projects == nil || slices.ContainsFunc(t.Projects, func(p domain.TeamProject) bool { return p.LeadAgentIDs == nil })
+	})
 }
 
 // report logs the first failure, then one every warnEvery, the moment team

@@ -25,11 +25,11 @@ func compilePattern(text string) (*pattern, error) {
 const scopeSelf = "self"
 
 // literal reports whether p is the only value that it matches, written without
-// anything special in the pattern syntax, escapes included. scopeSelf and
-// branchNotDefault are not.
+// anything special in the pattern syntax, escapes included. scopeSelf,
+// scopeLead and branchNotDefault are not.
 func (p *pattern) literal() bool {
 	nodes, err := glob.Parse(p.text)
-	return err == nil && p.text != scopeSelf && p.text != branchNotDefault &&
+	return err == nil && !isCallerScope(p.text) && p.text != branchNotDefault &&
 		len(nodes) == 1 && nodes[0].Kind == glob.Text && nodes[0].Text == p.text
 }
 

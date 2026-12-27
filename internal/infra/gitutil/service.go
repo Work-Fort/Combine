@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/infra/hooks"
 )
 
 // Service is a Git service type.
@@ -98,7 +100,7 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 
 	cmd.Args = append(cmd.Args, ".")
 
-	cmd.Env = os.Environ()
+	cmd.Env = hooks.WithoutCaller(os.Environ())
 	if len(scmd.Env) > 0 {
 		cmd.Env = append(cmd.Env, scmd.Env...)
 	}

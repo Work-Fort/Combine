@@ -21,6 +21,19 @@ func CallerIsPerson(ctx context.Context) bool {
 	return ok && id.IsHuman() && id.Subject != "" && !policy.ActiveFromContext(ctx).HasAgent(id.Subject)
 }
 
+// CeilingCaller returns what the credential in ctx proves to a merge ceiling: that
+// a person is calling, or which agent of Hive. Like CallerIsPerson, it ignores what
+// the request says.
+func CeilingCaller(ctx context.Context) domain.CeilingCaller {
+	if CallerIsPerson(ctx) {
+		return domain.CeilingCaller{Person: true}
+	}
+	if id, ok := auth.IdentityFromContext(ctx); ok && id.Principal.Kind == domain.PrincipalAgent {
+		return domain.CeilingCaller{AgentID: id.Principal.ID}
+	}
+	return domain.CeilingCaller{}
+}
+
 // branchWrite is a change to a branch, for checkMergeCeiling.
 type branchWrite struct {
 	change domain.BranchChange
@@ -36,8 +49,11 @@ type branchWrite struct {
 // TestBranchWritersCheckMergeCeiling fails for code that doesn't.
 //
 // It reads the ceiling from the database, because the cache of this process may
-// not have the latest one. If it can't, the change is refused.
-func (d *Backend) checkMergeCeiling(ctx context.Context, name string, w branchWrite, person bool) error {
+// not have the latest one. If it can't, the change is refused. If it needs to know
+// who is a Lead, it asks Hive each time, and returns
+// domain.ErrProjectLeadsUnavailable if it can't. So call it right before the
+// change, also for work that waited in a queue.
+func (d *Backend) checkMergeCeiling(ctx context.Context, name string, w branchWrite, caller domain.CeilingCaller) error {
 	repo, err := d.store.GetRepoByName(ctx, utils.SanitizeRepo(name))
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.ErrRepoNotFound
@@ -45,7 +61,7 @@ func (d *Backend) checkMergeCeiling(ctx context.Context, name string, w branchWr
 	if err != nil {
 		return fmt.Errorf("read merge policy: %w", err)
 	}
-	return repo.MergeCeiling.Check(w.change, person, func() bool {
+	return repo.MergeCeiling.Check(w.change, caller.Person, func() bool {
 		if d.isMainBranch(repo, w.branch) {
 			return true
 		}
@@ -54,6 +70,8 @@ func (d *Backend) checkMergeCeiling(ctx context.Context, name string, w branchWr
 		}
 		def := w.upstreamDefault()
 		return def == "" || def == w.branch
+	}, func() error {
+		return domain.CheckProjectLead(ctx, d.cfg.ProjectLeads, caller.Principal(), repo.ProjectID)
 	})
 }
 
@@ -81,30 +99,27 @@ func (d *Backend) isMainBranch(repo *domain.Repo, branch string) bool {
 // repository in Combine, as far as its merge ceiling goes. MergePullRequest
 // checks it again.
 func (d *Backend) CheckMerge(ctx context.Context, name, target string) error {
-	return d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchMerge, branch: target}, CallerIsPerson(ctx))
+	return d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchMerge, branch: target}, CeilingCaller(ctx))
 }
 
 // CheckPush reports whether a push may change ref, a full name such as
 // "refs/heads/main", as far as the merge ceiling goes. The pre-receive hook calls
 // it for pushes over HTTP and SSH. It runs in a process of its own, so the server
-// tells it whether a person pushes.
-func (d *Backend) CheckPush(ctx context.Context, name, ref string, person bool) error {
+// tells it who pushes.
+func (d *Backend) CheckPush(ctx context.Context, name, ref string, caller domain.CeilingCaller) error {
 	branch, ok := strings.CutPrefix(ref, "refs/heads/")
 	if !ok {
 		return nil
 	}
-	return d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPush, branch: branch}, person)
+	return d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPush, branch: branch}, caller)
 }
 
 // checkUpstreamURLChange refuses to point a repository at another upstream unless
 // a person does it, if its ceiling limits who may merge. The sync would
-// otherwise bring in whatever the caller put there.
+// otherwise bring in whatever the caller put there, without a review. That goes for
+// Leads too: they may merge, but not choose what the main branch follows.
 func checkUpstreamURLChange(ctx context.Context, repo *domain.Repo) error {
-	switch repo.MergeCeiling {
-	case domain.MergeCeilingUnset, domain.MergeCeilingLead:
-		return nil
-	}
-	if CallerIsPerson(ctx) {
+	if repo.MergeCeiling == domain.MergeCeilingUnset || CallerIsPerson(ctx) {
 		return nil
 	}
 	return &domain.MergeCeilingError{Reason: "Only a person may change the upstream of this repository, because of its merge policy."}

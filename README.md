@@ -857,6 +857,29 @@ members of each team the usual rights on their projects. It is also in
   project. Super admins may link to the project of any team.
 - `private` has no effect while a policy is active.
 
+### Extra rights for the Leads of a project
+
+`"repo": "self:lead"` stands for the repositories whose project the calling agent is a
+Lead of. It is a reserved word, not a pattern, and works wherever `"self"` does. Combine
+never adds this rule by itself:
+
+```jsonc
+{"id": "project-lead-access", "principals": ["*"], "grants": [
+  {"permission": "combine:pr:merge", "scope": {"repo": "self:lead"}}
+]}
+```
+
+- It lets a Lead merge, and nothing else: not push to the default branch, publish or
+  administer the repository.
+- Only an agent that Hive lists in `lead_agent_ids` of exactly this project counts,
+  proven by its certificate or by a key that it created. A Lead of another project of
+  the same team doesn't, and neither does a person.
+- Combine asks Hive each time, and never relies on its copy of the teams alone. If
+  Hive can't be reached and no other rule allows the call, the answer is `503` with the
+  code `unavailable`, and a `git push` is refused.
+- Because of that, use it for rare actions such as merging. For `combine:repo:read`, each
+  repository in a list would ask Hive.
+
 ### Saving
 
 A HuJSON draft is stored as it is, while `PUT /api/v1/policy` and `combine policy
@@ -900,8 +923,9 @@ teams and bundles from Hive. A separate tests file still works there.
 ## Who may merge
 
 A person who administers a repository can limit who may merge into its main
-branch: only a person (`MERGE_POLICY_HUMAN_ONLY`), or nobody in Combine because
-the upstream's maintainers decide (`MERGE_POLICY_UPSTREAM_ONLY`). It holds for
+branch: only a person or a Lead of the repository's project
+(`MERGE_POLICY_LEAD_APPROVES`), only a person (`MERGE_POLICY_HUMAN_ONLY`), or nobody
+in Combine because the upstream's maintainers decide (`MERGE_POLICY_UPSTREAM_ONLY`). It holds for
 merges here and on GitHub, for `git push` and for publishing, and no right
 passes it, not even super admin:
 

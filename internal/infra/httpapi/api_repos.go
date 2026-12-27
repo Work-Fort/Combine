@@ -377,6 +377,8 @@ func writeUpstreamError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrMergeCeiling):
 		writeMergeCeilingError(w, err)
+	case errors.Is(err, domain.ErrProjectLeadsUnavailable):
+		writeLeadsUnavailable(w, err)
 	case errors.Is(err, domain.ErrRepoNotFound), errors.Is(err, gitpkg.ErrReferenceNotExist):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, domain.ErrRepoExist):
@@ -503,7 +505,15 @@ func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 	name := mux.Vars(r)["repo"]
-	if !authorize(ctx, "repo:admin", name, "") && !authorize(ctx, "pr:merge", name, "") {
+	allowed := authorize(ctx, "repo:admin", name, "")
+	if !allowed {
+		var err error
+		if allowed, err = decide(ctx, "pr:merge", name, ""); err != nil {
+			writeLeadsUnavailable(w, err)
+			return
+		}
+	}
+	if !allowed {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}

@@ -300,8 +300,8 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		"COMBINE_REPO_PATH=" + filepath.Join(reposDir, repoDir),
 		"COMBINE_PUBLIC_KEY=" + ak,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
-		hooks.PersonEnv + "=" + strconv.FormatBool(backend.CallerIsPerson(ctx)),
 	}
+	envs = append(envs, hooks.CallerEnv(backend.CeilingCaller(ctx))...)
 
 	if identity != nil {
 		envs = append(envs,

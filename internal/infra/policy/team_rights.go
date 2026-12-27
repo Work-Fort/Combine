@@ -17,10 +17,13 @@ type TeamRightsWarning struct {
 // strong describes r if a delegated admin may not grant it because of what it
 // is, or returns "". The branches of repositories are not looked at. The normal
 // rights of a team on its own projects are not strong: to create repositories, and
-// to push to branches that are not the default one.
+// to push to branches that are not the default one. Neither is merging for the
+// Leads of a project.
 func (r right) strong() string {
 	switch {
 	case r.capability == CapRepoCreate, r.capability == capRepoWrite && r.ownRepos() && r.offDefault():
+		return ""
+	case r.capability == capPRMerge && slices.Contains(r.repos, scopeLead):
 		return ""
 	case isPrivileged([]string{r.capability}):
 		return r.capability
