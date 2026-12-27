@@ -1,18 +1,14 @@
 package admin
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/policy"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -51,62 +47,14 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read policy: %w", err)
 			}
-			pol, err := policy.Parse(data)
+			rev, warnings, err := policy.Import(ctx, domain.StoreFromContext(ctx), policy.ImportRequest{
+				Data: data, Bootstrap: cmd.BootstrapAdmins(ctx), Actor: offlineActor, Note: note,
+				Active: func() (policy.Snapshot, error) { return cmd.ResolvePolicy(ctx) },
+			})
 			if err != nil {
 				return err
 			}
-			cfg := config.FromContext(ctx)
-			store := domain.StoreFromContext(ctx)
-			granted, err := pol.HasAdminGrant(ctx, store)
-			if err != nil {
-				return err
-			}
-			bootSuper, err := policy.AnySuperAdmin(ctx, store, cfg.BootstrapSuperAdmins)
-			if err != nil {
-				return err
-			}
-			if len(cfg.BootstrapAdmins) == 0 && !bootSuper && !granted {
-				return fmt.Errorf("refusing a policy that grants policy:admin to nobody without a bootstrap admin")
-			}
-			active, err := cmd.ResolvePolicy(ctx, cfg, store)
-			if err != nil {
-				return err
-			}
-			old := active.Policy
-			if old == nil {
-				old = &policy.Policy{}
-			}
-			// Nobody is signed in here, so the caller cannot be a super admin.
-			if err := policy.CheckSuperAdmins(ctx, store, old, pol, policy.Caller{}); err != nil {
-				auditErr := store.CreateSuperAdminAudit(ctx, &domain.SuperAdminAudit{
-					ID: uuid.NewString(), ActorID: offlineActor, ActorName: offlineActor, AuthMethod: "offline",
-					Action: "combine admin policy import", Result: domain.SuperAdminAuditRefused, Detail: err.Error(),
-					PolicyRevision: active.Revision, CreatedAt: time.Now(),
-				})
-				return errors.Join(fmt.Errorf("%w; keep it unchanged here and edit it online as a super admin (see --bootstrap-super-admin)", err), auditErr)
-			}
-			if err := policy.CheckWildcards(old, pol); err != nil {
-				return err
-			}
-			if err := policy.CheckTeams(active.Teams, old, pol); err != nil {
-				return err
-			}
-			if err := policy.CheckBundles(active.Bundles, old, pol); err != nil {
-				return err
-			}
-			if err := active.Attach(pol).CheckAssertions(); err != nil {
-				return err
-			}
-			bootstrap := policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins}
-			super, _, err := pol.WithBootstrap(bootstrap).SuperAdminWarnings(ctx, store)
-			if err != nil {
-				return err
-			}
-			rev, err := policy.Save(ctx, store, pol, active.Revision, offlineActor, note)
-			if err != nil {
-				return err
-			}
-			for _, w := range append(active.Attach(pol).Warnings(), super...) {
+			for _, w := range warnings {
 				fmt.Fprintln(c.ErrOrStderr(), "warning:", w)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "imported policy revision %d (sha256 %s)\n", rev.Revision, rev.SHA256)

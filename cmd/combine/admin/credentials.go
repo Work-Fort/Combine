@@ -12,9 +12,7 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/credentials"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/credfile"
 )
 
 func newCredentialsCmd() *cobra.Command {
@@ -77,7 +75,7 @@ func newCredentialsCmd() *cobra.Command {
 		PersistentPreRunE:  func(*cobra.Command, []string) error { return nil },
 		PersistentPostRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(_ *cobra.Command, args []string) error {
-			if err := credentials.CreateKeyFile(credfile.Files{KeyFile: args[0]}, version); err != nil {
+			if err := credentials.CreateKeyFile(cmd.CredentialKeyFile(args[0]), version); err != nil {
 				return fmt.Errorf("make the key file %s: %w", args[0], err)
 			}
 			return nil
@@ -94,15 +92,15 @@ func newCredentialsCmd() *cobra.Command {
 			"Combine must be stopped. People then connect again.",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			cfg := config.FromContext(c.Context())
-			if cfg.CredentialsMarkFile == "" {
+			markFile, files := cmd.CredentialMarkFile(c.Context())
+			if markFile == "" {
 				return errors.New("no mark file is configured (credentials.mark_file)")
 			}
 			if !yes {
 				return errors.New("this ends every stored forge token: repeat it with --yes")
 			}
-			if err := credentials.Recover(c.Context(), domain.StoreFromContext(c.Context()), credfile.Files{MarkFile: cfg.CredentialsMarkFile}); err != nil {
-				return fmt.Errorf("not complete, run it again (mark file %s): %w", cfg.CredentialsMarkFile, err)
+			if err := credentials.Recover(c.Context(), domain.StoreFromContext(c.Context()), files); err != nil {
+				return fmt.Errorf("not complete, run it again (mark file %s): %w", markFile, err)
 			}
 			fmt.Fprintln(c.OutOrStdout(), "all stored forge tokens are ended, and the freshness mark matches")
 			return nil

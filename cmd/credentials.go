@@ -78,3 +78,13 @@ func NewCredentialHelperCmd() *cobra.Command {
 		},
 	}
 }
+
+// CredentialKeyFile returns the port to a key file.
+func CredentialKeyFile(path string) domain.CredentialKeyFile { return credfile.Files{KeyFile: path} }
+
+// CredentialMarkFile returns the path in the settings of ctx, which may be empty,
+// and the port to the mark there.
+func CredentialMarkFile(ctx context.Context) (string, domain.CredentialFiles) {
+	path := config.FromContext(ctx).CredentialsMarkFile
+	return path, credfile.Files{MarkFile: path}
+}

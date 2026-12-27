@@ -67,7 +67,7 @@ func TestPreReceiveFirstPush(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			var out bytes.Buffer
-			first, err := checkPreReceivePolicy(ctx, &config.Config{}, "app", branch, &out)
+			first, err := checkPreReceivePolicy(config.WithContext(ctx, &config.Config{}), "app", branch, &out)
 			if first != c.first || (err == nil) != c.first {
 				t.Errorf("first = %t, %v", first, err)
 			}

@@ -3,7 +3,9 @@ package hooks
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"text/template"
 
@@ -28,6 +30,17 @@ var _ domain.GitHooks = Hooks{}
 // Install implements domain.GitHooks.
 func (h Hooks) Install(ctx context.Context, repo string) error {
 	return GenerateHooksWithPaths(ctx, h.DataPath, repo)
+}
+
+// RunCustom implements domain.GitHooks. It runs only an executable file.
+func (h Hooks) RunCustom(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	path := filepath.Join(h.DataPath, "hooks", name)
+	if stat, err := os.Stat(path); err != nil || stat.IsDir() || stat.Mode()&0o111 == 0 {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	return cmd.Run()
 }
 
 // Pusher implements domain.GitHooks. The server sets these variables for the

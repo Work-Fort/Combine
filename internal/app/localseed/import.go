@@ -50,33 +50,33 @@ func personCapabilities() []string {
 	return out
 }
 
-// Apply imports the seed at path if the database has no policy yet. Afterwards
+// Apply imports the seed if the database has no policy yet. Afterwards
 // the database always has one; without a valid seed it returns an error and
 // saves nothing. If the database has a policy, only a seed marked as an update
 // counts. One that cannot be applied is logged and saves nothing, so that it
 // never keeps a working server from starting.
-func Apply(ctx context.Context, store domain.Store, path string, logger *log.Logger) error {
+func Apply(ctx context.Context, store domain.Store, file domain.SeedFile, logger *log.Logger) error {
 	latest, err := store.GetLatestPolicyRevisionNumber(ctx)
 	if err != nil {
 		return fmt.Errorf("read policy revision: %w", err)
 	}
 	if latest > 0 {
-		applyUpdate(ctx, store, path, logger)
+		applyUpdate(ctx, store, file, logger)
 		return nil
 	}
 
-	s, err := load(path)
+	s, err := load(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("the database has no policy and there is no seed file at %s", path)
+		return fmt.Errorf("the database has no policy and there is no seed file at %s", file.Path())
 	}
 	if err == nil && s.Update {
-		return fmt.Errorf("the seed file %s is an update, but this server is not set up yet: start it with a full seed file first", path)
+		return fmt.Errorf("the seed file %s is an update, but this server is not set up yet: start it with a full seed file first", file.Path())
 	}
 	if err == nil {
 		err = s.validate()
 	}
 	if err != nil {
-		return fmt.Errorf("the database has no policy and the seed file %s cannot be used: %w", path, err)
+		return fmt.Errorf("the database has no policy and the seed file %s cannot be used: %w", file.Path(), err)
 	}
 	err = store.Transaction(ctx, func(tx domain.Store) error { return s.save(ctx, tx) })
 	if errors.Is(err, errInitialized) {
@@ -90,10 +90,10 @@ func Apply(ctx context.Context, store domain.Store, path string, logger *log.Log
 	return nil
 }
 
-// applyUpdate applies the seed at path to a server that is set up, if it is an
+// applyUpdate applies the seed to a server that is set up, if it is an
 // update.
-func applyUpdate(ctx context.Context, store domain.Store, path string, logger *log.Logger) {
-	s, err := load(path)
+func applyUpdate(ctx context.Context, store domain.Store, file domain.SeedFile, logger *log.Logger) {
+	s, err := load(file)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return

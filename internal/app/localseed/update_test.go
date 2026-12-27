@@ -14,6 +14,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/seedfile"
 )
 
 var (
@@ -43,7 +44,7 @@ type server struct {
 func (s server) start(doc any) string {
 	s.Helper()
 	var logged bytes.Buffer
-	if err := Apply(s.Context(), s.st, writeSeed(s.T, doc), log.New(&logged)); err != nil {
+	if err := Apply(s.Context(), s.st, seedfile.File(writeSeed(s.T, doc)), log.New(&logged)); err != nil {
 		s.Fatal(err)
 	}
 	for _, key := range []string{gatewayKey, gatewayKey2, flowKey} {
@@ -136,7 +137,7 @@ func TestAppGateway_FreshInstallRefusals(t *testing.T) {
 		g := gateway("app-gateway", gatewayKey)
 		change(g)
 		doc["identities"] = append(doc["identities"].([]any), g)
-		s, err := load(writeSeed(t, doc))
+		s, err := load(seedfile.File(writeSeed(t, doc)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +231,7 @@ func TestUpdate(t *testing.T) {
 
 func TestUpdate_NotSetUp(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store, db *sql.DB) {
-		err := Apply(t.Context(), st, writeSeed(t, updateSeed(gatewayKey, "")), log.New(&bytes.Buffer{}))
+		err := Apply(t.Context(), st, seedfile.File(writeSeed(t, updateSeed(gatewayKey, ""))), log.New(&bytes.Buffer{}))
 		if err == nil || !strings.Contains(err.Error(), "is an update, but this server is not set up yet") {
 			t.Errorf("err = %v", err)
 		}
@@ -278,7 +279,7 @@ func TestUpdate_Refusals(t *testing.T) {
 		}
 		// Its rights are the last thing an update saves.
 		var logged bytes.Buffer
-		if err := Apply(s.Context(), noPolicyStore{s.st}, writeSeed(s.T, updateSeed(gatewayKey, "")), log.New(&logged)); err != nil || !strings.Contains(logged.String(), "disk full") {
+		if err := Apply(s.Context(), noPolicyStore{s.st}, seedfile.File(writeSeed(s.T, updateSeed(gatewayKey, ""))), log.New(&logged)); err != nil || !strings.Contains(logged.String(), "disk full") {
 			s.Errorf("failing store: %v, log %s", err, logged.String())
 		}
 		if _, err := s.st.GetIdentityByID(s.Context(), "gateway"); err == nil || s.active(gatewayKey) || !s.active(flowKey) || s.revision() != 1 {
@@ -295,7 +296,7 @@ func TestUpdate_Refusals(t *testing.T) {
 			s.Fatal(err)
 		}
 		logged.Reset()
-		if err := Apply(s.Context(), s.st, path, log.New(&logged)); err != nil || !strings.Contains(logged.String(), "must have no access") || s.active(gatewayKey) {
+		if err := Apply(s.Context(), s.st, seedfile.File(path), log.New(&logged)); err != nil || !strings.Contains(logged.String(), "must have no access") || s.active(gatewayKey) {
 			s.Errorf("readable by others: %v, log %s", err, logged.String())
 		}
 	})

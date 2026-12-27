@@ -155,3 +155,8 @@ func (d *Backend) InstallHooks(ctx context.Context) error {
 	}
 	return nil
 }
+
+// RunCustomHook runs the hook that the administrator of the server added, if any.
+func (d *Backend) RunCustomHook(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return d.cfg.Ports.Hooks.RunCustom(ctx, name, args, stdin, stdout, stderr)
+}

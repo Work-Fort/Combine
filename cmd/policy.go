@@ -34,9 +34,16 @@ func policyBootstrap(cfg *config.Config, leads domain.ProjectLeadDirectory) poli
 }
 
 // ResolvePolicy reads the policy in force anew, for a process without a
-// policy.Provider.
-func ResolvePolicy(ctx context.Context, cfg *config.Config, store domain.Store) (policy.Snapshot, error) {
+// policy.Provider. The settings and the store come from ctx.
+func ResolvePolicy(ctx context.Context) (policy.Snapshot, error) {
+	cfg, store := config.FromContext(ctx), domain.StoreFromContext(ctx)
 	return resolvePolicy(ctx, cfg, store, ProjectLeads(cfg, store))
+}
+
+// BootstrapAdmins returns only the administrators that the settings in ctx name.
+func BootstrapAdmins(ctx context.Context) policy.Bootstrap {
+	cfg := config.FromContext(ctx)
+	return policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins}
 }
 
 func resolvePolicy(ctx context.Context, cfg *config.Config, store domain.Store, leads domain.ProjectLeadDirectory) (policy.Snapshot, error) {

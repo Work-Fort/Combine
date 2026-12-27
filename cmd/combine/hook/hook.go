@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -20,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -66,7 +63,6 @@ var (
 	hooksRunE = func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		hks := backend.FromContext(ctx)
-		cfg := config.FromContext(ctx)
 
 		// This is set in the server before invoking git-receive-pack/git-upload-pack
 		repoName := os.Getenv("COMBINE_REPO_NAME")
@@ -78,7 +74,6 @@ var (
 		stderr := cmd.ErrOrStderr()
 
 		cmdName := cmd.Name()
-		customHookPath := filepath.Join(cfg.DataPath, "hooks", cmdName)
 
 		var buf bytes.Buffer
 		opts := make([]domain.HookArg, 0)
@@ -105,7 +100,7 @@ var (
 
 			switch cmdName {
 			case domain.HookPreReceive:
-				first, err := checkPreReceivePolicy(ctx, cfg, repoName, opts, stderr)
+				first, err := checkPreReceivePolicy(ctx, repoName, opts, stderr)
 				if err != nil {
 					return err
 				}
@@ -143,12 +138,8 @@ var (
 			hks.PostUpdate(ctx, stdout, stderr, repoName, args...)
 		}
 
-		// Custom hooks
-		if stat, err := os.Stat(customHookPath); err == nil && !stat.IsDir() && stat.Mode()&0o111 != 0 {
-			// If the custom hook is executable, run it
-			if err := runCommand(ctx, &buf, stdout, stderr, customHookPath, args...); err != nil {
-				logger.Error("failed to run custom hook", "err", err)
-			}
+		if err := hks.RunCustomHook(ctx, cmdName, args, &buf, stdout, stderr); err != nil {
+			logger.Error("failed to run custom hook", "err", err)
 		}
 
 		return nil
@@ -190,14 +181,6 @@ func init() {
 	)
 }
 
-func runCommand(ctx context.Context, in io.Reader, out, err io.Writer, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin = in
-	cmd.Stdout = out
-	cmd.Stderr = err
-	return cmd.Run()
-}
-
 // pushedRepoID returns the ID of the repository that the server started the push
 // for, or 0 if it didn't say.
 func pushedRepoID() int64 {
@@ -233,8 +216,8 @@ func beginPush(ctx context.Context, repoName string, changes []provisioning.RefC
 // checkPreReceivePolicy refuses the push if the policy doesn't allow all of it.
 // first is set if it is allowed only as the first push of a new repository by the
 // person that it was created for: then beginPush must agree.
-func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []domain.HookArg, stderr io.Writer) (first bool, err error) {
-	snap, err := cmd.ResolvePolicy(ctx, cfg, domain.StoreFromContext(ctx))
+func checkPreReceivePolicy(ctx context.Context, repoName string, opts []domain.HookArg, stderr io.Writer) (first bool, err error) {
+	snap, err := cmd.ResolvePolicy(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return false, err

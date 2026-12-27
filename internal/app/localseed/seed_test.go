@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/infra/seedfile"
 )
 
 var (
@@ -126,7 +127,7 @@ func TestApply(t *testing.T) {
 		var logged bytes.Buffer
 		logger := log.New(&logged)
 		path := writeSeed(t, goodSeed())
-		if err := Apply(ctx, st, path, logger); err != nil {
+		if err := Apply(ctx, st, seedfile.File(path), logger); err != nil {
 			t.Fatal(err)
 		}
 
@@ -204,11 +205,11 @@ func TestApply(t *testing.T) {
 			t.Errorf("first start logged %s", logged.String())
 		}
 		logged.Reset()
-		if err := Apply(ctx, st, writeSeed(t, []byte("garbage")), logger); err != nil || !strings.Contains(logged.String(), ignoredMsg) {
+		if err := Apply(ctx, st, seedfile.File(writeSeed(t, []byte("garbage"))), logger); err != nil || !strings.Contains(logged.String(), ignoredMsg) {
 			t.Errorf("second start: %v, log %q", err, logged.String())
 		}
 		logged.Reset()
-		if err := Apply(ctx, st, filepath.Join(t.TempDir(), "gone"), logger); err != nil || logged.Len() != 0 {
+		if err := Apply(ctx, st, seedfile.File(filepath.Join(t.TempDir(), "gone")), logger); err != nil || logged.Len() != 0 {
 			t.Errorf("start without the file: %v, log %q", err, logged.String())
 		}
 		if n, err := st.GetLatestPolicyRevisionNumber(ctx); err != nil || n != 1 {
@@ -247,7 +248,7 @@ func TestApply_Refusals(t *testing.T) {
 	}
 	docs := map[string]any{
 		"empty": []byte{}, "truncated": []byte(`{"identities":[{"keys":["` + flowKey), "bare key": []byte(flowKey), "trailing data": []byte(`{} ` + flowKey),
-		"too large": append([]byte(`{"pad":"`+strings.Repeat("x", maxBytes)), `"}`...),
+		"too large": append([]byte(`{"pad":"`+strings.Repeat("x", 1<<20)), `"}`...),
 	}
 	for name, change := range changes {
 		doc := goodSeed()
@@ -259,7 +260,7 @@ func TestApply_Refusals(t *testing.T) {
 		refuse := func(name, path string) {
 			t.Helper()
 			var logged bytes.Buffer
-			err := Apply(t.Context(), st, path, log.New(&logged))
+			err := Apply(t.Context(), st, seedfile.File(path), log.New(&logged))
 			if err == nil {
 				t.Errorf("%s: accepted", name)
 				return
@@ -306,7 +307,7 @@ func (failingTx) SetSetting(context.Context, string, string) error { return erro
 func TestApply_FailureSavesNothing(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store, db *sql.DB) {
 		path := writeSeed(t, goodSeed())
-		if err := Apply(t.Context(), failingStore{st}, path, log.New(&bytes.Buffer{})); err == nil || !strings.Contains(err.Error(), "disk full") {
+		if err := Apply(t.Context(), failingStore{st}, seedfile.File(path), log.New(&bytes.Buffer{})); err == nil || !strings.Contains(err.Error(), "disk full") {
 			t.Fatalf("err = %v", err)
 		}
 		wantEmpty(t, db)
@@ -316,7 +317,7 @@ func TestApply_FailureSavesNothing(t *testing.T) {
 			if _, err := st.UpsertIdentity(t.Context(), other[0], other[1], "", "agent"); err != nil {
 				t.Fatal(err)
 			}
-			if err := Apply(t.Context(), st, path, log.New(&bytes.Buffer{})); err == nil {
+			if err := Apply(t.Context(), st, seedfile.File(path), log.New(&bytes.Buffer{})); err == nil {
 				t.Fatalf("took over %v", other)
 			}
 			if _, err := db.ExecContext(t.Context(), "DELETE FROM identities"); err != nil {
@@ -326,7 +327,7 @@ func TestApply_FailureSavesNothing(t *testing.T) {
 		}
 
 		// The same file works once the cause is gone.
-		if err := Apply(t.Context(), st, path, log.New(&bytes.Buffer{})); err != nil {
+		if err := Apply(t.Context(), st, seedfile.File(path), log.New(&bytes.Buffer{})); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -339,7 +340,7 @@ func TestApply_Concurrent(t *testing.T) {
 		defer cancel()
 		errs := make(chan error)
 		for range 4 {
-			go func() { errs <- Apply(ctx, st, path, log.New(&bytes.Buffer{})) }()
+			go func() { errs <- Apply(ctx, st, seedfile.File(path), log.New(&bytes.Buffer{})) }()
 		}
 		for range 4 {
 			if err := <-errs; err != nil {
@@ -373,7 +374,7 @@ func TestOwner(t *testing.T) {
 			}
 		}
 		expect("empty database", "")
-		if err := Apply(ctx, st, writeSeed(t, goodSeed()), log.New(io.Discard)); err != nil {
+		if err := Apply(ctx, st, seedfile.File(writeSeed(t, goodSeed())), log.New(io.Discard)); err != nil {
 			t.Fatal(err)
 		}
 		expect("seeded", "6f1c-uuid")

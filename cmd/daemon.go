@@ -26,8 +26,10 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/bundlesync"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/app/health"
+	"github.com/Work-Fort/Combine/internal/app/localseed"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
@@ -40,8 +42,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/hive"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
-	"github.com/Work-Fort/Combine/internal/infra/localseed"
 	"github.com/Work-Fort/Combine/internal/infra/policyfile"
+	"github.com/Work-Fort/Combine/internal/infra/seedfile"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
@@ -460,7 +462,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if syncer != nil {
 		be.Settings().OnChange(syncer.Wake)
 		healthChecks.Register("hive-sync", syncer.HealthCheck)
-		bundleSyncer := hive.NewBundleSyncer(hiveClient, store, logger.WithPrefix("hive-bundles"))
+		bundleSyncer := bundlesync.New(hiveClient, store, logger.WithPrefix("hive-bundles"))
 		be.Settings().OnChange(bundleSyncer.Wake)
 		healthChecks.Register("hive-bundles", bundleSyncer.HealthCheck)
 		syncCtx, stopSync := context.WithCancel(ctx)
@@ -611,7 +613,7 @@ func setUpLocalMode(ctx context.Context, cfg *config.Config, store domain.Store,
 	if path == "" {
 		path = localseed.DefaultPath
 	}
-	if err := localseed.Apply(ctx, store, path, logger); err != nil {
+	if err := localseed.Apply(ctx, store, seedfile.File(path), logger); err != nil {
 		return err
 	}
 	saved, err := domain.LoadLocalOIDC(ctx, store)

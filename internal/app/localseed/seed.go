@@ -9,11 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"regexp"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -25,8 +22,7 @@ const (
 	// DefaultPath is where the seed volume is mounted.
 	DefaultPath = "/seed/seed.json"
 
-	service  = "combine"
-	maxBytes = 1 << 20
+	service = "combine"
 
 	roleSuperAdmin  = "super_admin"
 	roleAdmin       = "admin"
@@ -72,32 +68,12 @@ type seedIdentity struct {
 	Keys        []string `json:"keys"`
 }
 
-// load reads the seed at path without checking its fields. The error wraps
+// load reads the seed without checking its fields. The error wraps
 // fs.ErrNotExist if there is none.
-func load(path string) (*seed, error) {
-	// O_NONBLOCK keeps a named pipe from blocking the start.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+func load(file domain.SeedFile) (*seed, error) {
+	data, err := file.Read()
 	if err != nil {
 		return nil, err
-	}
-	defer f.Close() //nolint: errcheck
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("mode is %04o, but the group and others must have no access", perm)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxBytes {
-		return nil, fmt.Errorf("larger than %d bytes", maxBytes)
 	}
 
 	var s seed
