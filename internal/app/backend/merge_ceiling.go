@@ -10,7 +10,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 // CallerIsPerson reports whether the credential in ctx proves that a person is
@@ -56,7 +55,7 @@ type branchWrite struct {
 // domain.ErrProjectLeadsUnavailable if it can't. So call it right before the
 // change, also for work that waited in a queue.
 func (d *Backend) checkMergeCeiling(ctx context.Context, name string, w branchWrite, caller domain.CeilingCaller) error {
-	repo, err := d.store.GetRepoByName(ctx, utils.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.ErrRepoNotFound
 	}

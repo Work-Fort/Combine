@@ -196,7 +196,7 @@ func LoggingMiddleware(sh ssh.Handler) ssh.Handler {
 		ctx := s.Context()
 		logger := log.FromContext(ctx).WithPrefix("ssh")
 		ct := time.Now()
-		hpk := sshutils.MarshalAuthorizedKey(s.PublicKey())
+		hpk := domain.MarshalAuthorizedKey(s.PublicKey())
 		ptyReq, _, isPty := s.Pty()
 		addr := s.RemoteAddr().String()
 		identity := domain.IdentityFromContext(ctx)

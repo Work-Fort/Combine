@@ -26,7 +26,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 	"github.com/Work-Fort/Combine/internal/infra/version"
 )
 
@@ -313,7 +312,7 @@ func SendEvent(ctx context.Context, payload EventPayload) error {
 }
 
 func repoURL(publicURL, repo string) string {
-	return fmt.Sprintf("%s/%s.git", publicURL, utils.SanitizeRepo(repo))
+	return fmt.Sprintf("%s/%s.git", publicURL, domain.SanitizeRepo(repo))
 }
 
 // openRepoFromContext opens a git repository using config from context.

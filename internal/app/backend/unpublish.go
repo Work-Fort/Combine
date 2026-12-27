@@ -12,7 +12,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 var upstreamUnpublishTotal = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -75,7 +74,7 @@ func (d *Backend) UnpublishBranch(ctx context.Context, name string, opts Unpubli
 }
 
 func (d *Backend) unpublishBranch(ctx context.Context, name string, opts UnpublishBranchOptions) (*UnpublishResult, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	target := strings.TrimSpace(opts.UpstreamBranch)
 	if strings.HasPrefix(target, "refs/") && !strings.HasPrefix(target, "refs/heads/") {
 		return nil, fmt.Errorf("%w: only branches can be unpublished, not %q", ErrUpstreamValidation, target)

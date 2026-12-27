@@ -17,7 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/glob"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 var (
@@ -368,8 +367,8 @@ func (d *Backend) IsProtectedTrunkBranch(_ context.Context, repo *domain.Repo, b
 // ImportUpstreamRepository initializes a bare reftable repository, fetches only allowlisted
 // public branches and tags from upstream_url, and records selective upstream tracking metadata.
 func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, identity *domain.Identity, req ImportUpstreamRequest) (*domain.Repo, *SyncResult, error) {
-	name = utils.SanitizeRepo(name)
-	if err := utils.ValidateRepo(name); err != nil {
+	name = domain.SanitizeRepo(name)
+	if err := domain.ValidateRepo(name); err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrUpstreamValidation, err)
 	}
 
@@ -511,7 +510,7 @@ func (d *Backend) initTrackedRepo(ctx context.Context, repoRec *domain.Repo, ide
 
 // UpdateRepoUpstream validates and updates upstream selective sync settings on an existing repo.
 func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req UpdateUpstreamRequest) (*domain.Repo, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -633,7 +632,7 @@ func (d *Backend) AutoSyncUpstream(ctx context.Context, name, trigger string) bo
 var errNotAutoSync = errors.New("upstream sync mode is not auto")
 
 func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOptions, autoOnly bool) (*SyncResult, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	mu := d.repoSyncLock(name)
 	mu.Lock()
 	defer mu.Unlock()
@@ -809,7 +808,7 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r domain.GitRepository, re
 // The merge ceiling of the repository applies to the caller in ctx.
 // Only ForceWithLease permits a non-fast-forward push; see checkTrunkForcePublish for trunk.
 func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBranchOptions) (*PublishResult, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	branch := strings.TrimPrefix(strings.TrimSpace(opts.Branch), "refs/heads/")
 	if err := ValidateBranchName(branch); err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()

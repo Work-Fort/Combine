@@ -24,7 +24,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 var (
@@ -221,7 +220,7 @@ func describe(e *accesslog.Entry, command string, args []string) {
 		return
 	}
 	if len(args) > 0 {
-		e.Repo = utils.SanitizeRepo(args[0])
+		e.Repo = domain.SanitizeRepo(args[0])
 	}
 }
 
@@ -247,9 +246,9 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	start := time.Now()
 
 	// repo should be in the form of "repo.git"
-	name := utils.SanitizeRepo(args[0])
+	name := domain.SanitizeRepo(args[0])
 	pk := sshutils.PublicKeyFromContext(ctx)
-	ak := sshutils.MarshalAuthorizedKey(pk)
+	ak := domain.MarshalAuthorizedKey(pk)
 	identity := domain.IdentityFromContext(ctx)
 	// Check access level: when policy-file is active, evaluate HuJSON policy;
 	// otherwise use identity/public-key DB + admin key checks.

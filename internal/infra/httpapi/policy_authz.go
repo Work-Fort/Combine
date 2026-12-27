@@ -7,19 +7,18 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 // policyRepoName returns the name to check rights on for a repository name of a
 // request: the one the backend acts on. It returns false if cleaning the name
 // again changes it, because then the backend could act on another repository.
 func policyRepoName(repo string) (string, bool) {
-	clean := utils.SanitizeRepo(repo)
+	clean := domain.SanitizeRepo(repo)
 	if clean == "" {
 		// No repository has such a name, and an empty one means no repository.
 		return repo, true
 	}
-	return clean, utils.SanitizeRepo(clean) == clean
+	return clean, domain.SanitizeRepo(clean) == clean
 }
 
 func authorize(ctx context.Context, capability, repo, branch string) bool {

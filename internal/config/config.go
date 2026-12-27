@@ -16,7 +16,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
 // EnvPrefix is the environment variable prefix for Combine configuration.
@@ -669,7 +668,7 @@ func FromViper() (*Config, error) {
 	rawKeys := getAdminKeysFromViper()
 	pks := make([]string, 0)
 	for _, key := range ParseAdminKeys(rawKeys) {
-		ak := sshutils.MarshalAuthorizedKey(key)
+		ak := domain.MarshalAuthorizedKey(key)
 		pks = append(pks, ak)
 	}
 
@@ -1138,7 +1137,7 @@ func ParseAdminKeys(aks []string) []ssh.PublicKey {
 		if bts, err := os.ReadFile(key); err == nil {
 			key = strings.TrimSpace(string(bts))
 		}
-		if pk, _, err := sshutils.ParseAuthorizedKey(key); err == nil {
+		if pk, _, err := domain.ParseAuthorizedKey(key); err == nil {
 			if _, ok := exist[key]; !ok {
 				pks = append(pks, pk)
 				exist[key] = struct{}{}

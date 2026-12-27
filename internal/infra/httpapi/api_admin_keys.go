@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 const maxAPIKeyBody = 64 << 10
@@ -175,7 +174,7 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeAPIKeyError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	if err := utils.ValidateUsername(req.Principal); err != nil {
+	if err := domain.ValidateUsername(req.Principal); err != nil {
 		writeAPIKeyError(w, http.StatusBadRequest, "invalid principal: "+err.Error())
 		return
 	}

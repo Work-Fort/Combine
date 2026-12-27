@@ -29,7 +29,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 // GitRoute is a route for git services.
@@ -95,7 +94,7 @@ func withParams(next http.Handler) http.Handler {
 			vars["service"] = git.ReceivePackService.String()
 		}
 
-		repo = utils.SanitizeRepo(repo)
+		repo = domain.SanitizeRepo(repo)
 		vars["repo"] = repo
 		vars["dir"] = filepath.Join(cfg.DataPath, "repos", repo+".git")
 
