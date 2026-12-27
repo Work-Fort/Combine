@@ -61,6 +61,9 @@ func getIssueLabels(ctx context.Context, q querier, issueID int64) ([]string, er
 }
 
 func createIssue(ctx context.Context, q querier, issue *domain.Issue) error {
+	if err := markRepoUsed(ctx, q, issue.RepoID); err != nil {
+		return err
+	}
 	num, err := nextNumber(ctx, q, issue.RepoID)
 	if err != nil {
 		return err
