@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func fixed(sev, msg string) CheckFunc {
-	return func(context.Context) Result { return Result{Severity: sev, Message: msg} }
+	return func(context.Context) domain.HealthResult { return domain.HealthResult{Severity: sev, Message: msg} }
 }
 
 func TestReport_Status(t *testing.T) {
@@ -20,9 +22,9 @@ func TestReport_Status(t *testing.T) {
 		code int
 	}{
 		{"none", nil, StatusHealthy, http.StatusOK},
-		{"ok", []string{SeverityOK, SeverityOK}, StatusHealthy, http.StatusOK},
-		{"warning", []string{SeverityOK, SeverityWarning}, StatusDegraded, StatusCodeDegraded},
-		{"error wins", []string{SeverityWarning, SeverityError, SeverityOK}, StatusUnhealthy, http.StatusServiceUnavailable},
+		{"ok", []string{domain.HealthOK, domain.HealthOK}, StatusHealthy, http.StatusOK},
+		{"warning", []string{domain.HealthOK, domain.HealthWarning}, StatusDegraded, StatusCodeDegraded},
+		{"error wins", []string{domain.HealthWarning, domain.HealthError, domain.HealthOK}, StatusUnhealthy, http.StatusServiceUnavailable},
 		{"unknown is error", []string{"bogus"}, StatusUnhealthy, http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,7 +45,7 @@ func TestReport_Status(t *testing.T) {
 
 func TestReport_NilRegistryExtraSorted(t *testing.T) {
 	var reg *Registry
-	rep := reg.Report(t.Context(), Check{"zeta", fixed(SeverityOK, "")}, Check{"alpha", fixed(SeverityOK, "")})
+	rep := reg.Report(t.Context(), Check{"zeta", fixed(domain.HealthOK, "")}, Check{"alpha", fixed(domain.HealthOK, "")})
 	if len(rep.Checks) != 2 || rep.Checks[0].Name != "alpha" || rep.Checks[1].Name != "zeta" {
 		t.Errorf("checks = %+v, want alpha, zeta", rep.Checks)
 	}
@@ -64,25 +66,25 @@ func TestHeartbeat(t *testing.T) {
 	clock := func() time.Time { return now }
 	h := NewHeartbeat(clock)
 
-	if r := h.Check(time.Minute); r.Severity != SeverityOK {
+	if r := h.Check(time.Minute); r.Severity != domain.HealthOK {
 		t.Errorf("fresh heartbeat = %+v, want ok", r)
 	}
 	now = now.Add(2 * time.Minute)
 	h.Failure("the last sync failed")
 	r := h.Check(time.Minute)
-	if r.Severity != SeverityWarning || !strings.Contains(r.Message, "none since start") || !strings.Contains(r.Message, "the last sync failed") {
+	if r.Severity != domain.HealthWarning || !strings.Contains(r.Message, "none since start") || !strings.Contains(r.Message, "the last sync failed") {
 		t.Errorf("never succeeded = %+v, want warning", r)
 	}
 
 	h.Success()
-	if r := h.Check(time.Minute); r.Severity != SeverityOK {
+	if r := h.Check(time.Minute); r.Severity != domain.HealthOK {
 		t.Errorf("after success = %+v, want ok", r)
 	}
 	if !h.LastSuccess().Equal(now) {
 		t.Errorf("LastSuccess = %v, want %v", h.LastSuccess(), now)
 	}
 	now = now.Add(time.Minute)
-	if r := h.Check(time.Minute); r.Severity != SeverityWarning || strings.Contains(r.Message, "since start") {
+	if r := h.Check(time.Minute); r.Severity != domain.HealthWarning || strings.Contains(r.Message, "since start") {
 		t.Errorf("stale = %+v, want warning without 'since start'", r)
 	}
 }

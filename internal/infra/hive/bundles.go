@@ -13,7 +13,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -164,23 +163,23 @@ func (s *BundleSyncer) report(ctx context.Context, err error) {
 // its max age, or if there is none some time after the start. It never reports an
 // error: Hive being down must not make Combine look down. The message leaves out
 // the cause, which may name Hive's address.
-func (s *BundleSyncer) HealthCheck(ctx context.Context) health.Result {
+func (s *BundleSyncer) HealthCheck(ctx context.Context) domain.HealthResult {
 	bundles, err := policy.LoadBundles(ctx, s.store, true, s.parsed.Load())
 	if err != nil {
-		return health.Result{Severity: health.SeverityWarning, Message: "the cached bundles cannot be read"}
+		return domain.HealthResult{Severity: domain.HealthWarning, Message: "the cached bundles cannot be read"}
 	}
 	s.parsed.Store(bundles)
 	switch bundles.State() {
 	case policy.BundlesActive:
-		return health.Result{Severity: health.SeverityOK, Message: "cached bundles are " + roundAge(bundles.Age()) + " old"}
+		return domain.HealthResult{Severity: domain.HealthOK, Message: "cached bundles are " + roundAge(bundles.Age()) + " old"}
 	case policy.BundlesStale:
-		return health.Result{Severity: health.SeverityWarning, Message: fmt.Sprintf(
+		return domain.HealthResult{Severity: domain.HealthWarning, Message: fmt.Sprintf(
 			"cached bundles are %s old, past their max age of %s: privileged grants from bundles have stopped", roundAge(bundles.Age()), bundles.MaxAge())}
 	}
 	if s.now().Sub(s.started) < staleMin {
-		return health.Result{Severity: health.SeverityOK, Message: "waiting for the first bundles"}
+		return domain.HealthResult{Severity: domain.HealthOK, Message: "waiting for the first bundles"}
 	}
-	return health.Result{Severity: health.SeverityWarning, Message: "no bundles have ever been fetched"}
+	return domain.HealthResult{Severity: domain.HealthWarning, Message: "no bundles have ever been fetched"}
 }
 
 func roundAge(d time.Duration) string {

@@ -95,11 +95,11 @@ func TestHandleHealth_NilStore(t *testing.T) {
 
 func TestHandleHealth_StaleBackgroundCheckDegrades(t *testing.T) {
 	reg := health.NewRegistry()
-	reg.Register("upstream-poller", func(context.Context) health.Result {
-		return health.Result{Severity: health.SeverityWarning, Message: "1 of 1 repositories have not polled successfully in 15m0s"}
+	reg.Register("upstream-poller", func(context.Context) domain.HealthResult {
+		return domain.HealthResult{Severity: domain.HealthWarning, Message: "1 of 1 repositories have not polled successfully in 15m0s"}
 	})
-	reg.Register("hive-sync", func(context.Context) health.Result {
-		return health.Result{Severity: health.SeverityOK}
+	reg.Register("hive-sync", func(context.Context) domain.HealthResult {
+		return domain.HealthResult{Severity: domain.HealthOK}
 	})
 	ctx := health.WithContext(domain.WithStoreContext(context.Background(), pingStore{}), reg)
 	rec, body := getHealth(t, ctx)
@@ -246,8 +246,8 @@ func TestHealth_BackgroundChecksReachRequests(t *testing.T) {
 	reg := health.NewRegistry()
 	ctx := health.WithContext(domain.WithStoreContext(context.Background(), pingStore{}), reg)
 	h := NewContextHandler(ctx)(http.HandlerFunc(handleHealth))
-	reg.Register("hive-sync", func(context.Context) health.Result {
-		return health.Result{Severity: health.SeverityWarning, Message: "stale"}
+	reg.Register("hive-sync", func(context.Context) domain.HealthResult {
+		return domain.HealthResult{Severity: domain.HealthWarning, Message: "stale"}
 	})
 
 	rec := httptest.NewRecorder()
@@ -278,7 +278,9 @@ func TestHealthStaysPlain(t *testing.T) {
 	var reg *health.Registry
 	samePlain(t, report{Status: "healthy", Checks: []check{}}, reg.Report(t.Context()))
 	fixed := func(severity, message string) health.CheckFunc {
-		return func(context.Context) health.Result { return health.Result{Severity: severity, Message: message} }
+		return func(context.Context) domain.HealthResult {
+			return domain.HealthResult{Severity: severity, Message: message}
+		}
 	}
 	samePlain(t, report{Status: "unhealthy", Checks: []check{{"a", "ok", ""}, {"b", "warning", "m"}, {"c", "error", ""}}},
 		reg.Report(t.Context(), health.Check{Name: "c", Fn: fixed("bogus", "")}, health.Check{Name: "a", Fn: fixed("ok", "")}, health.Check{Name: "b", Fn: fixed("warning", "m")}))

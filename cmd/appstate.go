@@ -57,12 +57,12 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 	if err != nil {
 		return ctx, nil, errors.Join(err, m.Close())
 	}
-	checks.Register("app-state", func(context.Context) health.Result {
+	checks.Register("app-state", func(context.Context) domain.HealthResult {
 		if problem := m.StorageProblem(); problem != "" {
 			// The rest of Combine works, so this must not take it out of service.
-			return health.Result{Severity: health.SeverityWarning, Message: problem + "; new app state is refused"}
+			return domain.HealthResult{Severity: domain.HealthWarning, Message: problem + "; new app state is refused"}
 		}
-		return health.Result{Severity: health.SeverityOK}
+		return domain.HealthResult{Severity: domain.HealthOK}
 	})
 	m.Start()
 	ctx = stats.WithAppState(ctx, m)

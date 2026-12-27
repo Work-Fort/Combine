@@ -12,7 +12,6 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 // healthSeries lists the repo labels of this file's test repositories
@@ -42,21 +41,21 @@ func TestPollHealth_Check(t *testing.T) {
 	start := time.Unix(1_000_000, 0)
 	h := newPollHealth()
 
-	if r := h.check(start); r.Severity != health.SeverityOK || r.Message != "polling is off" {
+	if r := h.check(start); r.Severity != domain.HealthOK || r.Message != "polling is off" {
 		t.Errorf("before tracking = %+v", r)
 	}
 	h.track(start, time.Minute, nil)
-	if r := h.check(start); r.Severity != health.SeverityOK || !strings.Contains(r.Message, "no repositories") {
+	if r := h.check(start); r.Severity != domain.HealthOK || !strings.Contains(r.Message, "no repositories") {
 		t.Errorf("no repos = %+v", r)
 	}
 
 	h.track(start, time.Minute, map[int64]string{1: "health-a", 2: "health-b"})
-	if r := h.check(start.Add(14 * time.Minute)); r.Severity != health.SeverityOK {
+	if r := h.check(start.Add(14 * time.Minute)); r.Severity != domain.HealthOK {
 		t.Errorf("within grace = %+v, want ok", r)
 	}
 	h.success(1, start.Add(10*time.Minute))
 	r := h.check(start.Add(15 * time.Minute))
-	if r.Severity != health.SeverityWarning || r.Message != "1 of 2 repositories have not polled successfully in 15m0s" {
+	if r.Severity != domain.HealthWarning || r.Message != "1 of 2 repositories have not polled successfully in 15m0s" {
 		t.Errorf("one stale = %+v", r)
 	}
 	if strings.Contains(r.Message, "health-") {
@@ -68,7 +67,7 @@ func TestPollHealth_Check(t *testing.T) {
 
 	// A longer interval stretches the threshold to 3 intervals.
 	h.track(start, 10*time.Minute, map[int64]string{1: "health-a", 2: "health-b"})
-	if r := h.check(start.Add(29 * time.Minute)); r.Severity != health.SeverityOK {
+	if r := h.check(start.Add(29 * time.Minute)); r.Severity != domain.HealthOK {
 		t.Errorf("29m at 10m interval = %+v, want ok", r)
 	}
 
@@ -105,7 +104,7 @@ func TestUpstreamPoller_HealthFollowsPolls(t *testing.T) {
 		if got := testutil.ToFloat64(upstreamPollErrorsTotal.WithLabelValues("forbidden")); got != errsBefore+1 {
 			t.Errorf("forbidden errors = %v, want %v", got, errsBefore+1)
 		}
-		if r := e.poller.HealthCheck(t.Context()); r.Severity != health.SeverityWarning {
+		if r := e.poller.HealthCheck(t.Context()); r.Severity != domain.HealthWarning {
 			t.Errorf("after failing poll = %+v, want warning", r)
 		}
 
@@ -113,13 +112,13 @@ func TestUpstreamPoller_HealthFollowsPolls(t *testing.T) {
 		delete(e.g.fail, "/actions/runs")
 		e.g.now = start.Add(17 * time.Minute)
 		e.poller.pollOnce(t.Context(), repo, 30)
-		if r := e.poller.HealthCheck(t.Context()); r.Severity != health.SeverityWarning {
+		if r := e.poller.HealthCheck(t.Context()); r.Severity != domain.HealthWarning {
 			t.Errorf("after skipped source = %+v, want warning", r)
 		}
 
 		e.g.now = start.Add(40 * time.Minute)
 		e.poller.pollOnce(t.Context(), repo, 30)
-		if r := e.poller.HealthCheck(t.Context()); r.Severity != health.SeverityOK {
+		if r := e.poller.HealthCheck(t.Context()); r.Severity != domain.HealthOK {
 			t.Errorf("after a clean poll = %+v, want ok", r)
 		}
 		if got := testutil.ToFloat64(upstreamPollLastSuccess.WithLabelValues(repo.Name)); got != float64(e.g.clock().Unix()) {

@@ -41,19 +41,19 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	writePlain(w, r, health.StatusCode(rep), rep)
 }
 
-func checkDatabase(ctx context.Context) health.Result {
+func checkDatabase(ctx context.Context) domain.HealthResult {
 	store := domain.StoreFromContext(ctx)
 	if store == nil {
-		return health.Result{Severity: health.SeverityError, Message: "no database configured"}
+		return domain.HealthResult{Severity: domain.HealthError, Message: "no database configured"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, dbHealthTimeout)
 	defer cancel()
 	if err := store.Ping(ctx); err != nil {
 		// The cause may name the database host; it stays out of this
 		// unauthenticated response.
-		return health.Result{Severity: health.SeverityError, Message: "database is unreachable"}
+		return domain.HealthResult{Severity: domain.HealthError, Message: "database is unreachable"}
 	}
-	return health.Result{Severity: health.SeverityOK}
+	return domain.HealthResult{Severity: domain.HealthOK}
 }
 
 // embeddedUI returns the Vite output embedded with -tags ui, rooted at dist.

@@ -12,7 +12,6 @@ internal/app/appaccess/access.go internal/infra/auth Identity*2
 internal/app/appaccess/access.go internal/infra/policy CallerOf CapActForUser*2 ProjectOwner Provider*2 Teams*2
 internal/app/backend/merge_ceiling.go internal/infra/auth IdentityFromContext*2
 internal/app/backend/merge_ceiling.go internal/infra/policy ActiveFromContext
-internal/app/backend/upstream_poller_health.go internal/infra/health Result*6 SeverityOK*3 SeverityWarning
 internal/app/delegation/audience.go internal/infra/auth Identity
 internal/app/delegation/audience.go internal/infra/policy AudienceCount*4 RepoAudience
 internal/app/delegation/audience.go internal/infra/principal People
@@ -48,10 +47,9 @@ internal/infra/gitutil/lfs_auth.go internal/config FromContext
 internal/infra/gitutil/lfs_auth.go internal/infra/auth IdentityFromContext NameVouched
 internal/infra/gitutil/lfs_auth.go internal/infra/jwk NewPair SigningMethod
 internal/infra/gitutil/lfs_auth.go internal/infra/lfs AuthenticateResponse OperationDownload OperationUpload
-internal/infra/hive/bundles.go internal/infra/health Result*6 SeverityOK*2 SeverityWarning*3
 internal/infra/hive/bundles.go internal/infra/policy Bundles BundlesActive BundlesStale LoadBundles ParseBundles
 internal/infra/hive/client.go internal/infra/auth NewMTLSHTTPClient
-internal/infra/hive/syncer.go internal/infra/health Heartbeat NewHeartbeat Result
+internal/infra/hive/syncer.go internal/infra/health Heartbeat NewHeartbeat
 internal/infra/hooks/gen.go internal/config Config
 internal/infra/httpapi/access_log.go internal/infra/gitutil ReceivePackService*2 Service*2 UploadArchiveService UploadPackService*2
 internal/infra/httpapi/api_admin_keys.go internal/infra/auth GenerateAPIKey Identity
@@ -111,7 +109,7 @@ internal/infra/httpapi/git_lfs.go internal/infra/lfs ActionDownload ActionUpload
 internal/infra/httpapi/git_lfs.go internal/infra/policy ActiveFromContext
 internal/infra/httpapi/git_lfs.go internal/infra/storage NewLocalStorage*4
 internal/infra/httpapi/goget.go internal/config Config FromContext
-internal/infra/httpapi/health.go internal/infra/health Check FromContext Result*4 SeverityError*2 SeverityOK StatusCode
+internal/infra/httpapi/health.go internal/infra/health Check FromContext StatusCode
 internal/infra/httpapi/http.go internal/config Config FromContext*2
 internal/infra/httpapi/http.go internal/infra/auth ExpiringListener RefuseExpiredCert
 internal/infra/httpapi/http_auth.go internal/infra/auth ContextWithIdentity ErrUnauthorized*5 ExtractMTLSIdentity HashAPIKey Identity*20 IsAPIKey*2 Validator
