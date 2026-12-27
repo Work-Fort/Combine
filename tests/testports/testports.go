@@ -5,11 +5,16 @@ package testports
 import (
 	"context"
 	"path/filepath"
+	"sync"
 
+	"github.com/charmbracelet/keygen"
+
+	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/bundlefiles"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/jwk"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -37,6 +42,21 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 	if p.Hooks == nil {
 		p.Hooks = hooks.Hooks{DataPath: dataDir}
 	}
+	cfg := config.DefaultConfig()
+	cfg.DataPath = dataDir
+	if p.Server == nil {
+		repos, ok := p.Repos.(*git.Repositories)
+		if !ok {
+			repos = git.NewRepositories(filepath.Join(dataDir, "repos"))
+		}
+		p.Server = git.Server{Repos: repos, LogDir: filepath.Join(dataDir, "log"), Env: cfg.Environ}
+	}
+	if p.LFSTokens == nil {
+		// One key for all tokens, also if there is no file for it.
+		p.LFSTokens = jwk.LFSTokens{Issuer: "http://localhost", Key: sync.OnceValues(func() (*keygen.SSHKeyPair, error) {
+			return keygen.New(filepath.Join(dataDir, "host_key"), keygen.WithKeyType(keygen.Ed25519))
+		})}
+	}
 	if p.LFS == nil {
 		p.LFS = storage.LFS{Dir: filepath.Join(dataDir, "lfs")}
 	}
@@ -56,7 +76,7 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 		p.Tokens = tokenfile.Reader{}
 	}
 	if p.Webhooks == nil {
-		p.Webhooks = webhooks{}
+		p.Webhooks = Webhooks(cfg)
 	}
 	if p.Policies == nil {
 		p.Policies = policies{}

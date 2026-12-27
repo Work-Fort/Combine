@@ -11,8 +11,8 @@ import (
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 func TestPolicyAPI_TeamRightsWarnings(t *testing.T) {

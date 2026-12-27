@@ -92,7 +92,7 @@ func TestAccessLogSSH(t *testing.T) {
 	logger.SetFormatter(log.JSONFormatter)
 	sctx := config.WithContext(context.WithoutCancel(ctx), cfg)
 	sctx = log.WithContext(backend.WithContext(domain.WithStoreContext(sctx, store), be), logger)
-	srv, err := NewSSHServer(sctx)
+	srv, err := NewSSHServer(sctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

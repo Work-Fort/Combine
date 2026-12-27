@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	gitm "github.com/aymanbagabas/git-module"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -64,11 +62,6 @@ func (h Webhooks) newPushEvent(ctx context.Context, identity *domain.Identity, r
 	}
 
 	// Find commits.
-	r, err := h.openRepo(repo.Name)
-	if err != nil {
-		return PushEvent{}, err
-	}
-
 	payload.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 
 	rev := after
@@ -76,11 +69,9 @@ func (h Webhooks) newPushEvent(ctx context.Context, identity *domain.Identity, r
 		rev = fmt.Sprintf("%s..%s", before, after)
 	}
 
-	commits, err := r.Log(rev, gitm.LogOptions{
-		// XXX: limit to 20 commits for now
-		// TODO: implement a commits api
-		MaxCount: 20,
-	})
+	// XXX: limit to 20 commits for now
+	// TODO: implement a commits api
+	commits, err := h.Repos.LastCommits(repo.Name, rev, 20)
 	if err != nil {
 		return PushEvent{}, err
 	}
@@ -88,9 +79,9 @@ func (h Webhooks) newPushEvent(ctx context.Context, identity *domain.Identity, r
 	payload.Commits = make([]Commit, len(commits))
 	for i, c := range commits {
 		payload.Commits[i] = Commit{
-			ID:      c.ID.String(),
+			ID:      c.ID,
 			Message: c.Message,
-			Title:   c.Summary(),
+			Title:   c.Title,
 			Author: Author{
 				Name:  c.Author.Name,
 				Email: c.Author.Email,

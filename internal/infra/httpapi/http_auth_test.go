@@ -21,7 +21,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -201,7 +200,7 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
 		t.Fatalf("decode create token: %v", err)
 	}
-	if !auth.IsAPIKey(created.Token) || created.Name != "ci-runner" || !slices.Equal(created.Scopes, []string{"repo:read", "repo:write"}) {
+	if !domain.IsAPIKey(created.Token) || created.Name != "ci-runner" || !slices.Equal(created.Scopes, []string{"repo:read", "repo:write"}) {
 		t.Fatalf("unexpected token response: %+v", created)
 	}
 
@@ -268,7 +267,7 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 	}
 
 	// 5. Expired cbk_ key rejected.
-	expPlain, expPrefix, expHash, err := auth.GenerateAPIKey()
+	expPlain, expPrefix, expHash, err := domain.GenerateAPIKey()
 	if err != nil {
 		t.Fatalf("GenerateAPIKey: %v", err)
 	}

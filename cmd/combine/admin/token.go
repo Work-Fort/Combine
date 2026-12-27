@@ -10,7 +10,6 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 func newTokenCmd() *cobra.Command {
@@ -52,7 +51,7 @@ func newTokenCmd() *cobra.Command {
 				}
 			}
 
-			plaintext, prefix, hashHex, err := auth.GenerateAPIKey()
+			plaintext, prefix, hashHex, err := domain.GenerateAPIKey()
 			if err != nil {
 				return err
 			}

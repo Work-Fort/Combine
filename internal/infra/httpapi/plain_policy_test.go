@@ -13,8 +13,8 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // The answers of api_policy.go before they had Proto types.

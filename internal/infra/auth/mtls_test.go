@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -18,6 +19,10 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/certexpiry"
+	"github.com/Work-Fort/Combine/internal/infra/clienttls"
 )
 
 type testCA struct {
@@ -117,7 +122,7 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 	}
 
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, err := ExtractMTLSIdentity(r.TLS, ".agents.example")
+		id, err := callerOf(r.TLS, ".agents.example")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
@@ -129,12 +134,12 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 		_, _ = w.Write([]byte(id.CanonicalName()))
 	}))
 	srv.TLS = reloader.TLSConfig()
-	srv.Listener = ExpiringListener(srv.Listener)
+	srv.Listener = certexpiry.Listener(srv.Listener)
 	srv.StartTLS()
 	defer srv.Close()
 
 	// Client A (Root A, DNS SAN) succeeds.
-	cliA, err := NewMTLSHTTPClient(clientACert, clientAKey, caBundlePath, 5*time.Second)
+	cliA, err := clienttls.NewMTLSHTTPClient(clientACert, clientAKey, caBundlePath, 5*time.Second)
 	if err != nil {
 		t.Fatalf("NewMTLSHTTPClient A: %v", err)
 	}
@@ -154,7 +159,7 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 	}
 
 	// Client B (Root B) fails before CA B is added.
-	cliB, err := NewMTLSHTTPClient(clientBCert, clientBKey, caBundlePath, 5*time.Second)
+	cliB, err := clienttls.NewMTLSHTTPClient(clientBCert, clientBKey, caBundlePath, 5*time.Second)
 	if err != nil {
 		t.Fatalf("NewMTLSHTTPClient B: %v", err)
 	}
@@ -181,12 +186,12 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 		t.Fatalf("client B status = %d, want 401 (missing DNS SAN)", respB2.StatusCode)
 	}
 
-	// Verify ExtractMTLSIdentity CN fallback when sanSuffix is empty.
-	idFallback, err := ExtractMTLSIdentity(respB2.TLS, "")
+	// Verify the CN fallback when sanSuffix is empty.
+	idFallback, err := callerOf(respB2.TLS, "")
 	_ = idFallback
 	// Test CN fallback directly on a server with empty suffix:
 	srvCN := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, err := ExtractMTLSIdentity(r.TLS, "")
+		id, err := callerOf(r.TLS, "")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
@@ -194,7 +199,7 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 		_, _ = w.Write([]byte(id.CanonicalName()))
 	}))
 	srvCN.TLS = reloader.TLSConfig()
-	srvCN.Listener = ExpiringListener(srvCN.Listener)
+	srvCN.Listener = certexpiry.Listener(srvCN.Listener)
 	srvCN.StartTLS()
 	defer srvCN.Close()
 
@@ -234,7 +239,7 @@ func TestNewHTTPClient_DynamicCABundleReload(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	client, err := NewHTTPClient(caPath, 5*time.Second)
+	client, err := clienttls.NewHTTPClient(caPath, 5*time.Second)
 	if err != nil {
 		t.Fatalf("NewHTTPClient: %v", err)
 	}
@@ -259,4 +264,12 @@ func TestNewHTTPClient_DynamicCABundleReload(t *testing.T) {
 	if resp2.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp2.StatusCode)
 	}
+}
+
+// callerOf does what the mTLS listener does with a connection.
+func callerOf(state *tls.ConnectionState, sanSuffix string) (domain.Caller, error) {
+	if state == nil || len(state.VerifiedChains) == 0 {
+		return domain.Caller{}, errors.New("client certificate required")
+	}
+	return domain.CertificateCaller(state.VerifiedChains[0][0], sanSuffix)
 }

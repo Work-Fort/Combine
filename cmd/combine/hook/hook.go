@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -18,11 +16,9 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (
@@ -67,7 +63,6 @@ var (
 	hooksRunE = func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		hks := backend.FromContext(ctx)
-		cfg := config.FromContext(ctx)
 
 		// This is set in the server before invoking git-receive-pack/git-upload-pack
 		repoName := os.Getenv("COMBINE_REPO_NAME")
@@ -79,14 +74,13 @@ var (
 		stderr := cmd.ErrOrStderr()
 
 		cmdName := cmd.Name()
-		customHookPath := filepath.Join(cfg.DataPath, "hooks", cmdName)
 
 		var buf bytes.Buffer
 		opts := make([]domain.HookArg, 0)
 		var changes []provisioning.RefChange
 
 		switch cmdName {
-		case hooks.PreReceiveHook, hooks.PostReceiveHook:
+		case domain.HookPreReceive, domain.HookPostReceive:
 			scanner := bufio.NewScanner(stdin)
 			for scanner.Scan() {
 				buf.Write(scanner.Bytes())
@@ -105,8 +99,8 @@ var (
 			}
 
 			switch cmdName {
-			case hooks.PreReceiveHook:
-				first, err := checkPreReceivePolicy(ctx, cfg, repoName, opts, stderr)
+			case domain.HookPreReceive:
+				first, err := checkPreReceivePolicy(ctx, repoName, opts, stderr)
 				if err != nil {
 					return err
 				}
@@ -121,7 +115,7 @@ var (
 					return err
 				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
-			case hooks.PostReceiveHook:
+			case domain.HookPostReceive:
 				if id := pushedRepoID(); id != 0 {
 					if err := domain.StoreFromContext(ctx).FinishFirstPush(ctx, id); err != nil {
 						logger.Error("cannot record that the repository was started", "err", err)
@@ -129,7 +123,7 @@ var (
 				}
 				hks.PostReceive(ctx, stdout, stderr, repoName, opts)
 			}
-		case hooks.UpdateHook:
+		case domain.HookUpdate:
 			if len(args) != 3 {
 				logger.Error("invalid update hook input", "input", args)
 				break
@@ -140,16 +134,12 @@ var (
 				OldSha:  args[1],
 				NewSha:  args[2],
 			})
-		case hooks.PostUpdateHook:
+		case domain.HookPostUpdate:
 			hks.PostUpdate(ctx, stdout, stderr, repoName, args...)
 		}
 
-		// Custom hooks
-		if stat, err := os.Stat(customHookPath); err == nil && !stat.IsDir() && stat.Mode()&0o111 != 0 {
-			// If the custom hook is executable, run it
-			if err := runCommand(ctx, &buf, stdout, stderr, customHookPath, args...); err != nil {
-				logger.Error("failed to run custom hook", "err", err)
-			}
+		if err := hks.RunCustomHook(ctx, cmdName, args, &buf, stdout, stderr); err != nil {
+			logger.Error("failed to run custom hook", "err", err)
 		}
 
 		return nil
@@ -191,14 +181,6 @@ func init() {
 	)
 }
 
-func runCommand(ctx context.Context, in io.Reader, out, err io.Writer, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin = in
-	cmd.Stdout = out
-	cmd.Stderr = err
-	return cmd.Run()
-}
-
 // pushedRepoID returns the ID of the repository that the server started the push
 // for, or 0 if it didn't say.
 func pushedRepoID() int64 {
@@ -234,12 +216,8 @@ func beginPush(ctx context.Context, repoName string, changes []provisioning.RefC
 // checkPreReceivePolicy refuses the push if the policy doesn't allow all of it.
 // first is set if it is allowed only as the first push of a new repository by the
 // person that it was created for: then beginPush must agree.
-func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []domain.HookArg, stderr io.Writer) (first bool, err error) {
-	var file func() (*policy.Policy, error)
-	if cfg.PolicyFile != "" {
-		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
-	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos"), Leads: cmd.ProjectLeads(cfg, domain.StoreFromContext(ctx))})
+func checkPreReceivePolicy(ctx context.Context, repoName string, opts []domain.HookArg, stderr io.Writer) (first bool, err error) {
+	snap, err := cmd.ResolvePolicy(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return false, err

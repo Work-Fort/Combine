@@ -32,7 +32,7 @@ All behavior is configurable via generic CLI flags, `COMBINE_*` environment vari
 ## 2. Slice 3b — High-Throughput Git Serve Tuning
 
 - Decouples heavy object/pack housekeeping from latency-sensitive `git-receive-pack` and `git-upload-pack` requests:
-  - Per-invocation `-c` flags in `internal/infra/gitutil/service.go` (`ServeGitConfigArgs()`):
+  - Per-invocation `-c` flags in `internal/infra/git/service.go` (`ServeGitConfigArgs()`):
     - `receive.autogc=false`, `gc.auto=0`, `maintenance.auto=false` (never stall pushes on auto-GC)
     - `core.commitGraph=true`, `fetch.writeCommitGraph=false`
     - `core.multiPackIndex=true`

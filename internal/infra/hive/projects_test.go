@@ -16,8 +16,8 @@ import (
 	hivev1 "github.com/Work-Fort/Proto/gen/go/workfort/hive/v1"
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 func directoryJSON(t *testing.T, etag string, projects []*hivev1.DirectoryProject, subs ...string) string {

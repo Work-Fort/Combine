@@ -2,15 +2,17 @@ package policy
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
-	internalpolicy "github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/cmd"
+	internalpolicy "github.com/Work-Fort/Combine/internal/app/policy"
 )
 
 // NewCmd creates the policy subcommand for validating and managing policy.
 func NewCmd() *cobra.Command {
-	cmd := &cobra.Command{
+	policyCmd := &cobra.Command{
 		Use:   "policy",
 		Short: "Validate, inspect, and manage authorization policy",
 	}
@@ -20,7 +22,7 @@ func NewCmd() *cobra.Command {
 		Short: "Validate a policy file, and run its tests and optionally those of a separate file",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(c *cobra.Command, args []string) error {
-			pol, err := internalpolicy.LoadFile(args[0])
+			pol, err := cmd.LoadPolicyFile(args[0])
 			if err != nil {
 				return err
 			}
@@ -43,7 +45,11 @@ func NewCmd() *cobra.Command {
 			}
 
 			if len(args) == 2 {
-				results, err := internalpolicy.RunTestsFile(pol, args[1])
+				data, err := os.ReadFile(args[1])
+				if err != nil {
+					return fmt.Errorf("read policy tests %s: %w", args[1], err)
+				}
+				results, err := internalpolicy.RunTests(pol, data)
 				if err != nil {
 					return err
 				}
@@ -65,7 +71,7 @@ func NewCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(checkCmd)
-	cmd.AddCommand(remoteCommands()...)
-	return cmd
+	policyCmd.AddCommand(checkCmd)
+	policyCmd.AddCommand(remoteCommands()...)
+	return policyCmd
 }

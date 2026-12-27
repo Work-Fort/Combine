@@ -17,7 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
-	gitutil "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -174,7 +173,7 @@ func TestFullCloneAfterMaintenance(t *testing.T) {
 	t.Logf("clone with the stored multi setting: %v", clone(filepath.Join(root, "multi.git"), "git upload-pack"))
 
 	dst := filepath.Join(root, "clone.git")
-	if err := clone(dst, "git "+strings.Join(gitutil.ServeGitConfigArgs(), " ")+" upload-pack"); err != nil {
+	if err := clone(dst, "git "+strings.Join(gitpkg.ServeGitConfigArgs(), " ")+" upload-pack"); err != nil {
 		t.Fatal(err)
 	}
 	runGitMaintenanceTestCmd(t, dst, "fsck", "--full")

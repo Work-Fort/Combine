@@ -9,7 +9,6 @@ import (
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 // The answers of api_tokens.go before they had Proto types.
@@ -53,7 +52,7 @@ func TestTokenBodies(t *testing.T) {
 	},
 	) {
 		t.Helper()
-		if err := json.Unmarshal([]byte(k.expect(201, worker, "POST", "/user/tokens", body)), &out); err != nil || !auth.IsAPIKey(out.Token) {
+		if err := json.Unmarshal([]byte(k.expect(201, worker, "POST", "/user/tokens", body)), &out); err != nil || !domain.IsAPIKey(out.Token) {
 			t.Fatalf("%s = %+v, %v", body, out, err)
 		}
 		return out

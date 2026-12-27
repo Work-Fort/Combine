@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -43,18 +43,21 @@ func setCeiling(t *testing.T, d *Backend, name string, c domain.MergeCeiling) {
 // the upstream, or make another one the default branch.
 var branchWriters = []string{
 	"UpdateRefCAS", "DeleteRefCAS", "MergeBranches", "SquashBranches", "RebaseBranches", "MergePullRequest", "DeleteBranch",
-	"SymbolicRef", "SetDefaultBranch", "FetchMirror", "FetchUpstream", "PushUpstream", "DeleteUpstreamBranch", "ApplySettings", `"push"`, `"update-ref"`, `"symbolic-ref"`, `"fetch"`,
+	"SymbolicRef", "SetDefaultBranch", "EnsureDefaultBranch", "FetchMirror", "FetchUpstream", "PushUpstream", "DeleteUpstreamBranch", "ApplySettings", `"push"`, `"update-ref"`, `"symbolic-ref"`, `"fetch"`,
 }
 
 // uncheckedWriters are the functions that change a branch without asking the
 // merge ceiling. Add one only if what it does isn't a merge, a push or a publish.
 var uncheckedWriters = map[string]string{
-	"internal/app/backend/upstream.go:syncRepoLocked":   "the sync from the upstream",
-	"internal/app/backend/upstream.go:initTrackedRepo":  "sets HEAD of a repository that is being created",
-	"internal/app/backend/mirror.go:UpdateMirror":       "the sync of a mirror",
-	"internal/infra/gitutil/git.go:EnsureDefaultBranch": "sets HEAD when no default branch exists, after a push that was checked",
-	"internal/infra/publicgit/publicgit.go:Fetch":       "fills a repository of an import that nobody can reach yet",
-	"internal/app/provisioning/pushes.go:Begin":         "sets HEAD of an empty repository, in the hook that checked the push just before",
+	"internal/app/backend/upstream.go:syncRepoLocked":  "the sync from the upstream",
+	"internal/app/backend/upstream.go:initTrackedRepo": "sets HEAD of a repository that is being created",
+	"internal/app/backend/mirror.go:UpdateMirror":      "the sync of a mirror",
+	// EnsureDefaultBranch sets HEAD when no default branch exists.
+	"internal/app/backend/git_server.go:EnsureDefaultBranch": "for the two below",
+	"internal/infra/httpapi/git.go:serviceRpc":               "after a push that was checked",
+	"internal/infra/ssh/cmd/git.go:gitRunE":                  "after a push that was checked",
+	"internal/app/provisioning/pushes.go:Begin":              "sets HEAD of an empty repository, in the hook that checked the push just before",
+	"internal/infra/publicgit/publicgit.go:Fetch":            "fills a repository of an import that nobody can reach yet",
 }
 
 // Whatever changes a branch asks the merge ceiling. This fails when a new route

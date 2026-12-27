@@ -10,7 +10,7 @@ import (
 	"github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
 
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 type moduleContextKey struct{}
@@ -90,11 +90,11 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	h = bundleFileHandler(h, compressExcept(modules, h))
 	h = handlers.RecoveryHandler()(h)
 
-	cfg := config.FromContext(ctx)
+	settings := domain.ServerSettingsFromContext(ctx)
 
-	h = handlers.CORS(handlers.AllowedHeaders(cfg.HTTP.CORS.AllowedHeaders),
-		handlers.AllowedOrigins(cfg.HTTP.CORS.AllowedOrigins),
-		handlers.AllowedMethods(cfg.HTTP.CORS.AllowedMethods),
+	h = handlers.CORS(handlers.AllowedHeaders(settings.HTTP.AllowedHeaders),
+		handlers.AllowedOrigins(settings.HTTP.AllowedOrigins),
+		handlers.AllowedMethods(settings.HTTP.AllowedMethods),
 	)(h)
 
 	return h

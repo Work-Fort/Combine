@@ -11,6 +11,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 )
 
 // httpClient is a Git LFS client to communicate with a LFS source API.
@@ -28,18 +29,18 @@ func newHTTPClient(endpoint Endpoint, hc *http.Client) *httpClient {
 		client:   hc,
 		endpoint: endpoint,
 		transfers: map[string]TransferAdapter{
-			TransferBasic: &BasicTransferAdapter{hc},
+			lfs.TransferBasic: &BasicTransferAdapter{hc},
 		},
 	}
 }
 
 // Download implements Client.
-func (c *httpClient) Download(ctx context.Context, objects []Pointer, callback DownloadCallback) error {
+func (c *httpClient) Download(ctx context.Context, objects []lfs.Pointer, callback DownloadCallback) error {
 	return c.performOperation(ctx, objects, callback, nil)
 }
 
 // Upload implements Client.
-func (c *httpClient) Upload(ctx context.Context, objects []Pointer, callback UploadCallback) error {
+func (c *httpClient) Upload(ctx context.Context, objects []lfs.Pointer, callback UploadCallback) error {
 	return c.performOperation(ctx, objects, nil, callback)
 }
 
@@ -54,12 +55,12 @@ func (c *httpClient) transferNames() []string {
 }
 
 // batch performs a batch request to the LFS server.
-func (c *httpClient) batch(ctx context.Context, operation string, objects []Pointer) (*BatchResponse, error) {
+func (c *httpClient) batch(ctx context.Context, operation string, objects []lfs.Pointer) (*lfs.BatchResponse, error) {
 	logger := log.FromContext(ctx).WithPrefix("lfs")
 	url := fmt.Sprintf("%s/objects/batch", c.endpoint.String())
 
 	// TODO: support ref
-	request := &BatchRequest{operation, c.transferNames(), nil, objects, domain.LFSHashAlgorithm}
+	request := &lfs.BatchRequest{Operation: operation, Transfers: c.transferNames(), Objects: objects, HashAlgo: domain.LFSHashAlgorithm}
 
 	payload := new(bytes.Buffer)
 	err := json.NewEncoder(payload).Encode(request)
@@ -75,8 +76,8 @@ func (c *httpClient) batch(ctx context.Context, operation string, objects []Poin
 		logger.Errorf("Error creating request: %v", err)
 		return nil, err
 	}
-	req.Header.Set("Content-type", MediaType)
-	req.Header.Set("Accept", MediaType)
+	req.Header.Set("Content-type", lfs.MediaType)
+	req.Header.Set("Accept", lfs.MediaType)
 
 	res, err := c.client.Do(req)
 	if err != nil {
@@ -94,7 +95,7 @@ func (c *httpClient) batch(ctx context.Context, operation string, objects []Poin
 		return nil, fmt.Errorf("unexpected server response: %s", res.Status)
 	}
 
-	var response BatchResponse
+	var response lfs.BatchResponse
 	err = json.NewDecoder(res.Body).Decode(&response)
 	if err != nil {
 		logger.Errorf("Error decoding json: %v", err)
@@ -102,21 +103,21 @@ func (c *httpClient) batch(ctx context.Context, operation string, objects []Poin
 	}
 
 	if len(response.Transfer) == 0 {
-		response.Transfer = TransferBasic
+		response.Transfer = lfs.TransferBasic
 	}
 
 	return &response, nil
 }
 
-func (c *httpClient) performOperation(ctx context.Context, objects []Pointer, dc DownloadCallback, uc UploadCallback) error {
+func (c *httpClient) performOperation(ctx context.Context, objects []lfs.Pointer, dc DownloadCallback, uc UploadCallback) error {
 	logger := log.FromContext(ctx).WithPrefix("lfs")
 	if len(objects) == 0 {
 		return nil
 	}
 
-	operation := OperationDownload
+	operation := lfs.OperationDownload
 	if uc != nil {
-		operation = OperationUpload
+		operation = lfs.OperationUpload
 	}
 
 	result, err := c.batch(ctx, operation, objects)
@@ -151,7 +152,7 @@ func (c *httpClient) performOperation(ctx context.Context, objects []Pointer, dc
 				continue
 			}
 
-			link, ok := object.Actions[ActionUpload]
+			link, ok := object.Actions[lfs.ActionUpload]
 			if !ok {
 				logger.Debugf("%+v", object)
 				return errors.New("missing action 'upload'")
@@ -170,14 +171,14 @@ func (c *httpClient) performOperation(ctx context.Context, objects []Pointer, dc
 				return err
 			}
 
-			link, ok = object.Actions[ActionVerify]
+			link, ok = object.Actions[lfs.ActionVerify]
 			if ok {
 				if err := transferAdapter.Verify(ctx, object.Pointer, link); err != nil {
 					return err
 				}
 			}
 		} else {
-			link, ok := object.Actions[ActionDownload]
+			link, ok := object.Actions[lfs.ActionDownload]
 			if !ok {
 				logger.Debugf("%+v", object)
 				return errors.New("missing action 'download'")

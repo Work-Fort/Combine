@@ -15,9 +15,8 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 const maxAPIKeyBody = 64 << 10
@@ -197,7 +196,7 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plaintext, prefix, hashHex, err := auth.GenerateAPIKey()
+	plaintext, prefix, hashHex, err := domain.GenerateAPIKey()
 	if err != nil {
 		apiKeyFailure(w, r, "failed to generate API key", err)
 		return

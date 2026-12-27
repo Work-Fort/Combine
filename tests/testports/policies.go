@@ -3,9 +3,9 @@ package testports
 import (
 	"context"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 // policies is the real adapter of each call, which tests put into the context.

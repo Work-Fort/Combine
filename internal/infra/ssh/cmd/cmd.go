@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 var templateFuncs = template.FuncMap{
@@ -59,10 +59,9 @@ Use "{{.SSHCommand}}{{.CommandPath}} [command] --help" for more information abou
 // UsageFunc to render the help output.
 func UsageFunc(c *cobra.Command) error {
 	ctx := c.Context()
-	cfg := config.FromContext(ctx)
 	hostname := "localhost"
 	port := "23231"
-	url, err := url.Parse(cfg.SSH.PublicURL)
+	url, err := url.Parse(domain.ServerSettingsFromContext(ctx).SSH.PublicURL)
 	if err == nil {
 		hostname = url.Hostname()
 		port = url.Port()
