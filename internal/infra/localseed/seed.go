@@ -17,7 +17,6 @@ import (
 	"unicode"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 const (
@@ -228,10 +227,10 @@ func (s *seed) validate() error {
 
 // checkOIDC verifies that o is complete.
 func checkOIDC(o domain.LocalOIDC) error {
-	if auth.CheckHTTPURL(o.Issuer) != nil {
+	if domain.CheckHTTPURL(o.Issuer) != nil {
 		return errors.New("oidc.issuer must be an http or https URL")
 	}
-	if auth.CheckHTTPURL(o.JWKSURL) != nil {
+	if domain.CheckHTTPURL(o.JWKSURL) != nil {
 		return errors.New("oidc.jwks_url must be an http or https URL")
 	}
 	if o.Audience == "" || strings.TrimSpace(o.Audience) != o.Audience {

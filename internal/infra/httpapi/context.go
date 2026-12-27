@@ -9,11 +9,11 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 // NewContextHandler returns a new context middleware.

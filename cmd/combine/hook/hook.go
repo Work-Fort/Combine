@@ -22,7 +22,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 )
 
 var (
@@ -86,7 +85,7 @@ var (
 		var changes []provisioning.RefChange
 
 		switch cmdName {
-		case hooks.PreReceiveHook, hooks.PostReceiveHook:
+		case domain.HookPreReceive, domain.HookPostReceive:
 			scanner := bufio.NewScanner(stdin)
 			for scanner.Scan() {
 				buf.Write(scanner.Bytes())
@@ -105,7 +104,7 @@ var (
 			}
 
 			switch cmdName {
-			case hooks.PreReceiveHook:
+			case domain.HookPreReceive:
 				first, err := checkPreReceivePolicy(ctx, cfg, repoName, opts, stderr)
 				if err != nil {
 					return err
@@ -121,7 +120,7 @@ var (
 					return err
 				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
-			case hooks.PostReceiveHook:
+			case domain.HookPostReceive:
 				if id := pushedRepoID(); id != 0 {
 					if err := domain.StoreFromContext(ctx).FinishFirstPush(ctx, id); err != nil {
 						logger.Error("cannot record that the repository was started", "err", err)
@@ -129,7 +128,7 @@ var (
 				}
 				hks.PostReceive(ctx, stdout, stderr, repoName, opts)
 			}
-		case hooks.UpdateHook:
+		case domain.HookUpdate:
 			if len(args) != 3 {
 				logger.Error("invalid update hook input", "input", args)
 				break
@@ -140,7 +139,7 @@ var (
 				OldSha:  args[1],
 				NewSha:  args[2],
 			})
-		case hooks.PostUpdateHook:
+		case domain.HookPostUpdate:
 			hks.PostUpdate(ctx, stdout, stderr, repoName, args...)
 		}
 

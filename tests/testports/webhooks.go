@@ -6,6 +6,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
@@ -16,8 +17,9 @@ type webhooks struct{}
 func (webhooks) of(ctx context.Context) webhook.Webhooks {
 	h := webhook.Webhooks{Store: domain.StoreFromContext(ctx)}
 	if cfg := config.FromContext(ctx); cfg != nil {
+		h.Repos = git.NewRepositories(filepath.Join(cfg.DataPath, "repos"))
 		h.Settings = webhook.Settings{
-			HTTPURL: cfg.HTTP.PublicURL, SSHURL: cfg.SSH.PublicURL, ReposDir: filepath.Join(cfg.DataPath, "repos"),
+			HTTPURL: cfg.HTTP.PublicURL, SSHURL: cfg.SSH.PublicURL,
 			InternalHosts: cfg.Webhook.InternalHosts,
 			CertFile:      cfg.Hive.Cert, KeyFile: cfg.Hive.Key, CACertFile: cfg.Hive.CACert,
 		}

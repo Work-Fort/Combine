@@ -1,9 +1,12 @@
-package auth
+// Package clienttls makes TLS configurations and HTTP clients for calls to other
+// servers, with CA bundles and client certificates from files.
+package clienttls
 
 import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -134,6 +137,44 @@ func NewHTTPClient(caCertPath string, timeout time.Duration) (*http.Client, erro
 		}
 		return tlsConn, nil
 	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+	}, nil
+}
+
+// ClientTLSConfig builds a TLS 1.3 client configuration presenting certFile/keyFile
+// and verifying the server against caCertFile (if non-empty).
+func ClientTLSConfig(certFile, keyFile, caCertFile string) (*tls.Config, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, errors.New("client cert and key are required")
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load client keypair: %w", err)
+	}
+	pool, err := LoadCertPool(caCertFile)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		RootCAs:      pool,
+	}, nil
+}
+
+// NewMTLSHTTPClient constructs an *http.Client configured with ClientTLSConfig.
+func NewMTLSHTTPClient(certFile, keyFile, caCertFile string, timeout time.Duration) (*http.Client, error) {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	tlsCfg, err := ClientTLSConfig(certFile, keyFile, caCertFile)
+	if err != nil {
+		return nil, err
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = tlsCfg
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: tr,

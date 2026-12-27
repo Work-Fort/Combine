@@ -174,7 +174,7 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 	}
 
 	// 5. Scoped cbk_ token narrows even admin caller.
-	plain, prefix, hashHex, err := auth.GenerateAPIKey()
+	plain, prefix, hashHex, err := domain.GenerateAPIKey()
 	if err != nil {
 		t.Fatalf("GenerateAPIKey: %v", err)
 	}

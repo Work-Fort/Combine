@@ -12,8 +12,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/jwk"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
 )
 
 // LFSClaims are the claims of the short-lived tokens issued for Git LFS.

@@ -56,6 +56,8 @@ const (
 // nothing and do nothing for Combine. Reasons are in the document.
 var sharedPackages = []string{
 	"internal/infra/accesslog",
+	"internal/infra/certexpiry",
+	"internal/infra/clienttls",
 	"internal/infra/version",
 }
 

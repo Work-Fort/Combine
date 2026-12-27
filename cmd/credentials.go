@@ -8,11 +8,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/internal/app/credentials"
+	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/credfile"
 	"github.com/Work-Fort/Combine/internal/infra/credgit"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 const credentialHelperCommand = "git-credential-helper"

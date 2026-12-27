@@ -5,14 +5,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,8 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/infra/clienttls"
 	"github.com/Work-Fort/Combine/internal/infra/version"
 )
 
@@ -32,8 +29,6 @@ import (
 type Settings struct {
 	// HTTPURL and SSHURL are the public URLs of Combine, for payloads.
 	HTTPURL, SSHURL string
-	// ReposDir is where the Git repositories are.
-	ReposDir string
 	// InternalHosts may have private addresses, but need https.
 	InternalHosts []string
 	// CertFile, KeyFile and CACertFile are for connections to InternalHosts.
@@ -45,6 +40,7 @@ type Settings struct {
 type Webhooks struct {
 	Settings
 	Store domain.Store
+	Repos domain.GitHistory
 }
 
 var _ domain.Webhooks = Webhooks{}
@@ -89,7 +85,7 @@ func (h Webhooks) clientFor(u *url.URL) (*http.Client, error) {
 	if u.Scheme != "https" {
 		return nil, ErrInternalScheme
 	}
-	tlsConfig, err := auth.ClientTLSConfig(h.CertFile, h.KeyFile, h.CACertFile)
+	tlsConfig, err := clienttls.ClientTLSConfig(h.CertFile, h.KeyFile, h.CACertFile)
 	if err != nil {
 		return nil, fmt.Errorf("internal webhook: %w", err)
 	}
@@ -303,28 +299,6 @@ func repoURL(publicURL, repo string) string {
 	return fmt.Sprintf("%s/%s.git", publicURL, domain.SanitizeRepo(repo))
 }
 
-// openRepo opens a git repository by its name.
-func (h Webhooks) openRepo(name string) (*git.Repository, error) {
-	rn := strings.ReplaceAll(name, "/", string(filepath.Separator))
-	rp := filepath.Join(h.ReposDir, rn+".git")
-	return git.Open(rp)
-}
-
 func (h Webhooks) getDefaultBranch(repo *domain.Repo) (string, error) {
-	r, err := h.openRepo(repo.Name)
-	if err != nil {
-		return "", err
-	}
-	ref, err := r.HEAD()
-	// XXX: we check for ErrReferenceNotExist here because we don't want to
-	// return an error if the repo is an empty repo.
-	if err != nil && !errors.Is(err, domain.ErrReferenceNotExist) {
-		return "", err
-	}
-
-	if ref == nil {
-		return "", nil
-	}
-
-	return ref.Name().Short(), nil
+	return h.Repos.HeadBranch(repo.Name)
 }

@@ -1,3 +1,4 @@
+// Package lfs has the messages of the Git LFS API and their names.
 package lfs
 
 import (
@@ -9,6 +10,9 @@ import (
 const (
 	// MediaType contains the media type for LFS server requests.
 	MediaType = "application/vnd.git-lfs+json"
+
+	// TransferBasic is the name of the Git LFS basic transfer protocol.
+	TransferBasic = "basic"
 
 	// OperationDownload is the operation name for a download request.
 	OperationDownload = "download"

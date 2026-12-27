@@ -14,7 +14,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 var (
@@ -48,7 +47,7 @@ func (s server) start(doc any) string {
 		s.Fatal(err)
 	}
 	for _, key := range []string{gatewayKey, gatewayKey2, flowKey} {
-		if strings.Contains(logged.String(), key[4:20]) || strings.Contains(logged.String(), auth.HashAPIKey(key)[:16]) {
+		if strings.Contains(logged.String(), key[4:20]) || strings.Contains(logged.String(), domain.HashAPIKey(key)[:16]) {
 			s.Errorf("the log has a key: %s", logged.String())
 		}
 	}
@@ -67,13 +66,13 @@ func (s server) revision() int64 {
 // active reports whether key exists and was not revoked.
 func (s server) active(key string) bool {
 	s.Helper()
-	k, _, err := s.st.GetAPIKeyByHash(s.Context(), auth.HashAPIKey(key))
+	k, _, err := s.st.GetAPIKeyByHash(s.Context(), domain.HashAPIKey(key))
 	return err == nil && k.RevokedAt == nil
 }
 
 func (s server) revoke(key string) {
 	s.Helper()
-	k, _, err := s.st.GetAPIKeyByHash(s.Context(), auth.HashAPIKey(key))
+	k, _, err := s.st.GetAPIKeyByHash(s.Context(), domain.HashAPIKey(key))
 	if err == nil {
 		err = s.st.RevokeAPIKey(s.Context(), k.IdentityID, k.ID)
 	}
@@ -86,7 +85,7 @@ func (s server) revoke(key string) {
 func (s server) checkGateway(key string) {
 	s.Helper()
 	want := []string{"bundle:read", "bundle:act-for-user"}
-	k, ident, err := s.st.GetAPIKeyByHash(s.Context(), auth.HashAPIKey(key))
+	k, ident, err := s.st.GetAPIKeyByHash(s.Context(), domain.HashAPIKey(key))
 	if err != nil || k.RevokedAt != nil || !slices.Equal(k.Scopes, want) || k.KeyPrefix != "cbk_" || ident.ID != "gateway" || ident.Type != "service" {
 		s.Fatalf("key = %+v of %+v, %v", k, ident, err)
 	}

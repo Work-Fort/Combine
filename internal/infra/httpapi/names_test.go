@@ -22,7 +22,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -112,7 +111,7 @@ func (n *names) mtls(name string) (*domain.Identity, domain.Caller) {
 // uses it.
 func (n *names) newKey(identityID string) func() domain.Caller {
 	n.Helper()
-	plain, prefix, hash, err := auth.GenerateAPIKey()
+	plain, prefix, hash, err := domain.GenerateAPIKey()
 	if err != nil {
 		n.Fatal(err)
 	}

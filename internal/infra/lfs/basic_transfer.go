@@ -10,6 +10,8 @@ import (
 	"net/http"
 
 	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 )
 
 // BasicTransferAdapter implements the "basic" adapter
@@ -23,7 +25,7 @@ func (a *BasicTransferAdapter) Name() string {
 }
 
 // Download reads the download location and downloads the data
-func (a *BasicTransferAdapter) Download(ctx context.Context, _ Pointer, l *Link) (io.ReadCloser, error) {
+func (a *BasicTransferAdapter) Download(ctx context.Context, _ lfs.Pointer, l *lfs.Link) (io.ReadCloser, error) {
 	resp, err := a.performRequest(ctx, "GET", l, nil, nil)
 	if err != nil {
 		return nil, err
@@ -32,7 +34,7 @@ func (a *BasicTransferAdapter) Download(ctx context.Context, _ Pointer, l *Link)
 }
 
 // Upload sends the content to the LFS server
-func (a *BasicTransferAdapter) Upload(ctx context.Context, p Pointer, r io.Reader, l *Link) error {
+func (a *BasicTransferAdapter) Upload(ctx context.Context, p lfs.Pointer, r io.Reader, l *lfs.Link) error {
 	res, err := a.performRequest(ctx, "PUT", l, r, func(req *http.Request) {
 		if len(req.Header.Get("Content-Type")) == 0 {
 			req.Header.Set("Content-Type", "application/octet-stream")
@@ -51,7 +53,7 @@ func (a *BasicTransferAdapter) Upload(ctx context.Context, p Pointer, r io.Reade
 }
 
 // Verify calls the verify handler on the LFS server
-func (a *BasicTransferAdapter) Verify(ctx context.Context, p Pointer, l *Link) error {
+func (a *BasicTransferAdapter) Verify(ctx context.Context, p lfs.Pointer, l *lfs.Link) error {
 	logger := log.FromContext(ctx).WithPrefix("lfs")
 	b, err := json.Marshal(p)
 	if err != nil {
@@ -60,7 +62,7 @@ func (a *BasicTransferAdapter) Verify(ctx context.Context, p Pointer, l *Link) e
 	}
 
 	res, err := a.performRequest(ctx, "POST", l, bytes.NewReader(b), func(req *http.Request) {
-		req.Header.Set("Content-Type", MediaType)
+		req.Header.Set("Content-Type", lfs.MediaType)
 	})
 	if err != nil {
 		return err
@@ -68,7 +70,7 @@ func (a *BasicTransferAdapter) Verify(ctx context.Context, p Pointer, l *Link) e
 	return res.Body.Close()
 }
 
-func (a *BasicTransferAdapter) performRequest(ctx context.Context, method string, l *Link, body io.Reader, callback func(*http.Request)) (*http.Response, error) {
+func (a *BasicTransferAdapter) performRequest(ctx context.Context, method string, l *lfs.Link, body io.Reader, callback func(*http.Request)) (*http.Response, error) {
 	logger := log.FromContext(ctx).WithPrefix("lfs")
 	logger.Debugf("Calling: %s %s", method, l.Href)
 
@@ -80,7 +82,7 @@ func (a *BasicTransferAdapter) performRequest(ctx context.Context, method string
 	for key, value := range l.Header {
 		req.Header.Set(key, value)
 	}
-	req.Header.Set("Accept", MediaType)
+	req.Header.Set("Accept", lfs.MediaType)
 
 	if callback != nil {
 		callback(req)
@@ -114,8 +116,8 @@ func handleErrorResponse(resp *http.Response) error {
 	return errors.New(er.Message)
 }
 
-func decodeResponseError(r io.Reader) (ErrorResponse, error) {
-	var er ErrorResponse
+func decodeResponseError(r io.Reader) (lfs.ErrorResponse, error) {
+	var er lfs.ErrorResponse
 	err := json.NewDecoder(r).Decode(&er)
 	if err != nil {
 		log.Error("Error decoding json: %v", err)

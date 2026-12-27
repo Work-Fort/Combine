@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/infra/certexpiry"
 )
 
 // shortLived returns a client certificate that ends at notAfter.
@@ -79,7 +81,7 @@ func TestConnectionsEndWithTheirCertificate(t *testing.T) {
 		streamEnded <- struct{}{}
 	}))
 	srv.TLS = reloader.TLSConfig()
-	srv.Listener = ExpiringListener(srv.Listener)
+	srv.Listener = certexpiry.Listener(srv.Listener)
 	srv.StartTLS()
 	defer srv.Close()
 
@@ -154,38 +156,5 @@ func TestConnectionsEndWithTheirCertificate(t *testing.T) {
 	}
 	if _, err := longReader.ReadString('\n'); err != nil {
 		t.Errorf("a connection with a valid certificate: %v", err)
-	}
-}
-
-func TestExpiredCertIsNeverAccepted(t *testing.T) {
-	expired := &x509.Certificate{NotAfter: time.Now().Add(-time.Second)}
-	valid := &x509.Certificate{NotAfter: time.Now().Add(time.Hour)}
-	client, server := net.Pipe()
-	defer client.Close()
-	conn := &expiringConn{Conn: server}
-	defer conn.Close()
-	state := func(c *x509.Certificate) tls.ConnectionState {
-		return tls.ConnectionState{PeerCertificates: []*x509.Certificate{c}}
-	}
-	if err := endWithCertificate(conn)(state(expired)); !errors.Is(err, errClientCertExpired) {
-		t.Errorf("handshake with an expired certificate: %v", err)
-	}
-	if err := endWithCertificate(conn)(state(valid)); err != nil {
-		t.Errorf("handshake: %v", err)
-	}
-	if err := endWithCertificate(server)(state(valid)); err == nil {
-		t.Error("accepted a connection that can't be ended")
-	}
-
-	h := RefuseExpiredCert(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	for cert, want := range map[*x509.Certificate]int{expired: 401, valid: 200} {
-		r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
-		s := state(cert)
-		r.TLS = &s
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != want || (w.Header().Get("Connection") == "close") != (want == 401) {
-			t.Errorf("request = %d %v, want %d", w.Code, w.Header(), want)
-		}
 	}
 }

@@ -141,3 +141,17 @@ func (d *Backend) populateLastModified(ctx context.Context, name string) error {
 
 	return d.cfg.Ports.Repos.SetLastModified(name, c)
 }
+
+// InstallHooks installs the hooks of Combine in every repository.
+func (d *Backend) InstallHooks(ctx context.Context) error {
+	repos, err := d.Repositories(ctx)
+	if err != nil {
+		return err
+	}
+	for _, repo := range repos {
+		if err := d.cfg.Ports.Hooks.Install(ctx, repo.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}

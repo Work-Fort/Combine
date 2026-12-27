@@ -11,7 +11,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 const (
@@ -127,7 +126,7 @@ func applyUpdate(ctx context.Context, store domain.Store, path string, logger *l
 // reports false if the key was applied before. Revoked keys keep their row, so
 // that also holds for a key that the owner removed.
 func (ident seedIdentity) update(ctx context.Context, tx domain.Store) (bool, error) {
-	hash := auth.HashAPIKey(ident.Keys[0])
+	hash := domain.HashAPIKey(ident.Keys[0])
 	switch key, _, err := tx.GetAPIKeyByHash(ctx, hash); {
 	case err == nil && key.IdentityID != ident.Username:
 		return false, errors.New("the key belongs to another identity")
@@ -195,7 +194,7 @@ func (ident seedIdentity) createKey(ctx context.Context, tx domain.Store, hash s
 	_, err := tx.CreateAPIKey(ctx, &domain.APIKey{
 		IdentityID: ident.Username,
 		Name:       importedBy,
-		KeyPrefix:  auth.APIKeyPrefix, // no part of the key is kept
+		KeyPrefix:  domain.APIKeyPrefix, // no part of the key is kept
 		KeyHash:    hash,
 		Scopes:     capabilitiesOf(ident.Role),
 	})
@@ -231,7 +230,7 @@ func (s *seed) save(ctx context.Context, tx domain.Store) error {
 			return fmt.Errorf("identities[%d]: %w", i, err)
 		}
 		for j, key := range ident.Keys {
-			if err := ident.createKey(ctx, tx, auth.HashAPIKey(key)); err != nil {
+			if err := ident.createKey(ctx, tx, domain.HashAPIKey(key)); err != nil {
 				return fmt.Errorf("identities[%d].keys[%d]: %w", i, j, err)
 			}
 		}

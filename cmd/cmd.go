@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,7 +16,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/hive"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
@@ -95,22 +93,6 @@ func CloseStoreContext(cmd *cobra.Command, _ []string) error {
 	if store != nil {
 		if err := store.Close(); err != nil {
 			return fmt.Errorf("close store: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// InitializeHooks initializes the hooks.
-func InitializeHooks(ctx context.Context, cfg *config.Config, be *backend.Backend) error {
-	repos, err := be.Repositories(ctx)
-	if err != nil {
-		return err
-	}
-
-	for _, repo := range repos {
-		if err := hooks.GenerateHooks(ctx, cfg, repo.Name); err != nil {
-			return err
 		}
 	}
 

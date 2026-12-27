@@ -9,16 +9,15 @@ import (
 
 	"charm.land/log/v2"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // The names of git server-side hooks.
 const (
-	PreReceiveHook  = "pre-receive"
-	UpdateHook      = "update"
-	PostReceiveHook = "post-receive"
-	PostUpdateHook  = "post-update"
+	PreReceiveHook  = domain.HookPreReceive
+	UpdateHook      = domain.HookUpdate
+	PostReceiveHook = domain.HookPostReceive
+	PostUpdateHook  = domain.HookPostUpdate
 )
 
 // Hooks is the domain.GitHooks of the repositories in DataPath.
@@ -35,18 +34,6 @@ func (h Hooks) Install(ctx context.Context, repo string) error {
 // hooks of a push.
 func (Hooks) Pusher() domain.Pusher {
 	return domain.Pusher{PublicKey: os.Getenv("COMBINE_PUBLIC_KEY"), Username: os.Getenv("COMBINE_USERNAME")}
-}
-
-// GenerateHooks generates git server-side hooks for a repository. Currently, it supports the following hooks:
-// - pre-receive
-// - update
-// - post-receive
-// - post-update
-//
-// This function should be called by the backend when a repository is created.
-// TODO: support context.
-func GenerateHooks(_ context.Context, cfg *config.Config, repo string) error {
-	return GenerateHooksWithPaths(nil, cfg.DataPath, repo)
 }
 
 // GenerateHooksWithPaths generates git server-side hooks using explicit paths

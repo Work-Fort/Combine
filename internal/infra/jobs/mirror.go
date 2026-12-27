@@ -10,7 +10,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
 func init() {
@@ -35,8 +34,8 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 		}
 
 		// Divide the work up among the number of CPUs.
-		wq := sync.NewWorkPool(ctx, runtime.GOMAXPROCS(0),
-			sync.WithWorkPoolLogger(logger.Errorf),
+		wq := NewWorkPool(ctx, runtime.GOMAXPROCS(0),
+			WithWorkPoolLogger(logger.Errorf),
 		)
 
 		logger.Debug("updating mirror repos")

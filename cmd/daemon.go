@@ -27,6 +27,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
@@ -36,9 +37,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/cron"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/hive"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
 	"github.com/Work-Fort/Combine/internal/infra/localseed"
@@ -264,7 +263,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Sync hooks if requested
 	if syncHooksFlag {
-		if err := initializeHooks(ctx, cfg, be); err != nil {
+		if err := be.InstallHooks(ctx); err != nil {
 			return fmt.Errorf("initialize hooks: %w", err)
 		}
 	}
@@ -282,7 +281,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 
 	// OIDC auth (optional — only enabled when oidc-issuer is configured)
-	var oidcValidator infraauth.Validator
+	var oidcValidator domain.TokenValidator
 	var oidcIssuer string
 	if cfg.OIDC.JWKSURL != "" && cfg.OIDC.Issuer == "" {
 		return errors.New("--oidc-jwks-url requires --oidc-issuer, which tokens must match")
@@ -717,19 +716,6 @@ func adminKeyUsername(id string) string {
 func isAdminKeyIdentity(identity *domain.Identity) bool {
 	sum, err := base64.RawStdEncoding.DecodeString(identity.ID)
 	return err == nil && len(sum) == sha256.Size && identity.Username == adminKeyUsername(identity.ID)
-}
-
-func initializeHooks(ctx context.Context, cfg *config.Config, be *backend.Backend) error {
-	repos, err := be.Repositories(ctx)
-	if err != nil {
-		return err
-	}
-	for _, repo := range repos {
-		if err := hooks.GenerateHooks(ctx, cfg, repo.Name); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 const updateHookExample = `#!/bin/sh

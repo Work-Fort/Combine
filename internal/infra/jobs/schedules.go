@@ -9,18 +9,23 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/settings"
-	"github.com/Work-Fort/Combine/internal/infra/cron"
 )
 
 // Schedules keeps the registered jobs running at the times their settings say.
 type Schedules struct {
 	ctx      context.Context
-	sched    *cron.Scheduler
+	sched    Scheduler
 	settings *settings.Service
 	logger   *log.Logger
 
 	mu     sync.Mutex
 	active map[string]scheduled
+}
+
+// Scheduler runs functions at the times of a cron schedule.
+type Scheduler interface {
+	AddFunc(spec string, fn func()) (int, error)
+	Remove(id int)
 }
 
 type scheduled struct {
@@ -29,7 +34,7 @@ type scheduled struct {
 }
 
 // NewSchedules returns Schedules that run the jobs with ctx.
-func NewSchedules(ctx context.Context, sched *cron.Scheduler) *Schedules {
+func NewSchedules(ctx context.Context, sched Scheduler) *Schedules {
 	return &Schedules{
 		ctx:      ctx,
 		sched:    sched,

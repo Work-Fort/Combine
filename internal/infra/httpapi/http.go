@@ -10,7 +10,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/config"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/certexpiry"
 )
 
 // HTTPServer is an HTTP server.
@@ -32,8 +32,8 @@ func NewHTTPServer(ctx context.Context, httpAuth *HTTPAuth) (*HTTPServer, error)
 // Its connections end when the certificates of their clients expire.
 func NewMTLSServer(ctx context.Context, addr string, tlsCfg *tls.Config, mtlsAuth *HTTPAuth) (*HTTPServer, error) {
 	s := newHTTPServerAt(ctx, addr, tlsCfg, mtlsAuth)
-	s.Server.Handler = auth.RefuseExpiredCert(markMTLSListener(s.Server.Handler))
-	s.wrapListener = auth.ExpiringListener
+	s.Server.Handler = certexpiry.Refuse(markMTLSListener(s.Server.Handler))
+	s.wrapListener = certexpiry.Listener
 	return s, nil
 }
 

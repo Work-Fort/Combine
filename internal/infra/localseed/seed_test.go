@@ -21,7 +21,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 var (
@@ -143,7 +142,7 @@ func TestApply(t *testing.T) {
 		}
 		flowCapabilities := []string{"agent-key:manage", "repo:read", "pr:read", "pr:write", "issue:read", "issue:write"}
 		for plaintext, want := range map[string][]string{flowKey: flowCapabilities, workerKey: workerCapabilities} {
-			key, _, err := st.GetAPIKeyByHash(ctx, auth.HashAPIKey(plaintext))
+			key, _, err := st.GetAPIKeyByHash(ctx, domain.HashAPIKey(plaintext))
 			if err != nil || !slices.Equal(key.Scopes, want) || key.Principal != (domain.Principal{}) || key.KeyPrefix != "cbk_" || key.ExpiresAt != nil {
 				t.Errorf("key = %+v, %v, want scopes %v", key, err, want)
 			}

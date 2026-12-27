@@ -1,4 +1,6 @@
-package auth
+// Package certexpiry ends connections and refuses requests once the client
+// certificate they came with has expired.
+package certexpiry
 
 import (
 	"crypto/tls"
@@ -18,10 +20,10 @@ var errClientCertExpired = errors.New("the client certificate has expired")
 
 func certExpired(leaf *x509.Certificate) bool { return !time.Now().Before(leaf.NotAfter) }
 
-// ExpiringListener returns ln for a server that uses MTLSReloader.TLSConfig. Each
+// Listener returns ln for a server that uses VerifyConnection. Each
 // connection ends when the client certificate that opened it does, with every
 // request and stream on it.
-func ExpiringListener(ln net.Listener) net.Listener { return expiringListener{ln} }
+func Listener(ln net.Listener) net.Listener { return expiringListener{ln} }
 
 type expiringListener struct{ net.Listener }
 
@@ -69,9 +71,9 @@ func (c *expiringConn) Close() error {
 	return c.Conn.Close()
 }
 
-// endWithCertificate returns a tls.Config.VerifyConnection for conn. Unlike
+// VerifyConnection returns a tls.Config.VerifyConnection for conn. Unlike
 // VerifyPeerCertificate it also runs for resumed sessions.
-func endWithCertificate(conn net.Conn) func(tls.ConnectionState) error {
+func VerifyConnection(conn net.Conn) func(tls.ConnectionState) error {
 	return func(state tls.ConnectionState) error {
 		if len(state.PeerCertificates) == 0 {
 			return errors.New("client certificate required")
@@ -89,9 +91,9 @@ func endWithCertificate(conn net.Conn) func(tls.ConnectionState) error {
 	}
 }
 
-// RefuseExpiredCert refuses requests whose client certificate has expired since
+// Refuse refuses requests whose client certificate has expired since
 // the connection was opened, and closes the connection.
-func RefuseExpiredCert(next http.Handler) http.Handler {
+func Refuse(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && certExpired(r.TLS.PeerCertificates[0]) {
 			w.Header().Set("Connection", "close")

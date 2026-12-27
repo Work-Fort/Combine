@@ -13,7 +13,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 )
 
@@ -66,7 +65,7 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, domain.Caller, error) {
 
 	switch strings.ToLower(scheme) {
 	case "basic":
-		if _, password, basicOK := r.BasicAuth(); basicOK && auth.IsAPIKey(password) && httpAuth != nil {
+		if _, password, basicOK := r.BasicAuth(); basicOK && domain.IsAPIKey(password) && httpAuth != nil {
 			ident, authID, err := httpAuth.AuthenticateAPIKey(ctx, password)
 			if err != nil {
 				return nil, domain.Caller{}, ErrInvalidToken
@@ -76,7 +75,7 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, domain.Caller, error) {
 		return nil, domain.Caller{}, ErrInvalidHeader
 
 	case "bearer":
-		if auth.IsAPIKey(cred) && httpAuth != nil {
+		if domain.IsAPIKey(cred) && httpAuth != nil {
 			ident, authID, err := httpAuth.AuthenticateAPIKey(ctx, cred)
 			if err != nil {
 				return nil, domain.Caller{}, ErrInvalidToken

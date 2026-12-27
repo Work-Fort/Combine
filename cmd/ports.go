@@ -43,10 +43,9 @@ func corePorts(ctx context.Context, cfg *config.Config, store domain.Store) doma
 
 // webhooks connects the core to what makes, checks and sends webhook messages.
 func webhooks(cfg *config.Config, store domain.Store) webhook.Webhooks {
-	return webhook.Webhooks{Store: store, Settings: webhook.Settings{
+	return webhook.Webhooks{Store: store, Repos: git.NewRepositories(filepath.Join(cfg.DataPath, "repos")), Settings: webhook.Settings{
 		HTTPURL:       cfg.HTTP.PublicURL,
 		SSHURL:        cfg.SSH.PublicURL,
-		ReposDir:      filepath.Join(cfg.DataPath, "repos"),
 		InternalHosts: cfg.Webhook.InternalHosts,
 		CertFile:      cfg.Hive.Cert,
 		KeyFile:       cfg.Hive.Key,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,8 +16,8 @@ import (
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 
+	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 type pingStore struct {
@@ -103,7 +104,7 @@ func TestHandleHealth_StaleBackgroundCheckDegrades(t *testing.T) {
 	})
 	ctx := health.WithContext(domain.WithStoreContext(context.Background(), pingStore{}), reg)
 	rec, body := getHealth(t, ctx)
-	if rec.Code != health.StatusCodeDegraded {
+	if rec.Code != statusCodeDegraded {
 		t.Fatalf("status = %d, want 218", rec.Code)
 	}
 	if body.Status != "degraded" || body.severity("db") != "ok" || body.severity("upstream-poller") != "warning" || body.severity("hive-sync") != "ok" {
@@ -252,8 +253,8 @@ func TestHealth_BackgroundChecksReachRequests(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/health", nil))
-	if rec.Code != health.StatusCodeDegraded {
-		t.Errorf("status = %d, want %d", rec.Code, health.StatusCodeDegraded)
+	if rec.Code != statusCodeDegraded {
+		t.Errorf("status = %d, want %d", rec.Code, statusCodeDegraded)
 	}
 	var body healthBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
@@ -284,4 +285,14 @@ func TestHealthStaysPlain(t *testing.T) {
 	}
 	samePlain(t, report{Status: "unhealthy", Checks: []check{{"a", "ok", ""}, {"b", "warning", "m"}, {"c", "error", ""}}},
 		reg.Report(t.Context(), health.Check{Name: "c", Fn: fixed("bogus", "")}, health.Check{Name: "a", Fn: fixed("ok", "")}, health.Check{Name: "b", Fn: fixed("warning", "m")}))
+}
+
+func TestStatusCode(t *testing.T) {
+	for status, want := range map[string]int{
+		health.StatusHealthy: http.StatusOK, health.StatusDegraded: statusCodeDegraded, health.StatusUnhealthy: http.StatusServiceUnavailable,
+	} {
+		if got := statusCode(&combinev1.CombineHealth{Status: status}); got != want {
+			t.Errorf("%s = %d, want %d", status, got, want)
+		}
+	}
 }
