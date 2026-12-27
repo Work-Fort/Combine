@@ -18,7 +18,11 @@ type RepoStore interface {
 	ListRepos(ctx context.Context) ([]*Repo, error)
 	ListReposByIdentityID(ctx context.Context, identityID string) ([]*Repo, error)
 	CreateRepo(ctx context.Context, repo *Repo) error
+	// UpdateRepo writes everything but the project and who may merge.
 	UpdateRepo(ctx context.Context, repo *Repo) error
+	// SetRepoProject sets the Hive project of a repository, or none if projectID
+	// is empty. It returns ErrRepoNotFound if there is no such repository.
+	SetRepoProject(ctx context.Context, repoID int64, projectID string) error
 	// SetMergeCeiling sets who may merge and increases the revision by one. It
 	// returns ErrMergeCeilingStale if the revision is not the expected one, and
 	// ErrRepoNotFound when there is no such repository.

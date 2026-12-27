@@ -85,7 +85,8 @@ func TestSharedPolicyAPI_Eval(t *testing.T) {
 			t.Fatalf("eval = %v", resp)
 		}
 		for _, d := range resp.GetDecisions() {
-			explicit := d.GetPermission() == "combine:bundle:act-for-user" || d.GetPermission() == "combine:bundle:upload-for-owner"
+			// Nor does "*" create repositories for people without a team.
+			explicit := d.GetPermission() == "combine:repo:create" || d.GetPermission() == "combine:bundle:act-for-user" || d.GetPermission() == "combine:bundle:upload-for-owner"
 			if d.GetPrincipal() != who || d.GetAllowed() == explicit {
 				t.Errorf("decision = %v", d)
 			}

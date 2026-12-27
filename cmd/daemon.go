@@ -230,6 +230,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		Admins:      cfg.BootstrapAdmins,
 		SuperAdmins: cfg.BootstrapSuperAdmins,
 		HiveTeams:   cfg.Hive.URL != "",
+		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
 	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 

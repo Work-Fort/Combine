@@ -18,6 +18,7 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 		&r.ID,
 		&r.Name,
 		&r.ProjectName,
+		&r.ProjectID,
 		&r.Description,
 		&r.Private,
 		&r.Mirror,
@@ -97,7 +98,7 @@ func scanRepos(rows *sql.Rows) ([]*domain.Repo, error) {
 	return repos, rows.Err()
 }
 
-const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, merge_ceiling, merge_ceiling_revision, merge_ceiling_updated_at, created_at, updated_at`
+const repoColumns = `id, name, project_name, project_id, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, merge_ceiling, merge_ceiling_revision, merge_ceiling_updated_at, created_at, updated_at`
 
 func getRepoByName(ctx context.Context, q querier, name string) (*domain.Repo, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+repoColumns+` FROM repos WHERE name = ?`, name)
@@ -171,19 +172,19 @@ func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	}
 	if repo.IdentityID != nil {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, project_id, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, *repo.IdentityID,
 			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
-			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush,
+			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ProjectID,
 		)
 	} else {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, project_id, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden,
 			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
-			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush,
+			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ProjectID,
 		)
 	}
 	if err != nil {
@@ -197,6 +198,8 @@ func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	return nil
 }
 
+// updateRepo leaves the project alone: callers may hold an old copy of the
+// repository, and writing that back would give the previous team its access again.
 func updateRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	branchesJSON := encodeJSONStringSlice(repo.UpstreamPublicBranches)
 	tagsJSON := encodeJSONStringSlice(repo.UpstreamPublicTags)
@@ -212,6 +215,19 @@ func updateRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 		repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ID,
 	)
 	return err
+}
+
+func setRepoProject(ctx context.Context, q querier, repoID int64, projectID string) error {
+	res, err := q.ExecContext(ctx, `UPDATE repos SET project_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, projectID, repoID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return domain.ErrRepoNotFound
+	}
+	return nil
 }
 
 func deleteRepoByName(ctx context.Context, q querier, name string) error {
@@ -249,6 +265,10 @@ func (s *Store) UpdateRepo(ctx context.Context, repo *domain.Repo) error {
 	return updateRepo(ctx, s.q(), repo)
 }
 
+func (s *Store) SetRepoProject(ctx context.Context, repoID int64, projectID string) error {
+	return setRepoProject(ctx, s.q(), repoID, projectID)
+}
+
 func (s *Store) DeleteRepoByName(ctx context.Context, name string) error {
 	return deleteRepoByName(ctx, s.q(), name)
 }
@@ -281,6 +301,10 @@ func (ts *txStore) CreateRepo(ctx context.Context, repo *domain.Repo) error {
 
 func (ts *txStore) UpdateRepo(ctx context.Context, repo *domain.Repo) error {
 	return updateRepo(ctx, ts.q(), repo)
+}
+
+func (ts *txStore) SetRepoProject(ctx context.Context, repoID int64, projectID string) error {
+	return setRepoProject(ctx, ts.q(), repoID, projectID)
 }
 
 func (ts *txStore) DeleteRepoByName(ctx context.Context, name string) error {

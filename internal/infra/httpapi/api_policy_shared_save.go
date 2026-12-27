@@ -70,7 +70,7 @@ func (p *policyRequest) checkDraft(w http.ResponseWriter, r *http.Request, d *po
 	if !d.Valid() {
 		return report, nil, true
 	}
-	d.Policy = d.Policy.WithTeams(p.snap.Teams).WithBundles(p.snap.Bundles)
+	d.Policy = p.snap.Attach(d.Policy)
 	problems, err := checkChange(r, p, d.Policy)
 	if err != nil {
 		log.FromContext(r.Context()).Error("failed to check policy change", "err", err)

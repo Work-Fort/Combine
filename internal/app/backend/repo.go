@@ -46,6 +46,7 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 		repo := &domain.Repo{
 			Name:        name,
 			ProjectName: opts.ProjectName,
+			ProjectID:   opts.ProjectID,
 			Description: opts.Description,
 			Private:     opts.Private,
 			Hidden:      opts.Hidden,
@@ -536,6 +537,13 @@ func (d *Backend) SetProjectName(ctx context.Context, repoName, name string) err
 		repo.ProjectName = name
 		return tx.UpdateRepo(ctx, repo)
 	})
+}
+
+// SetProject links repo to a Hive project, or to none if projectID is empty. This
+// changes who has access: package repoproject checks the rights.
+func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID string) error {
+	defer d.cache.Delete(repo.Name)
+	return d.store.SetRepoProject(ctx, repo.ID, projectID)
 }
 
 // repoPath returns the path to a repository.

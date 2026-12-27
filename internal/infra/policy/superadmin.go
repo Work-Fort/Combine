@@ -38,6 +38,9 @@ type Bootstrap struct {
 	SuperAdmins []string
 	// HiveTeams enables team grants and shared permission bundles. It is set when a Hive URL is configured.
 	HiveTeams bool
+	// RepoDir has the files of the repositories, for rules that depend on the
+	// default branch. Without it, those match no branch.
+	RepoDir string
 }
 
 func (b Bootstrap) empty() bool { return len(b.Admins) == 0 && len(b.SuperAdmins) == 0 }

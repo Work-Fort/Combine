@@ -85,17 +85,20 @@ func (m scopeMatcher) matches(keys []string, t target) bool {
 			}
 			continue
 		}
+		matches := pattern.Match
 		value := ""
 		switch key {
 		case scopeRepo:
 			value = t.repo
+			matches = func(string) bool { return pattern.onRepo(t) }
 		case scopeBranch:
 			value = t.branch
+			matches = func(string) bool { return pattern.onBranch(t) }
 		}
 		if value == "" && key == scopeBranch && t.mode == modeCall {
 			continue
 		}
-		if value == "" || !pattern.Match(value) {
+		if value == "" || !matches(value) {
 			return false
 		}
 	}
@@ -452,7 +455,7 @@ func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability s
 	for h := range p.bundleHits(capability, t) {
 		matched := p.matchingPrincipal(h.principals, c, groups)
 		switch {
-		case matched == "":
+		case matched == "" || !p.covers(h, c):
 		case h.stale:
 			d.Stale = true
 		default:
@@ -475,6 +478,8 @@ func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 		privileged := isPrivilegedCapability(capability)
 		stale := privileged && p.bundles.State() != BundlesActive
 		keys := sharedCapabilityOf(capability).scopeKeys
+		t := p.withDefaultBranch(t)
+		t.assumeOwn = true
 
 		visit := func(a *BundleAssignment, name string) bool {
 			def := p.bundles.bundles[a.Bundle]
@@ -494,7 +499,10 @@ func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 						MatchedPrincipal: matched, Grant: g.grant, AssignmentScope: a.Scope,
 					}
 				}
-				if !yield(hit{principals: a.Principals, source: source, stale: stale}) {
+				if !yield(hit{
+					principals: a.Principals, source: source, stale: stale,
+					own: ownOnly(capability, a.Scope, g.grant.GetScope()), capability: capability, target: t,
+				}) {
 					return false
 				}
 			}

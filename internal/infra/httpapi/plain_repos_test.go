@@ -41,7 +41,8 @@ type repoResponse struct {
 
 	DefaultBranch string `json:"default_branch,omitempty"`
 
-	// Added later.
+	// Added later, and left out if not set.
+	ProjectID           string              `json:"project_id,omitempty"`
 	ID                  string              `json:"id,omitempty"`
 	MergePolicy         domain.MergeCeiling `json:"merge_policy,omitempty"` // a number, as 7 has no name
 	MergePolicyRevision int64               `json:"merge_policy_revision,omitempty"`
@@ -71,7 +72,8 @@ func repoToResponse(r *domain.Repo) repoResponse {
 
 		UpstreamAllowTrunkForcePush: r.UpstreamAllowTrunkForcePush,
 
-		ID: repoID(r), MergePolicy: r.MergeCeiling, MergePolicyRevision: r.MergeCeilingRevision,
+		ProjectID: r.ProjectID,
+		ID:        repoID(r), MergePolicy: r.MergeCeiling, MergePolicyRevision: r.MergeCeilingRevision,
 	}
 	if r.UpstreamURL != "" {
 		resp.UpstreamSyncMode = r.UpstreamSyncMode
