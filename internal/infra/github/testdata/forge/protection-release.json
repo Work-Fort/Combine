@@ -1,0 +1,1 @@
+{"required_status_checks": {"strict": false, "contexts": ["legacy/release"], "checks": [{"context": "legacy/release", "app_id": null}]}}

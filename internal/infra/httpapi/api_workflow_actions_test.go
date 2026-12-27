@@ -809,6 +809,34 @@ func TestWorkflowForgeMerge(t *testing.T) {
 		// The refusal could go away, so the same key works.
 		answered[combinev1.WorkflowMergeResponse](t, e.act("merge", req), 200)
 	})
+	t.Run("required checks of the branch protection, without any rules", func(t *testing.T) {
+		e, req := newEnv(t)
+		e.forge.ProtectBranch(forgeOrbit, "main", "legacy")
+		unrelated := domain.ForgeCheck{Name: "unrelated", State: domain.ForgeCheckSuccess}
+		for _, checks := range [][]domain.ForgeCheck{{unrelated}, {unrelated, {Name: "legacy", State: domain.ForgeCheckFailure}}} {
+			e.forge.PutChecks(forgeOrbit, e.head, checks)
+			w := e.act("merge", req)
+			wantRefusal(t, w, 403, codePolicy)
+			if !strings.Contains(w.Body.String(), "required check legacy") {
+				t.Errorf("checks %v: %s", checks, w.Body)
+			}
+		}
+		if merges(e) != 0 {
+			t.Error("it was merged")
+		}
+		e.forge.PutChecks(forgeOrbit, e.head, []domain.ForgeCheck{{Name: "legacy", State: domain.ForgeCheckSuccess}})
+		answered[combinev1.WorkflowMergeResponse](t, e.act("merge", req), 200)
+	})
+	t.Run("the branch protection can't be read", func(t *testing.T) {
+		e, req := newEnv(t)
+		e.forge.PutChecks(forgeOrbit, e.head, []domain.ForgeCheck{{Name: "unrelated", State: domain.ForgeCheckSuccess}})
+		e.forge.SetProtectionError(forgeOrbit, domain.ErrForgeAccessDenied)
+		w := e.act("merge", req)
+		wantRefusal(t, w, 403, codePolicy)
+		if !strings.Contains(w.Body.String(), "can't read which checks") || merges(e) != 0 {
+			t.Errorf("answer = %s, merges %d", w.Body, merges(e))
+		}
+	})
 	t.Run("a review asks for changes", func(t *testing.T) {
 		e, req := newEnv(t)
 		e.reviewUpstream("x", false, e.head)

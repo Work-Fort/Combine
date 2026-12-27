@@ -19,7 +19,7 @@ type Harness struct {
 	// call returns a forge in the fixture state.
 	Admin func(t *testing.T) domain.Forge
 	// Restricted returns a forge whose token sees Repo but not who may
-	// bypass its branch rules. Nil skips those tests.
+	// bypass its branch rules, nor its branch protection. Nil skips those tests.
 	Restricted func(t *testing.T) domain.Forge
 	// Repo holds the fixture; Missing does not exist.
 	Repo, Missing domain.ForgeRepoRef
@@ -69,6 +69,25 @@ func FixtureRules() []domain.ForgeBranchRule {
 			LinearHistory:        ptr(false),
 			BypassActors:         ptr([]domain.ForgeBypassActor{}),
 		},
+	}
+}
+
+// The protected branches of FixtureProtection.
+const (
+	ProtectedBranch = "main"
+	// ProtectedSlashBranch has a slash in its name.
+	ProtectedSlashBranch = "release/1"
+	// ProtectedNoChecks is protected, but requires no checks.
+	ProtectedNoChecks = "docs"
+)
+
+// FixtureProtection are the checks that every harness makes branches require outside of
+// the branch rules. Every other branch is unprotected.
+func FixtureProtection() map[string][]string {
+	return map[string][]string{
+		ProtectedBranch:      {"legacy/build", "legacy/lint", "legacy/test"},
+		ProtectedSlashBranch: {"legacy/release"},
+		ProtectedNoChecks:    {},
 	}
 }
 
@@ -214,6 +233,23 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
+	t.Run("BranchProtectionChecks", func(t *testing.T) {
+		want := FixtureProtection()
+		want["unprotected"], want["feat/unprotected"] = []string{}, []string{}
+		for branch, checks := range want {
+			got, err := h.Admin(t).BranchProtectionChecks(t.Context(), h.Repo, branch)
+			if err != nil || got == nil || !slices.Equal(got, checks) {
+				t.Errorf("checks of %s = %#v, %v; want %v", branch, got, err, checks)
+			}
+		}
+		if h.Restricted == nil {
+			return
+		}
+		if got, err := h.Restricted(t).BranchProtectionChecks(t.Context(), h.Repo, ProtectedBranch); !errors.Is(err, domain.ErrForgeAccessDenied) {
+			t.Errorf("without admin rights = %v, %v; want ErrForgeAccessDenied", got, err)
+		}
+	})
+
 	t.Run("MissingRepo", func(t *testing.T) {
 		f := h.Admin(t)
 		if _, err := f.GetRepoSettings(t.Context(), h.Missing); !errors.Is(err, domain.ErrForgeRepoNotFound) {
@@ -221,6 +257,9 @@ func Run(t *testing.T, h Harness) {
 		}
 		if _, err := f.ListBranchRules(t.Context(), h.Missing); !errors.Is(err, domain.ErrForgeRepoNotFound) {
 			t.Errorf("ListBranchRules of a missing repo = %v, want ErrForgeRepoNotFound", err)
+		}
+		if _, err := f.BranchProtectionChecks(t.Context(), h.Missing, ProtectedBranch); !errors.Is(err, domain.ErrForgeRepoNotFound) {
+			t.Errorf("BranchProtectionChecks of a missing repo = %v, want ErrForgeRepoNotFound", err)
 		}
 	})
 

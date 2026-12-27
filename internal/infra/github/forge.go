@@ -31,7 +31,8 @@ const (
 type TokenSource func(ctx context.Context, repo domain.ForgeRepoRef) (string, error)
 
 // Forge is the GitHub adapter of domain.Forge. Phase 1 only reads: repository
-// settings from GET /repos/{owner}/{repo} and branch rules from rulesets.
+// settings from GET /repos/{owner}/{repo}, branch rules from rulesets, and required
+// checks also from the older branch protection.
 type Forge struct {
 	client *Client
 	tokens TokenSource
@@ -440,6 +441,47 @@ func (f *Forge) ListBranchRules(ctx context.Context, repo domain.ForgeRepoRef) (
 	}
 	domain.NormalizeForgeRules(rules)
 	return rules, nil
+}
+
+// What GitHub says with a 404 about a branch without protection. Any other 404 can also
+// mean that the token may not see it.
+const (
+	branchNotProtected = "Branch not protected"
+	branchNotFound     = "Branch not found"
+)
+
+type ghBranchProtection struct {
+	RequiredStatusChecks *struct {
+		Contexts []string `json:"contexts"`
+		Checks   []struct {
+			Context string `json:"context"`
+		} `json:"checks"`
+	} `json:"required_status_checks"`
+}
+
+// BranchProtectionChecks implements domain.Forge. It reads the older branch protection,
+// which only tokens with the permission "Administration: read" may do.
+func (f *Forge) BranchProtectionChecks(ctx context.Context, repo domain.ForgeRepoRef, branch string) ([]string, error) {
+	var p ghBranchProtection
+	if _, err := f.get(ctx, repo, repoPath(repo)+"/branches/"+url.PathEscape(branch)+"/protection", nil, &p); err != nil {
+		var status *StatusError
+		if errors.As(err, &status) && status.Status == http.StatusNotFound {
+			if status.Message == branchNotProtected || status.Message == branchNotFound {
+				return []string{}, nil
+			}
+			return nil, fmt.Errorf("%w: the branch protection is hidden or missing: %w", domain.ErrForgeAccessDenied, err)
+		}
+		return nil, err
+	}
+	checks := []string{}
+	if required := p.RequiredStatusChecks; required != nil {
+		checks = append(checks, required.Contexts...)
+		for _, c := range required.Checks {
+			checks = append(checks, c.Context)
+		}
+	}
+	slices.Sort(checks)
+	return slices.Compact(checks), nil
 }
 
 var actorTypes = map[string]string{
