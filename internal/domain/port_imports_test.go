@@ -484,7 +484,7 @@ func TestLayerRules(t *testing.T) {
 		{"internal/infra/ssh/x.go", "os", "ReadFile", false},
 		{"internal/infra/git/x.go", "os/exec", "Command", true},
 		{"internal/infra/git/x.go", own + "app/backend", "New", false},
-		{"internal/infra/git/x.go", own + "infra/policy", "New", false},
+		{"internal/infra/git/x.go", own + "app/policy", "New", false},
 		{"internal/infra/x.go", own + "infra/sqlite", "Open", true},
 		{"internal/infra/x.go", own + "infra/git", "Open", false},
 		{"internal/infra/sqlite/x.go", own + "infra/forgecreds", "New", true},
