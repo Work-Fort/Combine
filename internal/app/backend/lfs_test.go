@@ -19,19 +19,19 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // lfsSource serves contents by object ID.
 type lfsSource struct {
-	lfs.Client
+	domain.LFSClient
 	contents  map[string]string
 	downloads int
 }
 
-func (s *lfsSource) Download(_ context.Context, ps []lfs.Pointer, cb lfs.DownloadCallback) error {
+func (s *lfsSource) Download(_ context.Context, ps []domain.LFSPointer, cb domain.LFSDownload) error {
 	for _, p := range ps {
 		s.downloads++
 		if err := cb(p, io.NopCloser(strings.NewReader(s.contents[p.Oid])), nil); err != nil {
@@ -52,7 +52,7 @@ func newLFSTestRepo(t *testing.T, count int) (be *Backend, repo domain.Repo, str
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be = New(t.Context(), st, BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
+		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	r, err := be.CreateRepository(t.Context(), "app", nil, domain.RepoOptions{})
 	if err != nil {
@@ -64,7 +64,7 @@ func newLFSTestRepo(t *testing.T, count int) (be *Backend, repo domain.Repo, str
 	runTestGit(t, work, "init", "-b", "main")
 	for i := range count {
 		content := fmt.Sprintf("content %02d", i)
-		p, err := lfs.GeneratePointer(strings.NewReader(content))
+		p, err := domain.GenerateLFSPointer(strings.NewReader(content))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,10 +80,10 @@ func newLFSTestRepo(t *testing.T, count int) (be *Backend, repo domain.Repo, str
 }
 
 func objectName(oid string) string {
-	return path.Join("objects", lfs.Pointer{Oid: oid}.RelativePath())
+	return path.Join("objects", domain.LFSPointer{Oid: oid}.RelativePath())
 }
 
-func putFile(t *testing.T, strg storage.Storage, name, content string) {
+func putFile(t *testing.T, strg domain.LFSStorage, name, content string) {
 	t.Helper()
 	if _, err := strg.Put(name, strings.NewReader(content)); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestStoreRepoMissingLFSObjects(t *testing.T) {
 	for _, count := range []int{1, 19, 20, 21} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			be, repo, strg, good, bad := newLFSTestRepo(t, count)
-			if err := be.StoreRepoMissingLFSObjects(t.Context(), "app", bad); !errors.Is(err, lfs.ErrContentMismatch) {
+			if err := be.StoreRepoMissingLFSObjects(t.Context(), "app", bad); !errors.Is(err, domain.ErrLFSContentMismatch) {
 				t.Errorf("wrong content: %v", err)
 			}
 			if objs, err := be.store.ListLFSObjects(t.Context(), repo.ID); err != nil || len(objs) != 0 {
@@ -115,7 +115,7 @@ func TestStoreRepoMissingLFSObjects(t *testing.T) {
 				t.Errorf("recorded %d objects after %d downloads, %v", len(objs), good.downloads, err)
 			}
 			for oid, content := range good.contents {
-				if p, _, err := lfs.HashObject(strg, objectName(oid)); err != nil || p.Oid != oid || p.Size != int64(len(content)) {
+				if p, _, err := domain.HashLFSObject(strg, objectName(oid)); err != nil || p.Oid != oid || p.Size != int64(len(content)) {
 					t.Errorf("%s: stored %+v, %v", oid, p, err)
 				}
 			}
@@ -136,7 +136,7 @@ func scanGoroutines() []string {
 	}
 	var scans []string
 	for stack := range strings.SplitSeq(string(buf), "\n\n") {
-		if strings.Contains(stack, "lfs.SearchPointerBlobs") {
+		if strings.Contains(stack, "git.searchPointerBlobs") {
 			scans = append(scans, stack)
 		}
 	}
@@ -146,7 +146,7 @@ func scanGoroutines() []string {
 // A failed download ends the scan, which still has pointers to deliver.
 func TestStoreRepoMissingLFSObjectsStopsScan(t *testing.T) {
 	be, _, _, _, bad := newLFSTestRepo(t, 60)
-	if err := be.StoreRepoMissingLFSObjects(t.Context(), "app", bad); !errors.Is(err, lfs.ErrContentMismatch) {
+	if err := be.StoreRepoMissingLFSObjects(t.Context(), "app", bad); !errors.Is(err, domain.ErrLFSContentMismatch) {
 		t.Fatalf("wrong content: %v", err)
 	}
 	// A goroutine can show up for a moment after its last statement.
@@ -180,7 +180,7 @@ func TestStoreRepoMissingLFSObjectsChecksUnrecordedFiles(t *testing.T) {
 	if objs, err := be.store.ListLFSObjects(t.Context(), repo.ID); err != nil || len(objs) != 2 {
 		t.Errorf("recorded %d objects, %v", len(objs), err)
 	}
-	if p, _, err := lfs.HashObject(strg, objectName(badOid)); err != nil || p.Oid != badOid {
+	if p, _, err := domain.HashLFSObject(strg, objectName(badOid)); err != nil || p.Oid != badOid {
 		t.Errorf("stored %+v, %v", p, err)
 	}
 	if aside, err := strg.List("corrupt"); err != nil || len(aside) != 1 || !strings.Contains(aside[0], badOid) {

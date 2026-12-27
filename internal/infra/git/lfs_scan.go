@@ -1,4 +1,4 @@
-package lfs
+package git
 
 import (
 	"bufio"
@@ -10,16 +10,37 @@ import (
 	"strings"
 	"sync"
 
-	gitm "github.com/aymanbagabas/git-module"
+	git "github.com/aymanbagabas/git-module"
 
-	"github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-// SearchPointerBlobs scans the whole repository for LFS pointer files. It returns
-// when the scan is complete or ctx is done, with all its goroutines ended.
-func SearchPointerBlobs(ctx context.Context, repo *git.Repository, pointerChan chan<- PointerBlob, errChan chan<- error) {
-	basePath := repo.Path
+// EachLFSPointer implements domain.GitRepository.
+func (r *Repository) EachLFSPointer(ctx context.Context, fn func(domain.LFSPointer) error) error {
+	pointers := make(chan domain.LFSPointer)
+	errs := make(chan error, 1)
+	// Stop the scan and wait for its goroutines, also when returning early.
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		searchPointerBlobs(ctx, r.Path, pointers, errs)
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+	for p := range pointers {
+		if err := fn(p); err != nil {
+			return err
+		}
+	}
+	return <-errs // closed without an error
+}
 
+// searchPointerBlobs scans the whole repository for LFS pointer files. It returns
+// when the scan is complete or ctx is done, with all its goroutines ended.
+func searchPointerBlobs(ctx context.Context, basePath string, pointerChan chan<- domain.LFSPointer, errChan chan<- error) {
 	catFileCheckReader, catFileCheckWriter := io.Pipe()
 	shasToBatchReader, shasToBatchWriter := io.Pipe()
 	catFileBatchReader, catFileBatchWriter := io.Pipe()
@@ -51,7 +72,7 @@ func SearchPointerBlobs(ctx context.Context, repo *git.Repository, pointerChan c
 	close(errChan)
 }
 
-func createPointerResultsFromCatFileBatch(ctx context.Context, catFileBatchReader *io.PipeReader, wg *sync.WaitGroup, pointerChan chan<- PointerBlob) {
+func createPointerResultsFromCatFileBatch(ctx context.Context, catFileBatchReader *io.PipeReader, wg *sync.WaitGroup, pointerChan chan<- domain.LFSPointer) {
 	defer wg.Done()
 	defer catFileBatchReader.Close() //nolint: errcheck
 
@@ -67,12 +88,10 @@ loop:
 		}
 
 		// File descriptor line: sha
-		sha, err := bufferedReader.ReadString(' ')
-		if err != nil {
+		if _, err := bufferedReader.ReadString(' '); err != nil {
 			_ = catFileBatchReader.CloseWithError(err)
 			break
 		}
-		sha = strings.TrimSpace(sha)
 		// Throw away the blob
 		if _, err := bufferedReader.ReadString(' '); err != nil {
 			_ = catFileBatchReader.CloseWithError(err)
@@ -95,13 +114,13 @@ loop:
 		}
 		pointerBuf = pointerBuf[:size]
 		// Now we need to check if the pointerBuf is an LFS pointer
-		pointer, _ := ReadPointerFromBuffer(pointerBuf)
+		pointer, _ := domain.ParseLFSPointer(pointerBuf)
 		if !pointer.IsValid() {
 			continue
 		}
 
 		select {
-		case pointerChan <- PointerBlob{Hash: sha, Pointer: pointer}:
+		case pointerChan <- pointer:
 		case <-ctx.Done():
 			break loop
 		}
@@ -115,9 +134,9 @@ func catFileBatch(ctx context.Context, shasToBatchReader *io.PipeReader, catFile
 
 	stderr := new(bytes.Buffer)
 	var errbuf strings.Builder
-	if err := gitm.NewCommandWithContext(ctx, "cat-file", "--batch").
+	if err := git.NewCommandWithContext(ctx, "cat-file", "--batch").
 		WithTimeout(-1).
-		RunInDirWithOptions(basePath, gitm.RunInDirOptions{
+		RunInDirWithOptions(basePath, git.RunInDirOptions{
 			Stdout: catFileBatchWriter,
 			Stdin:  shasToBatchReader,
 			Stderr: stderr,
@@ -165,9 +184,9 @@ func catFileBatchCheck(ctx context.Context, shasToCheckReader *io.PipeReader, ca
 
 	stderr := new(bytes.Buffer)
 	var errbuf strings.Builder
-	if err := gitm.NewCommandWithContext(ctx, "cat-file", "--batch-check").
+	if err := git.NewCommandWithContext(ctx, "cat-file", "--batch-check").
 		WithTimeout(-1).
-		RunInDirWithOptions(basePath, gitm.RunInDirOptions{
+		RunInDirWithOptions(basePath, git.RunInDirOptions{
 			Stdout: catFileCheckWriter,
 			Stdin:  shasToCheckReader,
 			Stderr: stderr,
@@ -211,9 +230,9 @@ func revListAllObjects(ctx context.Context, revListWriter *io.PipeWriter, wg *sy
 
 	stderr := new(bytes.Buffer)
 	var errbuf strings.Builder
-	if err := gitm.NewCommandWithContext(ctx, "rev-list", "--objects", "--all").
+	if err := git.NewCommandWithContext(ctx, "rev-list", "--objects", "--all").
 		WithTimeout(-1).
-		RunInDirWithOptions(basePath, gitm.RunInDirOptions{
+		RunInDirWithOptions(basePath, git.RunInDirOptions{
 			Stdout: revListWriter,
 			Stderr: stderr,
 		}); err != nil {

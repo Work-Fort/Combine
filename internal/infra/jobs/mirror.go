@@ -55,18 +55,17 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 						logger.Error("error reading network settings", "repo", name, "err", err)
 						return
 					}
-					if err := b.UpdateMirror(ctx, net, r); err != nil {
+					if err := b.UpdateMirror(ctx, net, name); err != nil {
 						logger.Error("error running git remote update", "repo", name, "err", err)
 					}
 
 					if cfg.LFS.Enabled {
-						rcfg, err := r.Config()
+						lfsEndpoint, err := r.LFSURL()
 						if err != nil {
 							logger.Error("error getting git config", "repo", name, "err", err)
 							return
 						}
 
-						lfsEndpoint := rcfg.Section("lfs").Option("url")
 						if lfsEndpoint == "" {
 							return
 						}
@@ -90,7 +89,7 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 						}
 
 						if err := b.StoreRepoMissingLFSObjects(ctx, name, client); err != nil {
-							logger.Error("failed to store missing lfs objects", "err", err, "path", r.Path)
+							logger.Error("failed to store missing lfs objects", "err", err, "repo", name)
 							return
 						}
 					}

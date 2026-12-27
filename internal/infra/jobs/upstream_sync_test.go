@@ -12,6 +12,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // The sweep syncs every repository whose sync mode is auto, and only those. A
@@ -27,7 +28,7 @@ func TestUpstreamSyncSweepsAutoRepos(t *testing.T) {
 	ctx := log.WithContext(config.WithContext(t.Context(), config.DefaultConfig()), logger)
 	dir := t.TempDir()
 	be := backend.New(ctx, st, backend.BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir,
+		Ports: testports.New(dir), DataDir: dir,
 		UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true,
 	}, logger)
 	ctx = backend.WithContext(ctx, be)

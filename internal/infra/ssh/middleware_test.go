@@ -15,6 +15,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // TestAuthenticationBypass tests for CVE-TBD: Authentication Bypass Vulnerability
@@ -32,7 +33,7 @@ func TestAuthenticationBypass(t *testing.T) {
 	ctx = domain.WithStoreContext(ctx, store)
 	logger := log.Default()
 	beCfg := backend.BackendConfig{
-		RepoDir: filepath.Join(dp, "repos"),
+		Ports:   testports.New(dp),
 		DataDir: dp,
 	}
 	be := backend.New(ctx, store, beCfg, logger)

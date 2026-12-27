@@ -2,6 +2,8 @@ package lfs
 
 import (
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 const (
@@ -28,17 +30,8 @@ const (
 	DefaultLocksLimit = 20
 )
 
-// Pointer contains LFS pointer data
-type Pointer struct {
-	Oid  string `json:"oid"`
-	Size int64  `json:"size"`
-}
-
-// PointerBlob associates a Git blob with a Pointer.
-type PointerBlob struct {
-	Hash string
-	Pointer
-}
+// Pointer is an object in requests and responses.
+type Pointer = domain.LFSPointer
 
 // ErrorResponse describes the error to the client.
 type ErrorResponse struct {

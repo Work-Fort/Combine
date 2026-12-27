@@ -93,7 +93,7 @@ func (x *reconcileEnv) path() string {
 	if err != nil {
 		x.t.Fatal(err)
 	}
-	return r.Path
+	return repoDir(r)
 }
 
 // ref returns the commit a local ref is at, or "" if it does not exist.
@@ -255,7 +255,7 @@ func newLocalPREnv(t *testing.T, edit func(*domain.Repo)) (*prEnv, *reconcileEnv
 	if _, err := e.be.store.UpsertIdentity(x.ctx, bot.ActorID, bot.ActorName, "Flow bot", "agent"); err != nil {
 		t.Fatal(err)
 	}
-	bare := e.be.repoPath("org/app")
+	bare := repoPath(e.be, "org/app")
 	if _, err := git.InitWithRefFormat(x.ctx, bare, true, domain.RefFormatFiles); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestForgePRMerge_DeletesLocalBranch(t *testing.T) {
 // master and feat, returning the head of feat.
 func initPollRepo(t *testing.T, e *pollEnv, x *reconcileEnv) (work string) {
 	t.Helper()
-	bare := e.be.repoPath("combine")
+	bare := repoPath(e.be, "combine")
 	if err := os.RemoveAll(bare); err != nil {
 		t.Fatal(err)
 	}

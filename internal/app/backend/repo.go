@@ -1,22 +1,13 @@
 package backend
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/storage"
 	"github.com/Work-Fort/Combine/internal/infra/task"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
@@ -28,8 +19,6 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 	if err := utils.ValidateRepo(name); err != nil {
 		return nil, err
 	}
-
-	rp := d.repoPath(name)
 
 	var identityID *string
 	if identity != nil {
@@ -57,18 +46,18 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 			return err
 		}
 
-		_, err := git.InitWithRefFormat(ctx, rp, true, refFormat)
+		_, err := d.cfg.Ports.Repos.Create(ctx, name, refFormat)
 		if err != nil {
 			d.logger.Debug("failed to create repository", "err", err)
 			return err
 		}
 
-		if err := os.WriteFile(filepath.Join(rp, "description"), []byte(opts.Description), fs.ModePerm); err != nil {
+		if err := d.cfg.Ports.Repos.SetDescription(name, opts.Description); err != nil {
 			d.logger.Error("failed to write description", "repo", name, "err", err)
 			return err
 		}
 
-		return hooks.GenerateHooksWithPaths(ctx, d.cfg.DataDir, name)
+		return d.cfg.Ports.Hooks.Install(ctx, name)
 	}); err != nil {
 		d.logger.Debug("failed to create repository in database", "err", err)
 		if errors.Is(err, domain.ErrAlreadyExists) || errors.Is(err, domain.ErrRepoExist) {
@@ -89,20 +78,18 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 		return nil, err
 	}
 
-	rp := d.repoPath(name)
-
 	tid := "import:" + name
 	if d.manager.Exists(tid) {
 		return nil, task.ErrAlreadyStarted
 	}
 
-	if _, err := os.Stat(rp); err == nil || os.IsExist(err) {
+	if exists, _ := d.cfg.Ports.Repos.Exists(name); exists {
 		return nil, domain.ErrRepoExist
 	}
 
 	done := make(chan error, 1)
 	repoc := make(chan *domain.Repo, 1)
-	d.logger.Info("importing repository", "name", name, "remote", remote, "path", rp)
+	d.logger.Info("importing repository", "name", name, "remote", remote)
 	d.manager.Add(tid, func(ctx context.Context) (err error) {
 		ctx = domain.WithIdentityContext(ctx, identity)
 
@@ -110,30 +97,34 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 		if err != nil {
 			return err
 		}
-		if err := d.cloneRemote(ctx, net, remote, rp, opts.Mirror); err != nil {
-			d.logger.Error("failed to clone repository", "err", err, "mirror", opts.Mirror, "remote", remote, "path", rp)
+		if err := d.cfg.Ports.Remote.Clone(ctx, net, remote, name, opts.Mirror); err != nil {
+			d.logger.Error("failed to clone repository", "err", err, "mirror", opts.Mirror, "remote", remote, "name", name)
 			// Cleanup the mess!
-			if rerr := os.RemoveAll(rp); rerr != nil {
+			if rerr := d.cfg.Ports.Repos.Remove(name); rerr != nil {
 				err = errors.Join(err, rerr)
 			}
 
 			return err
 		}
 
+		var cloned domain.GitRepository
 		refFormat, err := d.gitRefFormat(ctx)
 		if err == nil {
-			_, err = git.MigrateRefs(ctx, rp, refFormat)
+			cloned, err = d.OpenRepo(name)
+		}
+		if err == nil {
+			_, err = cloned.MigrateRefs(ctx, refFormat)
 		}
 		if err != nil {
-			d.logger.Error("failed to migrate imported repository refs", "err", err, "format", refFormat, "path", rp)
-			if rerr := os.RemoveAll(rp); rerr != nil {
+			d.logger.Error("failed to migrate imported repository refs", "err", err, "format", refFormat, "name", name)
+			if rerr := d.cfg.Ports.Repos.Remove(name); rerr != nil {
 				err = errors.Join(err, rerr)
 			}
 			return err
 		}
-		if err := git.ApplyThroughputConfig(ctx, rp); err != nil {
-			d.logger.Error("failed to configure imported repository", "err", err, "path", rp)
-			if rerr := os.RemoveAll(rp); rerr != nil {
+		if err := cloned.ApplyThroughputConfig(ctx); err != nil {
+			d.logger.Error("failed to configure imported repository", "err", err, "name", name)
+			if rerr := d.cfg.Ports.Repos.Remove(name); rerr != nil {
 				err = errors.Join(err, rerr)
 			}
 			return err
@@ -160,14 +151,14 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			endpoint = opts.LFSEndpoint
 		}
 
-		if err := git.SetLocalConfig(ctx, rp, "lfs.url", endpoint); err != nil {
-			d.logger.Error("failed to set repository config", "err", err, "path", rp)
+		if err := cloned.SetLFSURL(ctx, endpoint); err != nil {
+			d.logger.Error("failed to set repository config", "err", err, "name", name)
 			return err
 		}
 
 		ep, err := lfs.NewEndpoint(endpoint)
 		if err != nil {
-			d.logger.Error("failed to create lfs endpoint", "err", err, "path", rp)
+			d.logger.Error("failed to create lfs endpoint", "err", err, "name", name)
 			return err
 		}
 
@@ -183,7 +174,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 		}
 
 		if err := d.StoreRepoMissingLFSObjects(ctx, name, client); err != nil {
-			d.logger.Error("failed to store missing lfs objects", "err", err, "path", rp)
+			d.logger.Error("failed to store missing lfs objects", "err", err, "name", name)
 			return err
 		}
 
@@ -201,7 +192,6 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 // DeleteRepository deletes a repository.
 func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 	name = utils.SanitizeRepo(name)
-	rp := d.repoPath(name)
 
 	identity := domain.IdentityFromContext(ctx)
 	r, err := d.Repository(ctx, name)
@@ -218,27 +208,24 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 
 	err = d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, dberr := tx.GetRepoByName(ctx, name)
-		_, ferr := os.Stat(rp)
-		if dberr != nil && ferr != nil {
+		onDisk, _ := d.cfg.Ports.Repos.Exists(name)
+		if dberr != nil && !onDisk {
 			return domain.ErrRepoNotFound
 		}
 
 		// If the repo is not in the database but the directory exists, remove it
-		if dberr != nil && ferr == nil {
-			return os.RemoveAll(rp)
-		} else if dberr != nil {
-			return dberr
+		if dberr != nil {
+			return d.cfg.Ports.Repos.Remove(name)
 		}
 
-		repoID := strconv.FormatInt(repo.ID, 10)
-		strg := storage.NewLocalStorage(filepath.Join(d.cfg.DataDir, "lfs", repoID))
+		strg := d.cfg.Ports.LFS.Repo(repo.ID)
 		objs, err := tx.ListLFSObjectsByName(ctx, name)
 		if err != nil {
 			return err
 		}
 
 		for _, obj := range objs {
-			p := lfs.Pointer{
+			p := domain.LFSPointer{
 				Oid:  obj.Oid,
 				Size: obj.Size,
 			}
@@ -253,7 +240,7 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 			return err
 		}
 
-		return os.RemoveAll(rp)
+		return d.cfg.Ports.Repos.Remove(name)
 	})
 	d.cache.Delete(name)
 	if err != nil {
@@ -299,13 +286,11 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 		return nil
 	}
 
-	op := d.repoPath(oldName)
-	np := d.repoPath(newName)
-	if _, err := os.Stat(op); err != nil {
+	if exists, _ := d.cfg.Ports.Repos.Exists(oldName); !exists {
 		return domain.ErrRepoNotFound
 	}
 
-	if _, err := os.Stat(np); err == nil {
+	if exists, _ := d.cfg.Ports.Repos.Exists(newName); exists {
 		return domain.ErrRepoExist
 	}
 
@@ -320,12 +305,7 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 			return err
 		}
 
-		// Make sure the new repository parent directory exists.
-		if err := os.MkdirAll(filepath.Dir(np), os.ModePerm); err != nil {
-			return err
-		}
-
-		return os.Rename(op, np)
+		return d.cfg.Ports.Repos.Rename(oldName, newName)
 	})
 	d.cache.Delete(oldName)
 	if err != nil {
@@ -369,9 +349,8 @@ func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, er
 		return r, nil
 	}
 
-	rp := d.repoPath(name)
-	if _, err := os.Stat(rp); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+	if exists, err := d.cfg.Ports.Repos.Exists(name); !exists {
+		if err != nil {
 			d.logger.Errorf("failed to stat repository path: %v", err)
 		}
 		return nil, domain.ErrRepoNotFound
@@ -396,8 +375,8 @@ func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, er
 }
 
 // OpenRepo opens the git repository for the given repo name.
-func (d *Backend) OpenRepo(name string) (*git.Repository, error) {
-	return git.Open(d.repoPath(name))
+func (d *Backend) OpenRepo(name string) (domain.GitRepository, error) {
+	return d.cfg.Ports.Repos.Open(utils.SanitizeRepo(name))
 }
 
 // Description returns the description of a repository.
@@ -469,11 +448,10 @@ func (d *Backend) SetHidden(ctx context.Context, name string, hidden bool) error
 func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
 	name = utils.SanitizeRepo(name)
 	desc = utils.Sanitize(desc)
-	rp := d.repoPath(name)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
-		if err := os.WriteFile(filepath.Join(rp, "description"), []byte(desc), fs.ModePerm); err != nil {
+		if err := d.cfg.Ports.Repos.SetDescription(name, desc); err != nil {
 			d.logger.Error("failed to write description", "repo", name, "err", err)
 			return err
 		}
@@ -546,26 +524,14 @@ func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID s
 	return d.store.SetRepoProject(ctx, repo.ID, projectID)
 }
 
-// repoPath returns the path to a repository.
-func (d *Backend) repoPath(name string) string {
-	name = utils.SanitizeRepo(name)
-	rn := strings.ReplaceAll(name, "/", string(os.PathSeparator))
-	return filepath.Join(d.cfg.RepoDir, rn+".git")
-}
-
 // computeUpdatedAt returns the best "updated at" time for a repository.
 // It checks last-modified file, then latest commit, then falls back to the DB value.
 func (d *Backend) computeUpdatedAt(name string, fallback time.Time) time.Time {
-	rp := d.repoPath(name)
-
-	// Try to read the last modified time from the info directory.
-	if t, err := readOneline(filepath.Join(rp, "info", "last-modified")); err == nil {
-		if t, err := time.Parse(time.RFC3339, t); err == nil {
-			return t
-		}
+	if t, err := d.cfg.Ports.Repos.LastModified(name); err == nil {
+		return t
 	}
 
-	rr, err := git.Open(rp)
+	rr, err := d.cfg.Ports.Repos.Open(name)
 	if err == nil {
 		t, err := rr.LatestCommitTime()
 		if err == nil {
@@ -574,29 +540,6 @@ func (d *Backend) computeUpdatedAt(name string, fallback time.Time) time.Time {
 	}
 
 	return fallback
-}
-
-// writeLastModified writes the last-modified time to the repository's info directory.
-func (d *Backend) writeLastModified(name string, t time.Time) error {
-	rp := d.repoPath(name)
-	fp := filepath.Join(rp, "info", "last-modified")
-	if err := os.MkdirAll(filepath.Dir(fp), os.ModePerm); err != nil {
-		return err
-	}
-
-	return os.WriteFile(fp, []byte(t.Format(time.RFC3339)), os.ModePerm) //nolint:gosec
-}
-
-func readOneline(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-
-	defer f.Close() //nolint: errcheck
-	s := bufio.NewScanner(f)
-	s.Scan()
-	return s.Text(), s.Err()
 }
 
 // ErrMergePolicyInvalid is returned when a merge method policy update would

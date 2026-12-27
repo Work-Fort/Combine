@@ -28,7 +28,9 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/github"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type obj = map[string]any
@@ -293,7 +295,7 @@ func newPollEnv(t *testing.T, st domain.Store) *pollEnv {
 		t.Fatal(err)
 	}
 	be := New(t.Context(), st, BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir,
+		Ports: testports.New(dir), DataDir: dir,
 		Settings:             tokenFileSettings(t, st, dir, "work-fort="+token),
 		UpstreamAllowedHosts: []string{"github.com", "127.0.0.1"},
 		UpstreamAllowPrivate: true, UpstreamCACert: ca, ForgeAdapters: githubAdapter(g.srv.URL),
@@ -341,7 +343,7 @@ func (e *pollEnv) createRepo() {
 	}); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(e.be.cfg.RepoDir, "combine.git"), 0o755); err != nil {
+	if err := os.MkdirAll(repoPath(e.be, "combine"), 0o755); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -1502,7 +1504,7 @@ func TestUpstreamPoller_Wake(t *testing.T) {
 func TestRefFormatSetting(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		dir := t.TempDir()
-		be := New(t.Context(), st, BackendConfig{RepoDir: filepath.Join(dir, "repos"), DataDir: dir}, log.New(io.Discard))
+		be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.New(io.Discard))
 		for _, format := range []string{"files", "reftable"} {
 			if err := be.Settings().Set(t.Context(), domain.SettingActor{Name: "test"}, map[string]string{domain.SettingGitRefFormat: format}); err != nil {
 				t.Fatal(err)
@@ -1514,7 +1516,7 @@ func TestRefFormatSetting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := r.RefFormat(t.Context()); err != nil || got != format {
+			if got, err := r.(*git.Repository).RefFormat(t.Context()); err != nil || got != format {
 				t.Errorf("new repository uses %q, %v; want %q", got, err, format)
 			}
 		}

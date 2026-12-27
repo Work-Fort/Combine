@@ -46,9 +46,9 @@ func TestRebaseBranches_ReplaysCommitsOntoDivergedBase(t *testing.T) {
 				t.Fatalf("RebaseBranches: %v", err)
 			}
 
-			gotMain, err := r.ShowRefVerify("refs/heads/main")
+			gotMain, err := r.RefID("refs/heads/main")
 			if err != nil {
-				t.Fatalf("ShowRefVerify: %v", err)
+				t.Fatalf("RefID: %v", err)
 			}
 			if gotMain != res.MergeCommit {
 				t.Fatalf("main=%s, want %s", gotMain, res.MergeCommit)
@@ -95,9 +95,9 @@ func TestRebaseBranches_FastForwardKeepsHashes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	head, err := r.ShowRefVerify("refs/heads/feat/one")
+	head, err := r.RefID("refs/heads/feat/one")
 	if err != nil {
-		t.Fatalf("ShowRefVerify feat: %v", err)
+		t.Fatalf("RefID feat: %v", err)
 	}
 	res, err := r.RebaseBranches(t.Context(), "main", "feat/one", "")
 	if err != nil {
@@ -106,7 +106,7 @@ func TestRebaseBranches_FastForwardKeepsHashes(t *testing.T) {
 	if res.MergeCommit != head {
 		t.Fatalf("fast-forward rebase produced %s, want branch head %s", res.MergeCommit, head)
 	}
-	if got, _ := r.ShowRefVerify("refs/heads/main"); got != head {
+	if got, _ := r.RefID("refs/heads/main"); got != head {
 		t.Fatalf("main=%s, want %s", got, head)
 	}
 }
@@ -132,7 +132,7 @@ func TestRebaseBranches_ConflictLeavesBaseUntouched(t *testing.T) {
 	if _, err := r.RebaseBranches(t.Context(), "main", "feat/conflict", ""); err == nil {
 		t.Fatal("expected conflict error")
 	}
-	if got, _ := r.ShowRefVerify("refs/heads/main"); got != oldMain {
+	if got, _ := r.RefID("refs/heads/main"); got != oldMain {
 		t.Fatalf("main moved to %s after failed rebase, want %s", got, oldMain)
 	}
 }

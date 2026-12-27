@@ -15,6 +15,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // recordSyncs replaces the poller's release sync with one that records the
@@ -149,7 +150,7 @@ func newAutoSyncEnv(t *testing.T, mode string) *autoSyncEnv {
 	t.Cleanup(func() { _ = st.Close() })
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
-		RepoDir:              filepath.Join(dp, "repos"),
+		Ports:                testports.New(dp),
 		DataDir:              dp,
 		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
@@ -191,7 +192,7 @@ func (e *autoSyncEnv) hasTag(tag string) bool {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	tags, err := r.ForEachRef(e.t.Context(), "refs/tags")
+	tags, err := r.RefIDs(e.t.Context(), "refs/tags")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -253,9 +254,9 @@ func TestAutoSyncUpstream_RecordsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := filepath.Join(t.TempDir(), "local")
-	runTestGit(t, filepath.Dir(local), "clone", r.Path, local)
+	runTestGit(t, filepath.Dir(local), "clone", repoDir(r), local)
 	commitFile(t, local, "local.txt", "local\n")
-	runTestGit(t, r.Path, "fetch", local, "+main:refs/heads/main")
+	runTestGit(t, repoDir(r), "fetch", local, "+main:refs/heads/main")
 	e.release("v0.2.0")
 
 	if e.be.AutoSyncUpstream(t.Context(), "app", AutoSyncSchedule) {
@@ -267,7 +268,7 @@ func TestAutoSyncUpstream_RecordsFailure(t *testing.T) {
 	}
 
 	// Once the branches agree again, the next trigger succeeds.
-	runTestGit(t, r.Path, "fetch", e.seedWork, "+main:refs/heads/main")
+	runTestGit(t, repoDir(r), "fetch", e.seedWork, "+main:refs/heads/main")
 	if !e.be.AutoSyncUpstream(t.Context(), "app", AutoSyncSchedule) {
 		t.Fatalf("retry failed: %q", e.repo().UpstreamLastSyncError)
 	}

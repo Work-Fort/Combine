@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // mergePolicyEnv has repository 102, orbit, with pull request 7 from feature
@@ -57,7 +58,7 @@ func newMergePolicyEnv(t *testing.T, upstream bool) *mergePolicyEnv {
 	}
 	dir := t.TempDir()
 	e.router = newPolicyRouter(t, e.st, policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"sub-boss"}},
-		backend.BackendConfig{Forge: e.forge, UpstreamAllowPrivate: true, RepoDir: dir, GitRefFormat: domain.RefFormatFiles}, log.Default())
+		backend.BackendConfig{Forge: e.forge, UpstreamAllowPrivate: true, Ports: testports.Repos(dir), GitRefFormat: domain.RefFormatFiles}, log.Default())
 	e.want(http.StatusOK, "root", "PUT", "/policy", `{"combine": [
 		{"repo": "*", "principals": ["robot", "adm"], "capabilities": ["*"]},
 		{"repo": "orbit", "principals": ["ops"], "capabilities": ["repo:read", "pr:read"]}]}`)

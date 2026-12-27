@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // The hook knows a repository by the name that the push started with. If that
@@ -43,7 +43,7 @@ func TestPreReceiveMergeCeilingRepoGone(t *testing.T) {
 			}
 			ctx = domain.WithIdentityContext(ctx, owner)
 			var logs bytes.Buffer
-			be := backend.New(ctx, st, backend.BackendConfig{DataDir: dir, RepoDir: filepath.Join(dir, "repos")}, log.New(&logs))
+			be := backend.New(ctx, st, backend.BackendConfig{DataDir: dir, Ports: testports.New(dir)}, log.New(&logs))
 			repo, err := be.CreateRepository(ctx, "app", owner, domain.RepoOptions{})
 			if err != nil {
 				t.Fatal(err)

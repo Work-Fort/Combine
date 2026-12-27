@@ -5,58 +5,37 @@ import (
 	"errors"
 	"io"
 	"path"
-	"path/filepath"
-	"strconv"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
 // StoreRepoMissingLFSObjects stores missing LFS objects for a repository.
-func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName string, lfsClient lfs.Client) error {
+func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName string, client domain.LFSClient) error {
 	repo, err := d.store.GetRepoByName(ctx, repoName)
 	if err != nil {
 		return err
 	}
 
-	repoID := strconv.FormatInt(repo.ID, 10)
-	lfsRoot := filepath.Join(d.cfg.DataDir, "lfs", repoID)
-
 	// TODO: support S3 storage
-	strg := storage.NewLocalStorage(lfsRoot)
-	pointerChan := make(chan lfs.PointerBlob)
-	errChan := make(chan error, 1)
+	strg := d.cfg.Ports.LFS.Repo(repo.ID)
 	r, err := d.OpenRepo(repoName)
 	if err != nil {
 		return err
 	}
 
-	// Stop the scan and wait for its goroutines, also when returning early.
-	scanCtx, stopScan := context.WithCancel(ctx)
-	scanDone := make(chan struct{})
-	go func() {
-		defer close(scanDone)
-		lfs.SearchPointerBlobs(scanCtx, r, pointerChan, errChan)
-	}()
-	defer func() {
-		stopScan()
-		<-scanDone
-	}()
-
-	download := func(pointers []lfs.Pointer) error {
-		return lfsClient.Download(ctx, pointers, func(p lfs.Pointer, content io.ReadCloser, objectError error) error {
+	download := func(pointers []domain.LFSPointer) error {
+		return client.Download(ctx, pointers, func(p domain.LFSPointer, content io.ReadCloser, objectError error) error {
 			if objectError != nil {
 				return objectError
 			}
 
 			defer content.Close() //nolint: errcheck
-			return lfs.StoreObject(ctx, d.store, strg, repo.ID, p, content)
+			return domain.StoreLFSObject(ctx, d.store, strg, repo.ID, p, content)
 		})
 	}
 
-	var batch []lfs.Pointer
-	for pointer := range pointerChan {
+	var batch []domain.LFSPointer
+	if err := r.EachLFSPointer(ctx, func(pointer domain.LFSPointer) error {
 		obj, err := d.store.GetLFSObjectByOid(ctx, repo.ID, pointer.Oid)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
@@ -68,13 +47,13 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 		}
 
 		if exist && (obj == nil || obj.ID == 0) {
-			_, exist, err = lfs.RecordStoredObject(ctx, d.store, strg, repo.ID, pointer.Oid)
+			_, exist, err = domain.RecordStoredLFSObject(ctx, d.store, strg, repo.ID, pointer.Oid)
 			if err != nil {
 				return err
 			}
 		}
 		if !exist {
-			batch = append(batch, pointer.Pointer)
+			batch = append(batch, pointer)
 			// Limit batch requests to 20 objects
 			if len(batch) >= 20 {
 				if err := download(batch); err != nil {
@@ -84,9 +63,8 @@ func (d *Backend) StoreRepoMissingLFSObjects(ctx context.Context, repoName strin
 				batch = nil
 			}
 		}
-	}
-
-	if err, ok := <-errChan; ok {
+		return nil
+	}); err != nil {
 		return err
 	}
 

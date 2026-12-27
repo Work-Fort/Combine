@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
@@ -52,11 +51,8 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	ctx = domain.WithStoreContext(ctx, store)
 
 	beCfg := backend.BackendConfig{
-		RepoDir:              filepath.Join(cfg.DataPath, "repos"),
 		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
-		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
-		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
 		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
@@ -65,6 +61,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(""),
+		Ports:                corePorts(cfg),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

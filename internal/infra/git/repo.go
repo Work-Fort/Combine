@@ -202,9 +202,9 @@ func Open(path string) (*Repository, error) {
 	}, nil
 }
 
-// ShowRefVerify returns the object ID of a full ref name such as
+// RefID returns the object ID of a full ref name such as
 // "refs/heads/main", or domain.ErrReferenceNotExist.
-func (r *Repository) ShowRefVerify(ref string) (string, error) {
+func (r *Repository) RefID(ref string) (string, error) {
 	id, err := r.Repository.ShowRefVerify(ref)
 	if errors.Is(err, git.ErrReferenceNotExist) {
 		return "", domain.ErrReferenceNotExist
@@ -218,7 +218,7 @@ func (r *Repository) HEAD() (*Reference, error) {
 	if err != nil {
 		return nil, err
 	}
-	hash, err := r.ShowRefVerify(rn)
+	hash, err := r.RefID(rn)
 	if err != nil {
 		return nil, err
 	}
@@ -363,8 +363,8 @@ func (r *Repository) IsAncestor(ctx context.Context, ancestor, descendant string
 	return false, fmt.Errorf("merge-base --is-ancestor: %w", err)
 }
 
-// ForEachRef returns a map of full refname -> object ID for refs matching prefix.
-func (r *Repository) ForEachRef(ctx context.Context, prefix string) (map[string]string, error) {
+// RefIDs returns a map of full refname -> object ID for refs matching prefix.
+func (r *Repository) RefIDs(ctx context.Context, prefix string) (map[string]string, error) {
 	args := []string{"for-each-ref", "--format=%(refname) %(objectname)"}
 	if prefix != "" {
 		args = append(args, prefix)

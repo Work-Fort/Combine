@@ -1,4 +1,4 @@
-package lfs_test
+package domain_test
 
 import (
 	"errors"
@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
@@ -27,7 +26,7 @@ func TestStoreObject(t *testing.T) {
 	root := t.TempDir()
 	strg := storage.NewLocalStorage(filepath.Join(root, "lfs"))
 	const content = "the right content"
-	good, err := lfs.GeneratePointer(strings.NewReader(content))
+	good, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,17 +41,17 @@ func TestStoreObject(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct {
-		p       lfs.Pointer
+		p       domain.LFSPointer
 		content string
 	}{
 		"wrong hash":        {good, "the wrong content"},
 		"short":             {good, content[:5]},
 		"long":              {good, content + "!"},
-		"wrong size":        {lfs.Pointer{Oid: good.Oid, Size: good.Size + 1}, content},
-		"negative size":     {lfs.Pointer{Oid: good.Oid, Size: -1}, content},
-		"path as object ID": {lfs.Pointer{Oid: "../../outside", Size: good.Size}, content},
+		"wrong size":        {domain.LFSPointer{Oid: good.Oid, Size: good.Size + 1}, content},
+		"negative size":     {domain.LFSPointer{Oid: good.Oid, Size: -1}, content},
+		"path as object ID": {domain.LFSPointer{Oid: "../../outside", Size: good.Size}, content},
 	} {
-		if err := lfs.StoreObject(t.Context(), st, strg, repo.ID, c.p, strings.NewReader(c.content)); !errors.Is(err, lfs.ErrContentMismatch) {
+		if err := domain.StoreLFSObject(t.Context(), st, strg, repo.ID, c.p, strings.NewReader(c.content)); !errors.Is(err, domain.ErrLFSContentMismatch) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if _, err := st.GetLFSObjectByOid(t.Context(), repo.ID, c.p.Oid); !errors.Is(err, domain.ErrNotFound) {
@@ -65,7 +64,7 @@ func TestStoreObject(t *testing.T) {
 
 	// The second time is like losing a race against another upload.
 	for range 2 {
-		if err := lfs.StoreObject(t.Context(), st, strg, repo.ID, good, strings.NewReader(content)); err != nil {
+		if err := domain.StoreLFSObject(t.Context(), st, strg, repo.ID, good, strings.NewReader(content)); err != nil {
 			t.Fatal(err)
 		}
 		stored := files()

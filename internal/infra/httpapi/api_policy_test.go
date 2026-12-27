@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // newPolicyAPI returns a function that calls a router as the named user.
@@ -91,9 +92,10 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: &mapTokenValidator{tokens: users}, Store: st})
 
 	ctx := config.WithContext(context.Background(), cfg)
-	if beCfg.RepoDir == "" {
-		beCfg.RepoDir = t.TempDir()
+	if beCfg.Ports.Repos == nil {
+		beCfg.Ports = testports.Repos(t.TempDir())
 	}
+	beCfg.Ports = testports.Fill(beCfg.Ports, cfg.DataPath)
 	beCfg.DataDir = cfg.DataPath
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)

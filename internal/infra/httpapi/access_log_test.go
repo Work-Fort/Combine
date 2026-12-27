@@ -20,6 +20,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Every Git and LFS request leaves one line and one count, refused or not.
@@ -31,7 +32,7 @@ func TestAccessLogHTTP(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
+		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	ada, err := st.UpsertIdentity(t.Context(), "id-ada", "ada", "Ada", domain.IdentityTypeUser)
 	if err != nil {
@@ -59,7 +60,7 @@ func TestAccessLogHTTP(t *testing.T) {
 	GitController(log.WithContext(t.Context(), logger), router)
 
 	const content = "some content"
-	p, err := lfs.GeneratePointer(strings.NewReader(content))
+	p, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}

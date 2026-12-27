@@ -9,7 +9,6 @@ import (
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -61,14 +60,14 @@ func newMigrateRefsCmd() *cobra.Command {
 					continue
 				}
 
-				changed, err := gitpkg.MigrateRefs(ctx, repo.Path, targetFmt)
+				changed, err := repo.MigrateRefs(ctx, targetFmt)
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "%s: migrate failed: %v\n", name, err)
 					failed++
 					continue
 				}
 				if applyConfig {
-					if err := gitpkg.ApplyThroughputConfig(ctx, repo.Path); err != nil {
+					if err := repo.ApplyThroughputConfig(ctx); err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "%s: apply config failed: %v\n", name, err)
 						failed++
 						continue

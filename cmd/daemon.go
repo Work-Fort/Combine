@@ -178,11 +178,8 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Create backend
 	beCfg := backend.BackendConfig{
-		RepoDir:              filepath.Join(cfg.DataPath, "repos"),
 		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
-		SSHClientKeyPath:     cfg.SSH.ClientKeyPath,
-		SSHKnownHostsPath:    filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
 		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
@@ -191,6 +188,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),
+		Ports:                corePorts(cfg),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)
@@ -233,7 +231,6 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		Admins:      cfg.BootstrapAdmins,
 		SuperAdmins: cfg.BootstrapSuperAdmins,
 		HiveTeams:   cfg.Hive.URL != "",
-		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
 	})
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 

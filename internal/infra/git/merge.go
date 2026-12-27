@@ -38,8 +38,17 @@ func (r *Repository) DiffBranches(base, head string) (*Diff, error) {
 	return toDiff(ddiff), nil
 }
 
+// PatchBetween returns DiffBranches as text.
+func (r *Repository) PatchBetween(base, head string) (string, error) {
+	diff, err := r.DiffBranches(base, head)
+	if err != nil {
+		return "", err
+	}
+	return diff.Patch(), nil
+}
+
 // CommitsBetween returns commits between merge-base and head (reverse chronological).
-func (r *Repository) CommitsBetween(base, head string) ([]*git.Commit, error) {
+func (r *Repository) CommitsBetween(base, head string) ([]domain.CommitInfo, error) {
 	baseRef := "refs/heads/" + base
 	headRef := "refs/heads/" + head
 	mergeBase, err := r.MergeBase(baseRef, headRef)
@@ -48,7 +57,15 @@ func (r *Repository) CommitsBetween(base, head string) ([]*git.Commit, error) {
 	}
 
 	rev := mergeBase + ".." + headRef
-	return r.Repository.Log(rev)
+	commits, err := r.Repository.Log(rev)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.CommitInfo, len(commits))
+	for i, c := range commits {
+		out[i] = commitInfo(c)
+	}
+	return out, nil
 }
 
 // IsMergeable checks if head can be cleanly merged into base using git merge-tree.
@@ -72,7 +89,7 @@ func (r *Repository) IsMergeable(ctx context.Context, base, head string) (bool, 
 // pinnedHead returns the commit of branch head. It returns a domain.HeadMovedError if
 // headSHA is not empty and the branch is at another commit.
 func (r *Repository) pinnedHead(head, headSHA string) (string, error) {
-	hash, err := r.ShowRefVerify("refs/heads/" + head)
+	hash, err := r.RefID("refs/heads/" + head)
 	if err != nil {
 		return "", fmt.Errorf("resolve head: %w", err)
 	}
@@ -87,7 +104,7 @@ func (r *Repository) pinnedHead(head, headSHA string) (string, error) {
 func (r *Repository) MergeBranches(ctx context.Context, base, head, headSHA, message string) (*domain.MergeResult, error) {
 	baseRef := "refs/heads/" + base
 
-	baseHash, err := r.ShowRefVerify(baseRef)
+	baseHash, err := r.RefID(baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base: %w", err)
 	}
@@ -124,7 +141,7 @@ func (r *Repository) MergeBranches(ctx context.Context, base, head, headSHA, mes
 func (r *Repository) SquashBranches(ctx context.Context, base, head, headSHA, message string) (*domain.MergeResult, error) {
 	baseRef := "refs/heads/" + base
 
-	baseHash, err := r.ShowRefVerify(baseRef)
+	baseHash, err := r.RefID(baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base: %w", err)
 	}
@@ -208,7 +225,7 @@ func (r *Repository) UpdateRefCAS(ctx context.Context, refName, newHash, oldHash
 		}
 	}
 
-	if cur, curErr := r.ShowRefVerify(refName); curErr == nil && cur != oldHash {
+	if cur, curErr := r.RefID(refName); curErr == nil && cur != oldHash {
 		return fmt.Errorf("%w: ref %s moved from %s to %s", domain.ErrRefConflict, refName, oldHash, cur)
 	}
 
@@ -230,7 +247,7 @@ func (r *Repository) DeleteRefCAS(ctx context.Context, refName, oldHash string) 
 		return nil
 	}
 	trimmed := strings.TrimSpace(string(out))
-	if cur, curErr := r.ShowRefVerify(refName); curErr != nil || cur != oldHash {
+	if cur, curErr := r.RefID(refName); curErr != nil || cur != oldHash {
 		return fmt.Errorf("%w: ref %s is no longer at %s: %s", domain.ErrRefConflict, refName, oldHash, trimmed)
 	}
 	lower := strings.ToLower(trimmed)
@@ -250,7 +267,7 @@ func (r *Repository) DeleteRefCAS(ctx context.Context, refName, oldHash string) 
 func (r *Repository) RebaseBranches(ctx context.Context, base, head, headSHA string) (*domain.MergeResult, error) {
 	baseRef := "refs/heads/" + base
 
-	baseHash, err := r.ShowRefVerify(baseRef)
+	baseHash, err := r.RefID(baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base: %w", err)
 	}

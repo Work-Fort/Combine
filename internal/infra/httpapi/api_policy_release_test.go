@@ -6,19 +6,19 @@ import (
 	"testing"
 
 	"charm.land/log/v2"
-
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Delegated admins may not hand out rights that release code, also as far as
 // that depends on the branches of existing repositories.
 func TestPolicyAPI_ReleaseRights(t *testing.T) {
 	st, repoDir := openTestStore(t), t.TempDir()
-	k := &keyAPI{t: t, st: st, call: newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{RepoDir: repoDir}, log.Default())}
+	k := &keyAPI{t: t, st: st, call: newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{Ports: testports.Repos(repoDir)}, log.Default())}
 	pol, err := policy.Parse([]byte(`{"combine": [
 		{"repo": "*", "principals": ["ops"], "capabilities": ["policy:onboard"]},
 		{"repo": "*", "principals": ["bot"], "capabilities": ["agent-key:manage"]},
@@ -86,7 +86,7 @@ func TestPolicyAPI_ReleaseRights(t *testing.T) {
 // Adding a member to a group counts as giving what the group has.
 func TestPolicyAPI_ReleaseRightsByGroup(t *testing.T) {
 	st, repoDir := openTestStore(t), t.TempDir()
-	k := &keyAPI{t: t, st: st, call: newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{RepoDir: repoDir}, log.Default())}
+	k := &keyAPI{t: t, st: st, call: newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{Ports: testports.Repos(repoDir)}, log.Default())}
 	k.expect(201, "root", "POST", "/repos", `{"name":"odd"}`)
 	runGit(t, filepath.Join(repoDir, "odd.git"), "symbolic-ref", "HEAD", "refs/heads/feat/main")
 	c := &sharedPolicyClient{t, k.call}

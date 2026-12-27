@@ -14,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const forceRepo = "force-test"
@@ -84,7 +85,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 	f.store = st
 	dp := t.TempDir()
 	f.be = New(ctx, st, BackendConfig{
-		RepoDir:              filepath.Join(dp, "repos"),
+		Ports:                testports.New(dp),
 		DataDir:              dp,
 		GitRefFormat:         domain.RefFormatReftable,
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
@@ -108,7 +109,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 		t.Fatal(err)
 	}
 	for _, b := range []string{"main", "trunk-2", "feat"} {
-		runTestGit(t, work, "push", "--force", r.Path, "HEAD:refs/heads/"+b)
+		runTestGit(t, work, "push", "--force", repoDir(r), "HEAD:refs/heads/"+b)
 	}
 	return f
 }

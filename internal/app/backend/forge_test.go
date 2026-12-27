@@ -2,7 +2,6 @@ package backend
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestForgeDriftSweep(t *testing.T) {
@@ -27,7 +27,7 @@ func TestForgeDriftSweep(t *testing.T) {
 	f := fake.New()
 	f.Put(domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
 	dp := t.TempDir()
-	be := New(ctx, st, BackendConfig{RepoDir: filepath.Join(dp, "repos"), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
+	be := New(ctx, st, BackendConfig{Ports: testports.New(dp), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
 
 	for _, r := range []*domain.Repo{
 		{Name: "drift/app", UpstreamURL: "https://github.com/acme/app.git"},
@@ -81,7 +81,7 @@ func TestSetForgeDesiredSuperAdminOnly(t *testing.T) {
 		f := fake.New()
 		f.Put(domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
 		dp := t.TempDir()
-		be := New(ctx, st, BackendConfig{RepoDir: filepath.Join(dp, "repos"), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
+		be := New(ctx, st, BackendConfig{Ports: testports.New(dp), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
 		repo := "sa/app-" + uuid.NewString()[:8]
 		if err := st.CreateRepo(ctx, &domain.Repo{Name: repo, UpstreamURL: "https://github.com/acme/app", UpstreamAllowTrunkPush: true}); err != nil {
 			t.Fatal(err)

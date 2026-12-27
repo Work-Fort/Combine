@@ -1,4 +1,4 @@
-package lfs
+package domain
 
 import (
 	"errors"
@@ -11,7 +11,7 @@ func TestReadPointer(t *testing.T) {
 	cases := []struct {
 		name     string
 		content  string
-		want     Pointer
+		want     LFSPointer
 		wantErr  error
 		wantErrp interface{}
 	}{
@@ -21,7 +21,7 @@ func TestReadPointer(t *testing.T) {
 oid sha256:1234567890123456789012345678901234567890123456789012345678901234
 size 1234
 `,
-			want: Pointer{
+			want: LFSPointer{
 				Oid:  "1234567890123456789012345678901234567890123456789012345678901234",
 				Size: 1234,
 			},
@@ -32,7 +32,7 @@ size 1234
 oid sha256:1234567890123456789012345678901234567890123456789012345678901234
 size 1234
 `,
-			wantErr: ErrMissingPrefix,
+			wantErr: ErrLFSMissingPrefix,
 		},
 		{
 			name: "invalid oid",
@@ -40,7 +40,7 @@ size 1234
 oid sha256:&2345a78$012345678901234567890123456789012345678901234567890123
 size 1234
 `,
-			wantErr: ErrInvalidOIDFormat,
+			wantErr: ErrLFSInvalidOID,
 		},
 		{
 			name: "invalid size",
@@ -54,19 +54,19 @@ size abc
 			name: "invalid structure",
 			content: `version https://git-lfs.github.com/spec/v1
 `,
-			wantErr: ErrInvalidStructure,
+			wantErr: ErrLFSInvalidStructure,
 		},
 		{
 			name:    "empty pointer",
-			wantErr: ErrMissingPrefix,
+			wantErr: ErrLFSMissingPrefix,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := ReadPointerFromBuffer([]byte(tc.content))
+			p, err := ParseLFSPointer([]byte(tc.content))
 			if err != tc.wantErr && !errors.As(err, &tc.wantErrp) {
-				t.Errorf("ReadPointerFromBuffer() error = %v(%T), wantErr %v(%T)", err, err, tc.wantErr, tc.wantErr)
+				t.Errorf("ParseLFSPointer() error = %v(%T), wantErr %v(%T)", err, err, tc.wantErr, tc.wantErr)
 				return
 			}
 			if err != nil {
@@ -85,10 +85,10 @@ size abc
 			}
 
 			if p.Oid != tc.want.Oid {
-				t.Errorf("ReadPointerFromBuffer() oid = %v, want %v", p.Oid, tc.want.Oid)
+				t.Errorf("ParseLFSPointer() oid = %v, want %v", p.Oid, tc.want.Oid)
 			}
 			if p.Size != tc.want.Size {
-				t.Errorf("ReadPointerFromBuffer() size = %v, want %v", p.Size, tc.want.Size)
+				t.Errorf("ParseLFSPointer() size = %v, want %v", p.Size, tc.want.Size)
 			}
 		})
 	}

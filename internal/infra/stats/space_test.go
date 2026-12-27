@@ -18,6 +18,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type fixedSpace struct{}
@@ -31,7 +32,7 @@ func TestSpaceMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	be := backend.New(t.Context(), st, backend.BackendConfig{DataDir: t.TempDir()}, log.New(io.Discard))
+	be := backend.New(t.Context(), st, backend.BackendConfig{DataDir: t.TempDir(), Ports: testports.New(t.TempDir())}, log.New(io.Discard))
 	if err := be.Settings().Set(t.Context(), domain.SettingActor{}, map[string]string{domain.SettingWebBundleBudget: "1MiB"}); err != nil {
 		t.Fatal(err)
 	}

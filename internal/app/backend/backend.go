@@ -18,11 +18,8 @@ import (
 
 // BackendConfig holds the configuration for the backend.
 type BackendConfig struct {
-	RepoDir           string
-	DataDir           string
-	AdminKeys         []ssh.PublicKey
-	SSHClientKeyPath  string
-	SSHKnownHostsPath string
+	DataDir   string
+	AdminKeys []ssh.PublicKey
 	// GitRefFormat is the default for new and imported repositories, used only
 	// if Settings is nil.
 	GitRefFormat string
@@ -43,6 +40,8 @@ type BackendConfig struct {
 	ForgeAdapters map[string]domain.ForgeAdapter
 	// Forge replaces the forge of every provider, e.g. with a fake in tests.
 	Forge domain.Forge
+	// Ports are the adapters for Git, files and other servers.
+	Ports domain.Ports
 }
 
 // Backend is the Combine backend that handles users, repositories, and

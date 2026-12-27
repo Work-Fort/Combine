@@ -20,6 +20,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func generateECDSAP384Signer(t *testing.T) (gossh.Signer, []byte) {
@@ -105,7 +106,7 @@ func TestSSHServer_PQKEX_P384_And_UserCAHotReload(t *testing.T) {
 
 	logger := log.Default()
 	be := backend.New(ctx, store, backend.BackendConfig{
-		RepoDir: filepath.Join(dp, "repos"),
+		Ports:   testports.New(dp),
 		DataDir: dp,
 	}, logger)
 

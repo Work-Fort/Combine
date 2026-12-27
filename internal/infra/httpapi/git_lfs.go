@@ -99,7 +99,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 
 	var batchResponse lfs.BatchResponse
 	batchResponse.Transfer = lfs.TransferBasic
-	batchResponse.HashAlgo = lfs.HashAlgorithmSHA256
+	batchResponse.HashAlgo = domain.LFSHashAlgorithm
 
 	objects := make([]*lfs.ObjectResponse, 0, len(batchRequest.Objects))
 	switch batchRequest.Operation {
@@ -140,7 +140,7 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 			// Check a file that the database doesn't know before recording it.
 			if exist && (obj == nil || obj.ID == 0) {
 				var stored lfs.Pointer
-				stored, exist, err = lfs.RecordStoredObject(ctx, datastore, strg, repo.ID, o.Oid)
+				stored, exist, err = domain.RecordStoredLFSObject(ctx, datastore, strg, repo.ID, o.Oid)
 				if err != nil {
 					logger.Error("error recording stored object", "oid", o.Oid, "repo", name, "err", err)
 					renderJSON(w, http.StatusInternalServerError, lfs.ErrorResponse{
@@ -365,7 +365,7 @@ func serviceLfsBasicUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pointer := lfs.Pointer{Oid: oid, Size: r.ContentLength}
-	if err := lfs.StoreObject(ctx, datastore, strg, repo.ID, pointer, r.Body); errors.Is(err, lfs.ErrContentMismatch) {
+	if err := domain.StoreLFSObject(ctx, datastore, strg, repo.ID, pointer, r.Body); errors.Is(err, domain.ErrLFSContentMismatch) {
 		logger.Error("rejected object", "oid", oid, "err", err)
 		entry.RefuseObject(oid, accesslog.Mismatch)
 		renderJSON(w, http.StatusUnprocessableEntity, lfs.ErrorResponse{

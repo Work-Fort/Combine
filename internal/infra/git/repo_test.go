@@ -74,9 +74,9 @@ func TestMigrateRefs_And_ThroughputConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open before migrate: %v", err)
 	}
-	beforeHash, err := r.ShowRefVerify("refs/heads/main")
+	beforeHash, err := r.RefID("refs/heads/main")
 	if err != nil {
-		t.Fatalf("ShowRefVerify before migrate: %v", err)
+		t.Fatalf("RefID before migrate: %v", err)
 	}
 
 	changed, err := MigrateRefs(t.Context(), bare, domain.RefFormatReftable)
@@ -106,9 +106,9 @@ func TestMigrateRefs_And_ThroughputConfig(t *testing.T) {
 	if gotFmt != domain.RefFormatReftable {
 		t.Fatalf("got format %q, want %q", gotFmt, domain.RefFormatReftable)
 	}
-	afterHash, err := r.ShowRefVerify("refs/heads/main")
+	afterHash, err := r.RefID("refs/heads/main")
 	if err != nil {
-		t.Fatalf("ShowRefVerify after migrate: %v", err)
+		t.Fatalf("RefID after migrate: %v", err)
 	}
 	if afterHash != beforeHash {
 		t.Fatalf("ref hash changed across migration: %s != %s", afterHash, beforeHash)

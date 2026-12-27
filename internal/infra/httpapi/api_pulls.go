@@ -466,7 +466,7 @@ func handlePullRequestDiff(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(diff.Patch())) //nolint:errcheck
+	w.Write([]byte(diff)) //nolint:errcheck
 }
 
 func handlePullRequestCommits(w http.ResponseWriter, r *http.Request) {
@@ -497,8 +497,8 @@ func handlePullRequestCommits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writePlainList(w, r, http.StatusOK, protoList(commits, func(c *gitpkg.Commit) *combinev1.RepoCommit {
-		return &combinev1.RepoCommit{Sha: c.ID.String(), Message: c.Message, Author: c.Author.Name, Date: timestamppb.New(c.Author.When)}
+	writePlainList(w, r, http.StatusOK, protoList(commits, func(c domain.CommitInfo) *combinev1.RepoCommit {
+		return &combinev1.RepoCommit{Sha: c.SHA, Message: c.Message, Author: c.Author, Date: timestamppb.New(c.Date)}
 	}), "short_sha", "author_email", "parents")
 }
 

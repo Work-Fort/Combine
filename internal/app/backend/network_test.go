@@ -22,9 +22,9 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // fakeDNS makes this process resolve only the given names.
@@ -156,7 +156,7 @@ func newNetworkEnv(t *testing.T, apiURL string) *networkEnv {
 	dir := t.TempDir()
 	var logs bytes.Buffer
 	be := New(t.Context(), st, BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles, LocalMode: true,
+		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles, LocalMode: true,
 		UpstreamAllowedHosts: []string{"github.com", "example.com", "private.example", "10.9.9.9", "localhost"},
 		ForgeAdapters:        githubAdapter(apiURL),
 	}, log.NewWithOptions(&logs, log.Options{Level: log.DebugLevel}))
@@ -285,7 +285,7 @@ func TestGitThroughProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runTestGit(t, repo.Path, "branch", "feat/x", "main")
+	runTestGit(t, repoDir(repo), "branch", "feat/x", "main")
 	if _, err := e.be.PublishBranch(ctx, "app", PublishBranchOptions{Branch: "feat/x"}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestGitThroughProxy(t *testing.T) {
 	if err := os.WriteFile(refuse, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec
 		t.Fatal(err)
 	}
-	runTestGit(t, repo.Path, "branch", "feat/y", "main")
+	runTestGit(t, repoDir(repo), "branch", "feat/y", "main")
 	_, err = e.be.PublishBranch(ctx, "app", PublishBranchOptions{Branch: "feat/y"})
 	if err == nil || !strings.Contains(err.Error(), "CONNECT example.com") {
 		t.Fatalf("refused publish = %v, want verbose output", err)
@@ -319,17 +319,13 @@ func TestMirrorThroughProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "mirror.git")
-	if err := e.be.cloneRemote(ctx, snap, exampleRepo, path, true); err != nil {
+	path := repoPath(e.be, "mirror")
+	if err := e.be.cfg.Ports.Remote.Clone(ctx, snap, exampleRepo, "mirror", true); err != nil {
 		t.Fatal(err)
 	}
 	runTestGit(t, work, "commit", "--allow-empty", "-m", "two")
 	runTestGit(t, work, "push", bare, "main")
-	r, err := git.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.be.UpdateMirror(ctx, snap, r); err != nil {
+	if err := e.be.UpdateMirror(ctx, snap, "mirror"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := runTestGit(t, path, "rev-parse", "main"), runTestGit(t, work, "rev-parse", "main"); got != want {

@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // The Git and LFS routes, without a policy: "open" is public, "secret" is private.
@@ -30,7 +31,7 @@ func TestGitRouteAccess(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
-		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
+		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 
 	keys := map[string]string{}
@@ -98,7 +99,7 @@ func TestGitRouteAccess(t *testing.T) {
 	}
 
 	const content = "some content"
-	p, err := lfs.GeneratePointer(strings.NewReader(content))
+	p, err := domain.GenerateLFSPointer(strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}

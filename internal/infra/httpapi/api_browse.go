@@ -15,7 +15,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // Read-only browsing routes of the web UI: refs, commits, compare and file
@@ -52,7 +51,7 @@ func writeAPIError(w http.ResponseWriter, r *http.Request, status int, code, msg
 }
 
 // openBrowseRepo checks repo:read and opens the repository.
-func openBrowseRepo(w http.ResponseWriter, r *http.Request) (string, *gitpkg.Repository, bool) {
+func openBrowseRepo(w http.ResponseWriter, r *http.Request) (string, domain.GitRepository, bool) {
 	ctx := r.Context()
 	name := mux.Vars(r)["repo"]
 	if !authorize(ctx, "repo:read", name, "") {

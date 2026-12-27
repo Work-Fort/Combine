@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // A client can offer any public key without owning it. Only the key it signs with
@@ -35,7 +36,7 @@ func TestOfferedKeyIsNotAnIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	be := backend.New(ctx, store, backend.BackendConfig{RepoDir: filepath.Join(dir, "repos"), DataDir: dir}, log.Default())
+	be := backend.New(ctx, store, backend.BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.Default())
 
 	// key writes a key pair, the private half only if own is set.
 	key := func(name string, own bool) string {

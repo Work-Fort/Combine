@@ -18,6 +18,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 	gitutil "github.com/Work-Fort/Combine/internal/infra/gitutil"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func runGitMaintenanceTestCmd(t *testing.T, dir string, args ...string) {
@@ -41,7 +42,7 @@ func TestRunRepoMaintenance_EmptyAndPopulated(t *testing.T) {
 	if _, err := gitpkg.InitWithRefFormat(t.Context(), emptyBare, true, domain.RefFormatReftable); err != nil {
 		t.Fatalf("init empty bare repo: %v", err)
 	}
-	if err := RunRepoMaintenance(t.Context(), emptyBare); err != nil {
+	if err := maintain(t, emptyBare); err != nil {
 		t.Fatalf("RunRepoMaintenance on empty repo: %v", err)
 	}
 
@@ -61,7 +62,7 @@ func TestRunRepoMaintenance_EmptyAndPopulated(t *testing.T) {
 	runGitMaintenanceTestCmd(t, work, "remote", "add", "origin", popBare)
 	runGitMaintenanceTestCmd(t, work, "push", "origin", "main")
 
-	if err := RunRepoMaintenance(t.Context(), popBare); err != nil {
+	if err := maintain(t, popBare); err != nil {
 		t.Fatalf("RunRepoMaintenance on populated repo: %v", err)
 	}
 
@@ -146,7 +147,7 @@ func TestFullCloneAfterMaintenance(t *testing.T) {
 				}
 			}
 		}
-		if err := RunRepoMaintenance(t.Context(), bare); err != nil {
+		if err := maintain(t, bare); err != nil {
 			t.Fatalf("RunRepoMaintenance: %v", err)
 		}
 	}
@@ -183,7 +184,7 @@ func TestFullCloneAfterMaintenance(t *testing.T) {
 		if err := gitpkg.SetLocalConfig(t.Context(), bare, "pack.allowPackReuse", stored); err != nil {
 			t.Fatalf("store %s: %v", stored, err)
 		}
-		if err := RunRepoMaintenance(t.Context(), bare); err != nil {
+		if err := maintain(t, bare); err != nil {
 			t.Fatalf("RunRepoMaintenance: %v", err)
 		}
 		cmd := exec.CommandContext(t.Context(), "git", "config", "--local", "--get", "pack.allowPackReuse")
@@ -211,7 +212,7 @@ func TestGitMaintenance_OverlapGuard(t *testing.T) {
 	ctx = config.WithContext(ctx, cfg)
 	ctx = log.WithContext(ctx, log.Default())
 	be := backend.New(ctx, st, backend.BackendConfig{
-		RepoDir:      filepath.Join(dp, "repos"),
+		Ports:        testports.New(dp),
 		DataDir:      dp,
 		GitRefFormat: domain.RefFormatReftable,
 	}, log.Default())
@@ -227,4 +228,13 @@ func TestGitMaintenance_OverlapGuard(t *testing.T) {
 	if !job.running.Load() {
 		t.Fatal("overlap guard unexpectedly cleared running flag")
 	}
+}
+
+func maintain(t *testing.T, path string) error {
+	t.Helper()
+	r, err := gitpkg.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Maintain(t.Context())
 }

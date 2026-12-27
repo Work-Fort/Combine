@@ -9,29 +9,9 @@ var portExceptions = map[string]string{
 	// Git, LFS and file access in the core
 	"wi_fada69e7": `
 internal/app/backend/forge.go net/http RoundTripper
-internal/app/backend/hooks.go os Getenv*2
-internal/app/backend/lfs.go internal/infra/lfs Client Pointer*3 PointerBlob RecordStoredObject SearchPointerBlobs StoreObject
-internal/app/backend/lfs.go internal/infra/storage NewLocalStorage
-internal/app/backend/lfs_verify.go internal/infra/lfs HashObject MoveAside Pointer*2
-internal/app/backend/lfs_verify.go internal/infra/storage NewLocalStorage Storage
-internal/app/backend/mirror.go internal/infra/git Repository
-internal/app/backend/mirror.go os Environ
-internal/app/backend/mirror.go os/exec CommandContext
-internal/app/backend/pull_request.go github.com/aymanbagabas/git-module Commit
-internal/app/backend/pull_request.go internal/infra/git Diff Repository
-internal/app/backend/repo.go internal/infra/git ApplyThroughputConfig InitWithRefFormat MigrateRefs Open*2 Repository SetLocalConfig
-internal/app/backend/repo.go internal/infra/hooks GenerateHooksWithPaths
-internal/app/backend/repo.go internal/infra/lfs NewClient NewEndpoint Pointer
-internal/app/backend/repo.go internal/infra/storage NewLocalStorage
-internal/app/backend/repo.go os IsExist MkdirAll*2 ModePerm*3 Open PathSeparator RemoveAll*5 Rename Stat*5 WriteFile*3
-internal/app/backend/unpublish.go os Environ
-internal/app/backend/unpublish.go os/exec CommandContext
-internal/app/backend/upstream.go internal/infra/git InitWithRefFormat Repository
-internal/app/backend/upstream.go internal/infra/hooks GenerateHooksWithPaths
+internal/app/backend/repo.go internal/infra/lfs NewClient NewEndpoint
 internal/app/backend/upstream.go net DefaultResolver
-internal/app/backend/upstream.go os Environ*3 Getenv ReadFile RemoveAll*2 Stat WriteFile
-internal/app/backend/upstream.go os/exec CommandContext*5
-internal/app/backend/upstream_create.go os Stat
+internal/app/backend/upstream.go os Getenv ReadFile
 internal/app/backend/upstream_transport.go net Conn*2 Dialer*2
 internal/app/backend/upstream_transport.go net/http ProxyURL Request Response Transport*3
 internal/app/backend/upstream_transport.go syscall RawConn
@@ -120,7 +100,6 @@ cmd/combine/admin/admin.go internal/config FromContext
 cmd/combine/admin/credentials.go internal/config FromContext
 cmd/combine/admin/credentials.go internal/infra/credfile Files*2
 cmd/combine/admin/lfs.go internal/infra/utils SanitizeRepo
-cmd/combine/admin/migrate_refs.go internal/infra/git ApplyThroughputConfig MigrateRefs
 cmd/combine/admin/migrate_refs.go internal/infra/utils SanitizeRepo
 cmd/combine/admin/policy.go internal/config FromContext
 cmd/combine/admin/policy.go internal/infra/policy AnySuperAdmin Bootstrap*2 Caller CheckBundles CheckSuperAdmins CheckTeams CheckWildcards LoadFile Parse Policy*3 Resolve Save
@@ -137,9 +116,9 @@ internal/infra/apiclient/client.go internal/infra/auth NewHTTPClient NewMTLSHTTP
 internal/infra/gitutil/git.go internal/infra/git HEAD Open RefsHeads
 internal/infra/gitutil/lfs.go internal/config Config FromContext*2
 internal/infra/gitutil/lfs.go internal/infra/auth IdentityFromContext
-internal/infra/gitutil/lfs.go internal/infra/lfs DefaultLocksLimit ErrContentMismatch*2 OperationDownload*2 OperationUpload*4 Pointer*5 RecordStoredObject StoreObject
+internal/infra/gitutil/lfs.go internal/infra/lfs DefaultLocksLimit OperationDownload*2 OperationUpload*4 Pointer*5
 internal/infra/gitutil/lfs.go internal/infra/policy ActiveFromContext CallerOf
-internal/infra/gitutil/lfs.go internal/infra/storage NewLocalStorage*2 Storage
+internal/infra/gitutil/lfs.go internal/infra/storage NewLocalStorage*2
 internal/infra/gitutil/lfs_auth.go internal/config FromContext
 internal/infra/gitutil/lfs_auth.go internal/infra/auth IdentityFromContext NameVouched
 internal/infra/gitutil/lfs_auth.go internal/infra/jwk NewPair SigningMethod
@@ -154,7 +133,6 @@ internal/infra/httpapi/access_log.go internal/infra/gitutil ReceivePackService*2
 internal/infra/httpapi/api_admin_keys.go internal/infra/auth GenerateAPIKey Identity
 internal/infra/httpapi/api_admin_keys.go internal/infra/policy Caller CapAgentKeyManage CapPolicyAdmin*2 IsGlobalCapability KnownCapabilities
 internal/infra/httpapi/api_admin_keys.go internal/infra/utils ValidateUsername
-internal/infra/httpapi/api_browse.go internal/infra/git Repository
 internal/infra/httpapi/api_bundles.go internal/infra/auth IdentityFromContext*4
 internal/infra/httpapi/api_bundles.go internal/infra/policy ActiveFromContext*2 BundleTarget*2 Caller CapBundlePromote*2 CapBundleRead CapBundleUpload*3 CapBundleUploadForOwner Policy
 internal/infra/httpapi/api_bundles_builds.go internal/infra/auth IdentityFromContext
@@ -181,7 +159,7 @@ internal/infra/httpapi/api_policy_shared.go internal/infra/policy CapPolicyAdmin
 internal/infra/httpapi/api_policy_shared_save.go internal/infra/policy CapPolicyAdmin CheckNote*2 Draft*3 ErrInvalidBundles ErrInvalidSuperAdmins ErrInvalidTeams ErrProtected ErrScopedBundle ErrSuperAdminRequired NewDraft*2
 internal/infra/httpapi/api_provisioning.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_provisioning.go internal/infra/utils SanitizeRepo*2 ValidateRepo
-internal/infra/httpapi/api_pulls.go internal/infra/git Commit ParseClosingKeywords
+internal/infra/httpapi/api_pulls.go internal/infra/git ParseClosingKeywords
 internal/infra/httpapi/api_pulls.go internal/infra/webhook NewIssueClosedEvent NewPullRequestClosedEvent NewPullRequestMergedEvent NewPullRequestOpenedEvent SendEvent*4
 internal/infra/httpapi/api_repos.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_repos.go internal/infra/policy ActiveFromContext CapRepoForgeAdmin ScopeAllows
@@ -213,7 +191,7 @@ internal/infra/httpapi/git.go internal/infra/utils SanitizeRepo
 internal/infra/httpapi/git.go os Stat
 internal/infra/httpapi/git_lfs.go internal/config FromContext*4
 internal/infra/httpapi/git_lfs.go internal/infra/gitutil LockRefusal*3
-internal/infra/httpapi/git_lfs.go internal/infra/lfs ActionDownload ActionUpload ActionVerify BatchRequest BatchResponse DefaultLocksLimit*2 ErrContentMismatch ErrorResponse*60 HashAlgorithmSHA256 Link*5 Lock*10 LockCreateRequest LockDeleteRequest LockListResponse*3 LockResponse*3 LockVerifyRequest LockVerifyResponse MediaType*5 ObjectError*4 ObjectResponse*7 OperationDownload*2 OperationUpload*2 Owner*7 Pointer*5 RecordStoredObject StoreObject TransferBasic*2
+internal/infra/httpapi/git_lfs.go internal/infra/lfs ActionDownload ActionUpload ActionVerify BatchRequest BatchResponse DefaultLocksLimit*2 ErrorResponse*60 Link*5 Lock*10 LockCreateRequest LockDeleteRequest LockListResponse*3 LockResponse*3 LockVerifyRequest LockVerifyResponse MediaType*5 ObjectError*4 ObjectResponse*7 OperationDownload*2 OperationUpload*2 Owner*7 Pointer*5 TransferBasic*2
 internal/infra/httpapi/git_lfs.go internal/infra/policy ActiveFromContext
 internal/infra/httpapi/git_lfs.go internal/infra/storage NewLocalStorage*4
 internal/infra/httpapi/goget.go internal/config Config FromContext
@@ -228,18 +206,13 @@ internal/infra/httpapi/policy_authz.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/policy_authz.go internal/infra/policy ActiveFromContext Caller*3 CallerOf Policy*3 ScopeAllows
 internal/infra/httpapi/policy_authz.go internal/infra/utils SanitizeRepo*2
 internal/infra/httpapi/server.go internal/config FromContext
-internal/infra/jobs/maintenance.go internal/infra/git DisableMultiPackReuse
 internal/infra/jobs/maintenance.go internal/infra/sync NewWorkPool WithWorkPoolLogger
-internal/infra/jobs/maintenance.go os/exec CommandContext*4
-internal/infra/jobs/maintenance.go path/filepath Glob
 internal/infra/jobs/mirror.go internal/config FromContext
 internal/infra/jobs/mirror.go internal/infra/lfs NewClient NewEndpoint
 internal/infra/jobs/mirror.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jobs/schedules.go internal/infra/cron Scheduler*2
 internal/infra/jobs/upstream_sync.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jwk/jwk.go internal/config Config KeyPair
-internal/infra/lfs/scanner.go internal/infra/git Repository
-internal/infra/lfs/store.go internal/infra/storage Storage*4
 internal/infra/localseed/import.go internal/infra/auth APIKeyPrefix HashAPIKey*2
 internal/infra/localseed/import.go internal/infra/policy CapActForUser CapAgentKeyManage CapBundleRead CapRepoForgeAdmin IsGlobalCapability KnownCapabilities Parse*3 Policy*2 Rule*4 Save SaveSource SuperAdminGroup*2
 internal/infra/localseed/seed.go internal/infra/auth CheckHTTPURL*2

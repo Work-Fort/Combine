@@ -38,9 +38,9 @@ func TestMergeAndSquashBranches_Reftable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MergeBranches: %v", err)
 	}
-	gotMain, err := r.ShowRefVerify("refs/heads/main")
+	gotMain, err := r.RefID("refs/heads/main")
 	if err != nil {
-		t.Fatalf("ShowRefVerify main: %v", err)
+		t.Fatalf("RefID main: %v", err)
 	}
 	if gotMain != res.MergeCommit {
 		t.Fatalf("main=%s, want %s", gotMain, res.MergeCommit)
@@ -61,9 +61,9 @@ func TestMergeAndSquashBranches_Reftable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SquashBranches: %v", err)
 	}
-	gotAfterSq, err := r.ShowRefVerify("refs/heads/main")
+	gotAfterSq, err := r.RefID("refs/heads/main")
 	if err != nil {
-		t.Fatalf("ShowRefVerify after squash: %v", err)
+		t.Fatalf("RefID after squash: %v", err)
 	}
 	if gotAfterSq != sqRes.MergeCommit {
 		t.Fatalf("main=%s, want %s", gotAfterSq, sqRes.MergeCommit)
@@ -81,9 +81,9 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 
-			staleOld, err := r.ShowRefVerify("refs/heads/main")
+			staleOld, err := r.RefID("refs/heads/main")
 			if err != nil {
-				t.Fatalf("ShowRefVerify stale: %v", err)
+				t.Fatalf("RefID stale: %v", err)
 			}
 
 			// First concurrent merge advances main.
@@ -93,9 +93,9 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 			}
 
 			// Simulate a second merger attempting CAS with the stale baseHash.
-			featHead, err := r.ShowRefVerify("refs/heads/feat/one")
+			featHead, err := r.RefID("refs/heads/feat/one")
 			if err != nil {
-				t.Fatalf("ShowRefVerify feat/one: %v", err)
+				t.Fatalf("RefID feat/one: %v", err)
 			}
 			err = r.UpdateRefCAS(t.Context(), "refs/heads/main", featHead, staleOld)
 			if !errors.Is(err, domain.ErrRefConflict) {
@@ -103,9 +103,9 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 			}
 
 			// Confirm the winning commit was not overwritten.
-			currentMain, err := r.ShowRefVerify("refs/heads/main")
+			currentMain, err := r.RefID("refs/heads/main")
 			if err != nil {
-				t.Fatalf("ShowRefVerify after conflict: %v", err)
+				t.Fatalf("RefID after conflict: %v", err)
 			}
 			if currentMain != winRes.MergeCommit {
 				t.Fatalf("main was overwritten: got %s, want %s", currentMain, winRes.MergeCommit)
@@ -123,11 +123,11 @@ func TestDeleteRefCAS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			mainHead, err := r.ShowRefVerify("refs/heads/main")
+			mainHead, err := r.RefID("refs/heads/main")
 			if err != nil {
 				t.Fatal(err)
 			}
-			featHead, err := r.ShowRefVerify("refs/heads/feat/one")
+			featHead, err := r.RefID("refs/heads/feat/one")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,14 +136,14 @@ func TestDeleteRefCAS(t *testing.T) {
 			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", mainHead); !errors.Is(err, domain.ErrRefConflict) {
 				t.Fatalf("stale delete = %v, want domain.ErrRefConflict", err)
 			}
-			if got, err := r.ShowRefVerify("refs/heads/feat/one"); err != nil || got != featHead {
+			if got, err := r.RefID("refs/heads/feat/one"); err != nil || got != featHead {
 				t.Fatalf("feat/one after stale delete = %s, %v", got, err)
 			}
 
 			if err := r.DeleteRefCAS(t.Context(), "refs/heads/feat/one", featHead); err != nil {
 				t.Fatalf("DeleteRefCAS: %v", err)
 			}
-			if _, err := r.ShowRefVerify("refs/heads/feat/one"); err == nil {
+			if _, err := r.RefID("refs/heads/feat/one"); err == nil {
 				t.Fatal("feat/one still exists")
 			}
 

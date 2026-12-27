@@ -29,7 +29,7 @@ type lfsTransfer struct {
 	cfg     *config.Config
 	store   domain.Store
 	logger  *log.Logger
-	storage storage.Storage
+	storage domain.LFSStorage
 	repo    *domain.Repo
 	// op is the operation the session was opened for. Only upload sessions,
 	// whose caller was checked for write access, may change anything.
@@ -109,7 +109,7 @@ func (t *lfsTransfer) Batch(op string, pointers []transfer.BatchItem, _ transfer
 		}
 
 		if pointers[i].Present && (obj == nil || obj.ID == 0) {
-			_, pointers[i].Present, err = lfs.RecordStoredObject(t.ctx, t.store, t.storage, t.repo.ID, pointers[i].Oid)
+			_, pointers[i].Present, err = domain.RecordStoredLFSObject(t.ctx, t.store, t.storage, t.repo.ID, pointers[i].Oid)
 			if err != nil {
 				return pointers, err
 			}
@@ -170,7 +170,7 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 	}
 	// Limits to branches don't apply here: an object changes nothing until a commit
 	// points to it, and the push of that commit is checked.
-	err := lfs.StoreObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
+	err := domain.StoreLFSObject(t.ctx, t.store, t.storage, t.repo.ID, lfs.Pointer{Oid: oid, Size: size}, r)
 	if err == nil {
 		return nil
 	}
@@ -178,14 +178,14 @@ func (t *lfsTransfer) Upload(oid string, size int64, r io.Reader, _ transfer.Arg
 	// Read what is left of the content, so that the next command can follow.
 	_, _ = io.Copy(io.Discard, r)
 	// The reader checks the content too, and then fails with ErrCorruptData.
-	if errors.Is(err, lfs.ErrContentMismatch) || errors.Is(err, transfer.ErrCorruptData) {
+	if errors.Is(err, domain.ErrLFSContentMismatch) || errors.Is(err, transfer.ErrCorruptData) {
 		reason := accesslog.Mismatch
 		if !(lfs.Pointer{Oid: oid}).IsValid() {
 			reason = accesslog.Invalid
 		}
 		entry.RefuseObject(oid, reason)
 	}
-	if errors.Is(err, lfs.ErrContentMismatch) {
+	if errors.Is(err, domain.ErrLFSContentMismatch) {
 		return fmt.Errorf("%w: %w", transfer.ErrCorruptData, err)
 	}
 	return err

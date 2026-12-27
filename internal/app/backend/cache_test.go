@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"io"
-	"path/filepath"
 	"testing"
 
 	"charm.land/log/v2"
@@ -11,6 +10,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // pausedStore calls after once a repository has been read.
@@ -37,7 +37,7 @@ func TestSetPrivateIsNotUndoneByTheCache(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	st := &pausedStore{Store: db}
 	dir := t.TempDir()
-	be := New(t.Context(), st, BackendConfig{RepoDir: filepath.Join(dir, "repos"), DataDir: dir}, log.New(io.Discard))
+	be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.New(io.Discard))
 	ctx := config.WithContext(domain.WithStoreContext(t.Context(), st), config.DefaultConfig())
 	owner, err := st.UpsertIdentity(ctx, "id-owner", "owner", "Owner", domain.IdentityTypeUser)
 	if err != nil {

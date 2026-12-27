@@ -13,12 +13,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestProjectTeamAPI(t *testing.T) {
 	st := openTestStore(t)
 	dir := t.TempDir()
-	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}, HiveTeams: true, RepoDir: dir}, backend.BackendConfig{RepoDir: dir}, log.New(io.Discard))
+	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}, HiveTeams: true, RepoDir: dir}, backend.BackendConfig{Ports: testports.Repos(dir)}, log.New(io.Discard))
 	expect := func(want int, user, method, path, body, contains string) string {
 		t.Helper()
 		got, resp := call(user, method, path, body)
@@ -78,7 +79,7 @@ func TestProjectTeamAPI(t *testing.T) {
 func TestProjectTeamMergePolicy(t *testing.T) {
 	e := newMergePolicyEnv(t, true)
 	e.router = newPolicyRouter(t, e.st, policy.Bootstrap{Admins: []string{"root"}, HiveTeams: true, RepoDir: filepath.Dir(e.path)},
-		backend.BackendConfig{Forge: e.forge, UpstreamAllowPrivate: true, RepoDir: filepath.Dir(e.path), GitRefFormat: domain.RefFormatFiles}, log.New(io.Discard))
+		backend.BackendConfig{Forge: e.forge, UpstreamAllowPrivate: true, Ports: testports.Repos(filepath.Dir(e.path)), GitRefFormat: domain.RefFormatFiles}, log.New(io.Discard))
 	members := []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "robot"}}}
 	if err := e.st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{{ID: "t1", Slug: "eng", Members: members, Projects: []domain.TeamProject{{ID: "prj_1"}}}}, time.Now()); err != nil {
 		t.Fatal(err)

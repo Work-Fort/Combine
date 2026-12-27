@@ -4,10 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	gitmodule "github.com/aymanbagabas/git-module"
-
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // IsPullRequestMergeable checks if a PR can be cleanly merged.
@@ -43,17 +40,18 @@ func (b *Backend) MergePullRequest(ctx context.Context, repoName, source, target
 	}
 }
 
-// DiffPullRequest returns the diff between the PR's source and target branches.
-func (b *Backend) DiffPullRequest(ctx context.Context, repoName, source, target string) (*git.Diff, error) {
+// DiffPullRequest returns the diff between the PR's source and target branches
+// as text.
+func (b *Backend) DiffPullRequest(ctx context.Context, repoName, source, target string) (string, error) {
 	r, err := b.OpenRepo(repoName)
 	if err != nil {
-		return nil, fmt.Errorf("open repo: %w", err)
+		return "", fmt.Errorf("open repo: %w", err)
 	}
-	return r.DiffBranches(target, source)
+	return r.PatchBetween(target, source)
 }
 
 // PullRequestCommits returns commits between the PR's target and source branches.
-func (b *Backend) PullRequestCommits(ctx context.Context, repoName, source, target string) ([]*gitmodule.Commit, error) {
+func (b *Backend) PullRequestCommits(ctx context.Context, repoName, source, target string) ([]domain.CommitInfo, error) {
 	r, err := b.OpenRepo(repoName)
 	if err != nil {
 		return nil, fmt.Errorf("open repo: %w", err)
@@ -118,7 +116,7 @@ func (b *Backend) StructuredDiff(ctx context.Context, repoName, base, head strin
 	return structuredDiff(ctx, r, base, head, threeDot, lim)
 }
 
-func structuredDiff(ctx context.Context, r *git.Repository, base, head string, threeDot bool, lim domain.DiffLimits) (*domain.StructuredDiff, error) {
+func structuredDiff(ctx context.Context, r domain.GitRepository, base, head string, threeDot bool, lim domain.DiffLimits) (*domain.StructuredDiff, error) {
 	from, mb := base, ""
 	if threeDot {
 		var err error

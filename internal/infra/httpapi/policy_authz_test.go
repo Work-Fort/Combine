@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type mapTokenValidator struct {
@@ -69,7 +70,7 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 
 	logger := log.Default()
 	be := backend.New(ctx, st, backend.BackendConfig{
-		RepoDir: filepath.Join(dp, "repos"),
+		Ports:   testports.New(dp),
 		DataDir: dp,
 	}, logger)
 

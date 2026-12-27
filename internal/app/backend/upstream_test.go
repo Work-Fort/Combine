@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestValidateAllowlistPattern_WildcardGuard(t *testing.T) {
@@ -223,7 +224,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
-		RepoDir:              filepath.Join(dp, "repos"),
+		Ports:                testports.New(dp),
 		DataDir:              dp,
 		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
@@ -253,9 +254,9 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenRepo: %v", err)
 	}
-	localHeads, err := localRepo.ForEachRef(ctx, "refs/heads")
+	localHeads, err := localRepo.RefIDs(ctx, "refs/heads")
 	if err != nil {
-		t.Fatalf("ForEachRef: %v", err)
+		t.Fatalf("RefIDs: %v", err)
 	}
 	if _, hasPrivate := localHeads["refs/heads/private/upstream-wip"]; hasPrivate {
 		t.Fatal("private/upstream-wip should not have been imported")
@@ -290,7 +291,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 
 	// 3. Create local scratch + feature branches inside Combine; promote ONLY feat/ship.
 	localWork := filepath.Join(t.TempDir(), "local")
-	runTestGit(t, filepath.Dir(localWork), "clone", localRepo.Path, localWork)
+	runTestGit(t, filepath.Dir(localWork), "clone", repoDir(localRepo), localWork)
 	runTestGit(t, localWork, "checkout", "-b", "wip/scratch")
 	if err := os.WriteFile(filepath.Join(localWork, "scratch.txt"), []byte("local only\n"), 0o644); err != nil {
 		t.Fatalf("write scratch: %v", err)
@@ -332,9 +333,9 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open upstream bare: %v", err)
 	}
-	upHeads, err := upRepo.ForEachRef(ctx, "refs/heads")
+	upHeads, err := upRepo.RefIDs(ctx, "refs/heads")
 	if err != nil {
-		t.Fatalf("upstream ForEachRef: %v", err)
+		t.Fatalf("upstream RefIDs: %v", err)
 	}
 	if _, ok := upHeads["refs/heads/feat/ship"]; !ok {
 		t.Fatal("expected feat/ship on upstream")
@@ -349,7 +350,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	}
 
 	// 4. Tag conflict guard: if local v0.3.0 points elsewhere, upstream v0.3.0 returns ErrUpstreamConflict.
-	featOID, _ := localRepo.ShowRefVerify("refs/heads/feat/ship")
+	featOID, _ := localRepo.RefID("refs/heads/feat/ship")
 	if err := localRepo.UpdateRefCAS(ctx, "refs/tags/v0.3.0", featOID, domain.ZeroOID); err != nil {
 		t.Fatalf("create conflicting local tag: %v", err)
 	}
@@ -358,7 +359,7 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	if _, err := be.SyncUpstream(ctx, "combine-test", SyncOptions{}); !errors.Is(err, ErrUpstreamConflict) {
 		t.Fatalf("expected ErrUpstreamConflict for differing tag v0.3.0, got %v", err)
 	}
-	gotTag, _ := localRepo.ShowRefVerify("refs/tags/v0.3.0")
+	gotTag, _ := localRepo.RefID("refs/tags/v0.3.0")
 	if gotTag != featOID {
 		t.Fatalf("conflicting local tag v0.3.0 was overwritten: got %s want %s", gotTag, featOID)
 	}

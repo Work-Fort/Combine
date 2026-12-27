@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -127,11 +125,11 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 	if err != nil {
 		return nil, err
 	}
-	env, err := d.upstreamGitEnv(ctx, os.Environ(), repo.UpstreamURL, conn)
+	up, err := d.gitUpstream(ctx, repo.UpstreamURL, conn)
 	if err != nil {
 		return nil, err
 	}
-	upstreamDefault, current, err := lsRemoteHeadAndBranch(ctx, r.Path, repo.UpstreamURL, target, env, conn.net)
+	upstreamDefault, current, err := d.cfg.Ports.Remote.UpstreamBranch(ctx, up, name, target)
 	if err != nil {
 		return nil, err
 	}
@@ -173,20 +171,15 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 	}
 
 	// Delete exactly this one branch, only if it is still at the expected
-	// commit. A URL, not a named remote, so no local ref is updated.
-	cmd := exec.CommandContext(ctx, "git", "push",
-		fmt.Sprintf("--force-with-lease=refs/heads/%s:%s", target, expected),
-		repo.UpstreamURL, ":refs/heads/"+target)
-	cmd.Dir = r.Path
-	cmd.Env = env
-	if out, pushErr := cmd.CombinedOutput(); pushErr != nil {
-		outStr := conn.net.Redact(strings.TrimSpace(string(out)))
-		if strings.Contains(strings.ToLower(outStr), "rejected") {
+	// commit.
+	if err := d.cfg.Ports.Remote.DeleteUpstreamBranch(ctx, up, name, target, expected); err != nil {
+		var refused *domain.GitPushError
+		if errors.As(err, &refused) && refused.Rejected {
 			finishAudit(domain.ForcePublishRejected)
-			return nil, fmt.Errorf("%w: %s", ErrUpstreamConflict, outStr)
+			return nil, fmt.Errorf("%w: %s", ErrUpstreamConflict, refused.Output)
 		}
 		finishAudit(domain.ForcePublishError)
-		return nil, fmt.Errorf("git push upstream: %w: %s", pushErr, outStr)
+		return nil, err
 	}
 	finishAudit(domain.ForcePublishDeleted)
 	res.Deleted = true

@@ -2,16 +2,12 @@ package backend
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -24,8 +20,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/glob"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -393,56 +387,17 @@ func (d *Backend) connectUpstream(ctx context.Context, rawURL string) (*upstream
 	return &upstreamConn{net: net, host: host, scheme: scheme}, nil
 }
 
-func (d *Backend) upstreamGitEnv(ctx context.Context, baseEnv []string, rawURL string, conn *upstreamConn) ([]string, error) {
-	env := make([]string, 0, len(baseEnv)+8)
-	for _, kv := range baseEnv {
-		if strings.HasPrefix(kv, "GIT_CONFIG_") {
-			continue
-		}
-		env = append(env, kv)
-	}
-	env = append(env,
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_TERMINAL_PROMPT=0",
-	)
-
-	if conn.scheme == "ssh" {
-		env = append(env, fmt.Sprintf(`GIT_SSH_COMMAND=ssh -o UserKnownHostsFile="%s" -o StrictHostKeyChecking=no -i "%s"`,
-			d.cfg.SSHKnownHostsPath,
-			d.cfg.SSHClientKeyPath,
-		))
-		return env, nil
-	}
-
-	env, err := conn.net.GitEnv(env, rawURL)
-	if err != nil {
-		return nil, err
-	}
-
+// gitUpstream returns the checked upstream rawURL for Git. The token is only
+// read, and so only sent, for an allowed host over HTTPS.
+func (d *Backend) gitUpstream(ctx context.Context, rawURL string, conn *upstreamConn) (domain.GitUpstream, error) {
+	up := domain.GitUpstream{URL: rawURL, SSH: conn.scheme == "ssh", Network: conn.net}
 	if conn.scheme == "https" && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(conn.host, d.cfg.UpstreamAllowedHosts)) {
-		tok, err := d.readUpstreamToken(ctx, rawURL)
-		if err != nil {
-			return nil, err
-		}
-		if tok != "" {
-			encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
-			httpHost := upstreamHTTPHost(rawURL, conn.host)
-			env = append(env,
-				"GIT_CONFIG_COUNT=1",
-				fmt.Sprintf("GIT_CONFIG_KEY_0=http.https://%s/.extraHeader", httpHost),
-				fmt.Sprintf("GIT_CONFIG_VALUE_0=Authorization: Basic %s", encoded),
-			)
+		var err error
+		if up.Token, err = d.readUpstreamToken(ctx, rawURL); err != nil {
+			return domain.GitUpstream{}, err
 		}
 	}
-
-	return env, nil
-}
-
-func upstreamHTTPHost(rawURL, fallbackHost string) string {
-	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && u.Host != "" {
-		return strings.ToLower(u.Host)
-	}
-	return fallbackHost
+	return up, nil
 }
 
 // IsProtectedTrunkBranch reports whether branch is protected against direct local pushes/merges
@@ -510,8 +465,7 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 		return nil, nil, err
 	}
 
-	rp := d.repoPath(name)
-	if _, statErr := os.Stat(rp); statErr == nil {
+	if exists, _ := d.cfg.Ports.Repos.Exists(name); exists {
 		return nil, nil, domain.ErrRepoExist
 	}
 
@@ -540,7 +494,6 @@ func (d *Backend) ImportUpstreamRepository(ctx context.Context, name string, ide
 // at emptyHead if it is set. On error nothing is left on disk.
 func (d *Backend) initTrackedRepo(ctx context.Context, repoRec *domain.Repo, identity *domain.Identity, conn *upstreamConn, emptyHead string) (*domain.Repo, *SyncResult, error) {
 	name := repoRec.Name
-	rp := d.repoPath(name)
 	if identity != nil {
 		id := identity.ID
 		repoRec.IdentityID = &id
@@ -550,22 +503,22 @@ func (d *Backend) initTrackedRepo(ctx context.Context, repoRec *domain.Repo, ide
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := git.InitWithRefFormat(ctx, rp, true, refFormat)
+	r, err := d.cfg.Ports.Repos.Create(ctx, name, refFormat)
 	if err != nil {
-		_ = os.RemoveAll(rp)
+		_ = d.cfg.Ports.Repos.Remove(name)
 		return nil, nil, fmt.Errorf("init bare repo: %w", err)
 	}
 	cleanupOnErr := true
 	defer func() {
 		if cleanupOnErr {
-			_ = os.RemoveAll(rp)
+			_ = d.cfg.Ports.Repos.Remove(name)
 		}
 	}()
 
-	if err := os.WriteFile(filepath.Join(rp, "description"), []byte(repoRec.Description), fs.ModePerm); err != nil {
+	if err := d.cfg.Ports.Repos.SetDescription(name, repoRec.Description); err != nil {
 		return nil, nil, fmt.Errorf("write description: %w", err)
 	}
-	if err := hooks.GenerateHooksWithPaths(ctx, d.cfg.DataDir, name); err != nil {
+	if err := d.cfg.Ports.Hooks.Install(ctx, name); err != nil {
 		return nil, nil, fmt.Errorf("generate hooks: %w", err)
 	}
 
@@ -585,7 +538,7 @@ func (d *Backend) initTrackedRepo(ctx context.Context, repoRec *domain.Repo, ide
 		headBranch = emptyHead
 	}
 	if headBranch != "" {
-		if _, symErr := r.SymbolicRef("HEAD", "refs/heads/"+headBranch); symErr != nil {
+		if symErr := r.SetDefaultBranch(headBranch); symErr != nil {
 			d.logger.Warn("failed to set imported HEAD", "repo", name, "branch", headBranch, "err", symErr)
 		}
 	}
@@ -800,13 +753,13 @@ func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOption
 	return res, nil
 }
 
-func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *domain.Repo, opts SyncOptions, conn *upstreamConn) (*SyncResult, error) {
-	env, err := d.upstreamGitEnv(ctx, os.Environ(), repo.UpstreamURL, conn)
+func (d *Backend) syncRepoLocked(ctx context.Context, r domain.GitRepository, repo *domain.Repo, opts SyncOptions, conn *upstreamConn) (*SyncResult, error) {
+	up, err := d.gitUpstream(ctx, repo.UpstreamURL, conn)
 	if err != nil {
 		return nil, err
 	}
 
-	upstreamHeads, upstreamTags, err := lsRemoteHeadsAndTags(ctx, r.Path, repo.UpstreamURL, env, conn.net)
+	upstreamHeads, upstreamTags, err := d.cfg.Ports.Remote.UpstreamRefs(ctx, up, repo.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -821,29 +774,16 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 	}
 
 	if !opts.DryRun && (len(matchedBranches) > 0 || len(matchedTags) > 0) {
-		refspecs := make([]string, 0, len(matchedBranches)+len(matchedTags))
-		for b := range matchedBranches {
-			refspecs = append(refspecs, fmt.Sprintf("refs/heads/%s:refs/remotes/upstream/heads/%s", b, b))
-		}
-		for t := range matchedTags {
-			refspecs = append(refspecs, fmt.Sprintf("refs/tags/%s:refs/remotes/upstream/tags/%s", t, t))
-		}
-		sort.Strings(refspecs)
-
-		args := append([]string{"fetch", "--no-tags", repo.UpstreamURL}, refspecs...)
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = r.Path
-		cmd.Env = env
-		if out, fetchErr := cmd.CombinedOutput(); fetchErr != nil {
-			return res, fmt.Errorf("git fetch upstream: %w: %s", fetchErr, conn.net.Redact(strings.TrimSpace(string(out))))
+		if err := d.cfg.Ports.Remote.FetchUpstream(ctx, up, repo.Name, sortedKeys(matchedBranches), sortedKeys(matchedTags)); err != nil {
+			return res, err
 		}
 	}
 
-	localHeads, err := r.ForEachRef(ctx, "refs/heads")
+	localHeads, err := r.RefIDs(ctx, "refs/heads")
 	if err != nil {
 		return res, err
 	}
-	localTags, err := r.ForEachRef(ctx, "refs/tags")
+	localTags, err := r.RefIDs(ctx, "refs/tags")
 	if err != nil {
 		return res, err
 	}
@@ -976,7 +916,7 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		return nil, err
 	}
 
-	commitOID, err := r.ShowRefVerify("refs/heads/" + branch)
+	commitOID, err := r.RefID("refs/heads/" + branch)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, fmt.Errorf("%w: branch %q not found in repository: %w", domain.ErrReferenceNotExist, branch, err)
@@ -1018,14 +958,14 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		return res, nil
 	}
 
-	env, err := d.upstreamGitEnv(ctx, os.Environ(), repo.UpstreamURL, conn)
+	up, err := d.gitUpstream(ctx, repo.UpstreamURL, conn)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, err
 	}
 
 	if lease != "" {
-		upstreamDefault, current, err := lsRemoteHeadAndBranch(ctx, r.Path, repo.UpstreamURL, target, env, conn.net)
+		upstreamDefault, current, err := d.cfg.Ports.Remote.UpstreamBranch(ctx, up, name, target)
 		if err != nil {
 			upstreamPublishTotal.WithLabelValues("error").Inc()
 			return nil, err
@@ -1059,29 +999,19 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 		}
 	}
 
-	// Push the resolved commit to exactly one branch (never --all, --mirror,
-	// --tags or --force), so what is recorded is what is pushed.
-	args := []string{"push"}
-	if lease != "" {
-		args = append(args, fmt.Sprintf("--force-with-lease=refs/heads/%s:%s", target, lease))
-	}
-	args = append(args, repo.UpstreamURL, fmt.Sprintf("%s:refs/heads/%s", commitOID, target))
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = r.Path
-	cmd.Env = env
-	if out, pushErr := cmd.CombinedOutput(); pushErr != nil {
+	// Push the resolved commit, so what is recorded is what is pushed.
+	if err := d.cfg.Ports.Remote.PushUpstream(ctx, up, name, commitOID, target, lease); err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
-		outStr := conn.net.Redact(strings.TrimSpace(string(out)))
-		lower := strings.ToLower(outStr)
-		if strings.Contains(lower, "non-fast-forward") || strings.Contains(lower, "rejected") {
+		var refused *domain.GitPushError
+		if errors.As(err, &refused) && (refused.Rejected || refused.NonFastForward) {
 			finishAudit(domain.ForcePublishRejected)
-			if lease == "" && (strings.Contains(lower, "non-fast-forward") || strings.Contains(lower, "fetch first")) {
-				return nil, fmt.Errorf("%w: %s\nIf the branch was rewritten on purpose, retry with force_with_lease (--force-with-lease=<sha>) set to the full commit SHA the upstream branch is expected to be at", ErrUpstreamConflict, outStr)
+			if lease == "" && (refused.NonFastForward || refused.FetchFirst) {
+				return nil, fmt.Errorf("%w: %s\nIf the branch was rewritten on purpose, retry with force_with_lease (--force-with-lease=<sha>) set to the full commit SHA the upstream branch is expected to be at", ErrUpstreamConflict, refused.Output)
 			}
-			return nil, fmt.Errorf("%w: %s", ErrUpstreamConflict, outStr)
+			return nil, fmt.Errorf("%w: %s", ErrUpstreamConflict, refused.Output)
 		}
 		finishAudit(domain.ForcePublishError)
-		return nil, fmt.Errorf("git push upstream: %w: %s", pushErr, outStr)
+		return nil, err
 	}
 
 	finishAudit(domain.ForcePublishPushed)
@@ -1153,92 +1083,18 @@ func (d *Backend) startForceAudit(ctx context.Context, rec *domain.ForcePublish,
 	}, nil
 }
 
-// lsRemoteHeadAndBranch returns the upstream's default branch and the commit
-// branch is at. Either is empty if the upstream does not advertise it.
-func lsRemoteHeadAndBranch(ctx context.Context, dir, rawURL, branch string, env []string, net *network.Snapshot) (defaultBranch, oid string, err error) {
-	ref := "refs/heads/" + branch
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--symref", rawURL, "HEAD", ref)
-	cmd.Dir = dir
-	cmd.Env = env
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", "", fmt.Errorf("git ls-remote upstream: %w: %s", err, net.Redact(strings.TrimSpace(stderr.String())))
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		value, name, ok := strings.Cut(line, "\t")
-		if !ok {
-			continue
-		}
-		// Patterns also match longer refs that end in them, so compare exactly.
-		if head, isSymref := strings.CutPrefix(value, "ref: refs/heads/"); isSymref {
-			if name == "HEAD" {
-				defaultBranch = head
-			}
-		} else if name == ref {
-			oid = value
-		}
-	}
-	return defaultBranch, oid, nil
-}
-
+// detectUpstreamDefaultBranch returns the default branch of the upstream, or ""
+// if it is unknown.
 func (d *Backend) detectUpstreamDefaultBranch(ctx context.Context, rawURL string, conn *upstreamConn) string {
-	env, err := d.upstreamGitEnv(ctx, os.Environ(), rawURL, conn)
+	up, err := d.gitUpstream(ctx, rawURL, conn)
 	if err != nil {
 		return ""
 	}
-
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--symref", rawURL, "HEAD")
-	if d.cfg.DataDir != "" {
-		cmd.Dir = d.cfg.DataDir
-	}
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
+	branch, err := d.cfg.Ports.Remote.UpstreamDefaultBranch(ctx, up)
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "ref: refs/heads/") {
-			rest := strings.TrimPrefix(line, "ref: refs/heads/")
-			if br, _, ok := strings.Cut(rest, "\t"); ok {
-				return strings.TrimSpace(br)
-			}
-		}
-	}
-	return ""
-}
-
-func lsRemoteHeadsAndTags(ctx context.Context, dir, rawURL string, env []string, net *network.Snapshot) (heads, tags map[string]string, err error) {
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", "--tags", rawURL)
-	cmd.Dir = dir
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, nil, fmt.Errorf("git ls-remote upstream: %w: %s", err, net.Redact(strings.TrimSpace(string(out))))
-	}
-	heads = make(map[string]string)
-	tags = make(map[string]string)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			continue
-		}
-		oid, ref := fields[0], fields[1]
-		if strings.HasSuffix(ref, "^{}") {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(ref, "refs/heads/"):
-			heads[strings.TrimPrefix(ref, "refs/heads/")] = oid
-		case strings.HasPrefix(ref, "refs/tags/"):
-			tags[strings.TrimPrefix(ref, "refs/tags/")] = oid
-		}
-	}
-	return heads, tags, nil
+	return branch
 }
 
 func filterMatchingRefs(refs map[string]string, patterns []string) map[string]string {

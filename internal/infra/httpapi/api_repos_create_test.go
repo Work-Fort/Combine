@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestCreateRepoWithUpstreamAPI(t *testing.T) {
@@ -102,7 +103,7 @@ func snapshot(t *testing.T, dir string) map[string]string {
 func TestCreateRepoRefused(t *testing.T) {
 	st := openTestStore(t)
 	repoDir := t.TempDir()
-	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{RepoDir: repoDir}, log.Default())
+	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}}, backend.BackendConfig{Ports: testports.Repos(repoDir)}, log.Default())
 	create := func(want int, body, contains string) {
 		t.Helper()
 		if got, resp := call("root", "POST", "/repos", body); got != want || !strings.Contains(resp, contains) {
@@ -151,7 +152,7 @@ func TestCreateRepoServerError(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	call := newPolicyAPIWith(t, openTestStore(t), policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{RepoDir: repoDir}, log.New(&logs))
+		backend.BackendConfig{Ports: testports.Repos(repoDir)}, log.New(&logs))
 	got, resp := call("root", "POST", "/repos", `{"name":"org/app"}`)
 	if got != 500 || strings.TrimSpace(resp) != `{"error":"failed to create repository"}` {
 		t.Errorf("create = %d %s, want a generic 500", got, resp)

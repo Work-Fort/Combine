@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 
@@ -43,10 +42,11 @@ func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args
 	}
 }
 
-// hookIdentity returns the identity that pushed, from the environment the
-// git hooks run in.
+// hookIdentity returns the identity that pushed, as the hooks
+// know it.
 func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
-	if pubkey := os.Getenv("COMBINE_PUBLIC_KEY"); pubkey != "" {
+	pusher := d.cfg.Ports.Hooks.Pusher()
+	if pubkey := pusher.PublicKey; pubkey != "" {
 		pk, _, err := sshutils.ParseAuthorizedKey(pubkey)
 		if err != nil {
 			return nil, fmt.Errorf("parsing public key: %w", err)
@@ -57,7 +57,7 @@ func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
 		}
 		return identity, nil
 	}
-	if username := os.Getenv("COMBINE_USERNAME"); username != "" {
+	if username := pusher.Username; username != "" {
 		identity, err := d.store.GetIdentityByUsername(ctx, username)
 		if err != nil {
 			return nil, fmt.Errorf("finding identity from username %q: %w", username, err)
@@ -141,5 +141,5 @@ func (d *Backend) populateLastModified(ctx context.Context, name string) error {
 		return err
 	}
 
-	return d.writeLastModified(name, c)
+	return d.cfg.Ports.Repos.SetLastModified(name, c)
 }

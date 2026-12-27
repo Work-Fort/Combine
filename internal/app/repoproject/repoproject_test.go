@@ -14,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func robot(name string) auth.Identity {
@@ -28,7 +29,7 @@ func TestService(t *testing.T) {
 	}
 	defer st.Close()
 	dir := t.TempDir()
-	be := backend.New(ctx, st, backend.BackendConfig{RepoDir: dir, DataDir: t.TempDir()}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(t.TempDir(), dir), DataDir: t.TempDir()}, log.New(io.Discard))
 	pol, err := policy.Parse([]byte(`{"combine": [
 		{"principals": ["*"], "grants": [{"permission": "combine:repo:read", "scope": {"repo": "self"}}, {"permission": "combine:repo:create", "scope": {"repo": "self"}}]},
 		{"repo": "*", "principals": ["lead"], "capabilities": ["repo:admin"]}]}`))
