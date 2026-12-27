@@ -21,7 +21,6 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -162,7 +161,7 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 			// Authentication middleware.
 			AuthenticationMiddleware,
 			// Context middleware.
-			ContextMiddleware(cfg, datastore, be, policy.ProviderFromContext(ctx), provisioning.PushesFromContext(ctx), logger),
+			ContextMiddleware(cfg, datastore, be, policy.ProviderFromContext(ctx), logger),
 		),
 	}
 

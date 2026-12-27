@@ -281,7 +281,7 @@ The routes under `/api/v1/provisioning/` take a context that names a person, the
 - Without an active policy, and for agents, these calls are refused.
 - `POST /api/v1/provisioning/preview` changes nothing. `blocked_reasons` says what stands in the way. `audience` counts everyone with access by the rules, administrators included. Its `digest` changes only if who has access, or how, changes.
 - `POST /api/v1/provisioning/repos` and `/webhooks` create; `/repos/{id}/conditional-delete` and `/webhooks/{id}/conditional-delete` remove what the same key created, if nobody used or changed it. Repeat a call with the same `idempotency_key` to get the original answer, also after a timeout or `OUTCOME_UNKNOWN`. Never use a new key for that.
-- The person that a repository was created for may make its first push, once: exactly one new branch, which becomes the default. Agents and other members can't, and neither can anyone if the merge policy is Upstream only.
+- The person that a repository was created for may make its first push, once: exactly one new branch, which becomes the default. It must go over HTTPS with their OIDC token; an SSH key, an API key or a certificate is refused, and that uses nothing up. Agents and other members can't, and neither can anyone if the merge policy is Upstream only.
 
 ## Admin Tiers
 

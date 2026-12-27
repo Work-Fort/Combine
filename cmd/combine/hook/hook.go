@@ -261,6 +261,9 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 			ID:   os.Getenv("COMBINE_AUTH_PRINCIPAL_ID"),
 		},
 	}
+	if domain.HookCallerFrom(os.Getenv).Person {
+		id.AuthMethod, id.Type = domain.AuthMethodOIDC, domain.IdentityTypeUser
+	}
 	caller := policy.CallerOf(id)
 	caller.Human = os.Getenv("COMBINE_AUTH_HUMAN") == "true"
 
@@ -271,12 +274,17 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 			return false, fmt.Errorf("policy undecided on push to %s: %w", opt.RefName, err)
 		}
 		if !allowed {
-			if repoID := pushedRepoID(); repoID != 0 && len(opts) == 1 &&
-				provisioning.IsFirstPush([]provisioning.RefChange{{Ref: opt.RefName, Old: opt.OldSha, New: opt.NewSha}}) &&
-				provisioning.PushesFromContext(ctx).MayStart(ctx, id, repoID) {
-				return true, nil
-			}
 			reason := ""
+			if repoID := pushedRepoID(); repoID != 0 && len(opts) == 1 &&
+				provisioning.IsFirstPush([]provisioning.RefChange{{Ref: opt.RefName, Old: opt.OldSha, New: opt.NewSha}}) {
+				pushes := provisioning.PushesFromContext(ctx)
+				if pushes.MayStart(ctx, id, repoID) {
+					return true, nil
+				}
+				if pushes.MustSignIn(ctx, id, repoID) {
+					reason = ": make the first push into this repository over HTTPS with your OIDC token, not with a key"
+				}
+			}
 			if !strings.HasPrefix(opt.RefName, "refs/heads/") && pol.Allows(caller, "repo:write", repoName, "") {
 				reason = ": the rules that give repo:write are limited to branches and do not cover tags or other refs"
 			}

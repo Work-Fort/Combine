@@ -16,7 +16,6 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
@@ -358,10 +357,6 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		defer func() {
 			receivePackSeconds.WithLabelValues(name).Add(time.Since(start).Seconds())
 		}()
-		if accessLevel < domain.ReadWriteAccess && hasAuth && repo != nil && provisioning.PushesFromContext(ctx).MayStart(ctx, authID, repo.ID) {
-			// The hook checks that it is only this one push.
-			accessLevel = domain.ReadWriteAccess
-		}
 		if accessLevel < domain.ReadWriteAccess {
 			return git.ErrNotAuthed
 		}

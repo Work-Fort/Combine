@@ -60,8 +60,21 @@ func IsFirstPush(changes []RefChange) bool {
 // MayStart reports whether caller may make the first push into the repository,
 // whatever other rules say about its branches: a service created it for this
 // person, who may still create repositories for the project, and nobody used it.
-// It changes nothing. The merge policy is checked elsewhere too.
+// The credential must prove that the person is calling, so an SSH key, an API key or
+// a certificate is not enough. It changes nothing. The merge policy is checked
+// elsewhere too.
 func (p *Pushes) MayStart(ctx context.Context, caller domain.Caller, repoID int64) bool {
+	return caller.IsHuman() && p.isStarter(ctx, caller, repoID)
+}
+
+// MustSignIn reports whether caller could make the first push into the repository if
+// they signed in, instead of using a key of theirs. It is only for telling them.
+func (p *Pushes) MustSignIn(ctx context.Context, caller domain.Caller, repoID int64) bool {
+	return !caller.IsHuman() && p.isStarter(ctx, caller, repoID)
+}
+
+// isStarter is MayStart, except for what the credential proves.
+func (p *Pushes) isStarter(ctx context.Context, caller domain.Caller, repoID int64) bool {
 	// Only the verified principal counts, never a name.
 	who := caller.Principal
 	if p == nil || p.issuer == "" || who.Kind != domain.PrincipalUser || who.ID == "" || who.ID != caller.Subject {

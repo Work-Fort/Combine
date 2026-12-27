@@ -998,10 +998,12 @@ the same key gives the original answer and changes nothing.
   always count as used.
 - Nothing is adopted: a name with a repository or only a directory behind it is taken.
 - After `OUTCOME_UNKNOWN`, repeat the call with the same key.
-- The person may make the first push into the new, empty repository, over HTTP or SSH,
-  if they may still create repositories for the project. It creates exactly one branch,
-  which becomes the default one, and works once. The merge policy still applies, so
-  there is no such push with Upstream only. It gives no right to sync or publish.
+- The person may make the first push into the new, empty repository, if they may still
+  create repositories for the project. They must use Git over HTTPS with their OIDC
+  token, because an SSH key or an API key doesn't prove who holds it. The push creates
+  exactly one branch, which becomes the default one, and works once. Later pushes over
+  SSH follow the usual rules. The merge policy still applies, so there is no such push
+  with Upstream only. It gives no right to sync or publish.
 
 `POST /api/v1/provisioning/preview` changes nothing. It says whether a name is free,
 who would see the new repository, and what stands in the way (`blocked_reasons`):

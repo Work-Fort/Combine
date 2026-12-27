@@ -46,7 +46,7 @@ type rights bool
 func (r *rights) MayStartRepo(context.Context, domain.Caller, string, string) bool { return bool(*r) }
 
 func person(id string) domain.Caller {
-	return domain.Caller{Subject: id, Username: "someone", Principal: domain.Principal{Kind: domain.PrincipalUser, ID: id}}
+	return domain.Caller{Subject: id, Username: "someone", AuthMethod: domain.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: id}}
 }
 
 func change(ref, from, to string) provisioning.RefChange {
@@ -113,7 +113,20 @@ func TestFirstPush(t *testing.T) {
 					t.Errorf("%s may start the repository", what)
 				}
 			}
-			if !p.MayStart(ctx, person("person-1"), id) {
+			// A key of the creator proves whose it is, but not who holds it.
+			for _, method := range []string{"ssh", "apikey", "mtls", "lfs-jwt", ""} {
+				key, other := person("person-1"), person("person-2")
+				key.AuthMethod, other.AuthMethod = method, method
+				if p.MayStart(ctx, key, id) || !p.MustSignIn(ctx, key, id) || p.MustSignIn(ctx, other, id) {
+					t.Errorf("a caller by %q may start it, or isn't told right", method)
+				}
+			}
+			untyped := person("person-1")
+			untyped.Type = ""
+			if p.MayStart(ctx, untyped, id) {
+				t.Error("a token that names no person may start it")
+			}
+			if !p.MayStart(ctx, person("person-1"), id) || p.MustSignIn(ctx, person("person-1"), id) {
 				t.Error("the creator may not start it")
 			}
 			var none *provisioning.Pushes

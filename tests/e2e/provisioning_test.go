@@ -17,7 +17,7 @@ import (
 )
 
 // Flow creates repositories for a person of a Hive team, who then makes the first
-// push over HTTP or SSH. A cleanup never removes a repository that was pushed to.
+// push over HTTP with their OIDC token, never with an SSH key. A cleanup never removes a repository that was pushed to.
 func TestProvisioning(t *testing.T) {
 	t.Parallel()
 	ca := harness.NewCA(t)
@@ -25,8 +25,11 @@ func TestProvisioning(t *testing.T) {
 	alice := harness.Member{Kind: "user", Principal: "uuid-alice", Username: "alice"}
 	bob := harness.Member{Kind: "user", Principal: "uuid-bob", Username: "bob"}
 	bot := harness.Member{Kind: "agent", Principal: "bot", Username: "bot"}
-	hive.Set("eng", []harness.Member{alice, bob, bot})
+	lead := harness.Member{Kind: "agent", Principal: "lead", Username: "lead"}
+	hive.Set("eng", []harness.Member{alice, bob, bot, lead})
 	hive.SetProjects("eng", "prj_1")
+	// Both lead the project, but only the policy lets "lead" write to main branches.
+	hive.SetLeads("prj_1", "bot", "lead")
 	combineCert, combineKey := ca.Issue(t, "combine")
 	mtlsAddr := harness.FreePort()
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
@@ -42,7 +45,8 @@ func TestProvisioning(t *testing.T) {
 		grants += fmt.Sprintf(`{"permission": "combine:delegate:%s", "scope": {"team": "tm_eng"}},`, op)
 	}
 	if got := status(t, root, "PUT", "/api/v1/policy", json.RawMessage(`{"combine": [
-		{"repo": "*", "principals": ["uuid-alice", "uuid-bob", "bot"], "capabilities": ["key:manage"]},
+		{"repo": "*", "principals": ["uuid-alice", "uuid-bob", "bot", "lead"], "capabilities": ["key:manage"]},
+		{"repo": "*", "principals": ["lead"], "capabilities": ["repo:read", "repo:write"]},
 		{"principals": ["*"], "grants": [
 			{"permission": "combine:repo:read", "scope": {"repo": "self"}},
 			{"permission": "combine:repo:write", "scope": {"repo": "self", "branch": "!~DEFAULT_BRANCH"}},
@@ -57,6 +61,7 @@ func TestProvisioning(t *testing.T) {
 	}
 	flow, _ := agent("flow")
 	botAPI, botTLS := agent("bot")
+	leadAPI, _ := agent("lead")
 
 	aliceToken := d.SignJWT("uuid-alice", "alice", "Alice", "user")
 	claims, err := base64.RawURLEncoding.DecodeString(strings.Split(aliceToken, ".")[1])
@@ -83,13 +88,13 @@ func TestProvisioning(t *testing.T) {
 		}
 		return resp.StatusCode, out
 	}
-	create := func(name, key string) (id string) {
+	createWith := func(name, key, mergePolicy string) (id string) {
 		t.Helper()
 		private := map[string]any{"name": name, "private": true}
-		_, preview := call("/preview", map[string]any{"name": name, "project_id": "prj_1", "requested_audience": "AUDIENCE_SCOPE_TEAM", "merge_policy": "MERGE_POLICY_LEAD_APPROVES"})
+		_, preview := call("/preview", map[string]any{"name": name, "project_id": "prj_1", "requested_audience": "AUDIENCE_SCOPE_TEAM", "merge_policy": mergePolicy})
 		audience, _ := preview["audience"].(map[string]any)
 		request := map[string]any{
-			"idempotency_key": key, "repo": private, "project_id": "prj_1", "merge_policy": "MERGE_POLICY_LEAD_APPROVES",
+			"idempotency_key": key, "repo": private, "project_id": "prj_1", "merge_policy": mergePolicy,
 			"requested_audience": "AUDIENCE_SCOPE_TEAM", "expected_audience_digest": audience["digest"],
 		}
 		for range 2 {
@@ -102,6 +107,10 @@ func TestProvisioning(t *testing.T) {
 			id = next
 		}
 		return id
+	}
+	create := func(name, key string) string {
+		t.Helper()
+		return createWith(name, key, "MERGE_POLICY_LEAD_APPROVES")
 	}
 	remove := func(id, key string) int {
 		t.Helper()
@@ -158,23 +167,38 @@ func TestProvisioning(t *testing.T) {
 		"http": {https(aliceToken), https(d.SignJWT("uuid-bob", "bob", "Bob", "user")), client{env: botTLS, url: "https://" + mtlsAddr + "/"}},
 		"ssh":  {ssh(aliceAPI), ssh(bobAPI), ssh(botAPI)},
 	}
-	for name, x := range transports {
+	person, key := transports["http"].alice, transports["ssh"].alice
+	for name, mergePolicy := range map[string]string{"lead": "MERGE_POLICY_LEAD_APPROVES", "human": "MERGE_POLICY_HUMAN_ONLY"} {
 		repo := "first-" + name
-		id := create(repo, "k-"+name)
-		for what, ok := range map[string]bool{
-			"another person":  push(x.bob, repo, "HEAD:refs/heads/trunk"),
-			"an agent":        push(x.bot, repo, "HEAD:refs/heads/trunk"),
-			"a tag":           push(x.alice, repo, "HEAD:refs/tags/v1"),
-			"a branch, a tag": push(x.alice, repo, "HEAD:refs/heads/trunk", "HEAD:refs/tags/v1"),
-			"two branches":    push(x.alice, repo, "HEAD:refs/heads/trunk", "HEAD:refs/heads/x"),
-			"another ref":     push(x.alice, repo, "HEAD:refs/notes/x"),
-			"a delete":        push(x.alice, repo, ":refs/heads/trunk"),
-		} {
-			if ok {
-				t.Errorf("%s: %s was pushed first", name, what)
+		id := createWith(repo, "k-"+name, mergePolicy)
+		// None of these uses up the first push.
+		for transport, x := range transports {
+			trunk := "HEAD:refs/heads/trunk"
+			var wg sync.WaitGroup
+			for what, p := range map[string]struct {
+				by   client
+				refs []string
+			}{
+				"another person":  {x.bob, []string{trunk}},
+				"a Lead":          {x.bot, []string{trunk}},
+				"a tag":           {x.alice, []string{"HEAD:refs/tags/v1"}},
+				"a branch, a tag": {x.alice, []string{trunk, "HEAD:refs/tags/v1"}},
+				"two branches":    {x.alice, []string{trunk, "HEAD:refs/heads/x"}},
+				"another ref":     {x.alice, []string{"HEAD:refs/notes/x"}},
+				"a delete":        {x.alice, []string{":refs/heads/trunk"}},
+			} {
+				wg.Go(func() {
+					if push(p.by, repo, p.refs...) {
+						t.Errorf("%s: %s was pushed first over %s", name, what, transport)
+					}
+				})
 			}
+			wg.Wait()
 		}
-		if !push(x.alice, repo, "HEAD:refs/heads/trunk") {
+		if push(key, repo, "HEAD:refs/heads/trunk") {
+			t.Errorf("%s: the creator's SSH key made the first push", name)
+		}
+		if !push(person, repo, "HEAD:refs/heads/trunk") {
 			t.Fatalf("%s: the creator's first push was refused", name)
 		}
 		if got := head(repo); got != "refs/heads/trunk" {
@@ -184,23 +208,25 @@ func TestProvisioning(t *testing.T) {
 			t.Errorf("%s: a pushed repository was removed: %d", name, got)
 		}
 		// The same push again, as after a lost answer.
-		if !push(x.alice, repo, "HEAD:refs/heads/trunk") {
+		if !push(person, repo, "HEAD:refs/heads/trunk") {
 			t.Errorf("%s: repeating the push failed", name)
 		}
 		harness.GitAddCommit(t, dir, name+".txt", "b\n", "second "+name)
-		if push(x.alice, repo, "HEAD:refs/heads/trunk") || push(x.alice, repo, "--force", "HEAD:refs/heads/trunk") || push(x.alice, repo, ":refs/heads/trunk") {
-			t.Errorf("%s: the creator got more than the first push", name)
-		}
-		if !push(x.alice, repo, "HEAD:refs/heads/feat/x") {
-			t.Errorf("%s: a member can't push a branch", name)
+		for transport, x := range transports {
+			if push(x.alice, repo, "HEAD:refs/heads/trunk") || push(x.alice, repo, "--force", "HEAD:refs/heads/trunk") || push(x.alice, repo, ":refs/heads/trunk") {
+				t.Errorf("%s: the creator got more than the first push over %s", name, transport)
+			}
+			if !push(x.alice, repo, "HEAD:refs/heads/feat/"+transport) {
+				t.Errorf("%s: a member can't push a branch over %s", name, transport)
+			}
 		}
 		// Even emptied, it doesn't start again.
-		for _, ref := range []string{"refs/heads/trunk", "refs/heads/feat/x"} {
+		for _, ref := range []string{"refs/heads/trunk", "refs/heads/feat/http", "refs/heads/feat/ssh"} {
 			if out, err := exec.CommandContext(t.Context(), "git", "--git-dir", filepath.Join(d.DataDir, "repos", repo+".git"), "update-ref", "-d", ref).CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
 		}
-		if push(x.alice, repo, "HEAD:refs/heads/trunk") {
+		if push(person, repo, "HEAD:refs/heads/trunk") {
 			t.Errorf("%s: a second first push", name)
 		}
 		if got := remove(id, "k-"+name); got != 409 {
@@ -209,14 +235,14 @@ func TestProvisioning(t *testing.T) {
 
 		// Removed and made again, it is a new repository with a right of its own.
 		again := "again-" + name
-		if got := remove(create(again, "k-again-"+name), "k-again-"+name); got != 200 {
+		if got := remove(createWith(again, "k-again-"+name, mergePolicy), "k-again-"+name); got != 200 {
 			t.Fatalf("%s: remove = %d", name, got)
 		}
-		if push(x.alice, again, "HEAD:refs/heads/trunk") {
+		if push(person, again, "HEAD:refs/heads/trunk") {
 			t.Errorf("%s: a push into a removed repository", name)
 		}
-		create(again, "k-again2-"+name)
-		if !push(x.alice, again, "HEAD:refs/heads/trunk") {
+		createWith(again, "k-again2-"+name, mergePolicy)
+		if !push(person, again, "HEAD:refs/heads/trunk") {
 			t.Errorf("%s: the first push into the remade repository was refused", name)
 		}
 	}
@@ -227,8 +253,8 @@ func TestProvisioning(t *testing.T) {
 			create(repo, "k-"+repo)
 			var ok [2]bool
 			var wg sync.WaitGroup
-			wg.Go(func() { ok[0] = push(transports["http"].alice, repo, "HEAD:refs/heads/one") })
-			wg.Go(func() { ok[1] = push(transports["ssh"].alice, repo, "HEAD:refs/heads/two") })
+			wg.Go(func() { ok[0] = push(person, repo, "HEAD:refs/heads/one") })
+			wg.Go(func() { ok[1] = push(person, repo, "HEAD:refs/heads/two") })
 			wg.Wait()
 			if want := map[bool]string{true: "refs/heads/one", false: "refs/heads/two"}[ok[0]]; ok[0] == ok[1] || head(repo) != want {
 				t.Errorf("pushes = %v, default branch %s", ok, head(repo))
@@ -237,16 +263,29 @@ func TestProvisioning(t *testing.T) {
 	})
 	t.Run("a push racing the delete", func(t *testing.T) {
 		kept := 0
+		// Over SSH a Lead pushes, whom the policy and the merge policy allow it.
+		pushers := []client{person, ssh(leadAPI)}
+		var alone [2]time.Duration
+		for i, c := range pushers {
+			repo := fmt.Sprint("alone-", i)
+			id := create(repo, "k-"+repo)
+			start := time.Now()
+			pushed := push(c, repo, "HEAD:refs/heads/trunk")
+			alone[i] = time.Since(start)
+			if !pushed || remove(id, "k-"+repo) != 409 {
+				t.Errorf("%s: without a race, the push was refused or the repository removed", repo)
+			}
+		}
 		for i := range 6 {
-			name := []string{"http", "ssh"}[i%2]
 			repo := fmt.Sprint("race-", i)
 			id := create(repo, "k-"+repo)
 			var pushed bool
 			var code int
 			var wg sync.WaitGroup
-			wg.Go(func() { pushed = push(transports[name].alice, repo, "HEAD:refs/heads/trunk") })
+			wg.Go(func() { pushed = push(pushers[i%2], repo, "HEAD:refs/heads/trunk") })
 			wg.Go(func() {
-				time.Sleep(time.Duration(i/2) * 60 * time.Millisecond)
+				// At the start of the push, in the middle, and near its end.
+				time.Sleep(alone[i%2] * time.Duration(i/2) / 2)
 				code = remove(id, "k-"+repo)
 			})
 			wg.Wait()
@@ -262,7 +301,7 @@ func TestProvisioning(t *testing.T) {
 	})
 	t.Run("the person left the team", func(t *testing.T) {
 		create("left", "k-left")
-		hive.Set("eng", []harness.Member{bob, bot})
+		hive.Set("eng", []harness.Member{bob, bot, lead})
 		// Combine asks Hive again about a project that it doesn't know.
 		call("/preview", map[string]any{"name": "x", "project_id": "prj_unknown"})
 		time.Sleep(1200 * time.Millisecond) // until the cached copy is read again
