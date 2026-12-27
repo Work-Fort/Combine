@@ -342,6 +342,9 @@ cmd/ (wiring)
 No circular dependencies. Domain imports nothing from infra or app.
 Infra imports only domain. App imports only domain. Cmd wires everything.
 
+A test checks this. The exact rule, the old cases that still break it and how to
+add a port are in [Nothing goes around the ports](2026-12-27-ports-rule.md).
+
 ## Migration from pkg/db/Handler pattern
 
 The current codebase passes `db.Handler` (a `*db.Tx` or `*db.DB`) through
