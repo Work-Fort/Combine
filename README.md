@@ -920,7 +920,8 @@ members of each team the usual rights on their projects. It is also in
   `hive_team_stale_after`.
 - While a repository is empty, `!~DEFAULT_BRANCH` matches nothing, because the first
   push decides which branch is the default. Someone with an unlimited `repo:write`
-  makes that push.
+  makes that push, or the person that a service
+  [created the repository for](#calls-on-behalf-of-someone-else).
 - Linking a repository to a project, or to another one, changes who has access. It
   needs `repo:admin` on the repository and `repo:create` in the team of the new
   project. Super admins may link to the project of any team.
@@ -939,7 +940,10 @@ The right names one service, one operation and one Hive team by its ID:
 ```jsonc
 {"principals": ["flow"], "grants": [
   {"permission": "combine:delegate:repo-preview", "scope": {"team": "tm_7"}},
-  {"permission": "combine:delegate:repo-create", "scope": {"team": "tm_7"}}
+  {"permission": "combine:delegate:repo-create", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:webhook-create", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:repo-conditional-delete", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": "tm_7"}}
 ]}
 ```
 
@@ -954,6 +958,26 @@ The right names one service, one operation and one Hive team by its ID:
   still unknown, the answer is `503`, not a refusal.
 - The table `delegation_audit` records each call of a service that has the right, with
   the service and the person. Calls without the right are only in the log.
+
+These calls make changes. Each has an `idempotency_key`: repeating the same request with
+the same key gives the original answer and changes nothing.
+
+| Call | Does |
+|---|---|
+| `POST /api/v1/provisioning/repos` | Creates a repository, with the person as its creator. `upstream` is refused for now. |
+| `POST /api/v1/provisioning/webhooks` | Adds a webhook. The person needs `webhook:admin`, or the same run created the repository for them. |
+| `POST /api/v1/provisioning/repos/{id}/conditional-delete` | Removes a repository that the given key created, if nobody used or changed it. |
+| `POST /api/v1/provisioning/webhooks/{id}/conditional-delete` | Removes a webhook that the given key created, if nobody changed it. |
+
+- A push, an issue, a pull request or a webhook from elsewhere counts as a use, for
+  good: emptying the repository doesn't undo it. Repositories that no service created
+  always count as used.
+- Nothing is adopted: a name with a repository or only a directory behind it is taken.
+- After `OUTCOME_UNKNOWN`, repeat the call with the same key.
+- The person may make the first push into the new, empty repository, over HTTP or SSH,
+  if they may still create repositories for the project. It creates exactly one branch,
+  which becomes the default one, and works once. The merge policy still applies, so
+  there is no such push with Upstream only. It gives no right to sync or publish.
 
 `POST /api/v1/provisioning/preview` changes nothing. It says whether a name is free,
 who would see the new repository, and what stands in the way (`blocked_reasons`):
