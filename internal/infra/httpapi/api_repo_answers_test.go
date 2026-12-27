@@ -41,7 +41,7 @@ func fill(v reflect.Value) {
 		}
 	case reflect.String:
 		v.SetString("text")
-	case reflect.Int, reflect.Int64:
+	case reflect.Int, reflect.Int32, reflect.Int64:
 		v.SetInt(7)
 	case reflect.Bool:
 		v.SetBool(true)

@@ -273,7 +273,8 @@ func (d *Backend) CloseForgePullRequest(ctx context.Context, name string, number
 }
 
 // MergeForgePullRequest merges a pull request of a repository's upstream
-// whose head is in.HeadSHA. The caller needs pr:merge on its target branch.
+// whose head is in.HeadSHA. The caller needs pr:merge on its target branch, and
+// the merge ceiling of the repository applies to the caller in ctx.
 // Merging a pull request that is already merged at in.HeadSHA succeeds with
 // AlreadyMerged set, so retries are safe. After the merge the source branch
 // is deleted if asked, and the base branch synced if the repository syncs
@@ -302,6 +303,12 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	defer cancel()
 	pr, err := fetchAuthorizedPR(fctx, prs, ref, number, "pr:merge", authorize)
 	if err != nil {
+		return nil, err
+	}
+	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{
+		change: domain.BranchMerge, branch: pr.TargetBranch,
+		upstreamDefault: func() string { return d.forgeDefaultBranch(fctx, ref) },
+	}, CallerIsPerson(ctx)); err != nil {
 		return nil, err
 	}
 	out := &ForgePRMergeOutput{Repo: repo.Name, Upstream: ref.String(), Number: number, TargetBranch: pr.TargetBranch}
@@ -358,6 +365,20 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	d.afterMerge(ctx, fctx, prs, repo, ref, pr, in, out, actor)
 	logger.Info("forge pr merge", "merge_sha", out.SHA, "already_merged", false, "base_synced", out.BaseSynced, "branch_deleted", out.BranchDeleted)
 	return out, nil
+}
+
+// forgeDefaultBranch returns the default branch of a repository on the forge, or
+// "" if it can't be read.
+func (d *Backend) forgeDefaultBranch(ctx context.Context, ref domain.ForgeRepoRef) string {
+	f, err := d.forge()
+	if err != nil {
+		return ""
+	}
+	s, err := f.GetRepoSettings(ctx, ref)
+	if err != nil || s == nil || s.DefaultBranch == nil {
+		return ""
+	}
+	return *s.DefaultBranch
 }
 
 // alreadyMerged answers a merge of a pull request that is merged already:
@@ -450,6 +471,10 @@ func (d *Backend) deleteMergedLocalBranch(ctx context.Context, repo *domain.Repo
 		logger.Info("local branch not deleted: it moved past the merged head", "local_head", head)
 		return false
 	}
+	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{change: domain.BranchPush, branch: src}, CallerIsPerson(ctx)); err != nil {
+		logger.Info("local branch not deleted", "err", err)
+		return false
+	}
 	if err := r.DeleteRefCAS(ctx, "refs/heads/"+src, head); err != nil {
 		logger.Warn("local branch not deleted", "err", err)
 		return false
@@ -472,6 +497,12 @@ func (d *Backend) deleteMergedBranch(ctx context.Context, prs domain.ForgePRs, r
 		return false, "branch not deleted: the source branch is the target branch"
 	case src == d.defaultBranch(repo.Name):
 		return false, "branch not deleted: the source branch is the default branch"
+	}
+	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{
+		change: domain.BranchPublish, branch: src,
+		upstreamDefault: func() string { return d.forgeDefaultBranch(ctx, ref) },
+	}, CallerIsPerson(ctx)); err != nil {
+		return false, fmt.Sprintf("branch %s not deleted: %v", src, err)
 	}
 	err := prs.DeleteBranch(ctx, ref, src)
 	if err == nil || errors.Is(err, domain.ErrForgeNotFound) {

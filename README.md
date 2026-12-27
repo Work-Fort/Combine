@@ -852,6 +852,29 @@ teams and bundles from Hive. A separate tests file still works there.
   names none.
 - Bootstrap admins count for nothing in tests.
 
+## Who may merge
+
+A person who administers a repository can limit who may merge into its main
+branch: only a person (`MERGE_POLICY_HUMAN_ONLY`), or nobody in Combine because
+the upstream's maintainers decide (`MERGE_POLICY_UPSTREAM_ONLY`). It holds for
+merges here and on GitHub, for `git push` and for publishing, and no right
+passes it, not even super admin:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  -d '{"merge_policy": "MERGE_POLICY_HUMAN_ONLY", "expected_revision": "0"}' \
+  https://combine.example.com/api/v1/provisioning/repos/<id>/merge-policy
+```
+
+`$TOKEN` is the OIDC token of the person; API keys, SSH keys and certificates
+don't prove that a person is calling. `<id>` is the `id` of the repository in
+`GET /api/v1/repos/<repo>`.
+
+**People and agents with direct rights on GitHub can still merge and push
+there**, and the sync brings that in. Protect the branch on GitHub too. See
+[the design](docs/2026-12-27-merge-policy-design.md), also for the first commit
+of an empty repository.
+
 ## Webhooks to internal hosts
 
 Combine refuses to send webhooks to private and internal addresses. To reach a

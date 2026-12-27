@@ -68,7 +68,7 @@ func (d *Backend) UnpublishBranch(ctx context.Context, name string, opts Unpubli
 		upstreamUnpublishTotal.WithLabelValues("already_gone").Inc()
 	case err == nil:
 		upstreamUnpublishTotal.WithLabelValues("success").Inc()
-	case errors.Is(err, ErrTrunkProtected):
+	case errors.Is(err, ErrTrunkProtected), errors.Is(err, domain.ErrMergeCeiling):
 		upstreamUnpublishTotal.WithLabelValues("denied").Inc()
 	default:
 		upstreamUnpublishTotal.WithLabelValues("error").Inc()
@@ -110,6 +110,10 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 	}
 	if repo.UpstreamURL == "" {
 		return nil, fmt.Errorf("%w: repository %q has no upstream_url configured", ErrUpstreamValidation, name)
+	}
+	// Main branches are refused below, for everyone.
+	if err := d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPublish, branch: target}, CallerIsPerson(ctx)); err != nil {
+		return nil, err
 	}
 	r, err := d.OpenRepo(name)
 	if err != nil {

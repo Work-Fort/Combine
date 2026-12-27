@@ -117,8 +117,14 @@ type Repo struct {
 	AllowSquashMerge bool
 	AllowMergeCommit bool
 	AllowRebaseMerge bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Who may merge, see MergeCeiling. Only SetMergeCeiling of the store changes
+	// these three: CreateRepo and UpdateRepo ignore them, so that saving an older
+	// copy of the repository can't undo a change.
+	MergeCeiling          MergeCeiling
+	MergeCeilingRevision  int64
+	MergeCeilingUpdatedAt *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 // ApplyDefaultMergePolicy sets the default merge method policy (merge commits

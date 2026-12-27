@@ -632,6 +632,11 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 				return nil, err
 			}
 		}
+		if trimmed != oldURL {
+			if err := checkUpstreamURLChange(ctx, repo); err != nil {
+				return nil, err
+			}
+		}
 		repo.UpstreamURL = trimmed
 	}
 	if req.PublicBranches != nil {
@@ -918,6 +923,7 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r *git.Repository, repo *d
 
 // PublishBranch explicitly pushes a single local branch from Combine to upstream GitHub
 // via server-held credentials, blocking trunk targets unless allow_trunk_push && CallerIsAdmin.
+// The merge ceiling of the repository applies to the caller in ctx.
 // Only ForceWithLease permits a non-fast-forward push; see checkTrunkForcePublish for trunk.
 func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBranchOptions) (*PublishResult, error) {
 	name = utils.SanitizeRepo(name)
@@ -954,6 +960,14 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 	conn, err := d.connectUpstream(ctx, repo.UpstreamURL)
 	if err != nil {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
+		return nil, err
+	}
+
+	if err := d.checkMergeCeiling(ctx, name, branchWrite{
+		change: domain.BranchPublish, branch: target,
+		upstreamDefault: func() string { return d.detectUpstreamDefaultBranch(ctx, repo.UpstreamURL, conn) },
+	}, CallerIsPerson(ctx)); err != nil {
+		upstreamPublishTotal.WithLabelValues("denied").Inc()
 		return nil, err
 	}
 
