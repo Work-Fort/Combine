@@ -548,7 +548,7 @@ func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID s
 
 // Forget drops what is cached about the repository with this name. Call it after a
 // change that didn't go through the Backend was saved.
-func (d *Backend) Forget(name string) { d.cache.Delete(utils.SanitizeRepo(name)) }
+func (d *Backend) Forget(name string) { d.cache.Delete(domain.CleanRepoName(name)) }
 
 // repoPath returns the path to a repository.
 func (d *Backend) repoPath(name string) string {

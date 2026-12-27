@@ -41,9 +41,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
 	"github.com/Work-Fort/Combine/internal/infra/localseed"
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
+	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -338,7 +338,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)
 	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: repofiles.New(cfg.DataPath), Forget: be.Forget,
+		Gate: gate, Store: store, Files: repoFiles(cfg), Hooks: webhook.Rules{}, Forget: be.Forget,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
 		},
@@ -348,6 +348,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger.Error("cannot undo what was left of calls that were cut off", "err", err)
 	}
 	ctx = provisioning.WithContext(ctx, provisioner)
+	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*infrapolicy.Policy, error) {
+		return policyProvider.Snapshot(ctx).Policy, nil
+	}))
 
 	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
 		OIDCValidator: oidcValidator,

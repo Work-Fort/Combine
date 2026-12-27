@@ -23,7 +23,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 const (
@@ -44,6 +43,7 @@ type Config struct {
 	Gate  *delegation.Gate
 	Store domain.Store
 	Files domain.RepoFiles
+	Hooks domain.WebhookRules
 	// RefFormat returns the ref storage for a new repository.
 	RefFormat func(context.Context) (string, error)
 	// Forget drops what is cached about the repository with this name.
@@ -107,13 +107,13 @@ var errAgain = errors.New("the key was released")
 
 // call is one request with its replay key.
 type call struct {
-	caller auth.Identity
+	caller domain.Caller
 	claim  delegation.Claim
 	key    domain.ProvisioningKey
 	hash   string
 }
 
-func keyOf(caller auth.Identity, c delegation.Claim, operation delegation.Operation, key string) domain.ProvisioningKey {
+func keyOf(caller domain.Caller, c delegation.Claim, operation delegation.Operation, key string) domain.ProvisioningKey {
 	return domain.ProvisioningKey{
 		CallerID: caller.Subject, ActorIssuer: c.Issuer, ActorSubject: c.Actor.ID, TeamID: c.TeamID,
 		Operation: operation.Permission, Key: key,
@@ -132,7 +132,7 @@ func checkKey(field, key string) *delegation.Error {
 
 // newCall derives the replay key and the hash of a normalized request, which has
 // no secrets. The key itself is not in the hash.
-func newCall(caller auth.Identity, claim delegation.Claim, op delegation.Operation, req proto.Message) (*call, *delegation.Error) {
+func newCall(caller domain.Caller, claim delegation.Claim, op delegation.Operation, req proto.Message) (*call, *delegation.Error) {
 	m := proto.Clone(req).ProtoReflect()
 	field := m.Descriptor().Fields().ByName("idempotency_key")
 	key := m.Get(field).String()

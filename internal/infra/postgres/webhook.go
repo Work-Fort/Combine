@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/provsql"
 )
 
 func scanWebhook(row interface{ Scan(dest ...any) error }) (*domain.Webhook, error) {
@@ -118,7 +117,7 @@ func listWebhooksByRepoIDWhereEvent(ctx context.Context, q querier, repoID int64
 }
 
 func createWebhook(ctx context.Context, q querier, repoID int64, url string, contentType int, format string, active bool) (int64, error) {
-	if err := provsql.MarkRepoUsed(ctx, q, repoID); err != nil {
+	if err := markRepoUsed(ctx, q, repoID); err != nil {
 		return 0, err
 	}
 	var id int64
@@ -152,7 +151,7 @@ func deleteWebhookByID(ctx context.Context, q querier, id int64) error {
 }
 
 func deleteWebhookForRepoByID(ctx context.Context, q querier, repoID, id int64) error {
-	if err := provsql.MarkRepoUsed(ctx, q, repoID); err != nil {
+	if err := markRepoUsed(ctx, q, repoID); err != nil {
 		return err
 	}
 	_, err := q.ExecContext(ctx, `DELETE FROM webhooks WHERE repo_id = $1 AND id = $2`, repoID, id)

@@ -24,7 +24,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 )
 
 var (
@@ -85,6 +84,7 @@ var (
 
 		var buf bytes.Buffer
 		opts := make([]hooks.HookArg, 0)
+		var changes []provisioning.RefChange
 
 		switch cmdName {
 		case hooks.PreReceiveHook, hooks.PostReceiveHook:
@@ -102,6 +102,7 @@ var (
 					NewSha:  fields[1],
 					RefName: fields[2],
 				})
+				changes = append(changes, provisioning.RefChange{Old: fields[0], New: fields[1], Ref: fields[2]})
 			}
 
 			switch cmdName {
@@ -117,7 +118,7 @@ var (
 					return err
 				}
 				// Last, because a push that is refused is not a use.
-				if err := beginPush(ctx, cfg, repoName, opts, first, stderr); err != nil {
+				if err := beginPush(ctx, repoName, changes, first, stderr); err != nil {
 					return err
 				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
@@ -199,21 +200,17 @@ func runCommand(ctx context.Context, in io.Reader, out, err io.Writer, name stri
 	return cmd.Run()
 }
 
-func pushes(ctx context.Context, cfg *config.Config) *provisioning.Pushes {
-	return provisioning.NewPushes(domain.StoreFromContext(ctx), repofiles.New(cfg.DataPath), cfg.OIDC.TokenIssuer())
-}
-
 // pushedRepoID returns the ID of the repository that the server started the push
 // for, or 0 if it didn't say.
 func pushedRepoID() int64 {
-	id, _ := strconv.ParseInt(os.Getenv(hooks.RepoIDEnv), 10, 64)
+	id, _ := strconv.ParseInt(os.Getenv(domain.PushRepoIDEnv), 10, 64)
 	return id
 }
 
 // beginPush records the push as a use of the repository, in the same step that
 // makes sure that no cleanup removed it. If the push is only allowed as the first
 // one, that right is used up here.
-func beginPush(ctx context.Context, cfg *config.Config, repoName string, opts []hooks.HookArg, first bool, stderr io.Writer) error {
+func beginPush(ctx context.Context, repoName string, changes []provisioning.RefChange, first bool, stderr io.Writer) error {
 	id := pushedRepoID()
 	if id == 0 {
 		repo, err := domain.StoreFromContext(ctx).GetRepoByName(ctx, repoName)
@@ -223,7 +220,7 @@ func beginPush(ctx context.Context, cfg *config.Config, repoName string, opts []
 		}
 		id = repo.ID
 	}
-	err := pushes(ctx, cfg).Begin(ctx, id, repoName, opts, first)
+	err := provisioning.PushesFromContext(ctx).Begin(ctx, id, repoName, changes, first)
 	switch {
 	case errors.Is(err, domain.ErrRepoNotFound):
 		fmt.Fprintf(stderr, "cannot push to %s: the repository is gone\n", repoName)
@@ -253,7 +250,7 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 		return false, nil
 	}
 	username := os.Getenv("COMBINE_USERNAME")
-	caller := policy.CallerOf(auth.Identity{
+	id := auth.Identity{
 		Subject:   os.Getenv("COMBINE_AUTH_SUBJECT"),
 		Username:  username,
 		NameTrust: auth.NameTrust(os.Getenv("COMBINE_AUTH_NAME_TRUST")),
@@ -263,12 +260,15 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 			Kind: os.Getenv("COMBINE_AUTH_PRINCIPAL_KIND"),
 			ID:   os.Getenv("COMBINE_AUTH_PRINCIPAL_ID"),
 		},
-	})
+	}
+	caller := policy.CallerOf(id)
 	caller.Human = os.Getenv("COMBINE_AUTH_HUMAN") == "true"
 
 	for _, opt := range opts {
 		if !pol.AllowsRef(caller, repoName, opt.RefName) {
-			if id := pushedRepoID(); id != 0 && provisioning.IsFirstPush(opts) && pushes(ctx, cfg).MayStart(ctx, pol, caller, id) {
+			if repoID := pushedRepoID(); repoID != 0 && len(opts) == 1 &&
+				provisioning.IsFirstPush([]provisioning.RefChange{{Ref: opt.RefName, Old: opt.OldSha, New: opt.NewSha}}) &&
+				provisioning.PushesFromContext(ctx).MayStart(ctx, id, repoID) {
 				return true, nil
 			}
 			reason := ""

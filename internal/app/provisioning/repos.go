@@ -12,19 +12,17 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 // CreateRepo creates a repository in Combine, with the person of the context as
 // its creator. answer turns it into what the API shows.
-func (s *Service) CreateRepo(ctx context.Context, caller auth.Identity, req *combinev1.ProvisionRepoRequest, answer func(*domain.Repo) *combinev1.Repo) (*combinev1.ProvisionRepoResponse, *delegation.Error) {
+func (s *Service) CreateRepo(ctx context.Context, caller domain.Caller, req *combinev1.ProvisionRepoRequest, answer func(*domain.Repo) *combinev1.Repo) (*combinev1.ProvisionRepoResponse, *delegation.Error) {
 	claim, refused := delegation.Execution(req.GetContext())
 	if refused != nil {
 		return nil, refused
 	}
 	req = proto.CloneOf(req)
-	name := utils.SanitizeRepo(req.GetRepo().GetName())
+	name := domain.CleanRepoName(req.GetRepo().GetName())
 	if name == "" || req.GetProjectId() == "" {
 		return nil, invalid("repo.name and project_id are required.")
 	}
@@ -76,7 +74,7 @@ func checkRepo(req *combinev1.ProvisionRepoRequest) *delegation.Error {
 	if repo.GetAllowTrunkPush() || repo.GetAllowTrunkForcePush() {
 		return refuse(commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_MERGE_POLICY_DENIED, "Pushes to the main branch of the upstream would go around the merge policy.")
 	}
-	if err := utils.ValidateRepo(repo.GetName()); err != nil || utils.SanitizeRepo(repo.GetName()) != repo.GetName() {
+	if err := domain.ValidateRepoName(repo.GetName()); err != nil || domain.CleanRepoName(repo.GetName()) != repo.GetName() {
 		return invalid("This can't be the name of a repository.")
 	}
 	if refused := supportedAudience(req.GetRequestedAudience(), repo.GetPrivate()); refused != nil {
@@ -271,7 +269,7 @@ func createdBy(ctx context.Context, tx domain.Store, c *call, creation delegatio
 
 // DeleteRepo removes a repository that the same run created, if nobody used or
 // changed it.
-func (s *Service) DeleteRepo(ctx context.Context, caller auth.Identity, req *combinev1.ConditionalDeleteRepoRequest) (*combinev1.ConditionalDeleteRepoResponse, *delegation.Error) {
+func (s *Service) DeleteRepo(ctx context.Context, caller domain.Caller, req *combinev1.ConditionalDeleteRepoRequest) (*combinev1.ConditionalDeleteRepoResponse, *delegation.Error) {
 	claim, refused := delegation.Execution(req.GetContext())
 	if refused != nil {
 		return nil, refused

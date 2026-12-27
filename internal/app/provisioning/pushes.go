@@ -2,38 +2,55 @@ package provisioning
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // Pushes decides about the first push into a repository that a service created for
 // a person, and records pushes as a use. By the usual rules nobody in a team could
 // make the first push, because it decides which branch is the default one.
 type Pushes struct {
-	store domain.Store
-	files domain.RepoFiles
+	store  domain.Store
+	files  domain.RepoFiles
+	rights domain.StartRights
 	// issuer is the one that the tokens of this server's people carry.
 	issuer string
 }
 
 // NewPushes returns a Pushes.
-func NewPushes(store domain.Store, files domain.RepoFiles, issuer string) *Pushes {
-	return &Pushes{store: store, files: files, issuer: issuer}
+func NewPushes(store domain.Store, files domain.RepoFiles, rights domain.StartRights, issuer string) *Pushes {
+	return &Pushes{store: store, files: files, rights: rights, issuer: issuer}
 }
 
+type pushesKey struct{}
+
+// WithPushes returns a copy of ctx with p attached.
+func WithPushes(ctx context.Context, p *Pushes) context.Context {
+	return context.WithValue(ctx, pushesKey{}, p)
+}
+
+// PushesFromContext returns the Pushes in ctx, or nil, which allows nothing.
+func PushesFromContext(ctx context.Context) *Pushes {
+	p, _ := ctx.Value(pushesKey{}).(*Pushes)
+	return p
+}
+
+// RefChange is one ref that a push changes. A hash of only zeros stands for none.
+type RefChange struct{ Ref, Old, New string }
+
+func noObject(sha string) bool { return strings.Trim(sha, "0") == "" }
+
 // IsFirstPush reports whether a push creates one branch and does nothing else.
-func IsFirstPush(args []hooks.HookArg) bool {
-	if len(args) != 1 || !git.IsZeroHash(args[0].OldSha) || git.IsZeroHash(args[0].NewSha) {
+func IsFirstPush(changes []RefChange) bool {
+	if len(changes) != 1 || !noObject(changes[0].Old) || noObject(changes[0].New) {
 		return false
 	}
-	branch, ok := strings.CutPrefix(args[0].RefName, "refs/heads/")
+	branch, ok := strings.CutPrefix(changes[0].Ref, "refs/heads/")
 	return ok && branch != ""
 }
 
@@ -41,10 +58,10 @@ func IsFirstPush(args []hooks.HookArg) bool {
 // whatever other rules say about its branches: a service created it for this
 // person, who may still create repositories for the project, and nobody used it.
 // It changes nothing. The merge policy is checked elsewhere too.
-func (p *Pushes) MayStart(ctx context.Context, pol *policy.Policy, caller policy.Caller, repoID int64) bool {
+func (p *Pushes) MayStart(ctx context.Context, caller domain.Caller, repoID int64) bool {
 	// Only the verified principal counts, never a name.
 	who := caller.Principal
-	if pol == nil || p.issuer == "" || who.Kind != domain.PrincipalUser || who.ID == "" || who.ID != caller.Subject || pol.HasAgent(who.ID) {
+	if p == nil || p.issuer == "" || who.Kind != domain.PrincipalUser || who.ID == "" || who.ID != caller.Subject {
 		return false
 	}
 	use, err := p.store.LockRepoUse(ctx, repoID)
@@ -55,7 +72,7 @@ func (p *Pushes) MayStart(ctx context.Context, pol *policy.Policy, caller policy
 	if use.Origin.Issuer != p.issuer || use.Origin.Subject != who.ID || use.Ceiling == domain.MergeCeilingUpstream || use.FirstPushDone || use.Used && use.FirstPushRef == "" {
 		return false
 	}
-	return policy.ScopeAllows(caller.Scopes, "repo:write") && pol.MayCreateFor(caller, use.Name, use.ProjectID)
+	return p.rights.MayStartRepo(ctx, caller, use.Name, use.ProjectID)
 }
 
 // Begin records a push as a use of the repository. Call it after everything that
@@ -65,7 +82,10 @@ func (p *Pushes) MayStart(ctx context.Context, pol *policy.Policy, caller policy
 // first says that the push is only allowed as the first one. Then Begin sets the
 // default branch and uses the right up in one transaction, or returns ErrFirstPush.
 // If git fails after that, only the very same push can be repeated.
-func (p *Pushes) Begin(ctx context.Context, repoID int64, name string, args []hooks.HookArg, first bool) error {
+func (p *Pushes) Begin(ctx context.Context, repoID int64, name string, changes []RefChange, first bool) error {
+	if p == nil {
+		return errors.New("pushes can't be recorded here")
+	}
 	// Most pushes are to repositories that were used before. They write nothing.
 	use, err := p.store.LockRepoUse(ctx, repoID)
 	if err != nil {
@@ -92,10 +112,10 @@ func (p *Pushes) Begin(ctx context.Context, repoID int64, name string, args []ho
 			}
 			return tx.MarkRepoUsed(ctx, repoID)
 		}
-		if !IsFirstPush(args) {
+		if !IsFirstPush(changes) {
 			return domain.ErrFirstPush
 		}
-		ref, sha := args[0].RefName, args[0].NewSha
+		ref, sha := changes[0].Ref, changes[0].New
 		repeated := use.FirstPushRef == ref && use.FirstPushSHA == sha && !use.FirstPushDone
 		if use.Used && !repeated {
 			return domain.ErrFirstPush

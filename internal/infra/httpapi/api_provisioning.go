@@ -37,6 +37,11 @@ func writeDelegationError(w http.ResponseWriter, r *http.Request, err *delegatio
 	writeProto(w, r, provisioningStatus[err.Code], &commonv1.ProvisioningError{Code: err.Code, Message: err.Message, OperationId: err.OperationID})
 }
 
+func delegatingCaller(r *http.Request) domain.Caller {
+	id, _ := auth.IdentityFromContext(r.Context())
+	return id
+}
+
 // writeProvisioned answers with resp, or with the refusal.
 func writeProvisioned(w http.ResponseWriter, r *http.Request, status int, resp proto.Message, refused *delegation.Error) {
 	if refused != nil {
@@ -54,7 +59,7 @@ func handleProvisionRepo(w http.ResponseWriter, r *http.Request) {
 	if req.GetRepo() == nil {
 		req.Repo = &combinev1.CreateRepoRequest{}
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller := delegatingCaller(r)
 	resp, refused := provisioning.FromContext(r.Context()).CreateRepo(r.Context(), caller, &req, repoToProto)
 	writeProvisioned(w, r, http.StatusCreated, resp, refused)
 }
@@ -64,7 +69,7 @@ func handleProvisionWebhook(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) {
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller := delegatingCaller(r)
 	resp, refused := provisioning.FromContext(r.Context()).CreateWebhook(r.Context(), caller, &req, webhookToProto)
 	writeProvisioned(w, r, http.StatusCreated, resp, refused)
 }
@@ -83,7 +88,7 @@ func handleConditionalDeleteRepo(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "repo_id", req.GetRepoId()) {
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller := delegatingCaller(r)
 	resp, refused := provisioning.FromContext(r.Context()).DeleteRepo(r.Context(), caller, &req)
 	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
@@ -93,7 +98,7 @@ func handleConditionalDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "webhook_id", strconv.FormatInt(req.GetWebhookId(), 10)) {
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller := delegatingCaller(r)
 	resp, refused := provisioning.FromContext(r.Context()).DeleteWebhook(r.Context(), caller, &req)
 	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
@@ -141,7 +146,7 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 	validName := utils.ValidateRepo(name) == nil && utils.SanitizeRepo(name) == name
 
 	gate := delegation.FromContext(ctx)
-	caller, _ := auth.IdentityFromContext(ctx)
+	caller := delegatingCaller(r)
 	grant, refused := gate.Authorize(ctx, caller, delegation.Request{
 		Operation: delegation.PreviewRepo, Claim: claim, ProjectID: req.GetProjectId(), Target: name,
 	})

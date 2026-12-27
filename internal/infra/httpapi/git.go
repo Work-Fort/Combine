@@ -31,7 +31,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
-	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -219,15 +218,6 @@ func accessLevelFor(ctx context.Context, repoName string, identity *domain.Ident
 	return level
 }
 
-// mayStart reports whether the caller may make the first push into repo, which a
-// service created for them.
-func mayStart(ctx context.Context, repo *domain.Repo) bool {
-	cfg, store := config.FromContext(ctx), domain.StoreFromContext(ctx)
-	id, ok := auth.IdentityFromContext(ctx)
-	return ok && repo != nil && store != nil &&
-		provisioning.NewPushes(store, repofiles.New(cfg.DataPath), cfg.OIDC.TokenIssuer()).MayStart(ctx, policy.ActiveFromContext(ctx), policy.CallerOf(id), repo.ID)
-}
-
 // withAccess handles auth.
 func withAccess(next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -290,7 +280,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 		switch {
 		case service == git.ReceivePackService:
-			if accessLevel < domain.ReadWriteAccess && mayStart(ctx, repo) {
+			if accessLevel < domain.ReadWriteAccess && repo != nil && authID.AuthMethod != "" && provisioning.PushesFromContext(ctx).MayStart(ctx, authID, repo.ID) {
 				// The hook checks that it is only this one push.
 				accessLevel = domain.ReadWriteAccess
 				ctx = domain.WithAccessLevelContext(ctx, accessLevel)
@@ -451,7 +441,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		hooks.PersonEnv + "=" + strconv.FormatBool(backend.CallerIsPerson(ctx)),
 	}...)
 	if repo := domain.RepoFromContext(ctx); repo != nil {
-		cmd.Env = append(cmd.Env, hooks.RepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
+		cmd.Env = append(cmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
 	}
 	if identity != nil {
 		cmd.Env = append(cmd.Env, []string{

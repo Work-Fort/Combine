@@ -10,6 +10,17 @@ import (
 // one of a new repository, and that isn't that.
 var ErrFirstPush = errors.New("this is not the first push of a new repository")
 
+// What a policy has to give a service by name for each call on behalf of others.
+const (
+	CapDelegateWebhookCreate            = "delegate:webhook-create"
+	CapDelegateRepoConditionalDelete    = "delegate:repo-conditional-delete"
+	CapDelegateWebhookConditionalDelete = "delegate:webhook-conditional-delete"
+)
+
+// PushRepoIDEnv tells the hooks of a push the ID of the repository that the push
+// was allowed for. Its name may belong to another one by then.
+const PushRepoIDEnv = "COMBINE_REPO_ID"
+
 // ProvisioningKey is the replay key of a call on behalf of someone else. Combine
 // derives all but Key itself.
 type ProvisioningKey struct {
@@ -150,4 +161,25 @@ type RepoFiles interface {
 	HasRefs(ctx context.Context, name string) (bool, error)
 	// SetDefaultBranch sets the default branch, which need not exist yet.
 	SetDefaultBranch(ctx context.Context, name, branch string) error
+}
+
+// StartRights is the port for the policy that the first push into a repository
+// needs.
+type StartRights interface {
+	// MayStartRepo reports whether caller, who isn't an agent, may push and may
+	// create a repository with this name for the project.
+	MayStartRepo(ctx context.Context, caller Caller, name, projectID string) bool
+}
+
+// InvalidWebhookError says why a webhook can't have its settings.
+type InvalidWebhookError struct{ Reason string }
+
+func (e *InvalidWebhookError) Error() string { return e.Reason }
+
+// WebhookRules is the port for the check of the settings of a new webhook.
+type WebhookRules interface {
+	// CheckWebhook sets the content type of h, and returns the numbers of the
+	// events without duplicates. It returns an *InvalidWebhookError for settings
+	// that can't be used, and for a URL that Combine doesn't send to.
+	CheckWebhook(ctx context.Context, h *Webhook, contentType string, events []string) ([]int, error)
 }

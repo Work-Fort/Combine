@@ -11,7 +11,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forgecreds"
-	"github.com/Work-Fort/Combine/internal/infra/provsql"
 
 	// PostgreSQL driver.
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -36,7 +35,7 @@ var (
 // Store is the PostgreSQL implementation of domain.Store.
 type Store struct {
 	forgecreds.Queries
-	provsql.Provisioning
+	provisioning
 	db *sql.DB
 }
 
@@ -62,7 +61,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("goose up: %w", err)
 	}
 
-	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, Provisioning: provsql.Provisioning{Q: db}}, nil
+	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, provisioning: provisioning{Q: db}}, nil
 }
 
 // Ping checks that the database is reachable.
@@ -82,7 +81,7 @@ func (s *Store) Transaction(ctx context.Context, fn func(tx domain.Store) error)
 		return fmt.Errorf("begin tx: %w", err)
 	}
 
-	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx, ForUpdate: " FOR UPDATE"}, Provisioning: provsql.Provisioning{Q: sqlTx, ForUpdate: " FOR UPDATE"}}
+	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx, ForUpdate: " FOR UPDATE"}, provisioning: provisioning{Q: sqlTx, ForUpdate: " FOR UPDATE"}}
 	if err := fn(ts); err != nil {
 		_ = sqlTx.Rollback()
 		return err
@@ -100,7 +99,7 @@ func (s *Store) q() querier { return s.db }
 
 type txStore struct {
 	forgecreds.Queries
-	provsql.Provisioning
+	provisioning
 	tx *sql.Tx
 }
 

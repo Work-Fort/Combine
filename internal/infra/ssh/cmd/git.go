@@ -25,7 +25,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
@@ -360,8 +359,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		defer func() {
 			receivePackSeconds.WithLabelValues(name).Add(time.Since(start).Seconds())
 		}()
-		if accessLevel < domain.ReadWriteAccess && hasAuth && repo != nil &&
-			provisioning.NewPushes(domain.StoreFromContext(ctx), repofiles.New(cfg.DataPath), cfg.OIDC.TokenIssuer()).MayStart(ctx, pol, policy.CallerOf(authID), repo.ID) {
+		if accessLevel < domain.ReadWriteAccess && hasAuth && repo != nil && provisioning.PushesFromContext(ctx).MayStart(ctx, authID, repo.ID) {
 			// The hook checks that it is only this one push.
 			accessLevel = domain.ReadWriteAccess
 		}
@@ -369,7 +367,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			return git.ErrNotAuthed
 		}
 		if repo != nil {
-			scmd.Env = append(scmd.Env, hooks.RepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
+			scmd.Env = append(scmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
 		}
 		if repo == nil {
 			if pol != nil {
@@ -382,7 +380,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 				log.Errorf("failed to create repo: %s", err)
 				return err
 			}
-			scmd.Env = append(scmd.Env, hooks.RepoIDEnv+"="+strconv.FormatInt(created.ID, 10))
+			scmd.Env = append(scmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(created.ID, 10))
 			createRepoCounter.WithLabelValues(name).Inc()
 		}
 

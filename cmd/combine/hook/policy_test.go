@@ -17,4 +17,3 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	}
 	return err
 }
-

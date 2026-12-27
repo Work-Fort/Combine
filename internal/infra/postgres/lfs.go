@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/provsql"
 )
 
 func scanLFSObject(row interface{ Scan(dest ...any) error }) (*domain.LFSObject, error) {
@@ -67,7 +66,7 @@ func sanitizePath(path string) string {
 // --- LFS Objects ---
 
 func createLFSObject(ctx context.Context, q querier, repoID int64, oid string, size int64) error {
-	if err := provsql.MarkRepoChanged(ctx, q, repoID); err != nil {
+	if err := markRepoChanged(ctx, q, repoID); err != nil {
 		return err
 	}
 	_, err := q.ExecContext(ctx,
@@ -119,7 +118,7 @@ func deleteLFSObjectByOid(ctx context.Context, q querier, repoID int64, oid stri
 // --- LFS Locks ---
 
 func createLFSLockForIdentity(ctx context.Context, q querier, repoID int64, identityID, path, refname string) error {
-	if err := provsql.MarkRepoChanged(ctx, q, repoID); err != nil {
+	if err := markRepoChanged(ctx, q, repoID); err != nil {
 		return err
 	}
 	path = sanitizePath(path)

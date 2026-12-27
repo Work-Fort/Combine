@@ -2,8 +2,6 @@ package utils
 
 import (
 	"fmt"
-	"path"
-	"strings"
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
@@ -12,18 +10,7 @@ import (
 )
 
 // SanitizeRepo returns a sanitized version of the given repository name.
-func SanitizeRepo(repo string) string {
-	repo = Sanitize(repo)
-	// We need to use an absolute path for the path to be cleaned correctly.
-	repo = strings.TrimPrefix(repo, "/")
-	repo = "/" + repo
-
-	// We're using path instead of filepath here because this is not OS dependent
-	// looking at you Windows
-	repo = path.Clean(repo)
-	repo = strings.TrimSuffix(repo, ".git")
-	return repo[1:]
-}
+func SanitizeRepo(repo string) string { return domain.CleanRepoName(Sanitize(repo)) }
 
 // Sanitize strips ANSI escape codes from the given string.
 func Sanitize(s string) string {
@@ -51,23 +38,4 @@ func ValidateUsername(username string) error {
 
 // ValidateRepo returns a *domain.InvalidRepoNameError if the given repository
 // name is invalid.
-func ValidateRepo(repo string) error {
-	if repo == "" {
-		return &domain.InvalidRepoNameError{Reason: "repo cannot be empty"}
-	}
-
-	for _, r := range repo {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' && r != '/' {
-			return &domain.InvalidRepoNameError{Reason: "repo can only contain letters, numbers, hyphens, underscores, periods, and slashes"}
-		}
-	}
-
-	// Repositories are stored in "<name>.git", so this would be inside another one.
-	for part := range strings.SplitSeq(repo, "/") {
-		if strings.HasSuffix(strings.ToLower(part), ".git") {
-			return &domain.InvalidRepoNameError{Reason: "no part of a repo name can end in .git"}
-		}
-	}
-
-	return nil
-}
+func ValidateRepo(repo string) error { return domain.ValidateRepoName(repo) }

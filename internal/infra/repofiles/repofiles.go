@@ -18,9 +18,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 const (
@@ -31,18 +28,31 @@ const (
 	markerFile = "provisioning-operation"
 )
 
+// Git is what Files needs of Git, for the bare repository at path.
+type Git struct {
+	Init    func(ctx context.Context, path, refFormat string) error
+	HasRefs func(ctx context.Context, path string) (bool, error)
+	// SetHead makes branch the default branch. It must work in a pre-receive hook.
+	SetHead func(ctx context.Context, path, branch string) error
+	// WriteHooks writes the hooks of the repository with this name in dataDir.
+	WriteHooks func(ctx context.Context, dataDir, name string) error
+}
+
 // Files implements domain.RepoFiles.
-type Files struct{ dataDir string }
+type Files struct {
+	dataDir string
+	git     Git
+}
 
 var _ domain.RepoFiles = Files{}
 
 // New returns the repositories in the directory "repos" of dataDir.
-func New(dataDir string) Files { return Files{dataDir: dataDir} }
+func New(dataDir string, git Git) Files { return Files{dataDir: dataDir, git: git} }
 
 func (f Files) reposDir() string { return filepath.Join(f.dataDir, "repos") }
 
 func (f Files) repo(name string) string {
-	return filepath.Join(f.reposDir(), filepath.FromSlash(utils.SanitizeRepo(name))+".git")
+	return filepath.Join(f.reposDir(), filepath.FromSlash(domain.CleanRepoName(name))+".git")
 }
 
 func (f Files) operation(id string) (string, error) {
@@ -65,7 +75,7 @@ func (f Files) Stage(ctx context.Context, operationID, description, refFormat st
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		if _, err := git.InitWithRefFormat(ctx, path, true, refFormat); err != nil {
+		if err := f.git.Init(ctx, path, refFormat); err != nil {
 			return err
 		}
 		for name, content := range map[string]string{"description": description, markerFile: operationID + "\n"} {
@@ -73,7 +83,7 @@ func (f Files) Stage(ctx context.Context, operationID, description, refFormat st
 				return err
 			}
 		}
-		return hooks.GenerateHooksWithPaths(ctx, f.dataDir, stagingDir+"/"+operationID+"/"+attempt)
+		return f.git.WriteHooks(ctx, f.dataDir, stagingDir+"/"+operationID+"/"+attempt)
 	}()
 	if err != nil {
 		return "", errors.Join(fmt.Errorf("prepare repository: %w", err), f.Discard(domain.StagedRepo(path)))
@@ -188,10 +198,10 @@ func (f Files) Operations() ([]string, error) {
 
 // HasRefs implements domain.RepoFiles.
 func (f Files) HasRefs(ctx context.Context, name string) (bool, error) {
-	return git.HasRefs(ctx, f.repo(name))
+	return f.git.HasRefs(ctx, f.repo(name))
 }
 
 // SetDefaultBranch implements domain.RepoFiles.
 func (f Files) SetDefaultBranch(ctx context.Context, name, branch string) error {
-	return git.SetHead(ctx, f.repo(name), branch)
+	return f.git.SetHead(ctx, f.repo(name), branch)
 }

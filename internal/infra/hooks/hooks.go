@@ -20,10 +20,6 @@ type Hooks interface {
 	PostUpdate(ctx context.Context, stdout, stderr io.Writer, repo string, args ...string)
 }
 
-// RepoIDEnv tells the hooks of a push the ID of the repository that the push
-// started with. Its name may belong to another one by the time they run.
-const RepoIDEnv = "COMBINE_REPO_ID"
-
 // PersonEnv tells the hooks of a push whether the server found that a person
 // pushes ("true"), for the merge ceiling. Unset means no.
 const PersonEnv = "COMBINE_CALLER_IS_PERSON"

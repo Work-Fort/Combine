@@ -3,7 +3,6 @@ package provisioning
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -11,13 +10,11 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // CreateWebhook adds a webhook to a repository. answer turns it into what the API
 // shows.
-func (s *Service) CreateWebhook(ctx context.Context, caller auth.Identity, req *combinev1.ProvisionRepoWebhookRequest, answer func(*domain.Webhook, []*domain.WebhookEvent) *combinev1.RepoWebhook) (*combinev1.ProvisionRepoWebhookResponse, *delegation.Error) {
+func (s *Service) CreateWebhook(ctx context.Context, caller domain.Caller, req *combinev1.ProvisionRepoWebhookRequest, answer func(*domain.Webhook, []*domain.WebhookEvent) *combinev1.RepoWebhook) (*combinev1.ProvisionRepoWebhookResponse, *delegation.Error) {
 	claim, refused := delegation.Execution(req.GetContext())
 	if refused != nil {
 		return nil, refused
@@ -49,7 +46,7 @@ func (s *Service) CreateWebhook(ctx context.Context, caller auth.Identity, req *
 			return nil, refused
 		}
 		if op == nil || !op.Done {
-			hook, events, refused := readWebhook(ctx, id, req.GetWebhook())
+			hook, events, refused := s.readWebhook(ctx, id, req.GetWebhook())
 			if refused != nil {
 				return nil, refused
 			}
@@ -66,37 +63,26 @@ func (s *Service) CreateWebhook(ctx context.Context, caller auth.Identity, req *
 }
 
 // readWebhook checks the settings like the route of the web UI.
-func readWebhook(ctx context.Context, repoID int64, req *combinev1.CreateRepoWebhookRequest) (*domain.Webhook, []int, *delegation.Error) {
+func (s *Service) readWebhook(ctx context.Context, repoID int64, req *combinev1.CreateRepoWebhookRequest) (*domain.Webhook, []int, *delegation.Error) {
 	if req.GetUrl() == "" || len(req.GetEvents()) == 0 {
 		return nil, nil, invalid("webhook.url and webhook.events are required.")
 	}
-	var events []int
-	for _, name := range req.GetEvents() {
-		ev, err := webhook.ParseEvent(name)
-		if err != nil {
-			return nil, nil, invalid("webhook.events has an unknown event.")
-		}
-		events = append(events, int(ev))
-	}
-	slices.Sort(events)
-	contentType := webhook.ContentTypeJSON
-	if req.GetContentType() == "form" {
-		contentType = webhook.ContentTypeForm
-	}
-	h := &domain.Webhook{RepoID: repoID, URL: req.GetUrl(), ContentType: int(contentType), Format: domain.WebhookFormatLegacy, Active: true}
+	h := &domain.Webhook{RepoID: repoID, URL: req.GetUrl(), Format: domain.WebhookFormatLegacy, Active: true}
 	if req.Format != nil {
 		h.Format = req.GetFormat()
 	}
 	if req.Active != nil {
 		h.Active = req.GetActive()
 	}
-	if err := webhook.ValidateFormat(h.Format, contentType); err != nil {
-		return nil, nil, invalid("webhook.format can't be used like this.")
+	events, err := s.cfg.Hooks.CheckWebhook(ctx, h, req.GetContentType(), req.GetEvents())
+	var bad *domain.InvalidWebhookError
+	if errors.As(err, &bad) {
+		return nil, nil, invalid(bad.Reason)
 	}
-	if err := webhook.ValidateWebhookURL(ctx, h.URL); err != nil {
-		return nil, nil, invalid("Combine can't send webhooks to this URL.")
+	if err != nil {
+		return nil, nil, failed(ctx, "check a webhook", err)
 	}
-	return h, slices.Compact(events), nil
+	return h, events, nil
 }
 
 // createWebhook reserves the key and creates the webhook in one transaction. It
@@ -182,7 +168,7 @@ func (s *Service) once(ctx context.Context, c *call, op *domain.ProvisioningOper
 }
 
 // DeleteWebhook removes a webhook that the same run created, if nobody changed it.
-func (s *Service) DeleteWebhook(ctx context.Context, caller auth.Identity, req *combinev1.ConditionalDeleteRepoWebhookRequest) (*combinev1.ConditionalDeleteRepoWebhookResponse, *delegation.Error) {
+func (s *Service) DeleteWebhook(ctx context.Context, caller domain.Caller, req *combinev1.ConditionalDeleteRepoWebhookRequest) (*combinev1.ConditionalDeleteRepoWebhookResponse, *delegation.Error) {
 	claim, refused := delegation.Execution(req.GetContext())
 	if refused != nil {
 		return nil, refused

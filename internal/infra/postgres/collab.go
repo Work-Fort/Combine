@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/provsql"
 )
 
 func scanCollab(row interface{ Scan(dest ...any) error }) (*domain.Collab, error) {
@@ -40,7 +39,7 @@ func getCollabByIdentityAndRepo(ctx context.Context, q querier, identityID, repo
 }
 
 func addCollabByIdentityAndRepo(ctx context.Context, q querier, identityID, repo string, level domain.AccessLevel) error {
-	if err := provsql.MarkRepoNameChanged(ctx, q, repo); err != nil {
+	if err := markRepoNameChanged(ctx, q, repo); err != nil {
 		return err
 	}
 	identityID = strings.TrimSpace(identityID)
@@ -63,7 +62,7 @@ func addCollabByIdentityAndRepo(ctx context.Context, q querier, identityID, repo
 }
 
 func removeCollabByIdentityAndRepo(ctx context.Context, q querier, identityID, repo string) error {
-	if err := provsql.MarkRepoNameChanged(ctx, q, repo); err != nil {
+	if err := markRepoNameChanged(ctx, q, repo); err != nil {
 		return err
 	}
 	_, err := q.ExecContext(ctx,

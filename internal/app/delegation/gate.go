@@ -71,15 +71,15 @@ var (
 	// DeleteRepo and DeleteWebhook undo what a run created for the same person: the
 	// replay key makes sure of that. Whoever may create here may do it.
 	CreateRepo    = Operation{Permission: policy.CapDelegateRepoCreate, Context: ExecutionContext, May: (*Grant).MayCreate}
-	DeleteRepo    = Operation{Permission: policy.CapDelegateRepoConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
-	DeleteWebhook = Operation{Permission: policy.CapDelegateWebhookConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
+	DeleteRepo    = Operation{Permission: domain.CapDelegateRepoConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
+	DeleteWebhook = Operation{Permission: domain.CapDelegateWebhookConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
 )
 
 // CreateWebhook needs webhook:admin on the repository. The person that a run
 // created the repository for doesn't have that by the usual rules, so sameRun lets
 // them add the webhooks of that very run, if they may still create here.
 func CreateWebhook(sameRun bool) Operation {
-	return Operation{Permission: policy.CapDelegateWebhookCreate, Context: ExecutionContext, May: func(g *Grant) bool {
+	return Operation{Permission: domain.CapDelegateWebhookCreate, Context: ExecutionContext, May: func(g *Grant) bool {
 		if g.ProjectID == "" || g.Target == "" {
 			return false
 		}
