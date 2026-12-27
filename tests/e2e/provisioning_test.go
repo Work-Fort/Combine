@@ -3,18 +3,68 @@ package e2e
 import (
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Work-Fort/combine-e2e/harness"
 )
+
+// importSource is a public repository on another server.
+type importSource struct {
+	url, ca string
+	// asked is closed once the content is wanted, which is sent after release.
+	asked, release chan struct{}
+	credentials    atomic.Int32
+}
+
+func startImportSource(t *testing.T) *importSource {
+	t.Helper()
+	s := &importSource{asked: make(chan struct{}), release: make(chan struct{})}
+	dir := t.TempDir()
+	bare, work := filepath.Join(dir, "source.git"), filepath.Join(dir, "work")
+	for _, args := range [][]string{
+		{"init", "-q", "--bare", "-b", "main", bare}, {"init", "-q", "-b", "main", work},
+		{"-C", work, "commit", "-q", "--allow-empty", "-m", "first"}, {"-C", work, "push", "-q", bare, "main"},
+	} {
+		if out, err := runGitE2E(t, dir, nil, args...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	serve := gitUpstreamHandler(bare, "", func(string) {})
+	var first sync.Once
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			s.credentials.Add(1)
+		}
+		if r.Method == http.MethodPost {
+			first.Do(func() { close(s.asked) })
+			select {
+			case <-s.release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		serve.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	s.url, s.ca = srv.URL+"/upstream.git", filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(s.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
 
 // Flow creates repositories for a person of a Hive team, who then makes the first
 // push over HTTP with their OIDC token, never with an SSH key. A cleanup never removes a repository that was pushed to.
@@ -32,8 +82,10 @@ func TestProvisioning(t *testing.T) {
 	hive.SetLeads("prj_1", "bot", "lead")
 	combineCert, combineKey := ca.Issue(t, "combine")
 	mtlsAddr := harness.FreePort()
+	source := startImportSource(t)
 	d := harness.StartDaemonWithEnv(t, combineBin, []string{
 		"COMBINE_BOOTSTRAP_ADMINS=root",
+		"COMBINE_UPSTREAM_ALLOWED_HOSTS=127.0.0.1", "COMBINE_UPSTREAM_ALLOW_PRIVATE=true", "COMBINE_UPSTREAM_CA_CERT=" + source.ca,
 		"COMBINE_HIVE_URL=" + hive.URL, "COMBINE_HIVE_CERT=" + combineCert,
 		"COMBINE_HIVE_KEY=" + combineKey, "COMBINE_HIVE_CA_CERT=" + ca.File,
 		"COMBINE_MTLS_ADDR=" + mtlsAddr, "COMBINE_MTLS_CERT=" + combineCert,
@@ -41,7 +93,7 @@ func TestProvisioning(t *testing.T) {
 	})
 	root := d.APIClient(t, "root")
 	grants := ""
-	for _, op := range []string{"repo-preview", "repo-create", "webhook-create", "repo-conditional-delete", "webhook-conditional-delete"} {
+	for _, op := range []string{"repo-preview", "repo-create", "webhook-create", "repo-conditional-delete", "webhook-conditional-delete", "import-start", "import-status"} {
 		grants += fmt.Sprintf(`{"permission": "combine:delegate:%s", "scope": {"team": "tm_eng"}},`, op)
 	}
 	if got := status(t, root, "PUT", "/api/v1/policy", json.RawMessage(`{"combine": [
@@ -298,6 +350,47 @@ func TestProvisioning(t *testing.T) {
 			}
 		}
 		t.Logf("%d of 6 pushes were first", kept)
+	})
+	t.Run("an import goes on after a restart", func(t *testing.T) {
+		_, preview := call("/preview", map[string]any{
+			"name": "imported", "project_id": "prj_1", "requested_audience": "AUDIENCE_SCOPE_TEAM", "merge_policy": "MERGE_POLICY_LEAD_APPROVES", "public_url": source.url,
+		})
+		audience, _ := preview["audience"].(map[string]any)
+		if info, _ := preview["source"].(map[string]any); info["default_branch"] != "main" || preview["blocked_reasons"] != nil {
+			t.Errorf("preview = %v", preview)
+		}
+		code, got := call("/imports", map[string]any{
+			"idempotency_key": "k-imported", "public_url": source.url, "name": "imported", "project_id": "prj_1", "merge_policy": "MERGE_POLICY_LEAD_APPROVES",
+			"requested_audience": "AUDIENCE_SCOPE_TEAM", "expected_audience_digest": audience["digest"],
+		})
+		op, _ := got["operation"].(map[string]any)
+		if code != 202 || op["state"] != "IMPORT_STATE_RUNNING" {
+			t.Fatalf("start = %d %v", code, got)
+		}
+		select {
+		case <-source.asked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("nothing was fetched")
+		}
+		d.Restart(t)
+		close(source.release)
+		id := fmt.Sprint(op["operation_id"])
+		for end := time.Now().Add(60 * time.Second); op["state"] != "IMPORT_STATE_PUBLISHED"; time.Sleep(200 * time.Millisecond) {
+			if code, got = call("/imports/"+id+"/status", map[string]any{"operation_id": id}); time.Now().After(end) || code != 200 {
+				t.Fatalf("status = %d %v", code, got)
+			}
+			op, _ = got["operation"].(map[string]any)
+		}
+		if out, err := runGitE2E(t, t.TempDir(), nil, append(slices.Clone(person.args), "clone", person.url+"imported.git", "x")...); err != nil {
+			t.Errorf("clone: %v %s", err, out)
+		}
+		// Nobody has the right to a first push into what was imported.
+		if push(person, "imported", "HEAD:refs/heads/main") {
+			t.Error("pushed to the main branch")
+		}
+		if auth := source.credentials.Load(); auth != 0 {
+			t.Errorf("%d requests to the source had a credential", auth)
+		}
 	})
 	t.Run("the person left the team", func(t *testing.T) {
 		create("left", "k-left")

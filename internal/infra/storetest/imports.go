@@ -35,8 +35,12 @@ func Imports(t *testing.T, s domain.Store) {
 			t.Fatalf("%s: %v", what, err)
 		}
 		for _, times := range [][2]*time.Time{
-			{&got.LeaseUntil, &want.LeaseUntil}, {&got.CreatedAt, &want.CreatedAt}, {&got.UpdatedAt, &want.UpdatedAt},
-			{&got.FetchedAt, &want.FetchedAt}, {&got.StagedUntil, &want.StagedUntil}, {&got.DisposedAt, &want.DisposedAt},
+			{&got.LeaseUntil, &want.LeaseUntil},
+			{&got.CreatedAt, &want.CreatedAt},
+			{&got.UpdatedAt, &want.UpdatedAt},
+			{&got.FetchedAt, &want.FetchedAt},
+			{&got.StagedUntil, &want.StagedUntil},
+			{&got.DisposedAt, &want.DisposedAt},
 		} {
 			if !times[0].Equal(*times[1]) || times[0].IsZero() != times[1].IsZero() {
 				t.Errorf("%s: time = %s, want %s", what, times[0], times[1])

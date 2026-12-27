@@ -96,12 +96,25 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 	return e
 }
 
+// opening is held while a store opens, because the migrations have global state.
+var opening sync.Mutex
+
+func openImportStore(t *testing.T, dir string) domain.Store {
+	t.Helper()
+	opening.Lock()
+	defer opening.Unlock()
+	if dir == "" {
+		return openTestStore(t)
+	}
+	return openFileStore(t, dir)
+}
+
 func newImports(t *testing.T, o importOptions) *importEnv {
 	t.Helper()
 	if o.src == nil {
 		o.src = gitsource.New(t)
 	}
-	e := startImports(t, openTestStore(t), t.TempDir(), o)
+	e := startImports(t, openImportStore(t, ""), t.TempDir(), o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	return e
@@ -286,6 +299,7 @@ var importVectors = map[string]struct {
 // The references of the vectors stand for a public address, which is all that this
 // version imports.
 func TestImportContractVectors(t *testing.T) {
+	t.Parallel()
 	for id, v := range importVectors {
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
@@ -776,6 +790,7 @@ func (s sourceSteps) Fetch(ctx context.Context, a domain.SourceAccess, url strin
 // A server that is cut off leaves what is on the disk at that moment. The next one
 // starts on a copy of it and goes on.
 func TestImportCrash(t *testing.T) {
+	t.Parallel()
 	src := gitsource.New(t)
 	dir := t.TempDir()
 	var mu sync.Mutex
@@ -795,7 +810,7 @@ func TestImportCrash(t *testing.T) {
 		src: src, files: func(f domain.ImportFiles) domain.ImportFiles { return importSteps{f, at} },
 		source: func(s domain.PublicSource) domain.PublicSource { return sourceSteps{s, at} },
 	}
-	e := startImports(t, openFileStore(t, dir), dir, o)
+	e := startImports(t, openImportStore(t, dir), dir, o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	ids := map[string]string{"publish": e.start()}
@@ -805,7 +820,7 @@ func TestImportCrash(t *testing.T) {
 	mu.Lock()
 	ending, dir = "cancel", t.TempDir()
 	mu.Unlock()
-	e = startImports(t, openFileStore(t, dir), dir, o)
+	e = startImports(t, openImportStore(t, dir), dir, o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	ids["cancel"], _ = e.waiting()
@@ -834,7 +849,7 @@ func TestImportCrash(t *testing.T) {
 			id := ids[ending]
 			var fetches atomic.Int32
 			// The lease of the server that is gone has run out.
-			next := startImports(t, openFileStore(t, dir), dir, importOptions{src: src, later: time.Minute, source: func(s domain.PublicSource) domain.PublicSource {
+			next := startImports(t, openImportStore(t, dir), dir, importOptions{src: src, later: time.Minute, source: func(s domain.PublicSource) domain.PublicSource {
 				return sourceSteps{s, func(string) error { fetches.Add(1); return nil }}
 			}})
 			if err := next.service.Recover(t.Context()); err != nil {
@@ -917,6 +932,7 @@ func TestImportLease(t *testing.T) {
 
 // Publishing, cancel, withdrawal and expiry exclude each other.
 func TestImportEndingsRace(t *testing.T) {
+	t.Parallel()
 	type ending struct {
 		name string
 		do   func(e *importEnv, id, digest string)
