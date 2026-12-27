@@ -161,6 +161,32 @@ func TestProjectTeamAccess(t *testing.T) {
 
 	check("at first", "bot", bot, true)
 	check("at first", "other", other, false)
+
+	// A team rule that also covers the default branch stops at the merge policy.
+	save(`{"combine": [{"repo": "self", "principals": ["*"], "capabilities": ["repo:read", "repo:write"]}]}`, "2")
+	push := func(when, ref string, want bool) {
+		t.Helper()
+		for transport, x := range map[string]struct {
+			env []string
+			url string
+		}{
+			"https": {bot.https, "https://" + mtlsAddr + "/app.git"},
+			"ssh":   {bot.ssh, "ssh://127.0.0.1:" + sshPort(d.SSHAddr) + "/app.git"},
+		} {
+			// A commit of its own, so that there is something to push.
+			harness.GitAddCommit(t, dir, transport+".txt", when+"\n", when+" "+transport)
+			if got := tryGit(t, dir, x.env, "push", x.url, "HEAD:"+ref); got != want {
+				t.Errorf("%s: bot pushes %s over %s: %v, want %v", when, ref, transport, got, want)
+			}
+		}
+	}
+	push("without a merge policy", "refs/heads/main", true)
+	if _, err := db.Exec(t.Context(), `UPDATE repos SET merge_ceiling = 2, merge_ceiling_revision = 1 WHERE name = 'app'`); err != nil {
+		t.Fatal(err)
+	}
+	push("human only", "refs/heads/main", false)
+	push("human only, a branch", "refs/heads/feat/human", true)
+	save(string(doc), "3")
 	hive.SetProjects("eng")
 	hive.SetProjects("ops", "prj_1")
 	synced()

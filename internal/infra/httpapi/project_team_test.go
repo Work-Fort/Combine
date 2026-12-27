@@ -3,6 +3,7 @@ package web
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -71,4 +73,46 @@ func TestProjectTeamAPI(t *testing.T) {
 	expect(200, "root", "POST", "/policy/shared/eval", `{"principal":"robot","permission":"combine:repo:read","resource":{"repo":"org/app"}}`, `"allowed":true`)
 	expect(200, "root", "POST", "/policy/shared/eval", `{"principal":"robot","permission":"combine:repo:read","resource":{"repo":"org/free"}}`, `"no_grant"`)
 	expect(200, "root", "POST", "/policy/check", `{"subject":"robot","kind":"agent","capability":"repo:read","repo":"org/app"}`, `"allowed":true`)
+}
+
+// Even a team rule with every right doesn't get a member past the merge policy.
+func TestProjectTeamMergePolicy(t *testing.T) {
+	e := newMergePolicyEnv(t, true)
+	e.router = newPolicyRouter(t, e.st, policy.Bootstrap{Admins: []string{"root"}, HiveTeams: true, RepoDir: filepath.Dir(e.path)},
+		backend.BackendConfig{Forge: e.forge, UpstreamAllowPrivate: true, RepoDir: filepath.Dir(e.path), GitRefFormat: git.RefFormatFiles}, log.New(io.Discard))
+	members := []domain.TeamMember{{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "robot"}}}
+	if err := e.st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{{ID: "t1", Slug: "eng", Members: members, Projects: []domain.TeamProject{{ID: "prj_1"}}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.want(200, "root", "PUT", "/policy", `{"combine": [{"repo": "self", "principals": ["*"], "capabilities": ["*"]}]}`)
+	main, head := e.git(e.path, "rev-parse", "main"), e.git(e.path, "rev-parse", "feature")
+	merge := func(number string) (string, string) {
+		return "/repos/orbit/pulls/" + number + "/merge", `{"merge_method":"merge","expected_head_sha":"` + head + `"}`
+	}
+	path, body := merge("1")
+	e.want(403, "robot", "POST", path, body) // no project yet
+	if err := e.st.SetRepoProject(t.Context(), e.repo.ID, "prj_1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetMergeCeiling(t.Context(), domain.MergeCeilingChange{RepoID: e.repo.ID, Ceiling: domain.MergeCeilingHuman, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if resp := e.want(200, "robot", "GET", "/repos/orbit", ""); !strings.Contains(resp, `"id":"102"`) || !strings.Contains(resp, `"project_id":"prj_1"`) ||
+		!strings.Contains(resp, `"merge_policy":"MERGE_POLICY_HUMAN_ONLY","merge_policy_revision":1`) {
+		t.Errorf("repository = %s", resp)
+	}
+	e.want(200, "robot", "POST", path, body) // not into the main branch: the team has the right
+	path, body = merge("7")
+	for path, body := range map[string]string{
+		path:                                 body,
+		"/repos/orbit/upstream/prs/42/merge": `{"head_sha":"` + vectorSHA + `"}`,
+		"/repos/orbit/upstream/publish":      `{"branch":"main"}`,
+	} {
+		if resp := e.want(403, "robot", "POST", path, body); !strings.Contains(resp, `"code":"merge_policy_denied"`) {
+			t.Errorf("%s: refused for another reason: %s", path, resp)
+		}
+	}
+	e.want(403, "robot", "PUT", mergePolicyPath, `{"merge_policy":"MERGE_POLICY_LEAD_APPROVES","expected_revision":"1"}`)
+	e.wantNothingMerged(main)
 }

@@ -843,6 +843,8 @@ members of each team the usual rights on their projects. It is also in
 ```
 
 - Members can't merge, push to the default branch or change settings on GitHub.
+- [Who may merge](#who-may-merge) comes first: a member can't get past it, even with
+  a rule that gives more.
 - Access follows the project: when it moves to another team, that team has the
   access and the previous one doesn't. A project that is unknown, deleted or listed
   by several teams gives nothing, and neither does a copy of the teams older than

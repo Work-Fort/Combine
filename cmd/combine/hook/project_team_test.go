@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -8,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
@@ -110,6 +114,33 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 	if push("bot", "org/app", feat) || push("other", "org/app", feat) {
 		t.Error("access through a deleted project")
 	}
+
+	// The merge policy also covers main, which syncs with the upstream here. The
+	// team rule allows it, because the default branch is trunk.
+	teams(time.Minute, "eng")
+	app, err := st.GetRepoByName(ctx, "org/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.UpstreamURL = "https://git.example.test/a/b"
+	if err := st.UpdateRepo(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMergeCeiling(ctx, domain.MergeCeilingChange{RepoID: app.ID, Ceiling: domain.MergeCeilingHuman, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	be := backend.New(ctx, st, backend.BackendConfig{DataDir: cfg.DataPath, RepoDir: filepath.Join(cfg.DataPath, "repos")}, log.New(io.Discard))
+	t.Setenv(hooks.PersonEnv, "false")
+	for ref, want := range map[string]bool{feat: true, "refs/heads/main": false} {
+		if !push("bot", "org/app", ref) {
+			t.Errorf("the team rule refuses %s", ref)
+		}
+		err := enforceMergeCeiling(ctx, be, "org/app", []hooks.HookArg{{RefName: ref}}, io.Discard)
+		if (err == nil) != want || err != nil && !errors.Is(err, domain.ErrMergeCeiling) {
+			t.Errorf("the merge policy on %s: %v, want allowed %v", ref, err, want)
+		}
+	}
+
 	teams(48*time.Hour, "eng")
 	if push("bot", "org/app", feat) {
 		t.Error("access through an old copy of the teams")
