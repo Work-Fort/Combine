@@ -139,8 +139,13 @@ type grantEnv struct {
 
 func newGrantEnv(t *testing.T) *grantEnv {
 	t.Helper()
+	return newGrantEnvOn(t, openTestStore(t))
+}
+
+func newGrantEnvOn(t *testing.T, st domain.Store) *grantEnv {
+	t.Helper()
 	g := newGrantWorld(t, "https://git.example.test")
-	e := &grantEnv{startProvisioningServer(t, openTestStore(t), t.TempDir(), nil, backend.BackendConfig{}, nil, g.connect(t)), g}
+	e := &grantEnv{startProvisioningServer(t, st, t.TempDir(), nil, backend.BackendConfig{}, nil, g.connect(t)), g}
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	t.Cleanup(func() { e.wantNoToken() })
@@ -752,6 +757,32 @@ func TestUseForgeGrant(t *testing.T) {
 	})
 }
 
+// The locks and transactions of a whole life, on each database.
+func TestForgeGrantLife(t *testing.T) {
+	eachStore(t, func(t *testing.T, st domain.Store) {
+		e := newGrantEnvOn(t, st)
+		u := e.bound(actPush, actSync)
+		work, refused := e.people.Enqueue(t.Context(), u, nil)
+		if refused != nil {
+			t.Fatal(refused)
+		}
+		u.Work = work
+		if refused := e.people.Run(t.Context(), u, func(context.Context, *grants.Access) error { return nil }); refused != nil {
+			t.Fatal(refused)
+		}
+		e.people.Check(t.Context())
+		if g := e.stored(u.Grant); g.State != domain.GrantActive {
+			t.Errorf("grant = %+v", g)
+		}
+		if _, refused := e.people.Narrow(t.Context(), u.Grant, []domain.ForgeGrantAction{domain.GrantSync}, "test"); refused != nil {
+			t.Error(refused)
+		}
+		req := &combinev1.RevokeForgeGrantRequest{IdempotencyKey: "k-end"}
+		answered[combinev1.RevokeForgeGrantResponse](t, e.postAs("person-1", "/forge-grants/"+u.Grant+"/revoke", req), 200)
+		e.wantEnded(u.Grant, domain.GrantRevoked)
+	})
+}
+
 func TestForgeGrantCheck(t *testing.T) {
 	e := newGrantEnv(t)
 	u := e.bound(actPush)
@@ -911,6 +942,12 @@ func TestSyncWithForgeGrant(t *testing.T) {
 		}
 		if _, err := e.be.ForgeLive(t.Context(), "orbit"); !errors.Is(err, domain.ErrGrantNeeded) {
 			t.Errorf("forge: %v", err)
+		}
+		other, on := e.src.URL+"/acme/other.git", true
+		for _, req := range []backend.UpdateUpstreamRequest{{UpstreamURL: &other}, {UpstreamEvents: &on}} {
+			if _, err := e.be.UpdateRepoUpstream(t.Context(), "orbit", req); !errors.Is(err, domain.ErrGrantNeeded) {
+				t.Errorf("update: %v", err)
+			}
 		}
 	})
 	t.Run("the person leaves while it runs", func(t *testing.T) {

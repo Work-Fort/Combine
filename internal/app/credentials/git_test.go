@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/credgit"
 )
 
 func execSelf(t *testing.T, env ...string) *exec.Cmd {
@@ -149,6 +150,23 @@ func TestGit(t *testing.T) {
 			return out
 		}}
 	}
+	// A hosted repository is known by its name.
+	byName := call("ls-remote", "--heads", "URL")
+	byName.Dir, byName.Repo = "", "team/app"
+	hosted := credgit.Git{Helper: []string{os.Args[0], "git-credential-helper"}, RepoDir: func(name string) string {
+		if name != "team/app" {
+			t.Errorf("repository = %q", name)
+		}
+		return dst
+	}}
+	if out, err := hosted.RunWithToken(t.Context(), f.URL, repo, domain.NewForgeToken(forgeUser, marker), byName); err != nil || !strings.Contains(out, "refs/heads/") {
+		t.Errorf("by name: %q, %v", out, err)
+	}
+	hosted.RepoDir = nil
+	if _, err := hosted.RunWithToken(t.Context(), f.URL, repo, domain.NewForgeToken(forgeUser, marker), byName); err == nil {
+		t.Error("a name without directories works")
+	}
+
 	var output strings.Builder
 
 	out, err := w.s.Git(t.Context(), request(c, "sync"), call("ls-remote", "URL"))
