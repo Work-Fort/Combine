@@ -308,6 +308,7 @@ func TestUIHealthNamesContracts(t *testing.T) {
 	want := map[string]string{
 		"workfort.combine.v1.web-bundle": "/api/v1/bundles",
 		"workfort.policy.v1":             "/api/v1/policy/shared",
+		"workfort.common.v1.delegation":  "/api/v1/provisioning",
 	}
 	if !maps.Equal(m.GetCapabilityBasePaths(), want) || !slices.Equal(slices.Sorted(slices.Values(m.GetCapabilities())), slices.Sorted(maps.Keys(want))) {
 		t.Errorf("manifest = %v", &m)

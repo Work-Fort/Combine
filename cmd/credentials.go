@@ -17,9 +17,9 @@ import (
 
 const credentialHelperCommand = "git-credential-helper"
 
-// startCredentials starts the storage of forge credentials and returns what
-// stops it. No route accepts a token yet.
-func startCredentials(ctx context.Context, cfg *config.Config, store domain.Store, checks *health.Registry, logger *log.Logger) func() {
+// startCredentials starts the storage of forge credentials and returns it
+// with what stops it.
+func startCredentials(ctx context.Context, cfg *config.Config, store domain.Store, checks *health.Registry, logger *log.Logger) (*credentials.Service, func()) {
 	exe, err := os.Executable()
 	if err != nil {
 		logger.Warn("the path of combine is unknown, so git can't use forge credentials", "err", err)
@@ -54,7 +54,7 @@ func startCredentials(ctx context.Context, cfg *config.Config, store domain.Stor
 		defer close(stopped)
 		s.Run(runCtx)
 	}()
-	return func() {
+	return s, func() {
 		cancel()
 		<-stopped
 		if err := s.Close(); err != nil {

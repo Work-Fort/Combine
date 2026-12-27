@@ -64,6 +64,7 @@ type provisioningEnv struct {
 	dir     string
 	files   domain.RepoFiles
 	service *provisioning.Service
+	logger  *log.Logger
 	// next replaces teams in the next refresh, and refreshes counts them.
 	next      []domain.Team
 	refreshes int
@@ -105,14 +106,17 @@ func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(d
 // startProvisioningServer is startProvisioningEnv with other backend settings and,
 // if imports is set, with imports.
 func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap func(domain.RepoFiles) domain.RepoFiles, bc backend.BackendConfig,
-	imports func(*backend.Backend, domain.ImportFiles) *provisioning.Imports,
+	imports func(*backend.Backend, domain.ImportFiles) *provisioning.Imports, logs ...io.Writer,
 ) *provisioningEnv {
 	t.Helper()
+	logger := log.New(io.MultiWriter(logs...)) // without any, nowhere
+	logger.SetLevel(log.DebugLevel)
 	bc.Ports = testports.New(dir)
 	e := &provisioningEnv{t: t, st: st, dir: dir}
 	cfg := config.DefaultConfig()
-	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, bc, log.New(io.Discard))
+	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, bc, logger)
 	cfg.DataPath = dir
+	e.logger = logger
 	e.gate = delegation.NewGate(delegation.Config{
 		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer,
 		Refresh: func(context.Context) error {

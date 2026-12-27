@@ -301,7 +301,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	healthChecks := health.NewRegistry()
 	ctx = health.WithContext(ctx, healthChecks)
 
-	stopCredentials := startCredentials(ctx, cfg, store, healthChecks, logger.WithPrefix("credentials"))
+	creds, stopCredentials := startCredentials(ctx, cfg, store, healthChecks, logger.WithPrefix("credentials"))
 	defer stopCredentials()
 
 	if cfg.AppStateEnabled {
@@ -335,7 +335,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	ctx = delegation.WithContext(ctx, gate)
 	files := repoFiles(cfg)
 	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhooks(cfg, store), Forget: be.Forget,
+		Gate: gate, Store: store, Files: files, Imports: imports(files, be, creds), Hooks: webhooks(cfg, store), Forget: be.Forget,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
 		},

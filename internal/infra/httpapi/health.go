@@ -86,8 +86,10 @@ func registerUIRoutes(router *mux.Router, fsys fs.FS, ver string) {
 		Version: &ver,
 		Status:  &status,
 
-		Capabilities:        []string{bundleContract, sharedPolicyContract},
-		CapabilityBasePaths: map[string]string{bundleContract: bundleBasePath, sharedPolicyContract: sharedPolicyBasePath},
+		Capabilities: []string{bundleContract, sharedPolicyContract, delegationContract},
+		CapabilityBasePaths: map[string]string{
+			bundleContract: bundleBasePath, sharedPolicyContract: sharedPolicyBasePath, delegationContract: delegationBasePath,
+		},
 	}
 	if hasRemoteEntry {
 		status, code = "ok", http.StatusOK

@@ -128,11 +128,22 @@ func (f *Forge) GetRepo(ctx context.Context, ref domain.ForgeRepoRef) (*domain.F
 	if err != nil {
 		return nil, err
 	}
-	info := &domain.ForgeRepoInfo{ID: "fake:" + ref.String(), Ref: ref, Visibility: domain.ForgePublic}
+	info := &domain.ForgeRepoInfo{ID: "fake:" + ref.String(), Ref: ref, Visibility: domain.ForgePublic, CanPush: !f.hideBypass}
 	if st.settings.DefaultBranch != nil {
 		info.DefaultBranch = *st.settings.DefaultBranch
 	}
 	return info, nil
+}
+
+// GetAccount implements domain.Forge.
+func (f *Forge) GetAccount(ctx context.Context, _ domain.ForgeRepoRef) (*domain.ForgeAccount, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &domain.ForgeAccount{ID: "fake:account", Login: "fake-user"}, nil
 }
 
 // GetRepoSettings implements domain.Forge.

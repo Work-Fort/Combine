@@ -1,6 +1,7 @@
 // Package publicgit reads Git repositories of other servers without any
 // credential, for imports. It has no way to get one: it takes nothing of the
-// server's Git configuration and environment, and knows no tokens or keys.
+// server's Git configuration and environment, and knows no tokens or keys. For a
+// source that needs one it only prepares the Git command, and its caller runs it.
 package publicgit
 
 import (
@@ -47,7 +48,10 @@ type Source struct {
 	NewTransport func(env domain.ForgeEnv) http.RoundTripper
 }
 
-var _ domain.PublicSource = Source{}
+var (
+	_ domain.PublicSource   = Source{}
+	_ domain.SignedInSource = Source{}
+)
 
 func notPublic(format string, args ...any) error {
 	return fmt.Errorf("%w: %w", domain.ErrSourceNotPublic, fmt.Errorf(format, args...))
@@ -165,6 +169,15 @@ var refused = regexp.MustCompile(`(?i)authentication failed|could not read (user
 
 // Fetch implements domain.PublicSource.
 func (s Source) Fetch(ctx context.Context, access domain.SourceAccess, rawURL string, staged domain.StagedRepo, maxBytes int64, progress func(int64)) error {
+	return s.FetchWith(ctx, access, rawURL, staged, maxBytes, progress, func(ctx context.Context, call domain.ForgeGitCall) error {
+		return runAnonymous(ctx, rawURL, call)
+	})
+}
+
+// FetchWith implements domain.SignedInSource.
+func (s Source) FetchWith(ctx context.Context, access domain.SourceAccess, rawURL string, staged domain.StagedRepo, maxBytes int64, progress func(int64),
+	run func(context.Context, domain.ForgeGitCall) error,
+) error {
 	network, err := access.Check(ctx, rawURL)
 	if err != nil {
 		return notPublic("refused address: %w", err)
@@ -177,28 +190,7 @@ func (s Source) Fetch(ctx context.Context, access domain.SourceAccess, rawURL st
 	if err != nil {
 		return err
 	}
-	// Nothing of the server's environment, which can have helpers, trace settings and
-	// the server's own secrets. No home, so no .netrc either.
-	env, err := network.GitEnv([]string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=/nonexistent",
-		"LC_ALL=C",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_SYSTEM=/dev/null",
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_TERMINAL_PROMPT=0",
-	}, rawURL)
-	if err != nil {
-		return err
-	}
-	if proxy != nil && !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "https_proxy=") }) {
-		env = append(env, "https_proxy="+proxy.String())
-	}
-
 	settings := []string{
-		"credential.helper=",
-		"credential.interactive=false",
-		"core.askPass=",
 		"core.hooksPath=/dev/null",
 		"core.fsmonitor=false",
 		// This also stops http-alternates, which name other servers.
@@ -221,17 +213,77 @@ func (s Source) Fetch(ctx context.Context, access domain.SourceAccess, rawURL st
 			settings = append(settings, "http.curloptResolve="+pin)
 		}
 	}
-	args := []string{"--git-dir", string(staged)}
-	for _, kv := range settings {
-		args = append(args, "-c", kv)
+	call := domain.ForgeGitCall{
+		Dir: string(staged),
+		Args: func(address string) []string {
+			args := []string{"--git-dir", string(staged)}
+			for _, kv := range settings {
+				args = append(args, "-c", kv)
+			}
+			return append(args, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules",
+				"--end-of-options", address, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+		},
+		Network: func(env []string, address string) ([]string, error) {
+			env, err := network.GitEnv(env, address)
+			if err == nil && proxy != nil && !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "https_proxy=") }) {
+				env = append(env, "https_proxy="+proxy.String())
+			}
+			return env, err
+		},
 	}
-	args = append(args, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules",
-		"--end-of-options", rawURL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
+	measured := make(chan struct{})
+	go func() {
+		defer close(measured)
+		watchSize(ctx, string(staged), maxBytes, progress, func() { stop(domain.ErrSourceTooLarge) })
+	}()
+	err = run(ctx, call)
+	cause := context.Cause(ctx)
+	stop(nil)
+	<-measured
+	if cause != nil {
+		return cause
+	}
+	if err != nil {
+		if text := network.Redact(err.Error()); refused.MatchString(text) {
+			return notPublic("%s", text)
+		} else if text != err.Error() {
+			return errors.New(text) // without the original, which has more
+		}
+		return err
+	}
+	size, err := diskSize(string(staged))
+	if err != nil {
+		return err
+	}
+	progress(size)
+	if size > maxBytes {
+		return domain.ErrSourceTooLarge
+	}
+	return nil
+}
+
+// runAnonymous runs git without any credential.
+func runAnonymous(ctx context.Context, rawURL string, call domain.ForgeGitCall) error {
+	// Nothing of the server's environment, which can have helpers, trace settings and
+	// the server's own secrets. No home, so no .netrc either.
+	env, err := call.Network([]string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=/nonexistent",
+		"LC_ALL=C",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_TERMINAL_PROMPT=0",
+	}, rawURL)
+	if err != nil {
+		return err
+	}
+	args := append([]string{"-c", "credential.helper=", "-c", "credential.interactive=false", "-c", "core.askPass="}, call.Args(rawURL)...)
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir, cmd.Env = string(staged), env
+	cmd.Dir, cmd.Env = call.Dir, env
 	stderr := &limited{max: maxGitError}
 	cmd.Stderr = stderr
 	// Git's own children must end with it, and git with this server.
@@ -244,33 +296,10 @@ func (s Source) Fetch(ctx context.Context, access domain.SourceAccess, rawURL st
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start git: %w", err)
 	}
-	measured := make(chan struct{})
-	go func() {
-		defer close(measured)
-		watchSize(ctx, string(staged), maxBytes, progress, func() { stop(domain.ErrSourceTooLarge) })
-	}()
 	err = cmd.Wait()
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // nothing of it may go on
-	cause := context.Cause(ctx)
-	stop(nil)
-	<-measured
-	if cause != nil {
-		return cause
-	}
 	if err != nil {
-		text := network.Redact(strings.TrimSpace(stderr.String()))
-		if refused.MatchString(text) {
-			return notPublic("git: %s", text)
-		}
-		return fmt.Errorf("git fetch: %w: %s", err, text)
-	}
-	size, err := diskSize(string(staged))
-	if err != nil {
-		return err
-	}
-	progress(size)
-	if size > maxBytes {
-		return domain.ErrSourceTooLarge
+		return fmt.Errorf("git fetch: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }

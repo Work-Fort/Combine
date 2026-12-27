@@ -305,8 +305,8 @@ combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,K
 
 Combine can keep a GitHub token that a person gives it: briefly to import a
 private repository, or longer as a grant for one. The tokens are encrypted in the
-database (AES-256-GCM). The key is in a file outside of it. No route accepts such a
-token yet; this is the storage for them. The server's own
+database (AES-256-GCM). The key is in a file outside of it. For now people can give one
+to [import a private repository](#private-repositories). The server's own
 [GitHub tokens](#github-tokens) are separate and never stand in for a person's.
 
 | Setting | What |
@@ -1021,22 +1021,24 @@ who would see the new repository, and what stands in the way (`blocked_reasons`)
   don't change it.
 - For a `public_url` it reads the refs of the source like an import does, and answers
   with the default branch and, if the source is on a known forge, its ID there.
-- Import references, forks and grants for other forges are blocked for now.
+- For an `import_ref` it answers with what Combine verified when the person made it. It
+  doesn't use the reference up.
+- Forks and grants for other forges are blocked for now.
 
 #### Imports in the background
 
 | Call | Does |
 |---|---|
-| `POST /api/v1/provisioning/imports` | Starts an import of a public repository and answers `202` with an `operation_id` |
+| `POST /api/v1/provisioning/imports` | Starts an import and answers `202` with an `operation_id` |
 | `POST /api/v1/provisioning/imports/{id}/status` | Shows the import as it is now |
 | `POST /api/v1/provisioning/imports/{id}/cancel` | Stops it. A repository that is published already stays, and is in `retained`. |
 | `POST /api/v1/provisioning/imports/{id}/resume` | Publishes an import that waits, to the audience confirmed now, without a second fetch |
 
-- **The source** is a `public_url`: HTTPS, without credentials or parameters, on a host
+- **The source** is an `import_ref` for a [private repository](#private-repositories), or
+  a `public_url`: HTTPS, without credentials or parameters, on a host
   of `--upstream-allowed-hosts`. Combine reads it without any token or key, and checks
   each redirect like the address itself. What can't be read that way is
-  `SOURCE_NOT_PUBLIC`. `import_ref`, `contribution` and `forge_grant_id` are refused
-  for now.
+  `SOURCE_NOT_PUBLIC`. `contribution` and `forge_grant_id` are refused for now.
 - **The content** is all branches and tags. LFS objects and submodules are not
   fetched, because their addresses come from the content: a repository with LFS files
   arrives with their pointers alone.
@@ -1049,6 +1051,32 @@ who would see the new repository, and what stands in the way (`blocked_reasons`)
 - **A replacement** for the same step can start once `staged_disposed_at` is set, which
   means that nothing of the earlier import is left.
 - An imported repository counts as used, so `conditional-delete` never removes it.
+
+##### Private repositories
+
+Whoever can read a repository on GitHub and may create one at the destination can import
+it. The person gives Combine their token directly, signed in as themselves. The service
+only gets the `import_ref`.
+
+| Call | Does |
+|---|---|
+| `POST /api/v1/import-sources` | Takes `source_url`, `token` and `team_id`, checks what the token can read, and answers `201` with an `import_ref` |
+| `DELETE /api/v1/import-sources/{import_ref}` | Deletes the token, and cancels an import with it that runs or waits. What is published stays. |
+
+- It needs the key and the mark of [Forge tokens that people give](#forge-tokens-that-people-give).
+  Without them the calls answer `UNAVAILABLE` and say why, and nothing is stored.
+- The token goes only to the configured forge, never to a redirect elsewhere. Combine
+  deletes it as soon as the fetch ends. The server's own tokens are never used.
+- A reference is for one person, forge account, repository and team, for one import, and
+  has to be used within an hour. Every other use gets the same `IMPORT_REF_INVALID`.
+- Repeating the start with the same key gives the import also when the reference is spent.
+- If Combine crashes during the fetch, the token is deleted and the import fails. It then
+  needs a new reference. After an orderly restart the fetch starts again.
+- If the repository was renamed or replaced since the person made the reference, or the
+  token was revoked, the import fails with `UNAVAILABLE`.
+- An import gives no right to push back.
+
+##### Limits
 
 Over a limit, an import fails with `LIMIT_EXCEEDED`:
 

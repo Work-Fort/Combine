@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/credentials"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -28,11 +29,13 @@ func repoFiles(cfg *config.Config) domain.ImportFiles {
 }
 
 // imports connects what imports in the background need. It has no way to a token or
-// key of this server.
-func imports(files domain.ImportFiles, be *backend.Backend) *provisioning.Imports {
+// key of this server, only to those that people gave in creds.
+func imports(files domain.ImportFiles, be *backend.Backend, creds *credentials.Service) *provisioning.Imports {
+	source := publicgit.Source{NewTransport: outbound.NewTransport}
 	return &provisioning.Imports{
-		Files: files, Source: publicgit.Source{NewTransport: outbound.NewTransport}, Access: be.PublicSourceAccess(),
+		Files: files, Source: source, Access: be.PublicSourceAccess(),
 		Limits: be.Settings().ImportLimits, Forge: be.PublicForgeRepo,
+		Private: &provisioning.PrivateSources{Credentials: creds, Forge: be.PersonalForge, Source: source},
 	}
 }
 
