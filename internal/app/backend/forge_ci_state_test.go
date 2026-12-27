@@ -136,3 +136,15 @@ func TestForgeCIStatesRefreshAgainOnChange(t *testing.T) {
 		t.Errorf("forge asked %d times, want 2", n)
 	}
 }
+
+// A commit status "error" arrives from the forge adapter as "failure".
+func TestSummarizeChecks(t *testing.T) {
+	res := &ForgeChecksResult{}
+	for _, state := range []string{"startup_failure", "failure", "success", "pending", "skipped"} {
+		res.Checks = append(res.Checks, domain.ForgeCheck{State: state})
+	}
+	summarizeChecks(res)
+	if want := (ForgeCheckSummary{Total: 5, Passed: 1, Failed: 2, Pending: 1, Other: 1}); res.Summary != want {
+		t.Errorf("summary = %+v, want %+v", res.Summary, want)
+	}
+}

@@ -128,7 +128,7 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={c().checks} keyed={(x: ForgeCheck) => x.check_id}>
+                    <For each={c().checks} keyed={(x: ForgeCheck) => x.check_id || `run-${x.run_id}`}>
                       {(item) => (
                         <tr>
                           <td>

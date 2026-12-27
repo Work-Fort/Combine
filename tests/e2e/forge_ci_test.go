@@ -61,6 +61,10 @@ func TestForgeCI(t *testing.T) {
 			_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[
 				{"id":1,"name":"lint","status":"completed","conclusion":"success","html_url":"https://github.com/acme/app/actions/runs/900/job/1","app":{"slug":"github-actions"}},
 				{"id":2,"name":"test","status":"completed","conclusion":"failure","html_url":"https://github.com/acme/app/actions/runs/900/job/2","app":{"slug":"github-actions"}}]}`))
+		case r.URL.Path == "/repos/acme/app/actions/runs" && r.URL.Query().Get("head_sha") == sha:
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":900,"head_sha":"` + sha + `","status":"completed","conclusion":"failure"}]}`))
+		case r.URL.Path == "/repos/acme/app/commits/"+sha+"/status":
+			_, _ = w.Write([]byte(`{"state":"pending","statuses":[]}`))
 		case r.URL.Path == "/repos/acme/app/actions/jobs/2":
 			_, _ = w.Write([]byte(`{"id":2,"run_id":900,"name":"test","status":"completed","conclusion":"failure","head_sha":"` + sha + `","steps":[
 				{"number":1,"name":"Set up job","status":"completed","conclusion":"success","started_at":"2026-12-16T10:00:00Z","completed_at":"2026-12-16T10:00:01Z"},
