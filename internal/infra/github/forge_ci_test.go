@@ -245,16 +245,29 @@ func TestForgeCIJoblessRunsAndStatuses(t *testing.T) {
 		want        string         // name=state, sorted by name
 		err         error
 	}{
-		{"check runs", adminToken, nil,
-			"broken=failure codecov=success deploy=pending ext/error=failure ext/failure=failure ext/pending=pending ext/success=success lint=pending nightly=startup_failure test=failure", nil},
-		{"Actions fallback", "ghp_actions_only", nil,
-			"broken=failure deploy=pending ext/error=failure ext/failure=failure ext/pending=pending ext/success=success nightly=startup_failure test=failure", nil},
-		{"check runs, statuses denied", adminToken, map[string]int{status: 403},
-			"broken=failure codecov=success deploy=pending lint=pending nightly=startup_failure test=failure", nil},
-		{"Actions fallback, statuses denied", "ghp_actions_only", map[string]int{status: 403},
-			jobless + "test=failure", nil},
-		{"check runs, Actions denied", adminToken, map[string]int{runs: 403},
-			"codecov=success ext/error=failure ext/failure=failure ext/pending=pending ext/success=success lint=pending test=failure", nil},
+		{
+			"check runs", adminToken, nil,
+			"broken=failure codecov=success deploy=pending ext/error=failure ext/failure=failure ext/pending=pending ext/success=success lint=pending nightly=startup_failure test=failure", nil,
+		},
+		{
+			"Actions fallback", "ghp_actions_only", nil,
+			"broken=failure deploy=pending ext/error=failure ext/failure=failure ext/pending=pending ext/success=success nightly=startup_failure test=failure", nil,
+		},
+		{
+			"check runs, statuses denied", adminToken,
+			map[string]int{status: 403},
+			"broken=failure codecov=success deploy=pending lint=pending nightly=startup_failure test=failure", nil,
+		},
+		{
+			"Actions fallback, statuses denied", "ghp_actions_only",
+			map[string]int{status: 403},
+			jobless + "test=failure", nil,
+		},
+		{
+			"check runs, Actions denied", adminToken,
+			map[string]int{runs: 403},
+			"codecov=success ext/error=failure ext/failure=failure ext/pending=pending ext/success=success lint=pending test=failure", nil,
+		},
 		{"checks and Actions denied", "ghp_actions_only", map[string]int{runs: 403}, "", domain.ErrForgeAccessDenied},
 		// Only a missing permission may hide checks, not an outage.
 		{"runs unavailable", adminToken, map[string]int{runs: 500}, "", &domain.ForgeUnavailableError{}},
@@ -316,8 +329,10 @@ func TestForgeCIJoblessRunsAndStatuses(t *testing.T) {
 				}
 				switch c.Name {
 				case "nightly":
-					want := domain.ForgeCheck{Name: "nightly", State: "startup_failure", Status: "completed", Conclusion: "startup_failure",
-						RunID: 901, HTMLURL: "https://github.com/acme/app/actions/runs/901", App: "github-actions"}
+					want := domain.ForgeCheck{
+						Name: "nightly", State: "startup_failure", Status: "completed", Conclusion: "startup_failure",
+						RunID: 901, HTMLURL: "https://github.com/acme/app/actions/runs/901", App: "github-actions",
+					}
 					if c != want {
 						t.Errorf("jobless run = %+v", c)
 					}
