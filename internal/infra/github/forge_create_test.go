@@ -104,3 +104,43 @@ func TestForgeCreateRepoErrors(t *testing.T) {
 		}
 	})
 }
+
+// A person's token can create a repository of its own account, or one that everybody
+// in an organization can see.
+func TestForgeCreateRepoFor(t *testing.T) {
+	ref := domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "new"}
+	for _, tc := range []struct {
+		req        domain.ForgeCreateRepoRequest
+		path       string
+		private    bool
+		visibility any
+	}{
+		{domain.ForgeCreateRepoRequest{Ref: ref, OwnAccount: true, Visibility: domain.ForgePrivate}, "/user/repos", true, nil},
+		{domain.ForgeCreateRepoRequest{Ref: ref, OwnAccount: true, Visibility: domain.ForgePublic}, "/user/repos", false, nil},
+		{domain.ForgeCreateRepoRequest{Ref: ref, Visibility: domain.ForgeInternal}, "/orgs/acme/repos", true, "internal"},
+	} {
+		g := newFakeGitHub(t)
+		var path string
+		var got map[string]any
+		g.override = func(w http.ResponseWriter, r *http.Request) bool {
+			path = r.URL.Path
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":4711,"name":"new","owner":{"login":"acme"}}`))
+			return true
+		}
+		created, err := g.forge(t, adminToken).CreateRepo(t.Context(), tc.req)
+		if err != nil || created.ID != "4711" {
+			t.Errorf("created = %+v, %v", created, err)
+		}
+		if path != tc.path || got["private"] != tc.private || got["visibility"] != tc.visibility {
+			t.Errorf("POST %s %v, want %s, private %t, visibility %v", path, got, tc.path, tc.private, tc.visibility)
+		}
+	}
+	_, err := newFakeGitHub(t).forge(t, adminToken).CreateRepo(t.Context(), domain.ForgeCreateRepoRequest{Ref: ref, OwnAccount: true, Visibility: domain.ForgeInternal})
+	if !errors.Is(err, domain.ErrUnsupported) {
+		t.Errorf("an internal repository of an account: %v", err)
+	}
+}

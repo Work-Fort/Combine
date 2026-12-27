@@ -259,6 +259,12 @@ type Forge interface {
 	Capabilities() ForgeCapabilities
 	// GetRepo returns ErrForgeRepoNotFound for an unknown repository.
 	GetRepo(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoInfo, error)
+	// GetRepoByID is GetRepo for the ForgeRepoInfo.ID of a repository, whatever its
+	// name is now. host is the web host of the forge.
+	GetRepoByID(ctx context.Context, host, id string) (*ForgeRepoInfo, error)
+	// GetAccount returns the account that the token belongs to, or a
+	// ForgeRefusedError if the forge doesn't take the token.
+	GetAccount(ctx context.Context, host string) (*ForgeAccount, error)
 	// GetRepoSettings returns ErrForgeRepoNotFound for an unknown repository.
 	GetRepoSettings(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoSettings, error)
 	// ListBranchRules returns the rules in force, sorted by name. It returns
@@ -291,6 +297,17 @@ type ForgeRepoInfo struct {
 	Ref           ForgeRepoRef
 	Visibility    ForgeVisibility
 	DefaultBranch string
+	// CanPush is whether the token could push to it. It is never consent.
+	CanPush bool
+	// CreatedAt is zero if the forge doesn't say.
+	CreatedAt time.Time
+}
+
+// ForgeAccount is an account on a forge.
+type ForgeAccount struct {
+	// ID never changes. It is the forge's own, and only to be compared.
+	ID    string
+	Login string
 }
 
 // ForgeCreateRepoRequest describes a repository to create on a forge.
@@ -301,10 +318,17 @@ type ForgeCreateRepoRequest struct {
 	// AutoInit creates an initial commit. Combine leaves it off so that
 	// the first branch it publishes becomes the default branch.
 	AutoInit bool `json:"auto_init"`
+	// Visibility replaces Private if it is set.
+	Visibility ForgeVisibility `json:"visibility,omitempty"`
+	// OwnAccount is whether the owner is the account of the token, not an
+	// organization.
+	OwnAccount bool `json:"own_account,omitempty"`
 }
 
 // ForgeCreatedRepo is a repository a forge has just created.
 type ForgeCreatedRepo struct {
+	// ID is the one of ForgeRepoInfo.
+	ID            string       `json:"id,omitempty"`
 	Ref           ForgeRepoRef `json:"ref"`
 	CloneURL      string       `json:"clone_url"`
 	HTMLURL       string       `json:"html_url"`

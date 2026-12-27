@@ -25,7 +25,7 @@ func Imports(t *testing.T, s domain.Store) {
 			ProvisioningKey: domain.ProvisioningKey{CallerID: "flow", ActorIssuer: "https://id.example.test", ActorSubject: "person-1", TeamID: "tm_1", Operation: "delegate:import-start", Key: uuid.NewString()},
 			Caller:          domain.ImportCaller{Username: "flow", Scopes: []string{"a"}, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "flow"}},
 			Provider:        "github", SourceURL: "https://git.example.test/a/b", DefaultBranch: "trunk", Name: "orbit", Description: "An orbit", ProjectID: "prj-1",
-			Ceiling: 2, Audience: 1, AudienceDigest: "aud-1", Run: "r", State: domain.ImportRunning, Phase: domain.ImportFetching, CreatedAt: at, UpdatedAt: at,
+			Ceiling: 2, Audience: 1, AudienceDigest: "aud-1", Run: "r", GrantID: "grant-1", State: domain.ImportRunning, Phase: domain.ImportFetching, CreatedAt: at, UpdatedAt: at,
 		}
 	}
 	same := func(what string, want *domain.RepoImport) {

@@ -8,6 +8,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/bundles"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -58,6 +59,8 @@ type Backend struct {
 	repoLocks map[string]*sync.Mutex
 
 	forgeState forgeState
+	// grants is the access that people gave. Set it before the server runs.
+	grants *grants.Service
 	// ciStates caches commit CI summaries for the pull request index.
 	ciStates forgeCIStates
 

@@ -428,6 +428,9 @@ func (s *Service) end(ctx context.Context, id string, to domain.ImportState, why
 			if err := tx.SaveImport(ctx, i); err != nil {
 				return err
 			}
+			if err := s.cfg.Grants.Release(ctx, tx, i.GrantID, i.ID); err != nil {
+				return err
+			}
 		}
 		if keep != nil {
 			return keep(ctx, tx)
@@ -514,6 +517,9 @@ func (s *Service) publishOrEnd(ctx context.Context, id string, p publication) *d
 	switch {
 	case err == nil:
 		return nil
+	case asRefusal(err) != nil && asRefusal(err).Code == codeConsent:
+		// The grant that it had reserved has ended, and never comes back.
+		why = asRefusal(err)
 	case asRefusal(err) != nil:
 		return asRefusal(err)
 	case errors.Is(err, domain.ErrRepoExist), errors.Is(err, domain.ErrAlreadyExists):
@@ -546,6 +552,9 @@ func (s *Service) publish(ctx context.Context, id string, p publication) error {
 		if s.overdue(i) {
 			i.State, i.Phase, i.UpdatedAt, i.ErrorCode, i.ErrorMessage = domain.ImportExpired, "", s.cfg.Imports.Now(), 0, ""
 			if err := tx.SaveImport(ctx, i); err != nil {
+				return err
+			}
+			if err := s.cfg.Grants.Release(ctx, tx, i.GrantID, i.ID); err != nil {
 				return err
 			}
 		}
@@ -604,8 +613,24 @@ func (s *Service) saveImported(ctx context.Context, tx domain.Store, i *domain.R
 		Name: i.Name, Description: i.Description, ProjectID: i.ProjectID, IdentityID: creator,
 		Private: p.scope == commonv1.AudienceScope_AUDIENCE_SCOPE_TEAM,
 	}
+	if i.GrantID != "" {
+		g, err := tx.LockForgeGrant(ctx, i.GrantID)
+		if err != nil {
+			return err
+		}
+		var branches []string
+		if i.DefaultBranch != "" {
+			branches = []string{i.DefaultBranch}
+		}
+		s.track(repo, g, branches, nil, "")
+	}
 	if err := tx.CreateRepo(ctx, repo); err != nil {
 		return err
+	}
+	if i.GrantID != "" {
+		if _, err := s.cfg.Grants.Bind(ctx, tx, pendingGrant(p.ask.Claim, i.GrantID, i.ProjectID, i.ID, true), repo.ID); err != nil {
+			return err
+		}
 	}
 	now := s.cfg.Imports.Now()
 	if err := tx.SetMergeCeiling(ctx, domain.MergeCeilingChange{RepoID: repo.ID, Ceiling: i.Ceiling, At: now}); err != nil {

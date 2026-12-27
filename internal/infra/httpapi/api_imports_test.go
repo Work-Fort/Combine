@@ -60,6 +60,7 @@ type importOptions struct {
 	source func(domain.PublicSource) domain.PublicSource
 	limits *domain.ImportLimits
 	later  time.Duration
+	more   []func(context.Context, *provisioningEnv, *provisioning.Config) context.Context
 }
 
 // startImports starts a server that imports, on what is in st and dir.
@@ -84,7 +85,7 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 			im.Limits = func(context.Context) (domain.ImportLimits, error) { return *o.limits, nil }
 		}
 		return im
-	})
+	}, o.more...)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan struct{})
 	go func() {

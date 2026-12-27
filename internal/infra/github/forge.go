@@ -83,6 +83,7 @@ func (f *Forge) ApplyBranchRules(context.Context, domain.ForgeRepoRef, []domain.
 const permAdministrationWrite = "administration:write"
 
 type ghCreatedRepo struct {
+	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Owner struct {
 		Login string `json:"login"`
@@ -94,7 +95,8 @@ type ghCreatedRepo struct {
 }
 
 // CreateRepo implements domain.Forge. It creates an organization repository
-// with POST /orgs/{owner}/repos, using the owner's token.
+// with POST /orgs/{owner}/repos, or one of the token's own account with
+// POST /user/repos.
 func (f *Forge) CreateRepo(ctx context.Context, req domain.ForgeCreateRepoRequest) (*domain.ForgeCreatedRepo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -109,8 +111,19 @@ func (f *Forge) CreateRepo(ctx context.Context, req domain.ForgeCreateRepoReques
 		"private":     req.Private,
 		"auto_init":   req.AutoInit,
 	}
+	if req.Visibility != "" {
+		body["private"] = req.Visibility != domain.ForgePublic
+	}
 	var created ghCreatedRepo
 	path := "/orgs/" + url.PathEscape(req.Ref.Owner) + "/repos"
+	switch {
+	case req.OwnAccount && req.Visibility == domain.ForgeInternal:
+		return nil, domain.Unsupported(ForgeKind, "an internal repository outside of an organization")
+	case req.OwnAccount:
+		path = "/user/repos"
+	case req.Visibility != "":
+		body["visibility"] = string(req.Visibility)
+	}
 	if _, err := f.client.Post(ctx, Request{Path: path, Token: token, Body: body}, &created); err != nil {
 		return nil, createRepoError(err, req.Ref)
 	}
@@ -120,6 +133,9 @@ func (f *Forge) CreateRepo(ctx context.Context, req domain.ForgeCreateRepoReques
 		HTMLURL:       created.HTMLURL,
 		DefaultBranch: created.DefaultBranch,
 		Private:       created.Private,
+	}
+	if created.ID != 0 {
+		out.ID = strconv.FormatInt(created.ID, 10)
 	}
 	if created.Owner.Login != "" && created.Name != "" {
 		out.Ref = domain.ForgeRepoRef{Host: req.Ref.Host, Owner: created.Owner.Login, Name: created.Name}
@@ -234,6 +250,10 @@ type ghRepoInfo struct {
 	Private       bool   `json:"private"`
 	Visibility    string `json:"visibility"`
 	DefaultBranch string `json:"default_branch"`
+	Permissions   struct {
+		Push bool `json:"push"`
+	} `json:"permissions"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // GetRepo implements domain.Forge.
@@ -242,10 +262,45 @@ func (f *Forge) GetRepo(ctx context.Context, repo domain.ForgeRepoRef) (*domain.
 	if _, err := f.get(ctx, repo, repoPath(repo), nil, &r); err != nil {
 		return nil, err
 	}
+	return r.info(repo)
+}
+
+// GetRepoByID implements domain.Forge.
+func (f *Forge) GetRepoByID(ctx context.Context, host, id string) (*domain.ForgeRepoInfo, error) {
+	if n, err := strconv.ParseInt(id, 10, 64); err != nil || n <= 0 {
+		return nil, fmt.Errorf("%w: not an ID of GitHub", domain.ErrForgeRepoNotFound)
+	}
+	ref := domain.ForgeRepoRef{Host: host}
+	var r ghRepoInfo
+	if _, err := f.get(ctx, ref, "/repositories/"+id, nil, &r); err != nil {
+		return nil, err
+	}
+	if strconv.FormatInt(r.ID, 10) != id || r.Owner.Login == "" || r.Name == "" {
+		return nil, errors.New("GitHub answered with another repository")
+	}
+	return r.info(ref)
+}
+
+// GetAccount implements domain.Forge.
+func (f *Forge) GetAccount(ctx context.Context, host string) (*domain.ForgeAccount, error) {
+	var u struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+	}
+	if _, err := f.get(ctx, domain.ForgeRepoRef{Host: host}, "/user", nil, &u); err != nil {
+		return nil, err
+	}
+	if u.ID == 0 || u.Login == "" {
+		return nil, errors.New("GitHub answered without the account of the token")
+	}
+	return &domain.ForgeAccount{ID: strconv.FormatInt(u.ID, 10), Login: u.Login}, nil
+}
+
+func (r ghRepoInfo) info(repo domain.ForgeRepoRef) (*domain.ForgeRepoInfo, error) {
 	if r.ID == 0 {
 		return nil, errors.New("GitHub answered without the ID of the repository")
 	}
-	out := &domain.ForgeRepoInfo{ID: strconv.FormatInt(r.ID, 10), Ref: repo, Visibility: domain.ForgePublic, DefaultBranch: r.DefaultBranch}
+	out := &domain.ForgeRepoInfo{ID: strconv.FormatInt(r.ID, 10), Ref: repo, Visibility: domain.ForgePublic, DefaultBranch: r.DefaultBranch, CanPush: r.Permissions.Push, CreatedAt: r.CreatedAt}
 	if r.Owner.Login != "" && r.Name != "" {
 		out.Ref.Owner, out.Ref.Name = r.Owner.Login, r.Name
 	}

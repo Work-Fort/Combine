@@ -27,6 +27,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -301,7 +302,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	healthChecks := health.NewRegistry()
 	ctx = health.WithContext(ctx, healthChecks)
 
-	stopCredentials := startCredentials(ctx, cfg, store, healthChecks, logger.WithPrefix("credentials"))
+	creds, stopCredentials := startCredentials(ctx, cfg, store, healthChecks, logger.WithPrefix("credentials"))
 	defer stopCredentials()
 
 	if cfg.AppStateEnabled {
@@ -333,9 +334,13 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)
+	people := newGrants(cfg, store, creds, gate, be, oidcIssuer, logger.WithPrefix("grants"))
+	be.SetGrants(people)
+	ctx = grants.WithContext(ctx, people)
 	files := repoFiles(cfg)
 	provisioner := provisioning.New(provisioning.Config{
 		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhooks(cfg, store), Forget: be.Forget,
+		Grants: people, CheckSync: backend.ValidateUpstreamSync,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
 		},
@@ -485,6 +490,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		stopImports()
 		<-importsDone
 	}()
+
+	// Runs before the store and the credentials close.
+	defer watchGrants(ctx, people)()
 
 	// Changes through the API apply at once; this catches those made by other
 	// processes.

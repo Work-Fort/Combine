@@ -117,7 +117,7 @@ func (m *Remote) upstreamCommand(ctx context.Context, up domain.GitUpstream, dir
 
 // UpstreamRefs implements domain.GitRemote.
 func (m *Remote) UpstreamRefs(ctx context.Context, up domain.GitUpstream, repo string) (heads, tags map[string]string, err error) {
-	cmd, err := m.upstreamCommand(ctx, up, m.Repos.Path(repo), "ls-remote", "--heads", "--tags", up.URL)
+	cmd, err := m.upstreamCommand(ctx, up, m.Repos.Path(repo), domain.UpstreamRefsArgs(up.URL)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -125,23 +125,7 @@ func (m *Remote) UpstreamRefs(ctx context.Context, up domain.GitUpstream, repo s
 	if err != nil {
 		return nil, nil, fmt.Errorf("git ls-remote upstream: %w: %s", err, up.Network.Redact(strings.TrimSpace(string(out))))
 	}
-	heads = make(map[string]string)
-	tags = make(map[string]string)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			continue
-		}
-		oid, ref := fields[0], fields[1]
-		if strings.HasSuffix(ref, "^{}") {
-			continue
-		}
-		if head, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
-			heads[head] = oid
-		} else if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
-			tags[tag] = oid
-		}
-	}
+	heads, tags = domain.ParseUpstreamRefs(string(out))
 	return heads, tags, nil
 }
 
@@ -191,15 +175,7 @@ func (m *Remote) lsRemoteHead(ctx context.Context, up domain.GitUpstream, dir, r
 
 // FetchUpstream implements domain.GitRemote.
 func (m *Remote) FetchUpstream(ctx context.Context, up domain.GitUpstream, repo string, branches, tags []string) error {
-	refspecs := make([]string, 0, len(branches)+len(tags))
-	for _, b := range branches {
-		refspecs = append(refspecs, fmt.Sprintf("refs/heads/%s:refs/remotes/upstream/heads/%s", b, b))
-	}
-	for _, t := range tags {
-		refspecs = append(refspecs, fmt.Sprintf("refs/tags/%s:refs/remotes/upstream/tags/%s", t, t))
-	}
-	slices.Sort(refspecs)
-	cmd, err := m.upstreamCommand(ctx, up, m.Repos.Path(repo), append([]string{"fetch", "--no-tags", up.URL}, refspecs...)...)
+	cmd, err := m.upstreamCommand(ctx, up, m.Repos.Path(repo), domain.FetchUpstreamArgs(up.URL, branches, tags)...)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -226,7 +227,6 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 		block("first_push_blocked", "merge_policy", "With this merge policy nobody can make the first push into an empty repository.")
 	}
 
-	// The rest comes with later versions. Until then nothing about it is looked up.
 	switch src := req.GetSource().(type) {
 	case *combinev1.PreviewRepoProvisioningRequest_PublicUrl:
 		info, reason := provisioning.FromContext(ctx).PreviewSource(ctx, src.PublicUrl)
@@ -240,7 +240,20 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 		block("contribution_unsupported", "contribution", "This server can't contribute through a fork yet.")
 	}
 	if req.GetForgeGrantId() != "" {
-		block("forge_grant_unsupported", "forge_grant_id", "This server can't use a grant for another forge yet.")
+		source := ""
+		if resp.GetSource() != nil {
+			source = req.GetPublicUrl()
+		}
+		g, canPublish, refused := grants.FromContext(ctx).Preview(ctx, grants.Pending{
+			Grant: req.GetForgeGrantId(), Owner: domain.CredentialOwner{Issuer: claim.Issuer, Subject: claim.Actor.ID},
+			Team: claim.TeamID, Project: req.GetProjectId(),
+		}, source)
+		if resp.CanPublish = canPublish; g != nil {
+			resp.ForgeGrant = grants.Show(g)
+		}
+		if refused != nil {
+			block("forge_grant_unusable", "forge_grant_id", refused.Message)
+		}
 	}
 	writeProto(w, r, http.StatusOK, resp)
 }

@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -50,6 +51,10 @@ type Config struct {
 	Forget func(name string)
 	// Imports is for imports in the background. Without it they are refused.
 	Imports *Imports
+	// Grants is for access to other forges that people gave. Nil refuses it.
+	Grants *grants.Service
+	// CheckSync checks the branches, tags and mode of an upstream.
+	CheckSync func(branches, tags []string, mode string) error
 }
 
 // Service makes the changes. A nil *Service refuses all.
@@ -143,19 +148,16 @@ func checkKey(field, key string) *delegation.Error {
 // newCall derives the replay key and the hash of a normalized request, which has
 // no secrets. The key itself is not in the hash.
 func newCall(caller domain.Caller, claim delegation.Claim, op delegation.Operation, req proto.Message) (*call, *delegation.Error) {
-	m := proto.Clone(req).ProtoReflect()
-	field := m.Descriptor().Fields().ByName("idempotency_key")
-	key := m.Get(field).String()
+	m := req.ProtoReflect()
+	key := m.Get(m.Descriptor().Fields().ByName("idempotency_key")).String()
 	if refused := checkKey("idempotency_key", key); refused != nil {
 		return nil, refused
 	}
-	m.Clear(field)
-	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(m.Interface())
+	hash, err := delegation.RequestHash(req, "idempotency_key")
 	if err != nil {
 		return nil, invalid("The body is not a valid request for this call.")
 	}
-	sum := sha256.Sum256(raw)
-	return &call{caller: caller, claim: claim, key: keyOf(caller, claim, op, key), hash: hex.EncodeToString(sum[:])}, nil
+	return &call{caller: caller, claim: claim, key: keyOf(caller, claim, op, key), hash: hash}, nil
 }
 
 // runID identifies the run of a call. Runs of another caller, person or team never

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"os"
+	"path/filepath"
 
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
@@ -17,26 +18,32 @@ import (
 
 const credentialHelperCommand = "git-credential-helper"
 
-// startCredentials starts the storage of forge credentials and returns what
-// stops it. No route accepts a token yet.
-func startCredentials(ctx context.Context, cfg *config.Config, store domain.Store, checks *health.Registry, logger *log.Logger) func() {
+// credentialProviders are the forges that take the token of a person.
+var credentialProviders = map[string]credentials.Provider{
+	domain.ForgeProviderGitHub: {Origin: "https://github.com", User: "x-access-token"},
+}
+
+// credentialGit runs git with the token of a person.
+func credentialGit(cfg *config.Config, logger *log.Logger) credgit.Git {
 	exe, err := os.Executable()
 	if err != nil {
 		logger.Warn("the path of combine is unknown, so git can't use forge credentials", "err", err)
+		return credgit.Git{}
 	}
-	var helper []string
-	if exe != "" {
-		helper = []string{exe, credentialHelperCommand}
+	return credgit.Git{
+		Helper:  []string{exe, credentialHelperCommand},
+		RepoDir: func(name string) string { return filepath.Join(cfg.DataPath, "repos", name+".git") },
 	}
+}
+
+// startCredentials starts the storage of forge credentials. It also returns what
+// stops it.
+func startCredentials(ctx context.Context, cfg *config.Config, store domain.Store, checks *health.Registry, logger *log.Logger) (*credentials.Service, func()) {
 	s := credentials.Start(ctx, credentials.Options{
 		Store: store,
 		Files: credfile.Files{KeyFile: cfg.CredentialsKeyFile, MarkFile: cfg.CredentialsMarkFile, DataPath: cfg.DataPath},
-		Git:   credgit.Git{Helper: helper},
-		Local: cfg.LocalMode,
-		Providers: map[string]credentials.Provider{
-			"github": {Origin: "https://github.com", User: "x-access-token"},
-		},
-		Logger: logger,
+		Git:   credentialGit(cfg, logger),
+		Local: cfg.LocalMode, Providers: credentialProviders, Logger: logger,
 	})
 	checks.Register("credentials", func(context.Context) domain.HealthResult {
 		problem := s.Problem()
@@ -54,7 +61,7 @@ func startCredentials(ctx context.Context, cfg *config.Config, store domain.Stor
 		defer close(stopped)
 		s.Run(runCtx)
 	}()
-	return func() {
+	return s, func() {
 		cancel()
 		<-stopped
 		if err := s.Close(); err != nil {

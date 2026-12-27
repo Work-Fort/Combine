@@ -75,6 +75,11 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 		id.Type = domain.IdentityTypeUser
 		users[u] = id
 	}
+	for _, u := range []string{"person-1", "person-2"} {
+		users[u] = domain.Caller{
+			Subject: u, Username: u, Name: u, AuthMethod: "oidc", Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: u},
+		}
+	}
 	// An agent with a certificate, which can be in a team.
 	users["robot"] = domain.Caller{
 		Subject: "robot", Username: "robot", Name: "robot", AuthMethod: "mtls", Type: domain.IdentityTypeAgent,

@@ -45,6 +45,8 @@ var typedBodies = map[string]proto.Message{
 	"POST /api/v1/provisioning/webhooks":                                    &combinev1.ProvisionRepoWebhookRequest{},
 	"POST /api/v1/provisioning/repos/{repo_id}/conditional-delete":          &combinev1.ConditionalDeleteRepoRequest{},
 	"POST /api/v1/provisioning/webhooks/{webhook_id}/conditional-delete":    &combinev1.ConditionalDeleteRepoWebhookRequest{},
+	"POST /api/v1/forge-grants":                                             &combinev1.CreateForgeGrantRequest{},
+	"POST /api/v1/forge-grants/{grant_id}/revoke":                           &combinev1.RevokeForgeGrantRequest{},
 	"POST /api/v1/provisioning/imports":                                     &combinev1.StartImportRequest{},
 	"POST /api/v1/provisioning/imports/{operation_id}/status":               &combinev1.GetImportRequest{},
 	"POST /api/v1/provisioning/imports/{operation_id}/cancel":               &combinev1.CancelImportRequest{},

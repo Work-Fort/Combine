@@ -240,6 +240,7 @@ type Store interface {
 	DelegationAuditStore
 	ProvisioningStore
 	ImportStore
+	ForgeGrantStore
 	TeamDirectoryStore
 	PolicyBundleStore
 	ForgeDesiredStore

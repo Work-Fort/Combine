@@ -294,8 +294,8 @@ func TestProvisionRepo(t *testing.T) {
 			code   commonv1.ProvisioningErrorCode
 		}{
 			"force push":       {func(r *req) { r.Repo.AllowTrunkForcePush = true }, 403, codePolicy},
-			"upstream":         {func(r *req) { r.Repo.Upstream = "https://git.example.test/a/b" }, 503, codeUnavailable},
-			"grant":            {func(r *req) { r.ForgeGrantId = "g" }, 503, codeUnavailable},
+			"upstream":         {func(r *req) { r.Repo.Upstream = "https://git.example.test/a/b" }, 403, codeConsent},
+			"grant":            {func(r *req) { r.ForgeGrantId = "g" }, 400, codeInvalid},
 			"no key":           {func(r *req) { r.IdempotencyKey = " " }, 400, codeInvalid},
 			"long key":         {func(r *req) { r.IdempotencyKey = strings.Repeat("k", 129) }, 400, codeInvalid},
 			"no project":       {func(r *req) { r.ProjectId = "" }, 400, codeInvalid},

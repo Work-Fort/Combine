@@ -31,8 +31,10 @@ var forgeDriftGauge = promauto.NewGaugeVec(prometheus.GaugeOpts{
 
 // forgeState holds the forges in use, by provider, and the last drift reports.
 type forgeState struct {
-	mu      sync.Mutex
-	forges  map[string]domain.Forge
+	mu     sync.Mutex
+	forges map[string]domain.Forge
+	// people are those that take the token of a person from the context.
+	people  map[string]domain.Forge
 	reports map[string]*ForgeDriftReport
 }
 
@@ -157,6 +159,9 @@ func (d *Backend) forgeRepo(ctx context.Context, name string) (*domain.Repo, dom
 	}
 	if err != nil {
 		return nil, domain.ForgeRepoRef{}, err
+	}
+	if repo.UpstreamByGrant {
+		return repo, domain.ForgeRepoRef{}, grantNeeded()
 	}
 	ref, ok := domain.ForgeRepoFromURL(repo.UpstreamURL)
 	if !ok {

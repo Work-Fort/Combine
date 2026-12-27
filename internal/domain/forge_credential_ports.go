@@ -94,6 +94,8 @@ type CredentialFiles interface {
 type ForgeGitCall struct {
 	// Dir is the repository.
 	Dir string
+	// Repo is the name of a repository that Combine hosts, instead of Dir.
+	Repo string
 	// Args gives the arguments for the URL of the repository on the forge.
 	Args func(url string) []string
 	// Network adds proxy and certificate settings to the environment, as

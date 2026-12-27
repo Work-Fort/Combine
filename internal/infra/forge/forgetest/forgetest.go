@@ -119,6 +119,30 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
+	t.Run("RepoByID", func(t *testing.T) {
+		f := h.Admin(t)
+		want, err := f.GetRepo(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !want.CanPush || want.CreatedAt.IsZero() {
+			t.Errorf("repository = %+v, want one that the token may push to, with its age", want)
+		}
+		if got, err := f.GetRepoByID(t.Context(), h.Repo.Host, want.ID); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("by ID = %+v, %v; want %+v", got, err, want)
+		}
+		if _, err := f.GetRepoByID(t.Context(), h.Repo.Host, "999999999"); !errors.Is(err, domain.ErrForgeRepoNotFound) {
+			t.Errorf("GetRepoByID of a missing repo = %v, want ErrForgeRepoNotFound", err)
+		}
+	})
+
+	t.Run("Account", func(t *testing.T) {
+		got, err := h.Admin(t).GetAccount(t.Context(), h.Repo.Host)
+		if err != nil || got.ID == "" || got.Login == "" {
+			t.Errorf("account = %+v, %v", got, err)
+		}
+	})
+
 	t.Run("RepoSettings", func(t *testing.T) {
 		got, err := h.Admin(t).GetRepoSettings(t.Context(), h.Repo)
 		if err != nil {
@@ -249,7 +273,7 @@ func Run(t *testing.T, h Harness) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if created.Ref != h.Creatable || !created.Private || created.CloneURL == "" {
+		if created.Ref != h.Creatable || created.ID == "" || !created.Private || created.CloneURL == "" {
 			t.Errorf("created = %+v", created)
 		}
 	})

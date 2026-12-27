@@ -279,6 +279,11 @@ type Request struct {
 	// More keeps the token of an import after this use, because the same fetch
 	// needs another one. The caller then ends the credential on every way out.
 	More bool
+	// Check runs in the transaction that allows the use, for the caller's own
+	// records. An error refuses it. It may be nil and must use only tx.
+	Check func(tx domain.Store, c *domain.ForgeCredential) error
+	// Look lets a reserved credential be used to look at its target.
+	Look bool
 }
 
 // allowed checks a request against the credential as it is now.
@@ -292,7 +297,7 @@ func (s *Service) allowed(c *domain.ForgeCredential, r Request) bool {
 			return false
 		}
 	default:
-		if c.State != domain.CredentialActive {
+		if c.State != domain.CredentialActive && !(r.Look && c.State == domain.CredentialReserved) {
 			return false
 		}
 	}
@@ -329,6 +334,9 @@ func (s *Service) usable(ctx context.Context, tx domain.Store, r Request) (*doma
 	c, err := tx.LockForgeCredential(ctx, r.Credential)
 	if errors.Is(err, domain.ErrNotFound) || (err == nil && !s.allowed(c, r)) {
 		return nil, ErrUnusable
+	}
+	if err == nil && r.Check != nil {
+		err = r.Check(tx, c)
 	}
 	return c, err
 }
