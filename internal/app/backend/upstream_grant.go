@@ -71,10 +71,10 @@ func (d *Backend) GitNetwork(ctx context.Context) (func(env []string, rawURL str
 // is one use of the grant, so it stops when the grant ends.
 func (d *Backend) syncByGrant(ctx context.Context, r domain.GitRepository, repo *domain.Repo, opts SyncOptions) (*SyncResult, error) {
 	var res *SyncResult
-	err := d.grants.Sync(ctx, repo.ID, func(ctx context.Context, a *grants.Access) (err error) {
+	err := d.readUpstream(ctx, repo, func(ctx context.Context, a *grants.Access) (err error) {
 		res, err = d.syncRepoLocked(ctx, r, repo, opts, syncSource{
 			refs: func(ctx context.Context) (heads, tags map[string]string, err error) {
-				out, err := a.Git(ctx, domain.ForgeGitCall{Repo: repo.Name, Args: domain.UpstreamRefsArgs})
+				out, err := a.GitBase(ctx, domain.ForgeGitCall{Repo: repo.Name, Args: domain.UpstreamRefsArgs})
 				if err != nil {
 					return nil, nil, err
 				}
@@ -82,7 +82,7 @@ func (d *Backend) syncByGrant(ctx context.Context, r domain.GitRepository, repo 
 				return heads, tags, nil
 			},
 			fetch: func(ctx context.Context, branches, tags []string) error {
-				if _, err := a.Git(ctx, domain.ForgeGitCall{Repo: repo.Name, Args: func(url string) []string {
+				if _, err := a.GitBase(ctx, domain.ForgeGitCall{Repo: repo.Name, Args: func(url string) []string {
 					return domain.FetchUpstreamArgs(url, branches, tags)
 				}}); err != nil {
 					return err

@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -50,6 +51,7 @@ func writeProvisioningError(w http.ResponseWriter, r *http.Request, code commonv
 func RegisterMergePolicyRoutes(r *mux.Router) {
 	r.HandleFunc("/provisioning/repos/{repo_id}/merge-policy", handleGetMergePolicy).Methods("GET")
 	r.HandleFunc("/provisioning/repos/{repo_id}/merge-policy", handleSetMergePolicy).Methods("PUT")
+	r.HandleFunc("/provisioning/repos/{repo_id}/contribution", handleGetContribution).Methods("GET")
 }
 
 // repoID returns the immutable ID of a repository as the API shows it.
@@ -102,6 +104,28 @@ func handleGetMergePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleGetContribution answers with the two repositories on the forge that a repository
+// contributes with. The answer is empty for one that doesn't contribute through a fork.
+func handleGetContribution(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	repo := mergePolicyRepo(w, r, "There is no such repository, or you may not read it.", func(repo *domain.Repo) bool {
+		return authorize(ctx, "repo:read", repo.Name, "")
+	})
+	if repo == nil {
+		return
+	}
+	c, err := domain.StoreFromContext(ctx).GetContribution(ctx, repo.ID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		writeProto(w, r, http.StatusOK, &combinev1.RepoContribution{})
+	case err != nil:
+		log.FromContext(ctx).Error("contribution request failed", "err", err)
+		writeProvisioningError(w, r, commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_UNAVAILABLE, "The contribution can't be read now.")
+	default:
+		writeProto(w, r, http.StatusOK, grants.ShowContribution(c))
+	}
+}
+
 func handleSetMergePolicy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
@@ -126,7 +150,10 @@ func handleSetMergePolicy(w http.ResponseWriter, r *http.Request) {
 	if req.ExpectedRevision != nil {
 		repo, err = be.SetMergeCeiling(ctx, repo.ID, ceiling, *req.ExpectedRevision)
 	}
+	var denied *domain.MergeCeilingError
 	switch {
+	case errors.As(err, &denied):
+		writeProvisioningError(w, r, commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_MERGE_POLICY_DENIED, denied.Reason)
 	case req.ExpectedRevision == nil, errors.Is(err, domain.ErrMergeCeilingStale):
 		writeProvisioningError(w, r, commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_POLICY_REVISION_STALE,
 			"expected_revision is not the current revision of the merge policy. Read it again.")

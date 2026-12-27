@@ -149,6 +149,14 @@ func (d *Backend) SetMergeCeiling(ctx context.Context, id int64, ceiling domain.
 		if before, err = tx.GetRepoByID(ctx, id); err != nil {
 			return err
 		}
+		if ceiling != domain.MergeCeilingUpstream {
+			switch _, err := tx.GetContribution(ctx, id); {
+			case err == nil:
+				return &domain.MergeCeilingError{Reason: "The repository contributes through a fork, so only the upstream maintainers merge."}
+			case !errors.Is(err, domain.ErrNotFound):
+				return err
+			}
+		}
 		if err = tx.SetMergeCeiling(ctx, domain.MergeCeilingChange{
 			RepoID: id, Ceiling: ceiling, ExpectedRevision: expected, At: time.Now(),
 		}); err != nil {

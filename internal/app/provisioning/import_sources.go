@@ -257,8 +257,8 @@ func (s *Service) PreviewImportRef(ctx context.Context, claim delegation.Claim, 
 // startPrivate stores the import i and claims its source in one transaction. It
 // returns the operation of an equal call if that was faster. A grant must be for the
 // same repository, and is reserved in that transaction too.
-func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.ProvisioningOperation, i *domain.RepoImport, ref string, grant grants.Pending, atOnce int) (*domain.ProvisioningOperation, *delegation.Error) {
-	p, src, refused := s.usableSource(ctx, c.claim, ref)
+func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.ProvisioningOperation, i *domain.RepoImport, req *combinev1.StartImportRequest, grant grants.Pending, atOnce int) (*domain.ProvisioningOperation, *delegation.Error) {
+	p, src, refused := s.usableSource(ctx, c.claim, req.GetImportRef())
 	if refused != nil {
 		return nil, refused // also if an equal call just used it, which the caller looks up
 	}
@@ -271,11 +271,11 @@ func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.Provisio
 	i.ID, i.ImportRef, i.Provider, i.SourceURL, i.DefaultBranch = op.ID, src.Ref, src.Provider, src.URL, src.Repo.DefaultBranch
 	grant.Operation = op.ID
 	if grant.Grant != "" {
-		g, refused := s.cfg.Grants.ForSource(ctx, grant, src.URL)
+		g, refused := s.forSource(ctx, grant, src.URL, req.GetContribution(), i)
 		if refused != nil {
 			return nil, refused
 		}
-		if g.ForgeRepoID != src.Repo.ID {
+		if g.Target(domain.GrantSync) != src.Repo.ID {
 			return nil, refuse(codeConsent, "This access is for another repository than the source.")
 		}
 		if refused := s.cfg.Grants.Claim(ctx, g); refused != nil {

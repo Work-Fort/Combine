@@ -154,6 +154,9 @@ type pullState struct {
 	ClosedAt  int64  `json:"closed_at,omitempty"`
 	UpdatedAt int64  `json:"updated_at"`
 	Title     string `json:"title,omitempty"`
+	// The IDs of the two repositories. Empty if stored by an older version.
+	RepoID     string `json:"repo_id,omitempty"`
+	HeadRepoID string `json:"head_repo_id,omitempty"`
 
 	// Reviews submitted from ReviewsFrom on are events, once each.
 	ReviewsPending bool    `json:"reviews_pending,omitempty"`
@@ -203,6 +206,7 @@ func (rp *repoPoll) pull(ctx context.Context, pr *domain.ForgeEventPR, floor int
 	cur := pullState{
 		State: pr.State, Head: pr.HeadSHA, ClosedAt: unix(pr.ClosedAt), UpdatedAt: pr.UpdatedAt.Unix(),
 		Title: cleanText(pr.Title, maxPollTitleLen), ReviewsPending: !rp.first, ReviewsFrom: floor,
+		RepoID: pr.BaseRepoID, HeadRepoID: pr.HeadRepoID,
 	}
 	if known {
 		if cur.UpdatedAt == prev.UpdatedAt && cur.State == prev.State && cur.Head == prev.Head && cur.ClosedAt == prev.ClosedAt {
@@ -212,12 +216,16 @@ func (rp *repoPoll) pull(ctx context.Context, pr *domain.ForgeEventPR, floor int
 	}
 
 	emit := func(action string, at int64, actor, sha, suffix string) {
+		mergeSHA := ""
+		if action == "merged" {
+			mergeSHA = sha
+		}
 		rp.emit(domain.UpstreamEvent{
 			ID: rp.source + ":pr:" + key + ":" + action + suffix, Type: "pull_request", Action: action,
 			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: actor,
 			AuthorAssociation: pr.AuthorAssociation, URL: pr.URL, Title: pr.Title, Number: pr.Number,
 			CommitSHA: sha, Branch: pr.SourceBranch, HeadRepo: rp.headRepo(pr.HeadRepo, pr.BaseRepo),
-			TargetBranch: pr.TargetBranch,
+			TargetBranch: pr.TargetBranch, UpstreamRepoID: pr.BaseRepoID, HeadRepoID: pr.HeadRepoID, MergeSHA: mergeSHA,
 		})
 	}
 	created := pr.CreatedAt.Unix()
@@ -260,9 +268,12 @@ func (rp *repoPoll) pullClosed(ctx context.Context, pr *domain.ForgeEventPR, emi
 				Fork: rp.headRepo(pr.HeadRepo, pr.BaseRepo) != rp.full, MergedAt: *pr.MergedAt,
 			})
 		}
-		mergedBy, sha, err := rp.forge.PullRequestMerge(ctx, pr.Number)
-		if err != nil && !isDenied(err) {
-			return err
+		mergedBy, sha := pr.MergedBy, pr.MergeSHA
+		if mergedBy == "" || sha == "" {
+			var err error
+			if mergedBy, sha, err = rp.forge.PullRequestMerge(ctx, pr.Number); err != nil && !isDenied(err) {
+				return err
+			}
 		}
 		if sha == "" {
 			sha = pr.MergeSHA
@@ -327,6 +338,7 @@ func (rp *repoPoll) reviews(ctx context.Context, key string, pr *pullState) erro
 			ID: rp.source + ":review:" + itoa(r.ID), Type: "review", Action: "submitted", Result: r.Result,
 			OccurredAt: *r.SubmittedAt, Actor: r.Author, AuthorAssociation: r.AuthorAssociation,
 			URL: r.URL, Title: pr.Title, CommitSHA: r.CommitSHA, Number: number,
+			UpstreamRepoID: pr.RepoID, HeadRepoID: pr.HeadRepoID,
 		})
 	}
 	pr.ReviewsPending = date.Sub(fromUnix(pr.UpdatedAt)) < reviewSettle
@@ -379,15 +391,18 @@ func (r *runState) sameWorkflow(o *runState) bool {
 
 // commitState is the set of known runs of one commit on one branch.
 type commitState struct {
-	HeadRepo string              `json:"head_repo"`
-	Branch   string              `json:"branch"`
-	SHA      string              `json:"sha"`
-	Runs     map[int64]*runState `json:"runs"`
-	Result   string              `json:"result,omitempty"`
-	Emitted  int                 `json:"emitted,omitempty"`
-	changed  bool                // saw a new or changed run in this poll
-	dirty    bool                // must be stored
-	pending  bool                // no result decided yet
+	HeadRepo string `json:"head_repo"`
+	// Empty if stored by an older version.
+	RepoID     string              `json:"repo_id,omitempty"`
+	HeadRepoID string              `json:"head_repo_id,omitempty"`
+	Branch     string              `json:"branch"`
+	SHA        string              `json:"sha"`
+	Runs       map[int64]*runState `json:"runs"`
+	Result     string              `json:"result,omitempty"`
+	Emitted    int                 `json:"emitted,omitempty"`
+	changed    bool                // saw a new or changed run in this poll
+	dirty      bool                // must be stored
+	pending    bool                // no result decided yet
 }
 
 func commitKey(headRepo, branch, sha string) string {
@@ -536,6 +551,7 @@ func (rp *repoPoll) pollWorkflowRuns(ctx context.Context) error {
 				c = &commitState{
 					HeadRepo: rp.headRepo(group[0].HeadRepo, group[0].Repo),
 					Branch:   group[0].Branch, SHA: group[0].SHA,
+					RepoID: group[0].RepoID, HeadRepoID: group[0].HeadRepoID,
 					Runs: make(map[int64]*runState),
 				}
 			}
@@ -604,6 +620,7 @@ func (rp *repoPoll) run(ctx context.Context, c *commitState, r *domain.ForgeEven
 			Type: "workflow_run", Action: action, Result: result,
 			OccurredAt: fromUnix(at), Backfill: rp.first, Actor: r.Actor, URL: r.URL, Title: r.Title,
 			CommitSHA: r.SHA, Branch: r.Branch, HeadRepo: c.HeadRepo, RunID: r.ID, RunAttempt: r.Attempt,
+			UpstreamRepoID: r.RepoID, HeadRepoID: r.HeadRepoID,
 		})
 	}
 	if at := r.StartedAt.Unix(); cur.Started && !(same && prev.Started) && wanted(at) {
@@ -688,6 +705,7 @@ func (rp *repoPoll) settle(key string, c *commitState, date int64) {
 		ID: fmt.Sprintf("%s:ci:%s:%d", rp.source, key, c.Emitted), Type: "ci", Action: "completed", Result: result,
 		OccurredAt: fromUnix(c.lastUpdate()), Backfill: rp.first, URL: link, Title: strings.Join(names, ", "),
 		CommitSHA: c.SHA, Branch: c.Branch, HeadRepo: c.HeadRepo,
+		UpstreamRepoID: c.RepoID, HeadRepoID: c.HeadRepoID,
 	})
 }
 
@@ -927,7 +945,7 @@ func (rp *repoPoll) releaseFailed(r *domain.ForgeEventRun, tag string, backfill 
 	rp.emit(domain.UpstreamEvent{
 		ID: fmt.Sprintf("%s:release_run:%d:%d:failed", rp.source, r.ID, r.Attempt), Type: "release", Action: "failed",
 		OccurredAt: r.UpdatedAt, Backfill: backfill, Actor: r.Actor, URL: r.URL, Title: r.Title,
-		CommitSHA: r.SHA, Tag: tag, RunID: r.ID, RunAttempt: r.Attempt,
+		CommitSHA: r.SHA, Tag: tag, RunID: r.ID, RunAttempt: r.Attempt, UpstreamRepoID: r.RepoID,
 	})
 }
 

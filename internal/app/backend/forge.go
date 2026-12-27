@@ -34,7 +34,9 @@ type forgeState struct {
 	mu     sync.Mutex
 	forges map[string]domain.Forge
 	// people are those that take the token of a person from the context.
-	people  map[string]domain.Forge
+	people map[string]domain.Forge
+	// public are those that never have a token.
+	public  map[string]domain.Forge
 	reports map[string]*ForgeDriftReport
 }
 

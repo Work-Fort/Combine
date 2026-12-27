@@ -300,6 +300,9 @@ type ForgeRepoInfo struct {
 	DefaultBranch string
 	// CanPush says that the token's account could push to it now. It is never consent.
 	CanPush bool
+	// ForkOf are the IDs of the repositories that it is a fork of, as far as the forge
+	// says, the nearest first.
+	ForkOf []string
 	// CreatedAt is zero if the forge doesn't say.
 	CreatedAt time.Time
 }

@@ -47,7 +47,10 @@ type Config struct {
 	// Forge returns the forge of a provider that takes its token from the context
 	// (domain.WithForgeToken), and never has another one.
 	Forge func(provider string) (domain.Forge, error)
-	// Git runs git with a token.
+	// Public returns the forge of a provider that never has a token. Without it nobody
+	// can contribute to a public upstream.
+	Public func(provider string) (domain.Forge, error)
+	// Git runs git with a token, or without one for a public upstream.
 	Git domain.ForgeGit
 	// Network adds proxy and certificate settings to the environment of git.
 	Network func(ctx context.Context) (func(env []string, rawURL string) ([]string, error), error)
@@ -221,6 +224,9 @@ func Show(g *domain.ForgeGrant) *combinev1.ForgeGrant {
 		TeamId: g.TeamID, ProjectId: g.ProjectID,
 		Target: &combinev1.ForgeGrantTarget{
 			Provider: g.Provider, ForgeRepoId: g.ForgeRepoID, Name: g.Name, Visibility: visibilities[g.Visibility], DefaultBranch: g.DefaultBranch,
+			UpstreamRepoId: g.UpstreamRepoID, UpstreamName: g.UpstreamName, UpstreamVisibility: visibilities[g.UpstreamVisibility],
+			// A grant ends when the forge no longer says so.
+			ForkVerified: g.Fork() && g.EndedReason != reasonNotFork,
 		},
 		UserEligibility: combinev1.ForgeGrantEligibility_FORGE_GRANT_ELIGIBILITY_OWNER_ONLY,
 		State:           states[g.State], CreatedAt: timestamppb.New(g.CreatedAt), EndedReason: g.EndedReason, Revision: g.Revision,

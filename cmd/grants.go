@@ -20,7 +20,7 @@ func newGrants(cfg *config.Config, store domain.Store, creds *credentials.Servic
 		origins[name] = p.Origin
 	}
 	return grants.New(grants.Config{
-		Store: store, Credentials: creds, Gate: gate, Leads: ProjectLeads(cfg, store), Forge: be.PersonForge,
+		Store: store, Credentials: creds, Gate: gate, Leads: ProjectLeads(cfg, store), Forge: be.PersonForge, Public: be.PublicForge,
 		Git: credentialGit(cfg, logger), Network: be.GitNetwork, Origins: origins, Issuer: issuer,
 	})
 }

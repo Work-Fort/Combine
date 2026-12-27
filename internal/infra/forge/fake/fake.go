@@ -104,9 +104,14 @@ func (f *Forge) Change(ref domain.ForgeRepoRef, change func(*domain.ForgeRepoInf
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.repos[ref]
-	id := st.info.ID
+	id, before := st.info.ID, ref.Owner+"/"+ref.Name
 	change(&st.info)
 	st.info.ID = id
+	for _, pr := range f.allPRs() {
+		if pr.HeadRepo == before {
+			pr.HeadRepo = st.info.Ref.Owner + "/" + st.info.Ref.Name
+		}
+	}
 	delete(f.repos, ref)
 	f.repos[st.info.Ref] = st
 }
@@ -234,6 +239,7 @@ func (f *Forge) GetRepo(ctx context.Context, ref domain.ForgeRepoRef) (*domain.F
 	}
 	info := new(domain.ForgeRepoInfo)
 	*info = st.info
+	info.ForkOf = slices.Clone(st.info.ForkOf)
 	info.CanPush = info.CanPush && !f.hideBypass
 	if st.settings.DefaultBranch != nil {
 		info.DefaultBranch = *st.settings.DefaultBranch

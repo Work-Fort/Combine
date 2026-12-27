@@ -73,6 +73,19 @@ func (f *Forge) editPRs(ref domain.ForgeRepoRef, edit func(*prState)) {
 	edit(p)
 }
 
+// allPRs returns the pull requests of every repository. Callers hold mu.
+func (f *Forge) allPRs() []*domain.ForgePR {
+	var out []*domain.ForgePR
+	for _, st := range f.repos {
+		if st.pr != nil {
+			for _, pr := range st.pr.prs {
+				out = append(out, pr)
+			}
+		}
+	}
+	return out
+}
+
 // PutPR sets a pull request. Its source branch exists on the forge when it
 // is in the repository itself.
 func (f *Forge) PutPR(ref domain.ForgeRepoRef, pr domain.ForgePR) {
@@ -113,7 +126,7 @@ func (f *Forge) PutBranch(ref domain.ForgeRepoRef, branch string) {
 func (f *Forge) SetBranchHead(ref domain.ForgeRepoRef, branch, sha string) {
 	f.editPRs(ref, func(p *prState) {
 		p.branches[branch], p.heads[branch] = true, sha
-		for _, pr := range p.prs {
+		for _, pr := range f.allPRs() {
 			if pr.SourceBranch == branch && pr.State == domain.ForgePRStateOpen && strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name) {
 				pr.HeadSHA = sha
 			}
@@ -216,6 +229,10 @@ func (f *Forge) ListPullRequests(ctx context.Context, ref domain.ForgeRepoRef, o
 	if err != nil {
 		return nil, err
 	}
+	from := opts.HeadRepo
+	if from == (domain.ForgeRepoRef{}) {
+		from = ref
+	}
 	state := opts.State
 	if state == "" {
 		state = domain.ForgePRStateOpen
@@ -223,7 +240,7 @@ func (f *Forge) ListPullRequests(ctx context.Context, ref domain.ForgeRepoRef, o
 	out := []domain.ForgePR{}
 	for _, pr := range p.prs {
 		if opts.Base != "" && pr.TargetBranch != opts.Base ||
-			opts.Head != "" && (pr.SourceBranch != opts.Head || !strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name)) {
+			opts.Head != "" && (pr.SourceBranch != opts.Head || !strings.EqualFold(pr.HeadRepo, from.Owner+"/"+from.Name)) {
 			continue
 		}
 		if state == domain.ForgePRStateAll || pr.State == state {
@@ -246,10 +263,15 @@ func (f *Forge) CreatePullRequest(ctx context.Context, ref domain.ForgeRepoRef, 
 	if err != nil {
 		return nil, err
 	}
-	if !p.branches[req.Head] {
+	from := req.HeadRepo
+	if from == (domain.ForgeRepoRef{}) {
+		from = ref
+	}
+	source, err := f.prState(ctx, from)
+	if err != nil || !source.branches[req.Head] {
 		return nil, fmt.Errorf("%w: no branch %s", domain.ErrInvalidForgePRRequest, req.Head)
 	}
-	self, number := ref.Owner+"/"+ref.Name, 0
+	self, number := from.Owner+"/"+from.Name, 0
 	for n, pr := range p.prs {
 		number = max(number, n)
 		if pr.State == domain.ForgePRStateOpen && pr.HeadRepo == self && pr.SourceBranch == req.Head && pr.TargetBranch == req.Base {
@@ -260,8 +282,8 @@ func (f *Forge) CreatePullRequest(ctx context.Context, ref domain.ForgeRepoRef, 
 	now := time.Now().UTC().Truncate(time.Second)
 	pr := &domain.ForgePR{
 		Number: number, Title: req.Title, Body: req.Body, State: domain.ForgePRStateOpen, Author: "octocat", AuthorAssociation: "MEMBER",
-		SourceBranch: req.Head, TargetBranch: req.Base, HeadSHA: p.heads[req.Head], HeadRepo: self,
-		URL: "https://" + ref.Host + "/" + self + "/pull/" + strconv.Itoa(number), CreatedAt: now, UpdatedAt: now,
+		SourceBranch: req.Head, TargetBranch: req.Base, HeadSHA: source.heads[req.Head], HeadRepo: self,
+		URL: "https://" + ref.Host + "/" + ref.Owner + "/" + ref.Name + "/pull/" + strconv.Itoa(number), CreatedAt: now, UpdatedAt: now,
 	}
 	if a, _, err := f.account(ctx); err == nil && f.accounts != nil {
 		pr.Author = a.Login

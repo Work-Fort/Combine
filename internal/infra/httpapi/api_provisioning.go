@@ -248,8 +248,14 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 			resp.BlockedReasons = append(resp.BlockedReasons, reason)
 		}
 	}
-	if req.GetContribution() != nil {
-		block("contribution_unsupported", "contribution", "This server can't contribute through a fork yet.")
+	contribution := req.GetContribution()
+	if contribution != nil {
+		if domain.MergeCeiling(req.GetMergePolicy()) != domain.MergeCeilingUpstream {
+			block("merge_policy_denied", "merge_policy", "When contributing through a fork, only the upstream maintainers merge.")
+		}
+		if req.GetForgeGrantId() == "" {
+			block("forge_grant_required", "forge_grant_id", "Contributing through a fork needs a person's access to the fork.")
+		}
 	}
 	if req.GetForgeGrantId() != "" {
 		source := ""
@@ -258,15 +264,25 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 				source = grants.FromContext(ctx).URL(resp.GetSource().GetProvider(), resp.GetSource().GetSourceName())
 			}
 		}
-		g, canPublish, refused := grants.FromContext(ctx).Preview(ctx, grants.Pending{
+		pending := grants.Pending{
 			Grant: req.GetForgeGrantId(), Owner: domain.CredentialOwner{Issuer: claim.Issuer, Subject: claim.Actor.ID},
 			Team: claim.TeamID, Project: req.GetProjectId(),
-		}, source)
+		}
+		g, canPublish, refused := grants.FromContext(ctx).Preview(ctx, pending, source)
 		if resp.CanPublish = canPublish; g != nil {
 			resp.ForgeGrant = grants.Show(g)
 		}
 		if refused != nil {
 			block("forge_grant_unusable", "forge_grant_id", refused.Message)
+		} else if contribution == nil && g.Fork() {
+			block("contribution_required", "contribution", "This access is only for contributing through a fork.")
+		} else if contribution != nil {
+			if g, refused := grants.FromContext(ctx).ForContribution(ctx, pending, source, contribution); refused != nil {
+				resp.CanPublish = false
+				block("contribution_unverified", "contribution", refused.Message)
+			} else {
+				resp.Contribution = grants.ShowContribution(grants.Contribution(g, 0, contribution.GetUpstreamBaseRef()))
+			}
 		}
 	}
 	writeProto(w, r, http.StatusOK, resp)
