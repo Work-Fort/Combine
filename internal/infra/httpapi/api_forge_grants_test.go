@@ -62,7 +62,9 @@ type grantWorld struct {
 	gitTokens []string
 	beforeGit func(ctx context.Context, args []string)
 	ca        string
-	env       *provisioningEnv
+	// remote, if set, is the bare repository that every URL stands for.
+	remote string
+	env    *provisioningEnv
 }
 
 type testLeads struct {
@@ -88,13 +90,16 @@ func (g *grantWorld) RunWithToken(ctx context.Context, origin, repository string
 	if g.beforeGit != nil {
 		g.beforeGit(ctx, args)
 	}
+	if g.remote != "" {
+		args = call.Args(g.remote)
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.env.path(call.Repo)}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_SSL_CAINFO="+g.ca)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		err = fmt.Errorf("%w: %s", err, stderr.String())
+		err = fmt.Errorf("%w: %s%s", err, out, stderr.String())
 	}
 	return string(out), err
 }
@@ -734,8 +739,13 @@ func TestUseForgeGrant(t *testing.T) {
 			e := newGrantEnv(t)
 			u := e.bound(actPush)
 			change(e)
-			want(t, e, u, codeConsent)
+			code := codeConsent
+			if name == "another owner" || name == "visibility" {
+				code = codeConfirm // it isn't what they confirmed any more
+			}
+			want(t, e, u, code)
 			e.wantEnded(u.Grant, domain.GrantInvalidated)
+			want(t, e, u, codeConsent)
 
 			// The check in the background finds it too.
 			e = newGrantEnv(t)

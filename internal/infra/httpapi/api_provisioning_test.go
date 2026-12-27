@@ -48,6 +48,12 @@ func delegationRule(service, team string) string {
 		{"permission": "combine:delegate:import-cancel", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:import-resume", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:webhook-create", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:workflow-publish-branch", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:workflow-pr-open", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:workflow-pr-update", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:workflow-merge", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:workflow-status", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:workflow-revoke-publication", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:repo-conditional-delete", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": %[2]q}}]}`, service, team)
 }
@@ -69,6 +75,20 @@ type provisioningEnv struct {
 	next      []domain.Team
 	refreshes int
 	etag      int
+	// agents is what Hive says about single agents.
+	agents map[string]domain.HiveAgent
+	// routerCtx and routerAuth are what the router was made from.
+	routerCtx  context.Context
+	routerAuth *HTTPAuth
+}
+
+// Agent implements delegation.Agents.
+func (e *provisioningEnv) Agent(_ context.Context, id string) (domain.HiveAgent, error) {
+	a, ok := e.agents[id]
+	if !ok {
+		return a, domain.ErrNotFound
+	}
+	return a, nil
 }
 
 func hiveTeam(id string, people, agents int, projects ...string) domain.Team {
@@ -121,7 +141,7 @@ func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap fun
 	cfg.DataPath = dir
 	e.logger = logger
 	e.gate = delegation.NewGate(delegation.Config{
-		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer,
+		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer, Agents: e,
 		Refresh: func(context.Context) error {
 			e.refreshes++
 			if e.next != nil {
@@ -156,7 +176,8 @@ func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap fun
 		ctx = f(ctx, e, &pc)
 	}
 	e.service = provisioning.New(pc)
-	e.router = NewRouter(provisioning.WithContext(delegation.WithContext(ctx, e.gate), e.service), ha)
+	e.routerCtx, e.routerAuth = provisioning.WithContext(delegation.WithContext(ctx, e.gate), e.service), ha
+	e.router = NewRouter(e.routerCtx, ha)
 	return e
 }
 

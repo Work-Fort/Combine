@@ -19,11 +19,17 @@ var _ domain.ForgePRs = (*Forge)(nil)
 type prState struct {
 	prs      map[int]*domain.ForgePR
 	branches map[string]bool
-	reviews  map[int][]domain.ForgePRReviewRequest
-	comments map[int][]string
-	merges   map[int][]domain.ForgePRMergeRequest
-	files    map[int][]domain.ForgePRFile
-	nextID   int64
+	// heads are the commits of the branches, as far as a test set them.
+	heads    map[string]string
+	verdicts map[int][]domain.ForgePRReview
+	// createHook, when set, runs after a pull request was opened. Its error is the
+	// answer, as if that got lost.
+	createHook func(pr *domain.ForgePR) error
+	reviews    map[int][]domain.ForgePRReviewRequest
+	comments   map[int][]string
+	merges     map[int][]domain.ForgePRMergeRequest
+	files      map[int][]domain.ForgePRFile
+	nextID     int64
 	// deny, when set, is the permission every pull request call lacks.
 	deny string
 	// mergeHook, when set, runs before a merge; an error fails it.
@@ -38,6 +44,7 @@ func (f *Forge) prState(ctx context.Context, ref domain.ForgeRepoRef) (*prState,
 	}
 	if st.pr == nil {
 		st.pr = &prState{
+			heads: map[string]string{}, verdicts: map[int][]domain.ForgePRReview{},
 			prs: map[int]*domain.ForgePR{}, branches: map[string]bool{}, reviews: map[int][]domain.ForgePRReviewRequest{},
 			comments: map[int][]string{}, merges: map[int][]domain.ForgePRMergeRequest{},
 			files: map[int][]domain.ForgePRFile{},
@@ -74,6 +81,7 @@ func (f *Forge) PutPR(ref domain.ForgeRepoRef, pr domain.ForgePR) {
 		p.prs[pr.Number] = &c
 		if pr.SourceBranch != "" && strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name) {
 			p.branches[pr.SourceBranch] = true
+			p.heads[pr.SourceBranch] = pr.HeadSHA
 		}
 	})
 }
@@ -98,6 +106,36 @@ func (f *Forge) PR(ref domain.ForgeRepoRef, number int) *domain.ForgePR {
 // PutBranch makes a branch exist on the forge.
 func (f *Forge) PutBranch(ref domain.ForgeRepoRef, branch string) {
 	f.editPRs(ref, func(p *prState) { p.branches[branch] = true })
+}
+
+// SetBranchHead makes a branch exist at a commit, and moves the open pull requests
+// from it.
+func (f *Forge) SetBranchHead(ref domain.ForgeRepoRef, branch, sha string) {
+	f.editPRs(ref, func(p *prState) {
+		p.branches[branch], p.heads[branch] = true, sha
+		for _, pr := range p.prs {
+			if pr.SourceBranch == branch && pr.State == domain.ForgePRStateOpen && strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name) {
+				pr.HeadSHA = sha
+			}
+		}
+	})
+}
+
+// SetPRCreateHook runs hook, under the forge's lock, after each pull request that is
+// opened. Its error is what the caller gets, although it was opened.
+func (f *Forge) SetPRCreateHook(ref domain.ForgeRepoRef, hook func(pr *domain.ForgePR) error) {
+	f.editPRs(ref, func(p *prState) { p.createHook = hook })
+}
+
+// PRCount returns how many pull requests there are.
+func (f *Forge) PRCount(ref domain.ForgeRepoRef) (n int) {
+	f.editPRs(ref, func(p *prState) { n = len(p.prs) })
+	return n
+}
+
+// PutPRReview adds a review of somebody else.
+func (f *Forge) PutPRReview(ref domain.ForgeRepoRef, number int, r domain.ForgePRReview) {
+	f.editPRs(ref, func(p *prState) { p.verdicts[number] = append(p.verdicts[number], r) })
 }
 
 // HasBranch reports whether a branch exists on the forge.
@@ -184,12 +222,86 @@ func (f *Forge) ListPullRequests(ctx context.Context, ref domain.ForgeRepoRef, o
 	}
 	out := []domain.ForgePR{}
 	for _, pr := range p.prs {
+		if opts.Base != "" && pr.TargetBranch != opts.Base ||
+			opts.Head != "" && (pr.SourceBranch != opts.Head || !strings.EqualFold(pr.HeadRepo, ref.Owner+"/"+ref.Name)) {
+			continue
+		}
 		if state == domain.ForgePRStateAll || pr.State == state {
 			out = append(out, clone(*pr))
 		}
 	}
 	slices.SortFunc(out, func(a, b domain.ForgePR) int { return b.Number - a.Number })
 	return out, nil
+}
+
+// CreatePullRequest implements domain.ForgePRs. Like GitHub, it refuses a second open
+// one between the same branches.
+func (f *Forge) CreatePullRequest(ctx context.Context, ref domain.ForgeRepoRef, req domain.ForgePRCreateRequest) (*domain.ForgePR, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, err := f.prState(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if !p.branches[req.Head] {
+		return nil, fmt.Errorf("%w: no branch %s", domain.ErrInvalidForgePRRequest, req.Head)
+	}
+	self, number := ref.Owner+"/"+ref.Name, 0
+	for n, pr := range p.prs {
+		number = max(number, n)
+		if pr.State == domain.ForgePRStateOpen && pr.HeadRepo == self && pr.SourceBranch == req.Head && pr.TargetBranch == req.Base {
+			return nil, fmt.Errorf("%w: a pull request already exists for %s", domain.ErrInvalidForgePRRequest, req.Head)
+		}
+	}
+	number++
+	now := time.Now().UTC().Truncate(time.Second)
+	pr := &domain.ForgePR{
+		Number: number, Title: req.Title, Body: req.Body, State: domain.ForgePRStateOpen, Author: "octocat", AuthorAssociation: "MEMBER",
+		SourceBranch: req.Head, TargetBranch: req.Base, HeadSHA: p.heads[req.Head], HeadRepo: self,
+		URL: "https://" + ref.Host + "/" + self + "/pull/" + strconv.Itoa(number), CreatedAt: now, UpdatedAt: now,
+	}
+	if a, _, err := f.account(ctx); err == nil && f.accounts != nil {
+		pr.Author = a.Login
+	}
+	p.prs[number] = pr
+	if p.createHook != nil {
+		if err := p.createHook(pr); err != nil {
+			return nil, err
+		}
+	}
+	c := clone(*pr)
+	return &c, nil
+}
+
+// BranchHead implements domain.ForgePRs.
+func (f *Forge) BranchHead(ctx context.Context, ref domain.ForgeRepoRef, branch string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, err := f.prState(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if !p.branches[branch] {
+		return "", fmt.Errorf("%w: branch %s", domain.ErrForgeNotFound, branch)
+	}
+	return p.heads[branch], nil
+}
+
+// ListPullRequestReviews implements domain.ForgePRs.
+func (f *Forge) ListPullRequestReviews(ctx context.Context, ref domain.ForgeRepoRef, number int) ([]domain.ForgePRReview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, err := f.prState(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.get(number); err != nil {
+		return nil, err
+	}
+	return slices.Clone(p.verdicts[number]), nil
 }
 
 // ReviewPullRequest implements domain.ForgePRs.
@@ -219,6 +331,7 @@ func (f *Forge) ReviewPullRequest(ctx context.Context, ref domain.ForgeRepoRef, 
 	if head == "" {
 		head = pr.HeadSHA
 	}
+	p.verdicts[number] = append(p.verdicts[number], domain.ForgePRReview{Author: "octocat", State: state, HeadSHA: head, Trusted: true})
 	return &domain.ForgePRReviewResult{
 		ID: p.nextID, State: state, Body: req.Body, HeadSHA: head, SubmittedAt: time.Now().UTC().Truncate(time.Second),
 		URL: pr.URL + "#pullrequestreview-" + strconv.FormatInt(p.nextID, 10),

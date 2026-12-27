@@ -9,6 +9,14 @@ import (
 )
 
 // Kinds of team principals.
+// HiveAgent is what Hive says now about an agent.
+type HiveAgent struct {
+	ID      string
+	Enabled bool
+	// ProjectID is the ID of the project that the agent works on.
+	ProjectID string
+}
+
 const (
 	PrincipalAgent = "agent"
 	PrincipalUser  = "user"

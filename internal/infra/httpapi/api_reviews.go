@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -108,6 +109,14 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 		AuthorID: identity.ID,
 		State:    state,
 		Body:     req.Body,
+	}
+
+	// A merge policy may need a review of exactly the commit that is merged. The branch
+	// may move while somebody reads it, so this is where it is now, like on a forge.
+	if be := backend.FromContext(ctx); be != nil {
+		reviewed := *pr
+		be.CapturePullRequestCommits(ctx, repoName, &reviewed)
+		review.HeadSHA = reviewed.HeadSHA
 	}
 
 	for _, c := range req.Comments {

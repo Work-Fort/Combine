@@ -15,6 +15,17 @@ const (
 	CapDelegateImportResume = "delegate:import-resume"
 )
 
+// The same for each call about a work item. Neither merging nor taking a publication
+// back comes with any other one.
+const (
+	CapDelegateWorkflowPublish  = "delegate:workflow-publish-branch"
+	CapDelegateWorkflowOpenPR   = "delegate:workflow-pr-open"
+	CapDelegateWorkflowUpdatePR = "delegate:workflow-pr-update"
+	CapDelegateWorkflowMerge    = "delegate:workflow-merge"
+	CapDelegateWorkflowStatus   = "delegate:workflow-status"
+	CapDelegateWorkflowRevoke   = "delegate:workflow-revoke-publication"
+)
+
 // ImportState is the state of an import in the background. All but running and
 // waiting are final.
 type ImportState string

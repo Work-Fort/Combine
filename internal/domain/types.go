@@ -380,11 +380,13 @@ const (
 
 // PullRequestReview is a review on a pull request.
 type PullRequestReview struct {
-	ID        int64  // Global PK
-	PRID      int64  // FK to pull_requests.id
-	AuthorID  string // FK to identities.id
-	State     ReviewState
-	Body      string
+	ID       int64  // Global PK
+	PRID     int64  // FK to pull_requests.id
+	AuthorID string // FK to identities.id
+	State    ReviewState
+	Body     string
+	// HeadSHA is the commit that was reviewed. It is empty if that isn't known.
+	HeadSHA   string
 	Comments  []*ReviewComment // Populated on read
 	CreatedAt time.Time
 }

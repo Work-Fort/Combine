@@ -51,6 +51,7 @@ var branchWriters = []string{
 var uncheckedWriters = map[string]string{
 	"internal/app/backend/upstream.go:syncByServer":    "the sync from the upstream",
 	"internal/domain/git_ports.go:FetchUpstreamArgs":   "runs nothing: the arguments for the sync from the upstream",
+	"internal/domain/git_ports.go:PushUpstreamArgs":    "runs nothing: the arguments for PublishByGrant, which checks",
 	"internal/app/backend/upstream.go:syncRepoLocked":  "the sync from the upstream",
 	"internal/app/backend/upstream.go:initTrackedRepo": "sets HEAD of a repository that is being created",
 	"internal/app/backend/mirror.go:UpdateMirror":      "the sync of a mirror",

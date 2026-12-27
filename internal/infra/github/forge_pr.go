@@ -135,18 +135,102 @@ func (f *Forge) ListPullRequests(ctx context.Context, repo domain.ForgeRepoRef, 
 		}
 		var list []ghPullRequest
 		q := url.Values{"state": {state}, "per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}}
+		if opts.Head != "" {
+			q.Set("head", repo.Owner+":"+opts.Head)
+		}
+		if opts.Base != "" {
+			q.Set("base", opts.Base)
+		}
 		resp, err := f.get(ctx, repo, repoPath(repo)+"/pulls", q, &list)
 		if err != nil {
 			return nil, prError(err, permPullRequestsRead, "pull requests of "+repo.String())
 		}
 		for i := range list {
-			prs = append(prs, *list[i].domain())
+			pr := list[i].domain()
+			if opts.Head != "" && (pr.SourceBranch != opts.Head || !strings.EqualFold(pr.HeadRepo, repo.Owner+"/"+repo.Name)) ||
+				opts.Base != "" && pr.TargetBranch != opts.Base {
+				continue
+			}
+			prs = append(prs, *pr)
 		}
 		if !resp.HasNext {
 			break
 		}
 	}
 	return prs, nil
+}
+
+// CreatePullRequest implements domain.ForgePRs.
+func (f *Forge) CreatePullRequest(ctx context.Context, repo domain.ForgeRepoRef, req domain.ForgePRCreateRequest) (*domain.ForgePR, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	var pr ghPullRequest
+	body := map[string]string{"title": req.Title, "body": req.Body, "head": req.Head, "base": req.Base}
+	if _, err := f.client.Post(ctx, Request{Path: repoPath(repo) + "/pulls", Token: token, Body: body}, &pr); err != nil {
+		return nil, prError(err, permPullRequestsWrite, "a new pull request of "+repo.String())
+	}
+	return pr.domain(), nil
+}
+
+// BranchHead implements domain.ForgePRs. It never uses a cached answer.
+func (f *Forge) BranchHead(ctx context.Context, repo domain.ForgeRepoRef, branch string) (string, error) {
+	if branch == "" {
+		return "", fmt.Errorf("%w: empty branch name", domain.ErrInvalidForgePRRequest)
+	}
+	what := fmt.Sprintf("branch %s of %s", branch, repo)
+	var ref struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if _, err := f.getUncached(ctx, repo, repoPath(repo)+"/git/ref/heads/"+escapeRef(branch), nil, &ref); err != nil {
+		return "", prError(err, permContentsRead, what)
+	}
+	if ref.Ref != "refs/heads/"+branch || ref.Object.SHA == "" {
+		return "", fmt.Errorf("%w: %s", domain.ErrForgeNotFound, what)
+	}
+	return ref.Object.SHA, nil
+}
+
+// ListPullRequestReviews implements domain.ForgePRs.
+func (f *Forge) ListPullRequestReviews(ctx context.Context, repo domain.ForgeRepoRef, number int) ([]domain.ForgePRReview, error) {
+	var out []domain.ForgePRReview
+	for page := 1; ; page++ {
+		if page > forgeMaxPages {
+			return nil, fmt.Errorf("%s has too many reviews", prWhat(repo, number))
+		}
+		var list []struct {
+			State       string `json:"state"`
+			CommitID    string `json:"commit_id"`
+			Association string `json:"author_association"`
+			User        *struct {
+				Login string `json:"login"`
+			} `json:"user"`
+		}
+		q := url.Values{"per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}}
+		resp, err := f.getUncached(ctx, repo, prPath(repo, number)+"/reviews", q, &list)
+		if err != nil {
+			return nil, prError(err, permPullRequestsRead, prWhat(repo, number))
+		}
+		for _, r := range list {
+			if r.User == nil {
+				continue // a deleted account
+			}
+			out = append(out, domain.ForgePRReview{
+				Author: r.User.Login, State: r.State, HeadSHA: r.CommitID,
+				Trusted: r.Association == "OWNER" || r.Association == "MEMBER" || r.Association == "COLLABORATOR",
+			})
+		}
+		if !resp.HasNext {
+			return out, nil
+		}
+	}
 }
 
 // ReviewPullRequest implements domain.ForgePRs.

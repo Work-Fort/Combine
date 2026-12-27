@@ -241,6 +241,7 @@ type Store interface {
 	ProvisioningStore
 	ImportStore
 	ForgeGrantStore
+	WorkflowActionStore
 	ImportSourceStore
 	TeamDirectoryStore
 	PolicyBundleStore

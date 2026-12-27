@@ -25,6 +25,13 @@ const (
 	CapDelegateImportCancel = domain.CapDelegateImportCancel
 	CapDelegateImportResume = domain.CapDelegateImportResume
 
+	CapDelegateWorkflowPublish  = domain.CapDelegateWorkflowPublish
+	CapDelegateWorkflowOpenPR   = domain.CapDelegateWorkflowOpenPR
+	CapDelegateWorkflowUpdatePR = domain.CapDelegateWorkflowUpdatePR
+	CapDelegateWorkflowMerge    = domain.CapDelegateWorkflowMerge
+	CapDelegateWorkflowStatus   = domain.CapDelegateWorkflowStatus
+	CapDelegateWorkflowRevoke   = domain.CapDelegateWorkflowRevoke
+
 	delegatePrefix = "delegate:"
 )
 

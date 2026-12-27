@@ -14,12 +14,7 @@ import (
 )
 
 // Agent is what Hive says now about an agent.
-type Agent struct {
-	ID      string
-	Enabled bool
-	// ProjectID is the ID of the project that the agent works on.
-	ProjectID string
-}
+type Agent = domain.HiveAgent
 
 // Agents looks up agents in Hive, by their exact ID, for every call. An unknown
 // agent is domain.ErrNotFound.
@@ -55,6 +50,9 @@ type Operation struct {
 	Context ContextKind
 	// May decides whether the actor may do it now, by their own rights.
 	May func(*Grant) bool
+	// TakesAway is for a call that only takes rights away. It is allowed whatever
+	// happened to the person since they asked for it: the caller stored that.
+	TakesAway bool
 }
 
 // The operations of the routes in combine/v1/repo_provisioning.proto.
@@ -92,6 +90,47 @@ func CreateWebhook(sameRun bool) Operation {
 	}}
 }
 
+// The operations of the routes in combine/v1/workflow_action.proto. Each needs the
+// actor's usual right on the branch, as if they did it themselves.
+
+// PublishBranch is for a branch on a forge, or for its default branch.
+func PublishBranch(branch string, isDefault bool) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowPublish, Context: WorkflowContext, May: func(g *Grant) bool {
+		if isDefault {
+			return g.has("repo:write", branch)
+		}
+		return g.has("pr:write", branch) || g.has("repo:admin", "")
+	}}
+}
+
+// OpenPullRequest is for a pull request into base on a forge.
+func OpenPullRequest(base string) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowOpenPR, Context: WorkflowContext, May: func(g *Grant) bool { return g.has("pr:write", base) }}
+}
+
+// UpdatePullRequest is for the text of a pull request into base on a forge.
+func UpdatePullRequest(base string) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowUpdatePR, Context: WorkflowContext, May: func(g *Grant) bool { return g.has("pr:write", base) }}
+}
+
+// Merge is for a pull request into base, here or on a forge.
+func Merge(base string) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowMerge, Context: WorkflowContext, May: func(g *Grant) bool { return g.has("pr:merge", base) }}
+}
+
+var (
+	// ReadWorkflowAction needs no right on the repository: only whoever started an
+	// action may read it.
+	ReadWorkflowAction = Operation{Permission: domain.CapDelegateWorkflowStatus, Context: WorkflowContext, May: PreviewRepo.May}
+	RevokePublication  = Operation{Permission: domain.CapDelegateWorkflowRevoke, Context: RevocationContext, TakesAway: true}
+)
+
+// has reports whether the actor has a right on a branch of the target, which is in a
+// project.
+func (g *Grant) has(capability, branch string) bool {
+	return g.ProjectID != "" && g.Target != "" && g.Rules.Allows(g.Actor, capability, g.Target, branch)
+}
+
 // Request is one call.
 type Request struct {
 	Operation Operation
@@ -122,6 +161,16 @@ func (g *Grant) MayCreate() bool {
 // verified identity. Call it for every call, replays included, before anything
 // else. It records the outcome with both identities.
 func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request) (*Grant, *Error) {
+	return g.authorize(ctx, caller, req, false)
+}
+
+// Again makes the same checks for work that Authorize allowed and that runs only now.
+// It records only a refusal.
+func (g *Gate) Again(ctx context.Context, caller domain.Caller, req Request) (*Grant, *Error) {
+	return g.authorize(ctx, caller, req, true)
+}
+
+func (g *Gate) authorize(ctx context.Context, caller domain.Caller, req Request, again bool) (*Grant, *Error) {
 	if g == nil || g.cfg.Policies == nil {
 		return nil, denied("this server does not act for others")
 	}
@@ -139,6 +188,9 @@ func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request)
 	}
 
 	grant, refused := g.authorizeActor(ctx, rules, caller, req)
+	if again && refused == nil {
+		return grant, nil
+	}
 	if err := g.record(ctx, caller, req, refused); err != nil {
 		log.FromContext(ctx).Error("cannot record a call on behalf of someone else, so it is refused", "err", err)
 		return nil, unavailable("This can't be recorded now, so it wasn't done. Try again.", "no audit record")
@@ -195,6 +247,10 @@ func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller do
 		return nil, denied("an agent has the issuer " + AgentIssuer)
 	case who.Kind == domain.PrincipalUser && (g.cfg.Issuer == "" || g.cfg.Issuer == AgentIssuer || req.Claim.Issuer != g.cfg.Issuer):
 		return nil, denied("the issuer is not the one of this server's people")
+	}
+
+	if req.Operation.TakesAway {
+		return &Grant{Request: req, Rules: rules}, nil
 	}
 
 	known := func(t domain.Rules) bool {

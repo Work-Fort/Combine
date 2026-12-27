@@ -26,6 +26,10 @@ type Error struct {
 	Message string
 	// OperationID is the operation to reconcile, with OUTCOME_UNKNOWN.
 	OperationID string
+	// HeadSHA is where the branch is now, with HEAD_CHANGED.
+	HeadSHA string
+	// Retryable says that the same call may succeed later. UNAVAILABLE always is.
+	Retryable bool
 	// reason is for the audit trail and the log only.
 	reason string
 }
@@ -66,6 +70,8 @@ const (
 	PreviewContext ContextKind = iota + 1
 	ExecutionContext
 	WorkflowContext
+	// RevocationContext is that of a call that only takes rights away.
+	RevocationContext
 )
 
 // Claim is a valid context: who acts, for which team, and why. It is what the
@@ -126,6 +132,12 @@ func Workflow(c *commonv1.WorkflowActionContext) (Claim, *Error) {
 		return out, invalidContext("context.policy_revision is required.")
 	}
 	return out, nil
+}
+
+// Revocation reads who revoked something for a workflow instance.
+func Revocation(issuer, subject, teamID, instanceID string) (Claim, *Error) {
+	out := Claim{kind: RevocationContext, Issuer: issuer, Actor: person(subject), TeamID: teamID, InstanceID: instanceID}
+	return out, out.check(field{"instance_id", instanceID})
 }
 
 func person(subject string) domain.Principal {
