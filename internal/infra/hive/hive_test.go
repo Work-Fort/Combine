@@ -30,7 +30,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
@@ -420,14 +419,14 @@ func TestHealthCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
+	if r := s.HealthCheck(ctx); r.Severity != domain.HealthOK {
 		t.Errorf("at start = %+v, want ok", r)
 	}
 	// Fails for 5 × 2m: degraded, without Hive's address in the message.
 	clock = start.Add(10 * time.Minute)
 	s.report(ctx, s.Sync(ctx))
 	r := s.HealthCheck(ctx)
-	if r.Severity != health.SeverityWarning || !strings.Contains(r.Message, "the last sync failed") {
+	if r.Severity != domain.HealthWarning || !strings.Contains(r.Message, "the last sync failed") {
 		t.Errorf("after failures = %+v, want warning", r)
 	}
 	if host := strings.TrimSuffix(strings.TrimPrefix(cfg.URL, "https://"), "/"); strings.Contains(r.Message, host) {
@@ -436,7 +435,7 @@ func TestHealthCheck(t *testing.T) {
 
 	fail = false
 	s.report(ctx, s.Sync(ctx))
-	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
+	if r := s.HealthCheck(ctx); r.Severity != domain.HealthOK {
 		t.Errorf("after recovery = %+v, want ok", r)
 	}
 	if got := testutil.ToFloat64(lastSuccessGauge); got != float64(clock.Unix()) {
@@ -447,7 +446,7 @@ func TestHealthCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock = clock.Add(4 * time.Minute)
-	if r := s.HealthCheck(ctx); r.Severity != health.SeverityOK {
+	if r := s.HealthCheck(ctx); r.Severity != domain.HealthOK {
 		t.Errorf("4m after success at 5s interval = %+v, want ok", r)
 	}
 }

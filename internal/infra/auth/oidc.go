@@ -422,13 +422,13 @@ func (p *OIDCProvider) saveCache(doc DiscoveryDoc, jwksBody []byte) error {
 }
 
 // Validate implements Validator for OIDC JWTs.
-func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, error) {
+func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (domain.Caller, error) {
 	tok, err := p.verifier.Verify(ctx, rawJWT)
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+		return domain.Caller{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
 	if tok.Subject == "" {
-		return Identity{}, fmt.Errorf("%w: oidc token missing sub claim", ErrInvalidToken)
+		return domain.Caller{}, fmt.Errorf("%w: oidc token missing sub claim", ErrInvalidToken)
 	}
 
 	if len(p.allowedAudiences) > 0 {
@@ -440,13 +440,13 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 			}
 		}
 		if !matched {
-			return Identity{}, fmt.Errorf("%w: oidc token audience not allowed", ErrInvalidToken)
+			return domain.Caller{}, fmt.Errorf("%w: oidc token audience not allowed", ErrInvalidToken)
 		}
 	}
 
 	claims := map[string]any{}
 	if err := tok.Claims(&claims); err != nil {
-		return Identity{}, fmt.Errorf("%w: decode oidc claims: %v", ErrInvalidToken, err)
+		return domain.Caller{}, fmt.Errorf("%w: decode oidc claims: %v", ErrInvalidToken, err)
 	}
 
 	preferredUsername, _ := claims["preferred_username"].(string)
@@ -456,16 +456,16 @@ func (p *OIDCProvider) Validate(ctx context.Context, rawJWT string) (Identity, e
 	username := strings.TrimSpace(preferredUsername)
 	groups := extractStringSlice(claims[p.cfg.GroupsClaim])
 
-	id := Identity{
+	id := domain.Caller{
 		Subject:    tok.Subject,
 		Username:   username,
 		Name:       firstNonEmpty(name, username),
 		Groups:     groups,
-		AuthMethod: AuthMethodOIDC,
+		AuthMethod: domain.AuthMethodOIDC,
 		Type:       oidcIdentityType(tok.Subject, claims),
 	}
 	if namesMachine(id.Type, claims) {
-		id.NameTrust = NameVouched
+		id.NameTrust = domain.NameVouched
 	}
 	if id.IsHuman() {
 		id.Principal = domain.Principal{Kind: domain.PrincipalUser, ID: id.Subject}

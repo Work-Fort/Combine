@@ -40,14 +40,14 @@ func newReconcileEnv(t *testing.T, be *Backend, repo string) *reconcileEnv {
 		t.Fatal(err)
 	}
 	x := &reconcileEnv{t: t, be: be, ctx: ctx, repo: repo, author: author}
-	be.sendEvent = func(_ context.Context, payload webhook.EventPayload) error {
+	be.cfg.Ports.Webhooks = &fakeWebhooks{Webhooks: be.cfg.Ports.Webhooks, send: func(_ context.Context, payload domain.WebhookMessage) error {
 		if ev, ok := payload.(webhook.PullRequestMergedEvent); ok {
 			x.mu.Lock()
 			defer x.mu.Unlock()
 			x.merged = append(x.merged, ev.PullRequest.Number)
 		}
 		return nil
-	}
+	}}
 	return x
 }
 

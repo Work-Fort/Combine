@@ -96,7 +96,7 @@ func handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authID, _ := auth.IdentityFromContext(ctx)
+	authID, _ := domain.CallerFromContext(ctx)
 	if policy.ScopesExceed(authID.Scopes, req.Scopes) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this credential's scopes don't include policy:*, agent-key:manage, bundle:act-for-user or bundle:upload-for-owner, so the new token needs explicit scopes without them"})
 		return

@@ -314,7 +314,7 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{
 		change: domain.BranchMerge, branch: pr.TargetBranch,
 		upstreamDefault: func() string { return d.forgeDefaultBranch(fctx, ref) },
-	}, CeilingCaller(ctx)); err != nil {
+	}, d.CeilingCaller(ctx)); err != nil {
 		return nil, err
 	}
 	out := &ForgePRMergeOutput{Repo: repo.Name, Upstream: ref.String(), Number: number, TargetBranch: pr.TargetBranch}
@@ -477,7 +477,7 @@ func (d *Backend) deleteMergedLocalBranch(ctx context.Context, repo *domain.Repo
 		logger.Info("local branch not deleted: it moved past the merged head", "local_head", head)
 		return false
 	}
-	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{change: domain.BranchPush, branch: src}, CeilingCaller(ctx)); err != nil {
+	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{change: domain.BranchPush, branch: src}, d.CeilingCaller(ctx)); err != nil {
 		logger.Info("local branch not deleted", "err", err)
 		return false
 	}
@@ -507,7 +507,7 @@ func (d *Backend) deleteMergedBranch(ctx context.Context, prs domain.ForgePRs, r
 	if err := d.checkMergeCeiling(ctx, repo.Name, branchWrite{
 		change: domain.BranchPublish, branch: src,
 		upstreamDefault: func() string { return d.forgeDefaultBranch(ctx, ref) },
-	}, CeilingCaller(ctx)); err != nil {
+	}, d.CeilingCaller(ctx)); err != nil {
 		return false, fmt.Sprintf("branch %s not deleted: %v", src, err)
 	}
 	err := prs.DeleteBranch(ctx, ref, src)

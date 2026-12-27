@@ -1,5 +1,7 @@
 package domain
 
+import "context"
+
 // NameTrust says which policy principals a caller's username may match. The zero
 // value is the safe choice for a name that its holder may have picked.
 type NameTrust string
@@ -15,7 +17,8 @@ const (
 	NameForeign NameTrust = "foreign"
 )
 
-// Caller is an authenticated human, agent, or service caller.
+// Caller is the person, agent or service that makes a request, as its verified
+// credential says. It is made where the request comes in.
 type Caller struct {
 	Subject string `json:"subject"`
 	// Username is empty if an OIDC token does not name one.
@@ -43,15 +46,33 @@ const AuthMethodOIDC = "oidc"
 // an OIDC sign-in does: client certificates belong to agents and services, and
 // API keys, SSH credentials and the LFS tokens derived from them do not say who
 // holds them. It must never be derived from a name or a stored identity.
-func (id Caller) IsHuman() bool {
-	return id.AuthMethod == AuthMethodOIDC && id.Type == IdentityTypeUser
+func (c Caller) IsHuman() bool {
+	return c.AuthMethod == AuthMethodOIDC && c.Type == IdentityTypeUser
 }
 
 // CanonicalName returns the preferred canonical identifier for the caller
 // (Username when set, falling back to Subject).
-func (id Caller) CanonicalName() string {
-	if id.Username != "" {
-		return id.Username
+func (c Caller) CanonicalName() string {
+	if c.Username != "" {
+		return c.Username
 	}
-	return id.Subject
+	return c.Subject
+}
+
+var callerContextKey = &contextKey{"caller"}
+
+// CallerContextKey returns the context key used for a Caller. SSH sessions set it
+// directly.
+func CallerContextKey() any { return callerContextKey }
+
+// WithCaller returns a copy of ctx with the caller of the request.
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerContextKey, c)
+}
+
+// CallerFromContext returns the caller of the request, if it has a verified
+// credential.
+func CallerFromContext(ctx context.Context) (Caller, bool) {
+	c, ok := ctx.Value(callerContextKey).(Caller)
+	return c, ok
 }

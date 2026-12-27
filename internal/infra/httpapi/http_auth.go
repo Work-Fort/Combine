@@ -59,34 +59,34 @@ func (h *HTTPAuth) Close() {
 var errInternalAuth = errors.New("internal auth error")
 
 // AuthenticateAPIKey validates a plaintext cbk_ API key against the store.
-func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*domain.Identity, auth.Identity, error) {
+func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*domain.Identity, domain.Caller, error) {
 	if h == nil || h.opts.Store == nil || !auth.IsAPIKey(plaintext) {
-		return nil, auth.Identity{}, ErrInvalidToken
+		return nil, domain.Caller{}, ErrInvalidToken
 	}
 
 	sum := auth.HashAPIKey(plaintext)
 	key, ident, err := h.opts.Store.GetAPIKeyByHash(ctx, sum)
 	if err != nil {
 		if errors.Is(err, domain.ErrAPIKeyNotFound) {
-			return nil, auth.Identity{}, ErrInvalidToken
+			return nil, domain.Caller{}, ErrInvalidToken
 		}
-		return nil, auth.Identity{}, errInternalAuth
+		return nil, domain.Caller{}, errInternalAuth
 	}
 	if key.RevokedAt != nil {
-		return nil, auth.Identity{}, ErrInvalidToken
+		return nil, domain.Caller{}, ErrInvalidToken
 	}
 	if key.ExpiresAt != nil && time.Now().After(*key.ExpiresAt) {
-		return nil, auth.Identity{}, ErrInvalidToken
+		return nil, domain.Caller{}, ErrInvalidToken
 	}
 
 	trust, err := principal.Trust(ctx, h.opts.Store, ident)
 	if err != nil {
-		return nil, auth.Identity{}, errInternalAuth
+		return nil, domain.Caller{}, errInternalAuth
 	}
 
 	_ = h.opts.Store.TouchAPIKeyLastUsed(ctx, key.ID)
 
-	authID := auth.Identity{
+	authID := domain.Caller{
 		Subject:    ident.ID,
 		Username:   ident.Username,
 		Name:       ident.DisplayName,
@@ -100,10 +100,10 @@ func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*d
 }
 
 // AuthenticateBearer validates a Bearer token (cbk_ API key or OIDC JWT).
-func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domain.Identity, auth.Identity, error) {
+func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domain.Identity, domain.Caller, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, auth.Identity{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, auth.ErrUnauthorized
 	}
 
 	if auth.IsAPIKey(token) {
@@ -111,20 +111,20 @@ func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domai
 	}
 
 	if h == nil || h.opts.OIDCValidator == nil {
-		return nil, auth.Identity{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, auth.ErrUnauthorized
 	}
 
 	authID, err := h.opts.OIDCValidator.Validate(ctx, token)
 	if err != nil {
-		return nil, auth.Identity{}, ErrInvalidToken
+		return nil, domain.Caller{}, ErrInvalidToken
 	}
 
 	if h.opts.Store == nil {
-		return nil, auth.Identity{}, errInternalAuth
+		return nil, domain.Caller{}, errInternalAuth
 	}
 	ident, authID, err := principal.SignIn(ctx, h.opts.Store, authID)
 	if err != nil {
-		return nil, auth.Identity{}, storeError(err)
+		return nil, domain.Caller{}, storeError(err)
 	}
 	return ident, authID, nil
 }
@@ -138,23 +138,23 @@ func storeError(err error) error {
 }
 
 // AuthenticateRequest authenticates an HTTP request according to the listener mode.
-func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, auth.Identity, error) {
+func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, domain.Caller, error) {
 	if h == nil {
-		return nil, auth.Identity{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, auth.ErrUnauthorized
 	}
 	ctx := r.Context()
 
 	if h.opts.MTLSOnly {
 		authID, err := auth.ExtractMTLSIdentity(r.TLS, h.opts.MTLSSANSuffix)
 		if err != nil {
-			return nil, auth.Identity{}, auth.ErrUnauthorized
+			return nil, domain.Caller{}, auth.ErrUnauthorized
 		}
 		if h.opts.Store == nil {
-			return nil, auth.Identity{}, errInternalAuth
+			return nil, domain.Caller{}, errInternalAuth
 		}
 		ident, err := principal.Agent(ctx, h.opts.Store, authID.CanonicalName(), authID.Name)
 		if err != nil {
-			return nil, auth.Identity{}, storeError(err)
+			return nil, domain.Caller{}, storeError(err)
 		}
 		return ident, authID, nil
 	}
@@ -163,13 +163,13 @@ func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, auth.
 	scheme, token, ok := strings.Cut(authHeader, " ")
 	token = strings.TrimSpace(token)
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
-		return nil, auth.Identity{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, auth.ErrUnauthorized
 	}
 	return h.AuthenticateBearer(ctx, token)
 }
 
 // Middleware returns an http.Handler middleware that authenticates requests and
-// attaches both auth.Identity and domain.Identity to the request context.
+// attaches both domain.Caller and domain.Identity to the request context.
 func (h *HTTPAuth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ident, authID, err := h.AuthenticateRequest(r)
@@ -186,7 +186,7 @@ func (h *HTTPAuth) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := auth.ContextWithIdentity(r.Context(), authID)
+		ctx := domain.WithCaller(r.Context(), authID)
 		ctx = domain.WithIdentityContext(ctx, ident)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

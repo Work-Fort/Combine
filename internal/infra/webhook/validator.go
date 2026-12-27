@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -25,14 +24,14 @@ var (
 	ErrInvalidURL = errors.New("invalid webhook URL")
 )
 
-// ValidateWebhookURL validates that a webhook URL is safe to use.
+// CheckURL implements domain.Webhooks. It validates that a URL is safe to use.
 // It checks:
 // - URL is properly formatted
 // - Scheme is http or https
 // - Hostname does not resolve to private/internal IP addresses. Hosts in
 // webhook.internal_hosts may resolve to private ones, but need https.
 // - Hostname is not localhost or similar.
-func ValidateWebhookURL(ctx context.Context, rawURL string) error {
+func (h Webhooks) CheckURL(ctx context.Context, rawURL string) error {
 	if rawURL == "" {
 		return ErrInvalidURL
 	}
@@ -55,7 +54,7 @@ func ValidateWebhookURL(ctx context.Context, rawURL string) error {
 	}
 
 	blocked := domain.IsInternalIP
-	if isInternalHost(ctx, hostname) {
+	if h.isInternalHost(hostname) {
 		if u.Scheme != "https" {
 			return ErrInternalScheme
 		}
@@ -101,14 +100,13 @@ func isLocalhost(hostname string) bool {
 // webhook.internal_hosts. Only ASCII names match: the transport dials the IDNA
 // form of a name, and Unicode case folding ("İ" to "i") would let a different
 // domain match a listed one.
-func isInternalHost(ctx context.Context, hostname string) bool {
+func (h Webhooks) isInternalHost(hostname string) bool {
 	for i := 0; i < len(hostname); i++ {
 		if hostname[i] >= utf8.RuneSelf {
 			return false
 		}
 	}
-	cfg := config.FromContext(ctx)
-	return cfg != nil && slices.Contains(cfg.Webhook.InternalHosts, strings.ToLower(hostname))
+	return slices.Contains(h.InternalHosts, strings.ToLower(hostname))
 }
 
 // metadataIPs are the cloud metadata services within the private ranges. The

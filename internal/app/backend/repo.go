@@ -7,15 +7,12 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/task"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // CreateRepository creates a new repository.
 func (d *Backend) CreateRepository(ctx context.Context, name string, identity *domain.Identity, opts domain.RepoOptions) (*domain.Repo, error) {
-	name = utils.SanitizeRepo(name)
-	if err := utils.ValidateRepo(name); err != nil {
+	name = domain.SanitizeRepo(name)
+	if err := domain.ValidateRepo(name); err != nil {
 		return nil, err
 	}
 
@@ -72,14 +69,14 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 // ImportRepository imports a repository from remote.
 // XXX: This a expensive operation and should be run in a goroutine.
 func (d *Backend) ImportRepository(_ context.Context, name string, identity *domain.Identity, remote string, opts domain.RepoOptions) (*domain.Repo, error) {
-	name = utils.SanitizeRepo(name)
-	if err := utils.ValidateRepo(name); err != nil {
+	name = domain.SanitizeRepo(name)
+	if err := domain.ValidateRepo(name); err != nil {
 		return nil, err
 	}
 
 	tid := "import:" + name
-	if d.manager.Exists(tid) {
-		return nil, task.ErrAlreadyStarted
+	if d.cfg.Ports.Tasks.Exists(tid) {
+		return nil, domain.ErrTaskStarted
 	}
 
 	if exists, _ := d.cfg.Ports.Repos.Exists(name); exists {
@@ -89,7 +86,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 	done := make(chan error, 1)
 	repoc := make(chan *domain.Repo, 1)
 	d.logger.Info("importing repository", "name", name, "remote", remote)
-	d.manager.Add(tid, func(ctx context.Context) (err error) {
+	d.cfg.Ports.Tasks.Add(tid, func(ctx context.Context) (err error) {
 		ctx = domain.WithIdentityContext(ctx, identity)
 
 		net, err := d.network.Snapshot(ctx)
@@ -167,7 +164,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 
 	go func() {
 		d.logger.Info("running import", "name", name)
-		d.manager.Run(tid, done)
+		d.cfg.Ports.Tasks.Run(tid, done)
 	}()
 
 	return <-repoc, <-done
@@ -175,7 +172,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 
 // DeleteRepository deletes a repository.
 func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 
 	identity := domain.IdentityFromContext(ctx)
 	r, err := d.Repository(ctx, name)
@@ -185,7 +182,7 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 
 	// We create the webhook event before deleting the repository so we can
 	// send the event after deleting the repository.
-	wh, err := webhook.NewRepositoryEvent(ctx, identity, r, webhook.RepositoryEventActionDelete)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.RepoDeleted{})
 	if err != nil {
 		return err
 	}
@@ -235,7 +232,7 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }
 
 // DeleteIdentityRepositories deletes all repositories owned by an identity.
@@ -256,13 +253,13 @@ func (d *Backend) DeleteIdentityRepositories(ctx context.Context, identityID str
 
 // RenameRepository renames a repository.
 func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string) error {
-	oldName = utils.SanitizeRepo(oldName)
-	if err := utils.ValidateRepo(oldName); err != nil {
+	oldName = domain.SanitizeRepo(oldName)
+	if err := domain.ValidateRepo(oldName); err != nil {
 		return err
 	}
 
-	newName = utils.SanitizeRepo(newName)
-	if err := utils.ValidateRepo(newName); err != nil {
+	newName = domain.SanitizeRepo(newName)
+	if err := domain.ValidateRepo(newName); err != nil {
 		return err
 	}
 
@@ -302,12 +299,12 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 		return err
 	}
 
-	wh, err := webhook.NewRepositoryEvent(ctx, identity, repo, webhook.RepositoryEventActionRename)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, repo, identity, domain.RepoRenamed{})
 	if err != nil {
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }
 
 // Repositories returns a list of all repositories.
@@ -327,7 +324,7 @@ func (d *Backend) Repositories(ctx context.Context) ([]*domain.Repo, error) {
 
 // Repository returns a repository by name.
 func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 
 	if r, ok := d.cache.Get(name); ok && r != nil {
 		return r, nil
@@ -360,12 +357,12 @@ func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, er
 
 // OpenRepo opens the git repository for the given repo name.
 func (d *Backend) OpenRepo(name string) (domain.GitRepository, error) {
-	return d.cfg.Ports.Repos.Open(utils.SanitizeRepo(name))
+	return d.cfg.Ports.Repos.Open(domain.SanitizeRepo(name))
 }
 
 // Description returns the description of a repository.
 func (d *Backend) Description(ctx context.Context, name string) (string, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return "", err
@@ -375,7 +372,7 @@ func (d *Backend) Description(ctx context.Context, name string) (string, error) 
 
 // IsMirror returns true if the repository is a mirror.
 func (d *Backend) IsMirror(ctx context.Context, name string) (bool, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return false, err
@@ -385,7 +382,7 @@ func (d *Backend) IsMirror(ctx context.Context, name string) (bool, error) {
 
 // IsPrivate returns true if the repository is private.
 func (d *Backend) IsPrivate(ctx context.Context, name string) (bool, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return false, err
@@ -395,7 +392,7 @@ func (d *Backend) IsPrivate(ctx context.Context, name string) (bool, error) {
 
 // IsHidden returns true if the repository is hidden.
 func (d *Backend) IsHidden(ctx context.Context, name string) (bool, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return false, err
@@ -405,7 +402,7 @@ func (d *Backend) IsHidden(ctx context.Context, name string) (bool, error) {
 
 // ProjectName returns the project name of a repository.
 func (d *Backend) ProjectName(ctx context.Context, name string) (string, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return "", err
@@ -415,7 +412,7 @@ func (d *Backend) ProjectName(ctx context.Context, name string) (string, error) 
 
 // SetHidden sets the hidden flag of a repository.
 func (d *Backend) SetHidden(ctx context.Context, name string, hidden bool) error {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -430,8 +427,8 @@ func (d *Backend) SetHidden(ctx context.Context, name string, hidden bool) error
 
 // SetDescription sets the description of a repository.
 func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
-	name = utils.SanitizeRepo(name)
-	desc = utils.Sanitize(desc)
+	name = domain.SanitizeRepo(name)
+	desc = domain.Sanitize(desc)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -451,7 +448,7 @@ func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
 
 // SetPrivate sets the private flag of a repository.
 func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) error {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 
 	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, err := tx.GetRepoByName(ctx, name)
@@ -472,12 +469,12 @@ func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) err
 	}
 
 	if repo.Private != !private {
-		wh, err := webhook.NewRepositoryEvent(ctx, identity, repo, webhook.RepositoryEventActionVisibilityChange)
+		wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, repo, identity, domain.RepoVisibilityChanged{})
 		if err != nil {
 			return err
 		}
 
-		if err := webhook.SendEvent(ctx, wh); err != nil {
+		if err := d.cfg.Ports.Webhooks.Send(ctx, wh); err != nil {
 			return err
 		}
 	}
@@ -487,8 +484,8 @@ func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) err
 
 // SetProjectName sets the project name of a repository.
 func (d *Backend) SetProjectName(ctx context.Context, repoName, name string) error {
-	repoName = utils.SanitizeRepo(repoName)
-	name = utils.Sanitize(name)
+	repoName = domain.SanitizeRepo(repoName)
+	name = domain.Sanitize(name)
 	defer d.cache.Delete(repoName)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -518,7 +515,7 @@ func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID s
 		if current.ProjectID == projectID {
 			return nil
 		}
-		if err := checkProjectChange(ctx, current); err != nil {
+		if err := d.checkProjectChange(ctx, current); err != nil {
 			return err
 		}
 		return tx.SetRepoProject(ctx, repo.ID, projectID)
@@ -566,7 +563,7 @@ func (u MergePolicyUpdate) IsZero() bool {
 
 // SetMergePolicy updates which pull request merge methods a repository allows.
 func (d *Backend) SetMergePolicy(ctx context.Context, name string, upd MergePolicyUpdate) error {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {

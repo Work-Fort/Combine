@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 const maxAPIKeyBody = 64 << 10
@@ -97,7 +96,7 @@ func apiKeyFailure(w http.ResponseWriter, r *http.Request, msg string, err error
 	writeAPIKeyError(w, http.StatusInternalServerError, msg)
 }
 
-func logAPIKey(r *http.Request, msg string, by auth.Identity, principal string, keyID int64) {
+func logAPIKey(r *http.Request, msg string, by domain.Caller, principal string, keyID int64) {
 	log.FromContext(r.Context()).Info(msg, "by", by.CanonicalName(), "by_id", by.Subject, "auth_method", by.AuthMethod,
 		"principal", principal, "key_id", keyID)
 }
@@ -175,7 +174,7 @@ func handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeAPIKeyError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	if err := utils.ValidateUsername(req.Principal); err != nil {
+	if err := domain.ValidateUsername(req.Principal); err != nil {
 		writeAPIKeyError(w, http.StatusBadRequest, "invalid principal: "+err.Error())
 		return
 	}

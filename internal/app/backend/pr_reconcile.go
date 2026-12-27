@@ -6,9 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // UpstreamMergedPR describes a pull request merged on the upstream forge, for
@@ -183,25 +181,7 @@ func (d *Backend) markPullRequestMerged(ctx context.Context, repo *domain.Repo, 
 }
 
 func (d *Backend) sendPullRequestMerged(ctx context.Context, actor *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) {
-	// Webhooks read the store and the configuration from the context, which
-	// background callers may not carry.
-	if config.FromContext(ctx) == nil {
-		d.logger.Debug("pull_request_merged webhook not sent: no configuration in context", "repo", repo.Name, "pr_number", pr.Number)
-		return
-	}
-	if domain.StoreFromContext(ctx) == nil {
-		ctx = domain.WithStoreContext(ctx, d.store)
-	}
-	wh, err := webhook.NewPullRequestMergedEvent(ctx, actor, repo, pr)
-	if err != nil {
-		d.logger.Error("error creating pull_request_merged webhook", "repo", repo.Name, "pr_number", pr.Number, "err", err)
-		return
-	}
-	send := d.sendEvent
-	if send == nil {
-		send = webhook.SendEvent
-	}
-	if err := send(ctx, wh); err != nil {
+	if err := d.SendEvent(ctx, repo, actor, domain.PullRequestMerged{PullRequest: pr}); err != nil {
 		d.logger.Error("error sending pull_request_merged webhook", "repo", repo.Name, "pr_number", pr.Number, "err", err)
 	}
 }

@@ -17,7 +17,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 const (
@@ -158,7 +157,7 @@ func cleanOnBehalfOf(s string) string {
 func prActor(r *http.Request, onBehalfOf string) backend.ForgePRActor {
 	ctx := r.Context()
 	var a backend.ForgePRActor
-	if id, ok := auth.IdentityFromContext(ctx); ok {
+	if id, ok := domain.CallerFromContext(ctx); ok {
 		a.ActorID, a.ActorName = id.Subject, id.CanonicalName()
 	} else if id := domain.IdentityFromContext(ctx); id != nil {
 		a.ActorID, a.ActorName = id.ID, id.Username

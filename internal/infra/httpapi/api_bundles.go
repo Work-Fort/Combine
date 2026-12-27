@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -138,7 +137,7 @@ func authorizeChannelRead(w http.ResponseWriter, r *http.Request) (channel domai
 	// Refused before looking, so that "not promoted" is only ever told to those
 	// who may know it.
 	promoter := mayBundle(ctx, policy.CapBundlePromote, channel.ProjectID, channel.AppID)
-	caller, signedIn := auth.IdentityFromContext(ctx)
+	caller, signedIn := domain.CallerFromContext(ctx)
 	access := appaccess.FromContext(ctx)
 	var user domain.AppUser
 	err := domain.ErrNoUser
@@ -198,7 +197,7 @@ func handleBeginBundleUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller, _ := domain.CallerFromContext(r.Context())
 	resp, err := backend.FromContext(r.Context()).Bundles().Begin(r.Context(), caller.Subject, &req)
 	if err != nil {
 		writeBundleError(w, r, err)
@@ -235,7 +234,7 @@ func authorizeBundleUpload(w http.ResponseWriter, r *http.Request) (*bundleUploa
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return nil, false
 	}
-	caller, ok := auth.IdentityFromContext(r.Context())
+	caller, ok := domain.CallerFromContext(r.Context())
 	if !ok {
 		return forbidden()
 	}
@@ -329,7 +328,7 @@ func handlePromoteBundle(w http.ResponseWriter, r *http.Request) {
 	if !checkBundlePolicy(w, r, policy.CapBundlePromote, channel.ProjectID, channel.AppID) {
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller, _ := domain.CallerFromContext(r.Context())
 	promotion, err := backend.FromContext(r.Context()).Bundles().Promote(r.Context(), target, caller.Subject)
 	if err != nil {
 		writeBundleError(w, r, err)

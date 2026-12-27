@@ -4,6 +4,8 @@ import (
 	"errors"
 	"maps"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestOIDCIdentityType(t *testing.T) {
@@ -65,7 +67,7 @@ func TestOIDCProvider_PocketIDTokens(t *testing.T) {
 	}
 
 	id, err := p.Validate(t.Context(), idp.sign(t, claims(map[string]any{"type": "id-token", "preferred_username": "alice", "name": "Alice"})))
-	if err != nil || !id.IsHuman() || id.Username != "alice" || id.NameTrust != NameClaimed || id.Principal.ID != "user-1" {
+	if err != nil || !id.IsHuman() || id.Username != "alice" || id.NameTrust != domain.NameClaimed || id.Principal.ID != "user-1" {
 		t.Errorf("ID token: %+v, %v", id, err)
 	}
 	if _, err := p.Validate(t.Context(), idp.sign(t, claims(map[string]any{"type": "id-token", "aud": "other"}))); !errors.Is(err, ErrInvalidToken) {
@@ -77,11 +79,11 @@ func TestOIDCProvider_PocketIDTokens(t *testing.T) {
 	}
 	// Whoever this is may have picked the name.
 	id, err = p.Validate(t.Context(), idp.sign(t, claims(map[string]any{"type": "robot", "preferred_username": "alice"})))
-	if err != nil || id.IsHuman() || id.NameTrust != NameClaimed {
+	if err != nil || id.IsHuman() || id.NameTrust != domain.NameClaimed {
 		t.Errorf("unrecognized type: %+v, %v", id, err)
 	}
 	id, err = p.Validate(t.Context(), idp.sign(t, claims(map[string]any{"type": "agent", "preferred_username": "bot"})))
-	if err != nil || id.IsHuman() || id.NameTrust != NameVouched {
+	if err != nil || id.IsHuman() || id.NameTrust != domain.NameVouched {
 		t.Errorf("agent: %+v, %v", id, err)
 	}
 }

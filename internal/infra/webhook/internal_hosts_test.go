@@ -151,7 +151,7 @@ func resolveTo(t *testing.T, ip string) {
 func post(ctx context.Context, target string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	res, err := do(ctx, target, http.MethodPost, http.Header{}, strings.NewReader("{}"))
+	res, err := fromContext(ctx).do(ctx, target, http.MethodPost, http.Header{}, strings.NewReader("{}"))
 	if res != nil {
 		res.Body.Close()
 	}
@@ -173,7 +173,7 @@ func TestBlockedAddressesByHost(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			resolveTo(t, c.ip)
 			target := "https://" + c.host + ":17444/hook"
-			if err := ValidateWebhookURL(ctx, target); !errors.Is(err, ErrPrivateIP) {
+			if err := fromContext(ctx).CheckURL(ctx, target); !errors.Is(err, ErrPrivateIP) {
 				t.Errorf("at creation: got error %v, want ErrPrivateIP", err)
 			}
 			if err := post(ctx, target); !errors.Is(err, ErrPrivateIP) {
@@ -190,12 +190,12 @@ func TestAllowedInternalHost(t *testing.T) {
 	ctx := internalContext(t, newTestCA(t))
 	resolveTo(t, "fd12:3456:789a::2")
 	for _, target := range []string{"https://" + internalHost + ":17444/hook", "https://FLOW.Example.invalid/hook"} {
-		if err := ValidateWebhookURL(ctx, target); err != nil {
+		if err := fromContext(ctx).CheckURL(ctx, target); err != nil {
 			t.Errorf("%s: %v", target, err)
 		}
 	}
 	plain := "http://" + internalHost + "/hook"
-	if err := ValidateWebhookURL(ctx, plain); !errors.Is(err, ErrInternalScheme) {
+	if err := fromContext(ctx).CheckURL(ctx, plain); !errors.Is(err, ErrInternalScheme) {
 		t.Errorf("http at creation: got error %v, want ErrInternalScheme", err)
 	}
 	if err := post(ctx, plain); !errors.Is(err, ErrInternalScheme) {
@@ -245,7 +245,7 @@ func startReceiver(t *testing.T, ca *testCA) *httptest.Server {
 func deliver(ctx context.Context, t *testing.T, srv *httptest.Server, host string, change func(*http.Transport)) (string, error) {
 	t.Helper()
 	u := &url.URL{Scheme: "https", Host: host + ":17444", Path: "/hook"}
-	client, err := clientFor(ctx, u)
+	client, err := fromContext(ctx).clientFor(u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestInternalClientReloadsCertificate(t *testing.T) {
 // (IDNA), so it must not count as listed.
 func TestInternalHostNeedsASCII(t *testing.T) {
 	ctx := internalContext(t, newTestCA(t))
-	if !isInternalHost(ctx, "FLOW.example.invalid") {
+	if !fromContext(ctx).isInternalHost("FLOW.example.invalid") {
 		t.Error("listed host in upper case not matched")
 	}
 	for _, raw := range []string{"https://flow.example.İnvalid/x", "https://flow.example.%C4%B0nvalid/x", "https://FLOW.EXAMPLE.İNVALID/x"} {
@@ -325,7 +325,7 @@ func TestInternalHostNeedsASCII(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		if isInternalHost(ctx, u.Hostname()) {
+		if fromContext(ctx).isInternalHost(u.Hostname()) {
 			t.Errorf("%s counts as listed", raw)
 		}
 	}

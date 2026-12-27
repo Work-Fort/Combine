@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -43,25 +42,25 @@ func TestSuperAdminEvaluation(t *testing.T) {
 		}
 
 		for who, c := range map[string]struct {
-			id   auth.Identity
+			id   domain.Caller
 			want bool
 		}{
-			"person by subject":   {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "user"}, true},
-			"borrowed username":   {auth.Identity{Subject: "s", Username: "sub-kazw", AuthMethod: "oidc", Type: "user"}, false},
-			"assigned username":   {auth.Identity{Subject: "s", Username: "sub-kazw", AuthMethod: "oidc", Type: "user", NameTrust: auth.NameVouched}, false},
-			"renamed person":      {auth.Identity{Subject: "sub-second", Username: "x", AuthMethod: "oidc", Type: "user"}, true},
-			"unlisted person":     {auth.Identity{Subject: "s", Username: "bobby", AuthMethod: "oidc", Type: "user"}, false},
-			"token group claim":   {auth.Identity{Subject: "s", Username: "bobby", Groups: []string{"super_admin"}, AuthMethod: "oidc", Type: "user"}, false},
-			"oidc agent":          {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "agent"}, false},
-			"oidc service":        {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "service"}, false},
-			"unknown type":        {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc"}, false},
-			"client certificate":  {auth.Identity{Subject: "sub-kazw", Username: "sub-kazw", AuthMethod: "mtls", Type: "agent"}, false},
-			"mislabelled cert":    {auth.Identity{Subject: "sub-kazw", Username: "sub-kazw", AuthMethod: "mtls", Type: "user"}, false},
-			"unscoped api key":    {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "apikey", Type: "user"}, false},
-			"scoped api key":      {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "apikey", Type: "user", Scopes: []string{"*"}}, false},
-			"scoped person token": {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "user", Scopes: []string{"*"}}, false},
-			"ssh":                 {auth.Identity{Subject: "sub-kazw", Username: "kazw", AuthMethod: "ssh", Type: "user"}, false},
-			"anonymous":           {auth.Identity{}, false},
+			"person by subject":   {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "user"}, true},
+			"borrowed username":   {domain.Caller{Subject: "s", Username: "sub-kazw", AuthMethod: "oidc", Type: "user"}, false},
+			"assigned username":   {domain.Caller{Subject: "s", Username: "sub-kazw", AuthMethod: "oidc", Type: "user", NameTrust: domain.NameVouched}, false},
+			"renamed person":      {domain.Caller{Subject: "sub-second", Username: "x", AuthMethod: "oidc", Type: "user"}, true},
+			"unlisted person":     {domain.Caller{Subject: "s", Username: "bobby", AuthMethod: "oidc", Type: "user"}, false},
+			"token group claim":   {domain.Caller{Subject: "s", Username: "bobby", Groups: []string{"super_admin"}, AuthMethod: "oidc", Type: "user"}, false},
+			"oidc agent":          {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "agent"}, false},
+			"oidc service":        {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "service"}, false},
+			"unknown type":        {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc"}, false},
+			"client certificate":  {domain.Caller{Subject: "sub-kazw", Username: "sub-kazw", AuthMethod: "mtls", Type: "agent"}, false},
+			"mislabelled cert":    {domain.Caller{Subject: "sub-kazw", Username: "sub-kazw", AuthMethod: "mtls", Type: "user"}, false},
+			"unscoped api key":    {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "apikey", Type: "user"}, false},
+			"scoped api key":      {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "apikey", Type: "user", Scopes: []string{"*"}}, false},
+			"scoped person token": {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "oidc", Type: "user", Scopes: []string{"*"}}, false},
+			"ssh":                 {domain.Caller{Subject: "sub-kazw", Username: "kazw", AuthMethod: "ssh", Type: "user"}, false},
+			"anonymous":           {domain.Caller{}, false},
 		} {
 			caller := policy.CallerOf(c.id)
 			if got := snap.Policy.IsSuperAdmin(caller); got != c.want {

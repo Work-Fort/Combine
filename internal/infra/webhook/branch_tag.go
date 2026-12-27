@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -24,13 +23,13 @@ type BranchTagEvent struct {
 	Deleted bool `json:"deleted" url:"deleted"`
 }
 
-// NewBranchTagEvent sends a branch or tag event.
-func NewBranchTagEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, ref, before, after string) (BranchTagEvent, error) {
-	var event Event
+// newBranchTagEvent sends a branch or tag event.
+func (h Webhooks) newBranchTagEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, ref, before, after string) (BranchTagEvent, error) {
+	var event domain.WebhookEventType
 	if domain.IsZeroHash(before) {
-		event = EventBranchTagCreate
+		event = domain.WebhookEventBranchTagCreate
 	} else if domain.IsZeroHash(after) {
-		event = EventBranchTagDelete
+		event = domain.WebhookEventBranchTagDelete
 	} else {
 		return BranchTagEvent{}, fmt.Errorf("invalid branch or tag event: before=%q after=%q", before, after)
 	}
@@ -61,21 +60,19 @@ func NewBranchTagEvent(ctx context.Context, identity *domain.Identity, repo *dom
 		}
 	}
 
-	cfg := config.FromContext(ctx)
-	payload.Repository.HTTPURL = repoURL(cfg.HTTP.PublicURL, repo.Name)
-	payload.Repository.SSHURL = repoURL(cfg.SSH.PublicURL, repo.Name)
+	payload.Repository.HTTPURL = repoURL(h.HTTPURL, repo.Name)
+	payload.Repository.SSHURL = repoURL(h.SSHURL, repo.Name)
 
 	// Find repo owner.
 	if repo.IdentityID != nil {
-		datastore := domain.StoreFromContext(ctx)
-		owner, err := datastore.GetIdentityByID(ctx, *repo.IdentityID)
+		owner, err := h.Store.GetIdentityByID(ctx, *repo.IdentityID)
 		if err != nil {
 			return BranchTagEvent{}, err
 		}
 		payload.Repository.Owner.Username = owner.Username
 	}
 
-	payload.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
+	payload.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 
 	return payload, nil
 }

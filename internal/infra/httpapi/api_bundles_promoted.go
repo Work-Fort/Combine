@@ -13,7 +13,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -50,7 +49,7 @@ func handleListPromotedBundles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	onBehalfOf := strings.Join(subject, "")
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller, _ := domain.CallerFromContext(r.Context())
 	access := appaccess.FromContext(r.Context())
 	user, err := access.User(r.Context(), caller, onBehalfOf)
 	if err != nil {

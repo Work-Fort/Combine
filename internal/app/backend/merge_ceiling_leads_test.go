@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // fakeLeads is what Hive says about Leads now.
@@ -31,7 +31,7 @@ func (f *fakeLeads) CurrentProjectLeads(context.Context) (domain.ProjectLeads, e
 
 // asProven is a caller whose certificate proves the agent.
 func asProven(ctx context.Context, agent string) context.Context {
-	return auth.ContextWithIdentity(ctx, auth.Identity{
+	return domain.WithCaller(ctx, domain.Caller{
 		Subject: agent, Username: agent, AuthMethod: "mtls", Type: domain.IdentityTypeAgent,
 		Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: agent},
 	})
@@ -50,8 +50,9 @@ func setProject(t *testing.T, d *Backend, name, project string) {
 }
 
 func TestCeilingCaller(t *testing.T) {
+	be := &Backend{cfg: BackendConfig{Ports: testports.New(t.TempDir())}}
 	ctx := t.Context()
-	key := auth.ContextWithIdentity(ctx, auth.Identity{
+	key := domain.WithCaller(ctx, domain.Caller{
 		Subject: "sub-1", AuthMethod: "ssh", Type: domain.IdentityTypeUser, Principal: domain.Principal{Kind: domain.PrincipalUser, ID: "sub-1"},
 	})
 	for name, c := range map[string]struct {
@@ -64,7 +65,7 @@ func TestCeilingCaller(t *testing.T) {
 		"agent without a proof": {asAgent(ctx), domain.CeilingCaller{}},
 		"key of a person":       {key, domain.CeilingCaller{}},
 	} {
-		if got := CeilingCaller(c.ctx); got != c.want {
+		if got := be.CeilingCaller(c.ctx); got != c.want {
 			t.Errorf("%s = %+v", name, got)
 		}
 	}

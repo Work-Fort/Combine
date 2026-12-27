@@ -7,7 +7,7 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func newLFSCmd() *cobra.Command {
@@ -43,7 +43,7 @@ The command fails if a problem is left.`,
 			be := backend.FromContext(ctx)
 			var names []string
 			if repoName != "" {
-				names = []string{utils.SanitizeRepo(repoName)}
+				names = []string{domain.SanitizeRepo(repoName)}
 			} else {
 				repos, err := be.Repositories(ctx)
 				if err != nil {

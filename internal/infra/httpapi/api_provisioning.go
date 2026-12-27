@@ -16,8 +16,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 const maxProvisioningBody = 256 << 10
@@ -38,7 +36,7 @@ func writeDelegationError(w http.ResponseWriter, r *http.Request, err *delegatio
 }
 
 func delegatingCaller(r *http.Request) domain.Caller {
-	id, _ := auth.IdentityFromContext(r.Context())
+	id, _ := domain.CallerFromContext(r.Context())
 	return id
 }
 
@@ -142,8 +140,8 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 		writeDelegationError(w, r, refused)
 		return
 	}
-	name := utils.SanitizeRepo(req.GetName())
-	validName := utils.ValidateRepo(name) == nil && utils.SanitizeRepo(name) == name
+	name := domain.SanitizeRepo(req.GetName())
+	validName := domain.ValidateRepo(name) == nil && domain.SanitizeRepo(name) == name
 
 	gate := delegation.FromContext(ctx)
 	caller := delegatingCaller(r)

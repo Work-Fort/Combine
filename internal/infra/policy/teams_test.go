@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -31,12 +30,12 @@ func teamsAged(age time.Duration, teams ...domain.Team) *policy.Teams {
 		domain.TeamSyncSettings{Interval: 30 * time.Second, StaleAfter: 24 * time.Hour})
 }
 
-func mtls(name string) auth.Identity {
-	return auth.Identity{Subject: name, Username: name, AuthMethod: "mtls", Type: "agent", Principal: agent(name)}
+func mtls(name string) domain.Caller {
+	return domain.Caller{Subject: name, Username: name, AuthMethod: "mtls", Type: "agent", Principal: agent(name)}
 }
 
-func oidc(sub, username string, groups ...string) auth.Identity {
-	return auth.Identity{Subject: sub, Username: username, Groups: groups, AuthMethod: "oidc", Type: "user", Principal: person(sub)}
+func oidc(sub, username string, groups ...string) domain.Caller {
+	return domain.Caller{Subject: sub, Username: username, Groups: groups, AuthMethod: "oidc", Type: "user", Principal: person(sub)}
 }
 
 func TestTeamGrants(t *testing.T) {
@@ -57,7 +56,7 @@ func TestTeamGrants(t *testing.T) {
 	noProof.Principal = domain.Principal{}
 
 	for name, c := range map[string]struct {
-		id                 auth.Identity
+		id                 domain.Caller
 		repo, branch, caps string
 		want               bool
 	}{
@@ -79,7 +78,7 @@ func TestTeamGrants(t *testing.T) {
 		"group named like a team":      {oidc("s", "mallory"), "grouped", "", "repo:read", false},
 		"subject named like a team":    {oidc("team:eng", "team:ops", "team:eng"), "eng/app", "", "repo:read", false},
 		"unknown team":                 {mtls("bot"), "ghost", "", "repo:read", false},
-		"anonymous":                    {auth.Identity{}, "eng/app", "", "repo:read", false},
+		"anonymous":                    {domain.Caller{}, "eng/app", "", "repo:read", false},
 	} {
 		if got := p.Allows(policy.CallerOf(c.id), c.caps, c.repo, c.branch); got != c.want {
 			t.Errorf("%s: got %v, want %v", name, got, c.want)
@@ -193,7 +192,7 @@ func TestTeamsNeverGrantSuperAdmin(t *testing.T) {
 	// Even a document that names a team anyway, and every capability.
 	p := mustParse(t, `{"combine":[{"repo":"*","principals":["team:eng"],"capabilities":["*"]}]}`).WithTeams(teams)
 	p.Groups["super_admin"] = []string{"team:eng"}
-	for _, id := range []auth.Identity{oidc("sub-alice", "alice"), oidc("team:eng", "team:eng")} {
+	for _, id := range []domain.Caller{oidc("sub-alice", "alice"), oidc("team:eng", "team:eng")} {
 		if p.IsSuperAdmin(policy.CallerOf(id)) || p.ListedSuperAdmin(policy.CallerOf(id)) {
 			t.Errorf("%s is a super admin through a team", id.Username)
 		}

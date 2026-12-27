@@ -1,16 +1,14 @@
-package utils
+package domain
 
 import (
 	"fmt"
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // SanitizeRepo returns a sanitized version of the given repository name.
-func SanitizeRepo(repo string) string { return domain.CleanRepoName(Sanitize(repo)) }
+func SanitizeRepo(repo string) string { return CleanRepoName(Sanitize(repo)) }
 
 // Sanitize strips ANSI escape codes from the given string.
 func Sanitize(s string) string {
@@ -36,6 +34,6 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
-// ValidateRepo returns a *domain.InvalidRepoNameError if the given repository
+// ValidateRepo returns a *InvalidRepoNameError if the given repository
 // name is invalid.
-func ValidateRepo(repo string) error { return domain.ValidateRepoName(repo) }
+func ValidateRepo(repo string) error { return ValidateRepoName(repo) }

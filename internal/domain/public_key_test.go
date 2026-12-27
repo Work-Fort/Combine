@@ -1,4 +1,4 @@
-package sshutils
+package domain
 
 import (
 	"testing"
@@ -116,9 +116,9 @@ func TestKeysEqual(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		out := KeysEqual(c.in1, c.in2)
+		out := PublicKeysEqual(c.in1, c.in2)
 		if out != c.expected {
-			t.Errorf("KeysEqual(%v, %v) returned %v, expected %v", c.in1, c.in2, out, c.expected)
+			t.Errorf("PublicKeysEqual(%v, %v) returned %v, expected %v", c.in1, c.in2, out, c.expected)
 		}
 	}
 }

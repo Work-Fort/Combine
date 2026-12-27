@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
@@ -99,7 +98,7 @@ func (w *projectWorld) teams(age time.Duration, teams ...domain.Team) {
 func (w *projectWorld) policy() *policy.Policy { return w.Snapshot(context.Background()).Policy }
 
 // rights returns what id may do on a repository, as short names.
-func (w *projectWorld) rights(id auth.Identity, repo string) string {
+func (w *projectWorld) rights(id domain.Caller, repo string) string {
 	p, c := w.policy(), policy.CallerOf(id)
 	var out []string
 	for _, x := range []struct {
@@ -132,7 +131,7 @@ func TestTeamAccessTemplate(t *testing.T) {
 	w.repo("self", "", "main")
 	eng, ops := owning(team("eng", agent("bot"), person("sub-alice")), "prj_1"), owning(team("ops", agent("other")), "prj_2")
 	bot, other := mtls("bot"), mtls("other")
-	check := func(name string, id auth.Identity, repo, want string) {
+	check := func(name string, id domain.Caller, repo, want string) {
 		t.Helper()
 		if got := w.rights(id, repo); got != want {
 			t.Errorf("%s: %s on %s may %q, want %q", name, id.Subject, repo, got, want)
@@ -148,7 +147,7 @@ func TestTeamAccessTemplate(t *testing.T) {
 	noProof := mtls("bot")
 	noProof.Principal = domain.Principal{}
 	check("no proof", noProof, "app", "")
-	check("anonymous", auth.Identity{}, "app", "")
+	check("anonymous", domain.Caller{}, "app", "")
 	for _, repo := range []string{"free", "prj_1", "self", "missing", "", "app.git", "/app", "x/../app"} {
 		check("no project", bot, repo, "")
 	}
@@ -227,7 +226,7 @@ func TestMayCreateForAndSetProject(t *testing.T) {
 	eng := owning(team("eng", agent("bot"), agent("mate"), agent("named")), "prj_1")
 	ops := owning(team("ops", agent("other"), agent("bot")), "prj_2")
 	for _, c := range []struct {
-		id             auth.Identity
+		id             domain.Caller
 		project        string
 		stale          bool
 		create, relink bool

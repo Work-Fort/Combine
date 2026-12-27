@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 // CreateUpstreamRepoRequest configures creating a repository on the upstream
@@ -79,8 +78,8 @@ func ParseUpstreamRepo(s string) (owner, name string, err error) {
 // repository is removed but the forge repository stays: the error says how
 // to import it.
 func (d *Backend) CreateUpstreamRepository(ctx context.Context, name string, identity *domain.Identity, req CreateUpstreamRepoRequest) (*domain.Repo, *SyncResult, error) {
-	name = utils.SanitizeRepo(name)
-	if err := utils.ValidateRepo(name); err != nil {
+	name = domain.SanitizeRepo(name)
+	if err := domain.ValidateRepo(name); err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrUpstreamValidation, err)
 	}
 	if _, err := d.store.GetRepoByName(ctx, name); err == nil {

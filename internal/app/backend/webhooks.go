@@ -6,16 +6,21 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
+// CheckWebhookURL refuses an address that a webhook must not have. CreateWebhook
+// and UpdateWebhook check it too.
+func (b *Backend) CheckWebhookURL(ctx context.Context, url string) error {
+	return b.cfg.Ports.Webhooks.CheckURL(ctx, url)
+}
+
 // CreateWebhook creates a webhook for a repository.
-func (b *Backend) CreateWebhook(ctx context.Context, repo *domain.Repo, url string, contentType webhook.ContentType, format string, events []webhook.Event, active bool) error {
+func (b *Backend) CreateWebhook(ctx context.Context, repo *domain.Repo, url string, contentType domain.WebhookContentType, format string, events []domain.WebhookEventType, active bool) error {
 	// Validate webhook URL to prevent SSRF attacks
-	if err := webhook.ValidateWebhookURL(ctx, url); err != nil {
+	if err := b.cfg.Ports.Webhooks.CheckURL(ctx, url); err != nil {
 		return err //nolint:wrapcheck
 	}
-	if err := webhook.ValidateFormat(format, contentType); err != nil {
+	if err := domain.ValidateWebhookFormat(format, contentType); err != nil {
 		return err //nolint:wrapcheck
 	}
 
@@ -34,8 +39,8 @@ func (b *Backend) CreateWebhook(ctx context.Context, repo *domain.Repo, url stri
 }
 
 // Webhook returns a webhook for a repository.
-func (b *Backend) Webhook(ctx context.Context, repo *domain.Repo, id int64) (webhook.Hook, error) {
-	var wh webhook.Hook
+func (b *Backend) Webhook(ctx context.Context, repo *domain.Repo, id int64) (domain.Hook, error) {
+	var wh domain.Hook
 	if err := b.store.Transaction(ctx, func(tx domain.Store) error {
 		h, err := tx.GetWebhookByID(ctx, repo.ID, id)
 		if err != nil {
@@ -46,25 +51,25 @@ func (b *Backend) Webhook(ctx context.Context, repo *domain.Repo, id int64) (web
 			return err
 		}
 
-		wh = webhook.Hook{
+		wh = domain.Hook{
 			Webhook:     *h,
-			ContentType: webhook.ContentType(h.ContentType), //nolint:gosec
-			Events:      make([]webhook.Event, len(events)),
+			ContentType: domain.WebhookContentType(h.ContentType), //nolint:gosec
+			Events:      make([]domain.WebhookEventType, len(events)),
 		}
 		for i, e := range events {
-			wh.Events[i] = webhook.Event(e.Event)
+			wh.Events[i] = domain.WebhookEventType(e.Event)
 		}
 
 		return nil
 	}); err != nil {
-		return webhook.Hook{}, err
+		return domain.Hook{}, err
 	}
 
 	return wh, nil
 }
 
 // ListWebhooks lists webhooks for a repository.
-func (b *Backend) ListWebhooks(ctx context.Context, repo *domain.Repo) ([]webhook.Hook, error) {
+func (b *Backend) ListWebhooks(ctx context.Context, repo *domain.Repo) ([]domain.Hook, error) {
 	var webhooks []*domain.Webhook
 	webhookEvents := map[int64][]*domain.WebhookEvent{}
 	if err := b.store.Transaction(ctx, func(tx domain.Store) error {
@@ -87,16 +92,16 @@ func (b *Backend) ListWebhooks(ctx context.Context, repo *domain.Repo) ([]webhoo
 		return nil, err
 	}
 
-	hooks := make([]webhook.Hook, len(webhooks))
+	hooks := make([]domain.Hook, len(webhooks))
 	for i, h := range webhooks {
-		events := make([]webhook.Event, len(webhookEvents[h.ID]))
+		events := make([]domain.WebhookEventType, len(webhookEvents[h.ID]))
 		for j, e := range webhookEvents[h.ID] {
-			events[j] = webhook.Event(e.Event)
+			events[j] = domain.WebhookEventType(e.Event)
 		}
 
-		hooks[i] = webhook.Hook{
+		hooks[i] = domain.Hook{
 			Webhook:     *h,
-			ContentType: webhook.ContentType(h.ContentType), //nolint:gosec
+			ContentType: domain.WebhookContentType(h.ContentType), //nolint:gosec
 			Events:      events,
 		}
 	}
@@ -105,12 +110,12 @@ func (b *Backend) ListWebhooks(ctx context.Context, repo *domain.Repo) ([]webhoo
 }
 
 // UpdateWebhook updates a webhook.
-func (b *Backend) UpdateWebhook(ctx context.Context, repo *domain.Repo, id int64, url string, contentType webhook.ContentType, format string, updatedEvents []webhook.Event, active bool) error {
+func (b *Backend) UpdateWebhook(ctx context.Context, repo *domain.Repo, id int64, url string, contentType domain.WebhookContentType, format string, updatedEvents []domain.WebhookEventType, active bool) error {
 	// Validate webhook URL to prevent SSRF attacks
-	if err := webhook.ValidateWebhookURL(ctx, url); err != nil {
+	if err := b.cfg.Ports.Webhooks.CheckURL(ctx, url); err != nil {
 		return err
 	}
-	if err := webhook.ValidateFormat(format, contentType); err != nil {
+	if err := domain.ValidateWebhookFormat(format, contentType); err != nil {
 		return err
 	}
 
@@ -174,17 +179,17 @@ func (b *Backend) DeleteWebhook(ctx context.Context, repo *domain.Repo, id int64
 }
 
 // ListWebhookDeliveries lists webhook deliveries for a webhook.
-func (b *Backend) ListWebhookDeliveries(ctx context.Context, id int64) ([]webhook.Delivery, error) {
+func (b *Backend) ListWebhookDeliveries(ctx context.Context, id int64) ([]domain.Delivery, error) {
 	deliveries, err := b.store.ListWebhookDeliveriesByWebhookID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	ds := make([]webhook.Delivery, len(deliveries))
+	ds := make([]domain.Delivery, len(deliveries))
 	for i, d := range deliveries {
-		ds[i] = webhook.Delivery{
+		ds[i] = domain.Delivery{
 			WebhookDelivery: *d,
-			Event:           webhook.Event(d.Event),
+			Event:           domain.WebhookEventType(d.Event),
 		}
 	}
 
@@ -192,14 +197,14 @@ func (b *Backend) ListWebhookDeliveries(ctx context.Context, id int64) ([]webhoo
 }
 
 // WebhookDelivery returns a webhook delivery.
-func (b *Backend) WebhookDelivery(ctx context.Context, webhookID int64, id uuid.UUID) (webhook.Delivery, error) {
+func (b *Backend) WebhookDelivery(ctx context.Context, webhookID int64, id uuid.UUID) (domain.Delivery, error) {
 	d, err := b.store.GetWebhookDeliveryByID(ctx, webhookID, id)
 	if err != nil {
-		return webhook.Delivery{}, err
+		return domain.Delivery{}, err
 	}
 
-	return webhook.Delivery{
+	return domain.Delivery{
 		WebhookDelivery: *d,
-		Event:           webhook.Event(d.Event),
+		Event:           domain.WebhookEventType(d.Event),
 	}, nil
 }
