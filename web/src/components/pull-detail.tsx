@@ -226,7 +226,11 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
     setBusy(true);
     setError(null);
     try {
-      const next = readPullRequest(await api.post<Wire<PullRequest>>(`${props.base}/merge`, { merge_method: chosen() }));
+      const next = readPullRequest(await api.post<Wire<PullRequest>>(`${props.base}/merge`, {
+        merge_method: chosen(),
+        // The commit that is shown, so that a later push isn't merged unseen.
+        expected_head_sha: props.pr.head_sha || undefined,
+      }));
       setConfirming(false);
       props.onChange(next);
     } catch (err) {

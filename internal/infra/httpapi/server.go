@@ -56,6 +56,7 @@ func newRoutes(ctx context.Context, httpAuth *HTTPAuth, modules []module) *mux.R
 		RegisterAllPullRequestRoutes(api)
 		RegisterWebhookRoutes(api)
 		RegisterRepoRoutes(api)
+		RegisterMergePolicyRoutes(api)
 		RegisterKeyRoutes(api)
 		RegisterTokenRoutes(api)
 		RegisterAPIKeyRoutes(api)

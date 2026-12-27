@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
+	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
@@ -299,6 +300,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		"COMBINE_REPO_PATH=" + filepath.Join(reposDir, repoDir),
 		"COMBINE_PUBLIC_KEY=" + ak,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
+		hooks.PersonEnv + "=" + strconv.FormatBool(backend.CallerIsPerson(ctx)),
 	}
 
 	if identity != nil {

@@ -56,6 +56,8 @@ func writeForgePRError(w http.ResponseWriter, r *http.Request, err error) {
 	var mismatch *domain.ForgePRHeadMismatchError
 	var merged *domain.ForgePRAlreadyMergedError
 	switch {
+	case errors.Is(err, domain.ErrMergeCeiling):
+		writeMergeCeilingError(w, err)
 	case errors.Is(err, backend.ErrForgePRForbidden):
 		writePRError(w, http.StatusForbidden, "forbidden", err)
 	case errors.As(err, &mismatch):

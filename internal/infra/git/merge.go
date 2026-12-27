@@ -111,18 +111,38 @@ type MergeResult struct {
 	TreeHash    string
 }
 
-// MergeBranches performs a merge commit of head into base on a bare repo.
-func (r *Repository) MergeBranches(ctx context.Context, base, head, message string) (*MergeResult, error) {
+// HeadMovedError is returned when a branch to merge is not at the expected commit.
+type HeadMovedError struct{ Expected, Actual string }
+
+func (e *HeadMovedError) Error() string {
+	return fmt.Sprintf("the head is at %s, not at the expected %s", e.Actual, e.Expected)
+}
+
+// pinnedHead returns the commit of branch head. It returns a HeadMovedError if
+// headSHA is not empty and the branch is at another commit.
+func (r *Repository) pinnedHead(head, headSHA string) (string, error) {
+	hash, err := r.ShowRefVerify("refs/heads/" + head)
+	if err != nil {
+		return "", fmt.Errorf("resolve head: %w", err)
+	}
+	if headSHA != "" && !strings.EqualFold(hash, headSHA) {
+		return "", &HeadMovedError{Expected: headSHA, Actual: hash}
+	}
+	return hash, nil
+}
+
+// MergeBranches performs a merge commit of head into base on a bare repo. Unless
+// headSHA is empty, head must be at that commit; so for the other two methods.
+func (r *Repository) MergeBranches(ctx context.Context, base, head, headSHA, message string) (*MergeResult, error) {
 	baseRef := "refs/heads/" + base
-	headRef := "refs/heads/" + head
 
 	baseHash, err := r.ShowRefVerify(baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base: %w", err)
 	}
-	headHash, err := r.ShowRefVerify(headRef)
+	headHash, err := r.pinnedHead(head, headSHA)
 	if err != nil {
-		return nil, fmt.Errorf("resolve head: %w", err)
+		return nil, err
 	}
 
 	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", baseHash, headHash)
@@ -150,17 +170,16 @@ func (r *Repository) MergeBranches(ctx context.Context, base, head, message stri
 }
 
 // SquashBranches squashes head into base on a bare repo.
-func (r *Repository) SquashBranches(ctx context.Context, base, head, message string) (*MergeResult, error) {
+func (r *Repository) SquashBranches(ctx context.Context, base, head, headSHA, message string) (*MergeResult, error) {
 	baseRef := "refs/heads/" + base
-	headRef := "refs/heads/" + head
 
 	baseHash, err := r.ShowRefVerify(baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base: %w", err)
 	}
-	headHash, err := r.ShowRefVerify(headRef)
+	headHash, err := r.pinnedHead(head, headSHA)
 	if err != nil {
-		return nil, fmt.Errorf("resolve head: %w", err)
+		return nil, err
 	}
 
 	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", baseHash, headHash)
@@ -277,17 +296,16 @@ func (r *Repository) DeleteRefCAS(ctx context.Context, refName, oldHash string) 
 // stays intact for semver tooling). When base is already an ancestor of head
 // the base ref is fast-forwarded, so commit hashes are kept as-is. Merge
 // commits in base..head are dropped, as with a default `git rebase`.
-func (r *Repository) RebaseBranches(ctx context.Context, base, head string) (*MergeResult, error) {
+func (r *Repository) RebaseBranches(ctx context.Context, base, head, headSHA string) (*MergeResult, error) {
 	baseRef := "refs/heads/" + base
-	headRef := "refs/heads/" + head
 
 	baseHash, err := r.ShowRefVerify(baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base: %w", err)
 	}
-	headHash, err := r.ShowRefVerify(headRef)
+	headHash, err := r.pinnedHead(head, headSHA)
 	if err != nil {
-		return nil, fmt.Errorf("resolve head: %w", err)
+		return nil, err
 	}
 
 	if isAncestor, err := r.isAncestor(ctx, baseHash, headHash); err != nil {

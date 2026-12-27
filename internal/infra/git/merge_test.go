@@ -32,7 +32,7 @@ func TestMergeAndSquashBranches_Reftable(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	res, err := r.MergeBranches(t.Context(), "main", "feat/one", "merge feat/one")
+	res, err := r.MergeBranches(t.Context(), "main", "feat/one", "", "merge feat/one")
 	if err != nil {
 		t.Fatalf("MergeBranches: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestMergeAndSquashBranches_Reftable(t *testing.T) {
 	runGitTestCmd(t, work2, "commit", "-m", "add feat2")
 	runGitTestCmd(t, work2, "push", "origin", "feat/two")
 
-	sqRes, err := r.SquashBranches(t.Context(), "main", "feat/two", "squash feat/two")
+	sqRes, err := r.SquashBranches(t.Context(), "main", "feat/two", "", "squash feat/two")
 	if err != nil {
 		t.Fatalf("SquashBranches: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestUpdateRefCAS_ConflictDetection(t *testing.T) {
 			}
 
 			// First concurrent merge advances main.
-			winRes, err := r.MergeBranches(t.Context(), "main", "feat/one", "winner merge")
+			winRes, err := r.MergeBranches(t.Context(), "main", "feat/one", "", "winner merge")
 			if err != nil {
 				t.Fatalf("winner MergeBranches: %v", err)
 			}

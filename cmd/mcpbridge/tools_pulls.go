@@ -145,6 +145,7 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			mcp.WithString("merge_method", mcp.Description("Merge method: merge, squash, rebase")),
 			mcp.WithString("strategy", mcp.Description("Legacy alias for merge_method")),
 			mcp.WithString("message", mcp.Description("Optional merge commit message")),
+			mcp.WithString("expected_head_sha", mcp.Description("Full commit SHA the source branch must be at")),
 		),
 		func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			repo, err := request.RequireString("repo")
@@ -163,6 +164,9 @@ func registerPullRequestTools(s *server.MCPServer, client *apiClient) {
 			}
 			if v := request.GetString("message", ""); v != "" {
 				payload["message"] = v
+			}
+			if v := request.GetString("expected_head_sha", ""); v != "" {
+				payload["expected_head_sha"] = v
 			}
 			body, status, err := client.do(ctx, "POST", fmt.Sprintf("/api/v1/repos/%s/pulls/%d/merge", repo, number), payload)
 			if err != nil {

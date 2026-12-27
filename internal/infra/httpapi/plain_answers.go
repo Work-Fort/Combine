@@ -189,6 +189,12 @@ func appendPlainValue(b []byte, fd protoreflect.FieldDescriptor, v protoreflect.
 		return strconv.AppendBool(b, v.Bool()), nil
 	case protoreflect.Int32Kind, protoreflect.Int64Kind:
 		return strconv.AppendInt(b, v.Int(), 10), nil
+	case protoreflect.EnumKind:
+		// By name, and a value without one by number, as in ProtoJSON.
+		if val := fd.Enum().Values().ByNumber(v.Enum()); val != nil {
+			return appendJSON(b, val.Name())
+		}
+		return strconv.AppendInt(b, int64(v.Enum()), 10), nil
 	case protoreflect.MessageKind:
 		return appendPlain(b, v.Message())
 	default:

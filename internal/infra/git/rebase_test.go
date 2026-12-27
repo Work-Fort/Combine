@@ -39,7 +39,7 @@ func TestRebaseBranches_ReplaysCommitsOntoDivergedBase(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			res, err := r.RebaseBranches(t.Context(), "main", "feat/rebase")
+			res, err := r.RebaseBranches(t.Context(), "main", "feat/rebase", "")
 			if err != nil {
 				t.Fatalf("RebaseBranches: %v", err)
 			}
@@ -97,7 +97,7 @@ func TestRebaseBranches_FastForwardKeepsHashes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ShowRefVerify feat: %v", err)
 	}
-	res, err := r.RebaseBranches(t.Context(), "main", "feat/one")
+	res, err := r.RebaseBranches(t.Context(), "main", "feat/one", "")
 	if err != nil {
 		t.Fatalf("RebaseBranches: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestRebaseBranches_ConflictLeavesBaseUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := r.RebaseBranches(t.Context(), "main", "feat/conflict"); err == nil {
+	if _, err := r.RebaseBranches(t.Context(), "main", "feat/conflict", ""); err == nil {
 		t.Fatal("expected conflict error")
 	}
 	if got, _ := r.ShowRefVerify("refs/heads/main"); got != oldMain {

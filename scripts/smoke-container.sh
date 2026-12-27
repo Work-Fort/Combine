@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Checks that bash, Git and Combine's own Git hooks run in the container image:
+# starts the server in it and pushes to a repository made through the API.
 set -eu
 
 IMAGE="${1:?usage: $0 <image>}"
@@ -9,46 +11,56 @@ docker run --rm --entrypoint sh "$IMAGE" -eu -c '
   git lfs version
   combine --version
 
-  export COMBINE_DATA_PATH=/tmp/smoke-data
-  export COMBINE_BIN_PATH=/usr/local/bin/combine
-  export COMBINE_REPO_NAME=smoke
+  dir=$(mktemp -d)
+  export COMBINE_DATA_PATH="$dir/data"
+  export COMBINE_BOOTSTRAP_ADMINS=smoke
+  umask 077
+  combine admin token create --username smoke --name smoke | sed -n "s/.*token=//p" > "$dir/token"
+  test -s "$dir/token"
+
+  combine serve > "$dir/server.log" 2>&1 &
+  server=$!
+  trap "kill $server 2>/dev/null || true" EXIT
+
+  # Creating the repository also waits for the server.
+  tries=0
+  until combine repos create smoke --token-file "$dir/token" > "$dir/create.log" 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 30 ] || ! kill -0 "$server" 2>/dev/null; then
+      cat "$dir/create.log" "$dir/server.log"
+      exit 1
+    fi
+    sleep 1
+  done
+
+  git init -b main "$dir/work" >/dev/null
+  cd "$dir/work"
+  git config user.name Smoke
+  git config user.email smoke@example.com
+  echo "hello" > README.md
+  git add README.md
+  git commit -m "smoke test" >/dev/null
 
   repo="$COMBINE_DATA_PATH/repos/smoke.git"
-  mkdir -p "$repo/hooks/pre-receive.d"
-  git init --bare "$repo" >/dev/null
-
-  cat > "$repo/hooks/pre-receive" <<'\''HOOK'\''
-#!/usr/bin/env bash
-data=$(cat)
-exitcodes=""
-hookname=$(basename "$0")
-GIT_DIR=${GIT_DIR:-$(dirname "$0")/..}
-for hook in ${GIT_DIR}/hooks/${hookname}.d/*; do
-  test -x "${hook}" && test -f "${hook}" || continue
-  echo "${data}" | "${hook}" "$@"
-  exitcodes="${exitcodes} $?"
-done
-for i in ${exitcodes}; do
-  [ ${i} -eq 0 ] || exit ${i}
-done
-HOOK
-  chmod +x "$repo/hooks/pre-receive"
-
-  cat > "$repo/hooks/pre-receive.d/combine" <<'\''COMBINE_HOOK'\''
-#!/usr/bin/env bash
-if [ -z "$COMBINE_REPO_NAME" ]; then
-  exit 1
-fi
-"${COMBINE_BIN_PATH}" hook pre-receive
-COMBINE_HOOK
-  chmod +x "$repo/hooks/pre-receive.d/combine"
-
-  git -C /tmp init -b main work >/dev/null
-  git -C /tmp/work config user.name Smoke
-  git -C /tmp/work config user.email smoke@example.com
-  echo "hello" > /tmp/work/README.md
-  git -C /tmp/work add README.md
-  git -C /tmp/work commit -m "smoke test" >/dev/null
-  git -C /tmp/work push "$repo" main
+  # This hook runs beside the one of Combine and shows that bash ran them.
+  printf "#!/usr/bin/env bash\ntouch \"%s/bash-ran\"\n" "$dir" > "$repo/hooks/pre-receive.d/smoke"
+  chmod +x "$repo/hooks/pre-receive.d/smoke"
+  if ! git -c "http.extraHeader=Authorization: Bearer $(cat "$dir/token")" push http://localhost:23232/smoke.git main; then
+    cat "$dir/server.log"
+    exit 1
+  fi
+  test -f "$dir/bash-ran"
   git --git-dir="$repo" show-ref --verify refs/heads/main
+
+  # The hook of Combine really runs: it refuses a repository that it does not know.
+  if COMBINE_BIN_PATH=$(command -v combine) COMBINE_REPO_NAME=unknown COMBINE_USERNAME=smoke COMBINE_AUTH_SUBJECT=smoke \
+    git push "$repo" main:refs/heads/refused > "$dir/refused.log" 2>&1; then
+    echo "the pre-receive hook of Combine did not run"
+    exit 1
+  fi
+  if ! grep "merge policy: cannot push refs/heads/refused to unknown" "$dir/refused.log"; then
+    cat "$dir/refused.log"
+    exit 1
+  fi
+  echo "container smoke test passed"
 '

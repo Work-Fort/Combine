@@ -36,6 +36,7 @@ var typedBodies = map[string]proto.Message{
 	"POST /api/v1/repos":                                                  &combinev1.CreateRepoRequest{},
 	"POST /api/v1/repos/import":                                           &combinev1.ImportRepoRequest{},
 	"PATCH /api/v1/repos/{repo:.+}":                                       &combinev1.UpdateRepoRequest{},
+	"PUT /api/v1/provisioning/repos/{repo_id}/merge-policy":               &combinev1.SetRepoMergePolicyRequest{},
 	"PATCH /api/v1/repos/{repo:.+}/upstream":                              &combinev1.UpdateRepoUpstreamRequest{},
 	"POST /api/v1/repos/{repo:.+}/upstream/unpublish":                     &combinev1.UnpublishBranchRequest{},
 	"POST /api/v1/repos/{repo:.+}/sync":                                   &combinev1.SyncUpstreamRequest{},

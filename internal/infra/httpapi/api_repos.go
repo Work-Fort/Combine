@@ -8,6 +8,7 @@ import (
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -64,6 +65,10 @@ func repoToProto(r *domain.Repo) *combinev1.Repo {
 		UpdatedAt:              timestamppb.New(r.UpdatedAt),
 
 		UpstreamAllowTrunkForcePush: r.UpstreamAllowTrunkForcePush,
+
+		Id:                  repoID(r),
+		MergePolicy:         commonv1.MergePolicy(r.MergeCeiling),
+		MergePolicyRevision: r.MergeCeilingRevision,
 	}
 	if r.UpstreamURL != "" {
 		out.UpstreamSyncMode = r.UpstreamSyncMode
@@ -371,6 +376,8 @@ func unpublishToProto(u *backend.UnpublishResult) *combinev1.UnpublishBranchResp
 
 func writeUpstreamError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrMergeCeiling):
+		writeMergeCeilingError(w, err)
 	case errors.Is(err, domain.ErrRepoNotFound), errors.Is(err, gitpkg.ErrReferenceNotExist):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, domain.ErrRepoExist):
