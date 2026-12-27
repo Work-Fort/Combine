@@ -80,6 +80,7 @@ func evalPeople() *People {
 // TestEvalAgreesWithEnforcement compares eval with Allows, for everyone, every
 // capability and many resources.
 func TestEvalAgreesWithEnforcement(t *testing.T) {
+	t.Parallel()
 	people := evalPeople()
 	base := mustParse(t, evalDoc).WithBootstrap(Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"boot-super"}})
 	names := slices.Sorted(maps.Keys(base.Names()))

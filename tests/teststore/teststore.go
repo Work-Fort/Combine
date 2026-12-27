@@ -9,7 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra"
 )
 
 // migrated returns an empty database with all migrations. They take long with the
@@ -21,7 +22,7 @@ var migrated = sync.OnceValues(func() ([]byte, error) {
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck
 	path := filepath.Join(dir, "combine.db")
-	st, err := sqlite.Open(path)
+	st, err := infra.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -33,13 +34,13 @@ var migrated = sync.OnceValues(func() ([]byte, error) {
 })
 
 // Open opens a new store.
-func Open(t testing.TB) *sqlite.Store {
+func Open(t testing.TB) domain.Store {
 	t.Helper()
 	return OpenDir(t, t.TempDir())
 }
 
 // OpenDir opens the store in dir, which is new if there is none.
-func OpenDir(t testing.TB, dir string) *sqlite.Store {
+func OpenDir(t testing.TB, dir string) domain.Store {
 	t.Helper()
 	path := filepath.Join(dir, "combine.db")
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -52,7 +53,7 @@ func OpenDir(t testing.TB, dir string) *sqlite.Store {
 		}
 	}
 	// Nothing here has to survive a power cut.
-	st, err := sqlite.Open(path + "?_pragma=synchronous(off)")
+	st, err := infra.Open(path + "?_pragma=synchronous(off)")
 	if err != nil {
 		t.Fatal(err)
 	}
