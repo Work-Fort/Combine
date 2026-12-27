@@ -250,6 +250,11 @@ func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName s
 
 // enforceMergeCeiling refuses the whole push if the merge policy of the
 // repository doesn't allow one of its changes, or can't be read.
+//
+// A repository that isn't in the database is refused too. The hook only has the
+// name that the push started with. If an unknown name were let through, a slow
+// push could get past the policy: start it, rename the repository meanwhile, and
+// the hook would find no policy under the old name.
 func enforceMergeCeiling(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
 	person := os.Getenv(hooks.PersonEnv) == "true"
 	for _, opt := range opts {
