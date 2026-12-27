@@ -100,5 +100,8 @@ func TestMergePolicy_Push(t *testing.T) {
 	want("person pushes a feature branch, upstream only", pushPerson("app", "main:refs/heads/feat/b"), true)
 
 	set("app", "MERGE_POLICY_LEAD_APPROVES", "2")
-	want("ssh key pushes main, lead approves", pushSSH("app", "main"), true)
+	want("ssh key pushes main, lead approves", pushSSH("app", "main"), false)
+	want("agent pushes main, lead approves", pushAgent("app", "main"), false)
+	want("ssh key pushes a feature branch, lead approves", pushSSH("app", "main:refs/heads/feat/d"), true)
+	want("person pushes main, lead approves", pushPerson("app", "main"), true)
 }

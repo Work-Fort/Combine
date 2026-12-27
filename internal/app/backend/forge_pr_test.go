@@ -63,14 +63,14 @@ func newPREnv(t *testing.T, edit func(*domain.Repo)) *prEnv {
 
 // allow grants caps on any branch, recording each check.
 func (e *prEnv) allow(caps ...string) ForgePRAuthorizer {
-	return func(capability, branch string) bool {
+	return func(capability, branch string) (bool, error) {
 		e.calls = append(e.calls, capability+"@"+branch)
 		for _, c := range caps {
 			if c == capability {
-				return true
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	}
 }
 

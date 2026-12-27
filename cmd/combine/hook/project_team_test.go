@@ -130,7 +130,7 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	be := backend.New(ctx, st, backend.BackendConfig{DataDir: cfg.DataPath, RepoDir: filepath.Join(cfg.DataPath, "repos")}, log.New(io.Discard))
-	t.Setenv(hooks.PersonEnv, "false")
+	t.Setenv(domain.HookPersonEnv, "false")
 	for ref, want := range map[string]bool{feat: true, "refs/heads/main": false} {
 		if !push("bot", "org/app", ref) {
 			t.Errorf("the team rule refuses %s", ref)

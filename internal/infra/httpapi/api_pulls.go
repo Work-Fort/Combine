@@ -397,6 +397,8 @@ func writeMergeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrMergeCeiling):
 		writeMergeCeilingError(w, err)
+	case errors.Is(err, domain.ErrProjectLeadsUnavailable):
+		writeLeadsUnavailable(w, err)
 	case errors.As(err, &moved):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": moved.Error(), "code": "head_sha_mismatch", "head_sha": moved.Actual})
 	default:

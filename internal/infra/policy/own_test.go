@@ -341,6 +341,8 @@ func TestOwnRepositoryWarnings(t *testing.T) {
 		`{"repo": "self", "principals": ["*"], "capabilities": ["repo:write"]}`:                                       "every team strong rights",
 		`{"repo": "self", "principals": ["team:eng"], "capabilities": ["repo:admin"]}`:                                `team "eng" strong rights: repo:admin`,
 		`{"repo": "self", "principals": ["*"], "capabilities": ["repo:write"], "branches": ["!~DEFAULT_BRANCH"]}`:     "",
+		`{"repo": "self:lead", "principals": ["*"], "capabilities": ["pr:merge"]}`:                                    "",
+		`{"repo": "self:lead", "principals": ["*"], "capabilities": ["repo:admin"]}`:                                  "strong rights on the repositories of its projects: repo:admin",
 		`{"repo": "*", "principals": ["team:eng"], "capabilities": ["repo:write"], "branches": ["!~DEFAULT_BRANCH"]}`: `"eng" strong rights: repo:write`,
 	} {
 		w := mustParse(t, `{"combine": [`+doc+`]}`).WithTeams(teamsAged(time.Minute, team("eng"))).Warnings()
@@ -360,6 +362,9 @@ func TestDelegatedOwnRepositories(t *testing.T) {
 		`{"repo": "self", "principals": ["bot"], "capabilities": ["repo:create"]}`:                                  false,
 		`{"repo": "self", "principals": ["bot"], "capabilities": ["repo:write"], "branches": ["feat/*"]}`:           false,
 		`{"repo": "flow", "principals": ["bot"], "capabilities": ["repo:write"], "branches": ["!~DEFAULT_BRANCH"]}`: false,
+		`{"repo": "self:lead", "principals": ["bot"], "capabilities": ["repo:write"], "branches": ["feat/*"]}`:      false,
+		`{"repo": "self:lead", "principals": ["bot"], "capabilities": ["pr:merge"]}`:                                false,
+		`{"repo": "self:lead", "principals": ["bot"], "capabilities": ["webhook:admin"]}`:                           false,
 		`{"repo": "self", "principals": ["bot"], "capabilities": ["webhook:admin"]}`:                                false,
 	} {
 		proposed := mustParse(t, `{"groups": {"admin": ["root"]}, "combine": [`+rule+`]}`)
