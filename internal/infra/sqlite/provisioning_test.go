@@ -12,4 +12,5 @@ func TestProvisioning(t *testing.T) {
 	storetest.ForgeGrants(t, mustOpen(t))
 	storetest.WorkflowActions(t, mustOpen(t))
 	storetest.ImportSources(t, mustOpen(t))
+	storetest.Contributions(t, mustOpen(t))
 }

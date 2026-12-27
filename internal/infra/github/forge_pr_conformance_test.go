@@ -1,8 +1,10 @@
 package github
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +16,10 @@ import (
 )
 
 func ghPRBody(pr *domain.ForgePR) map[string]any {
+	head := map[string]any{"full_name": pr.HeadRepo, "id": 1296269}
+	if pr.HeadRepo != "acme/app" {
+		head["id"] = 1296270
+	}
 	mergeSHA := "test-merge-commit"
 	if pr.Merged {
 		mergeSHA = pr.MergeSHA
@@ -23,8 +29,8 @@ func ghPRBody(pr *domain.ForgePR) map[string]any {
 		"author_association": pr.AuthorAssociation, "html_url": pr.URL, "merge_commit_sha": mergeSHA, "mergeable": pr.Mergeable,
 		"mergeable_state": pr.MergeableState, "created_at": pr.CreatedAt, "updated_at": pr.UpdatedAt, "merged_at": pr.MergedAt,
 		"user": map[string]any{"login": pr.Author},
-		"head": map[string]any{"ref": pr.SourceBranch, "sha": pr.HeadSHA, "repo": map[string]any{"full_name": pr.HeadRepo}},
-		"base": map[string]any{"ref": pr.TargetBranch, "sha": pr.BaseSHA, "repo": map[string]any{"full_name": "acme/app"}},
+		"head": map[string]any{"ref": pr.SourceBranch, "sha": pr.HeadSHA, "repo": head},
+		"base": map[string]any{"ref": pr.TargetBranch, "sha": pr.BaseSHA, "repo": map[string]any{"full_name": "acme/app", "id": 1296269}},
 	}
 }
 
@@ -33,9 +39,21 @@ func serveGitHubPRs(t *testing.T, f *fake.Forge) func(http.ResponseWriter, *http
 	return func(w http.ResponseWriter, r *http.Request) bool {
 		ctx := r.Context()
 		write := func(status int, body any) bool {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Error(err)
+			}
 			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet && status == http.StatusOK {
+				etag := fmt.Sprintf(`"%x"`, sha256.Sum256(raw))
+				w.Header().Set("ETag", etag)
+				if r.Header.Get("If-None-Match") == etag {
+					w.WriteHeader(http.StatusNotModified)
+					return true
+				}
+			}
 			w.WriteHeader(status)
-			_ = json.NewEncoder(w).Encode(body)
+			_, _ = w.Write(raw)
 			return true
 		}
 		fail := func(status int, message string) bool { return write(status, map[string]any{"message": message}) }
@@ -84,15 +102,24 @@ func serveGitHubPRs(t *testing.T, f *fake.Forge) func(http.ResponseWriter, *http
 		parts := strings.Split(path, "/")
 		if parts[0] == "pulls" && len(parts) == 1 {
 			if r.Method == http.MethodPost {
-				pr, err := f.CreatePullRequest(ctx, appRef, domain.ForgePRCreateRequest{Title: deref(in.Title), Body: deref(in.Body), Head: in.Head, Base: deref(in.Base)})
+				req := domain.ForgePRCreateRequest{Title: deref(in.Title), Body: deref(in.Body), Head: in.Head, Base: deref(in.Base)}
+				if branch, ok := strings.CutPrefix(in.Head, "contributor:"); ok {
+					req.Head, req.HeadRepo = branch, forkRef
+				}
+				pr, err := f.CreatePullRequest(ctx, appRef, req)
 				return answer(201, func() any { return ghPRBody(pr) }, err)
 			}
 			q := r.URL.Query()
 			head := q.Get("head")
-			if head != "" && !strings.HasPrefix(head, "acme:") {
+			owner, branch, ok := strings.Cut(head, ":")
+			if head != "" && !ok {
 				t.Errorf("head = %q: GitHub ignores it without the owner", head)
 			}
-			prs, err := f.ListPullRequests(ctx, appRef, domain.ForgePRListOptions{State: q.Get("state"), Head: strings.TrimPrefix(head, "acme:"), Base: q.Get("base")})
+			opts := domain.ForgePRListOptions{State: q.Get("state"), Head: branch, Base: q.Get("base")}
+			if owner == "contributor" {
+				opts.HeadRepo = forkRef
+			}
+			prs, err := f.ListPullRequests(ctx, appRef, opts)
 			return answer(200, func() any {
 				out := []any{}
 				for i := range prs {
@@ -156,18 +183,25 @@ func serveGitHubPRs(t *testing.T, f *fake.Forge) func(http.ResponseWriter, *http
 func TestForgePRConformance(t *testing.T) {
 	missing := appRef
 	missing.Name = "gone"
+	newForge := func(t *testing.T) *Forge {
+		f := fake.New()
+		f.Put(appRef, forgetest.FixtureSettings(), forgetest.FixtureRules())
+		for _, pr := range forgetest.FixturePRs(appRef) {
+			f.PutPR(appRef, pr)
+		}
+		f.PutPRFiles(appRef, forgetest.PROpen, forgetest.FixturePRFiles())
+		f.Put(forkRef, forgetest.FixtureSettings(), nil)
+		f.SetBranchHead(forkRef, forgetest.ForkBranch, forgetest.PRHeadSHA)
+		g := newFakeGitHub(t)
+		g.override = serveGitHubPRs(t, f)
+		return g.forge(t, adminToken)
+	}
 	forgetest.RunPRs(t, forgetest.PRHarness{
-		New: func(t *testing.T) domain.ForgePRs {
-			f := fake.New()
-			f.Put(appRef, forgetest.FixtureSettings(), forgetest.FixtureRules())
-			for _, pr := range forgetest.FixturePRs(appRef) {
-				f.PutPR(appRef, pr)
-			}
-			f.PutPRFiles(appRef, forgetest.PROpen, forgetest.FixturePRFiles())
-			g := newFakeGitHub(t)
-			g.override = serveGitHubPRs(t, f)
-			return g.forge(t, adminToken)
+		New: func(t *testing.T) domain.ForgePRs { return newForge(t) },
+		NewEvents: func(t *testing.T) (domain.ForgePRs, domain.ForgeEvents) {
+			f := newForge(t)
+			return f, &Events{client: f.client, tokens: f.tokens}
 		},
-		Repo: appRef, Missing: missing,
+		Repo: appRef, Missing: missing, Fork: forkRef, RepoID: "1296269", ForkID: "1296270",
 	})
 }

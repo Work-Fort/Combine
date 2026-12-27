@@ -89,6 +89,9 @@ func (g *fakeGitHub) serve(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			if !admin {
 				body = recorded("repo-restricted.json")
 			}
+		case "/repos/contributor/app":
+			body = []byte(`{"id": 1296270, "name": "app", "owner": {"login": "contributor"}, "default_branch": "main", "visibility": "public",
+				"fork": true, "parent": {"id": 1296269, "full_name": "acme/app"}, "source": {"id": 1296269, "full_name": "acme/app"}}`)
 		case "/repositories/1296269":
 			body = recorded("repo.json")
 		case "/user":
@@ -148,7 +151,7 @@ func (g *fakeGitHub) forge(t *testing.T, token string) *Forge {
 		t.Fatal(err)
 	}
 	return NewForge(c, func(_ context.Context, repo domain.ForgeRepoRef) (string, error) {
-		if repo.Owner != "acme" && repo.Owner != "" {
+		if repo.Owner != "acme" && repo.Owner != "" && repo != forkRef {
 			return "", errors.New("no token for " + repo.Owner)
 		}
 		return token, nil
@@ -157,6 +160,7 @@ func (g *fakeGitHub) forge(t *testing.T, token string) *Forge {
 
 var (
 	appRef     = domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "app"}
+	forkRef    = domain.ForgeRepoRef{Host: "github.com", Owner: "contributor", Name: "app"}
 	missingRef = domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "missing"}
 )
 
@@ -167,6 +171,7 @@ func TestForgeConformance(t *testing.T) {
 		Restricted: func(t *testing.T) domain.Forge { return g.forge(t, restrictedToken) },
 		Repo:       appRef,
 		Missing:    missingRef,
+		Fork:       forkRef,
 		Creatable:  domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "new"},
 	})
 }

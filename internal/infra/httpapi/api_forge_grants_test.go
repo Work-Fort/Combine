@@ -66,7 +66,7 @@ type grantWorld struct {
 	// those of some OWNER/REPO.
 	remote  string
 	remotes map[string]string
-	env    *provisioningEnv
+	env     *provisioningEnv
 }
 
 type testLeads struct {
@@ -386,9 +386,9 @@ func TestCreateForgeGrant(t *testing.T) {
 			"a path in the name": {func(r *combinev1.CreateForgeGrantRequest) { target(r).Name = "a/b" }, 400, codeInvalid},
 			"credentials in it":  {existing("https://u:p@git.example.test/acme/app"), 400, codeInvalid},
 			"missing repository": {existing("https://git.example.test/acme/app"), 403, codeConsent},
-			"a fork": {func(r *combinev1.CreateForgeGrantRequest) {
+			"a fork of nothing": {func(r *combinev1.CreateForgeGrantRequest) {
 				r.Target = &combinev1.CreateForgeGrantRequest_Fork{Fork: &combinev1.ForkForgeTarget{}}
-			}, 503, codeUnavailable},
+			}, 400, codeInvalid},
 			"a repository without a project": {func(r *combinev1.CreateForgeGrantRequest) { r.RepoId = "1" }, 400, codeInvalid},
 		} {
 			req := newRepoGrant()

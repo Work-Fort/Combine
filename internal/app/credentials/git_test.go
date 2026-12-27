@@ -162,6 +162,13 @@ func TestGit(t *testing.T) {
 	if out, err := hosted.RunWithToken(t.Context(), f.URL, repo, domain.NewForgeToken(forgeUser, marker), byName); err != nil || !strings.Contains(out, "refs/heads/") {
 		t.Errorf("by name: %q, %v", out, err)
 	}
+	// This forge wants a token, and without one nothing is sent, not even an empty one.
+	if out, err := hosted.RunPublic(t.Context(), f.URL, repo, byName); err == nil || strings.Contains(out+err.Error(), marker) {
+		t.Errorf("without a token: %q, %v", out, err)
+	}
+	if _, err := hosted.RunWithToken(t.Context(), f.URL, repo, domain.ForgeToken{}, byName); err == nil {
+		t.Error("an empty token works")
+	}
 	hosted.RepoDir = nil
 	if _, err := hosted.RunWithToken(t.Context(), f.URL, repo, domain.NewForgeToken(forgeUser, marker), byName); err == nil {
 		t.Error("a name without directories works")

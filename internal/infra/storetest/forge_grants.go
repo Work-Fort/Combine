@@ -22,6 +22,7 @@ func ForgeGrants(t *testing.T, s domain.Store) {
 		g := &domain.ForgeGrant{
 			ID: uuid.NewString(), Credential: uuid.NewString(), Owner: owner, AccountID: "acct-1", AccountLogin: "one", TeamID: "tm_1",
 			Provider: "github", Scope: "acme/orbit", New: true, Name: "acme/orbit", Visibility: domain.ForgePrivate,
+			UpstreamRepoID: "gh-1", UpstreamName: "maker/comet", UpstreamVisibility: domain.ForgePrivate,
 			Actions: []domain.ForgeGrantAction{domain.GrantSync, domain.GrantCreateRepository}, Eligibility: domain.GrantProjectLeads,
 			State: domain.GrantPending, CreatedAt: created, PendingUntil: created.Add(time.Hour), Revision: 1,
 		}
@@ -102,6 +103,11 @@ func ForgeGrants(t *testing.T, s domain.Store) {
 		t.Fatal(err)
 	}
 	same("a bound grant", read(a.ID), a)
+	a.UpstreamRepoID, a.UpstreamName, a.UpstreamVisibility = "gh-2", "maker/orbit", domain.ForgePublic
+	if err := s.SaveForgeGrant(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	same("a grant for a fork", read(a.ID), a)
 	if list, err := s.ListRepoForgeGrants(ctx, stored.ID); err != nil || len(list) != 1 || list[0].ID != a.ID {
 		t.Errorf("grants of the repository = %v, %v", list, err)
 	}

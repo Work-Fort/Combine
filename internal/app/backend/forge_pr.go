@@ -345,6 +345,26 @@ func (d *Backend) CloseForgePullRequest(ctx context.Context, name string, number
 	return closed, nil
 }
 
+// refuseContributionMerge returns why a repository that contributes through a fork can't
+// merge upstream, without asking the forge, and nil for other repositories.
+func (d *Backend) refuseContributionMerge(ctx context.Context, name string, authorize ForgePRAuthorizer) error {
+	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil // forgePRContext says so
+	}
+	if err != nil {
+		return err
+	}
+	c, err := d.contributionOf(ctx, repo.ID)
+	if err != nil || c == nil {
+		return err
+	}
+	if err := requireOnBranch(authorize, "pr:merge", c.UpstreamBaseRef); err != nil {
+		return err
+	}
+	return d.checkMergeCeiling(ctx, repo.Name, branchWrite{change: domain.BranchMerge, branch: c.UpstreamBaseRef}, d.CeilingCaller(ctx))
+}
+
 // MergeForgePullRequest merges a pull request of a repository's upstream
 // whose head is in.HeadSHA. The caller needs pr:merge on its target branch, and
 // the merge ceiling of the repository applies to the caller in ctx.
@@ -367,6 +387,9 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	case "", domain.MergeMethodMerge, domain.MergeMethodSquash, domain.MergeMethodRebase:
 	default:
 		return nil, invalidPR("merge_method must be merge, squash or rebase, not %q", in.MergeMethod)
+	}
+	if err := d.refuseContributionMerge(ctx, name, authorize); err != nil {
+		return nil, err
 	}
 	repo, ref, prs, err := d.forgePRContext(ctx, name)
 	if err != nil {

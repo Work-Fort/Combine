@@ -23,6 +23,8 @@ type Harness struct {
 	Restricted func(t *testing.T) domain.Forge
 	// Repo holds the fixture; Missing does not exist.
 	Repo, Missing domain.ForgeRepoRef
+	// Fork is a fork of Repo.
+	Fork domain.ForgeRepoRef
 	// Creatable does not exist yet and may be created. Zero skips the
 	// creation test of forges that can create repositories.
 	Creatable domain.ForgeRepoRef
@@ -116,6 +118,21 @@ func Run(t *testing.T, h Harness) {
 		}
 		if _, err := h.Admin(t).GetRepo(t.Context(), h.Missing); !errors.Is(err, domain.ErrForgeRepoNotFound) {
 			t.Errorf("GetRepo of a missing repo = %v, want ErrForgeRepoNotFound", err)
+		}
+	})
+
+	t.Run("Fork", func(t *testing.T) {
+		f := h.Admin(t)
+		repo, err := f.GetRepo(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fork, err := f.GetRepo(t.Context(), h.Fork)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(repo.ForkOf) != 0 || !slices.Contains(fork.ForkOf, repo.ID) || fork.ID == repo.ID {
+			t.Errorf("fork = %+v of %+v", fork, repo)
 		}
 	})
 

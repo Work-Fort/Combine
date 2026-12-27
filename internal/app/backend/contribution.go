@@ -34,11 +34,7 @@ func (d *Backend) contribution(ctx context.Context, repo *domain.Repo) (*domain.
 	if !repo.UpstreamByGrant {
 		return nil, nil
 	}
-	c, err := d.store.GetContribution(ctx, repo.ID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil, nil
-	}
-	return c, err
+	return d.contributionOf(ctx, repo.ID)
 }
 
 // PublicForge returns the forge of a provider that never sends a token.

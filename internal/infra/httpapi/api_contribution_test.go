@@ -169,7 +169,7 @@ func newContributionWorld(t *testing.T) *contributionEnv {
 		return workflow.WithContext(ctx, actions)
 	}
 	e.importEnv = newImports(t, importOptions{
-		src: src, adapter: fake.Adapter{Forge: g.forge},
+		src: src, adapter: fake.Adapter{Forge: g.forge}, leads: g.leads,
 		more: []func(context.Context, *provisioningEnv, *provisioning.Config) context.Context{g.connect(t), start},
 	})
 	t.Cleanup(func() { stop(); actions.Close(); e.wantNoToken() })
@@ -298,7 +298,7 @@ func (e *contributionEnv) poll() []*domain.UpstreamEvent {
 	}
 	repo, err := e.st.GetRepoByID(e.importEnv.t.Context(), e.repo.ID)
 	if err == nil {
-		err = e.poller.PollRepo(e.importEnv.t.Context(), repo, 30)
+		err = e.poller.PollRepo(domain.WithStoreContext(e.importEnv.t.Context(), e.st), repo, 30)
 	}
 	if err != nil {
 		e.importEnv.t.Fatal(err)
@@ -397,7 +397,7 @@ func TestContributionVectors(t *testing.T) {
 	t.Run("upstream-only-no-merge-or-trunk-push", func(t *testing.T) {
 		e := newContribution(t)
 		e.policy(teamRule, writerRule, delegationRule("service-flow", "team-a"),
-			`{"principals": ["*"], "grants": [{"permission": "combine:forge:merge", "scope": {"repo": "self"}}, {"permission": "combine:repo:admin", "scope": {"repo": "self"}}]}`)
+			`{"principals": ["*"], "grants": [{"permission": "combine:pr:read", "scope": {"repo": "*"}}, {"permission": "combine:pr:merge", "scope": {"repo": "*"}}, {"permission": "combine:repo:admin", "scope": {"repo": "*"}}]}`)
 		e.forge.PutPR(e.upstream, domain.ForgePR{Number: 42, State: domain.ForgePRStateOpen, SourceBranch: "wi-1-change", TargetBranch: "main", HeadRepo: "person-one/app", HeadSHA: e.head})
 		s := e.steps("upstream-only-no-merge-or-trunk-push")
 		e.step(s[0], "service-flow")

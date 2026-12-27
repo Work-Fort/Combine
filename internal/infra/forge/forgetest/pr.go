@@ -114,7 +114,16 @@ type PRHarness struct {
 	New func(t *testing.T) domain.ForgePRs
 	// Repo holds the fixture; Missing does not exist.
 	Repo, Missing domain.ForgeRepoRef
+	// Fork is a fork of Repo by another owner, with the branch ForkBranch at PRHeadSHA.
+	Fork domain.ForgeRepoRef
+	// RepoID and ForkID are their IDs.
+	RepoID, ForkID string
+	// NewEvents returns New and the events of the same forge.
+	NewEvents func(t *testing.T) (domain.ForgePRs, domain.ForgeEvents)
 }
+
+// ForkBranch is a branch that only the fork has.
+const ForkBranch = "wi-1-change"
 
 // RunPRs is the conformance suite of domain.ForgePRs adapters.
 func RunPRs(t *testing.T, h PRHarness) {
@@ -196,6 +205,48 @@ func RunPRs(t *testing.T, h PRHarness) {
 		}
 		if _, err := f.CreatePullRequest(t.Context(), h.Repo, domain.ForgePRCreateRequest{Head: "a", Base: "b"}); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
 			t.Errorf("PR without a title = %v, want ErrInvalidForgePRRequest", err)
+		}
+	})
+
+	t.Run("Create from a fork", func(t *testing.T) {
+		f, events := h.NewEvents(t)
+		req := domain.ForgePRCreateRequest{Title: "Fix", Head: ForkBranch, Base: "main"}
+		if _, err := f.CreatePullRequest(t.Context(), h.Repo, req); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+			t.Errorf("a branch that only the fork has = %v, want ErrInvalidForgePRRequest", err)
+		}
+		req.HeadRepo = h.Fork
+		pr, err := f.CreatePullRequest(t.Context(), h.Repo, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr.HeadRepo != h.Fork.Owner+"/"+h.Fork.Name || pr.SourceBranch != ForkBranch || pr.TargetBranch != "main" || pr.HeadSHA != PRHeadSHA {
+			t.Errorf("new PR = %s", asJSON(t, pr))
+		}
+		opts := domain.ForgePRListOptions{Head: ForkBranch, Base: "main", HeadRepo: h.Fork}
+		if list, err := f.ListPullRequests(t.Context(), h.Repo, opts); err != nil || len(list) != 1 || list[0].Number != pr.Number {
+			t.Errorf("PRs from the fork = %s, %v", asJSON(t, list), err)
+		}
+		opts.HeadRepo = domain.ForgeRepoRef{}
+		if list, err := f.ListPullRequests(t.Context(), h.Repo, opts); err != nil || len(list) != 0 {
+			t.Errorf("PRs from the repository itself = %s, %v", asJSON(t, list), err)
+		}
+
+		r, err := events.Open(t.Context(), h.Repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.GetPullRequest(t.Context(), int64(pr.Number), domain.ForgeValidator{})
+		if err != nil || got.NotModified || len(got.Entries) != 1 {
+			t.Fatalf("event = %s, %v", asJSON(t, got), err)
+		}
+		if e := got.Entries[0]; e.Number != int64(pr.Number) || e.HeadRepoID != h.ForkID || e.BaseRepoID != h.RepoID || e.HeadSHA != PRHeadSHA || e.State != domain.ForgePRStateOpen {
+			t.Errorf("event = %s", asJSON(t, e))
+		}
+		if again, err := r.GetPullRequest(t.Context(), int64(pr.Number), got.Validator); err != nil || !again.NotModified || len(again.Entries) != 0 {
+			t.Errorf("without a change = %s, %v", asJSON(t, again), err)
+		}
+		if merged, err := r.GetPullRequest(t.Context(), PRMerged, got.Validator); err != nil || len(merged.Entries) != 1 || merged.Entries[0].MergedAt == nil || merged.Entries[0].MergeSHA != PRMergeCommit {
+			t.Errorf("merged = %s, %v", asJSON(t, merged), err)
 		}
 	})
 

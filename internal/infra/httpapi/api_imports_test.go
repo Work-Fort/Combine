@@ -68,6 +68,7 @@ type importOptions struct {
 	private *privateForge
 	// adapter is the one of the provider github.
 	adapter domain.ForgeAdapter
+	leads   domain.ProjectLeadDirectory
 	logs    io.Writer
 }
 
@@ -83,7 +84,7 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 	if o.adapter != nil {
 		adapters = map[string]domain.ForgeAdapter{"github": o.adapter}
 	}
-	bc := backend.BackendConfig{UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true, UpstreamCACert: o.src.CAFile, ForgeAdapters: adapters}
+	bc := backend.BackendConfig{ProjectLeads: o.leads, UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true, UpstreamCACert: o.src.CAFile, ForgeAdapters: adapters}
 	e.provisioningEnv = startProvisioningServer(t, st, dir, nil, bc, func(be *backend.Backend, files domain.ImportFiles) *provisioning.Imports {
 		im := &provisioning.Imports{
 			Files: files, Source: publicgit.Source{NewTransport: outbound.NewTransport}, Access: be.PublicSourceAccess(),
@@ -513,7 +514,7 @@ func TestImport(t *testing.T) {
 			code   commonv1.ProvisioningErrorCode
 		}{
 			"private is off":   {func(r *req) { r.Source = &combinev1.StartImportRequest_ImportRef{ImportRef: "imp-1"} }, 503, codeUnavailable},
-			"contribution":     {func(r *req) { r.Contribution = &combinev1.RepoContribution{} }, 503, codeUnavailable},
+			"contribution":     {func(r *req) { r.Contribution = &combinev1.RepoContribution{} }, 403, codeMergeDenied},
 			"grant":            {func(r *req) { r.ForgeGrantId = "g" }, 503, codeUnavailable},
 			"no source":        {func(r *req) { r.Source = nil }, 400, codeInvalid},
 			"HTTP":             {link(func(u string) string { return strings.Replace(u, "https", "http", 1) }), 400, codeInvalid},
