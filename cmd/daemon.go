@@ -27,6 +27,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -43,6 +44,7 @@ import (
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
+	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -327,7 +329,22 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		syncer = hive.NewSyncer(hiveClient, store, logger.WithPrefix("hive-teams"))
 		delegationCfg.Refresh = syncer.Refresh
 	}
-	ctx = delegation.WithContext(ctx, delegation.NewGate(delegationCfg))
+	gate := delegation.NewGate(delegationCfg)
+	ctx = delegation.WithContext(ctx, gate)
+	provisioner := provisioning.New(provisioning.Config{
+		Gate: gate, Store: store, Files: repoFiles(cfg), Hooks: webhook.Rules{}, Forget: be.Forget,
+		RefFormat: func(ctx context.Context) (string, error) {
+			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
+		},
+	})
+	if err := provisioner.Recover(ctx); err != nil {
+		// Repeating the calls that were cut off tries it again.
+		logger.Error("cannot undo what was left of calls that were cut off", "err", err)
+	}
+	ctx = provisioning.WithContext(ctx, provisioner)
+	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*infrapolicy.Policy, error) {
+		return policyProvider.Snapshot(ctx).Policy, nil
+	}))
 
 	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
 		OIDCValidator: oidcValidator,

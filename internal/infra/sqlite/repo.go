@@ -120,7 +120,7 @@ func getRepoByID(ctx context.Context, q querier, id int64) (*domain.Repo, error)
 
 func setMergeCeiling(ctx context.Context, q querier, c domain.MergeCeilingChange) error {
 	res, err := q.ExecContext(ctx,
-		`UPDATE repos SET merge_ceiling = ?, merge_ceiling_revision = merge_ceiling_revision + 1, merge_ceiling_updated_at = ?
+		`UPDATE repos SET merge_ceiling = ?, merge_ceiling_revision = merge_ceiling_revision + 1, revision = revision + 1, merge_ceiling_updated_at = ?
 		 WHERE id = ? AND merge_ceiling_revision = ?`,
 		c.Ceiling, c.At.UTC(), c.RepoID, c.ExpectedRevision)
 	if err != nil {
@@ -208,7 +208,7 @@ func updateRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 		syncMode = domain.UpstreamSyncOff
 	}
 	_, err := q.ExecContext(ctx,
-		`UPDATE repos SET name = ?, project_name = ?, description = ?, private = ?, mirror = ?, hidden = ?, identity_id = ?, upstream_url = ?, upstream_public_branches = ?, upstream_public_tags = ?, upstream_sync_mode = ?, upstream_allow_trunk_push = ?, upstream_last_sync_at = ?, upstream_last_sync_status = ?, upstream_last_sync_error = ?, upstream_events = ?, upstream_release_workflow = ?, allow_squash_merge = ?, allow_merge_commit = ?, allow_rebase_merge = ?, upstream_allow_trunk_force_push = ?, updated_at = CURRENT_TIMESTAMP
+		`UPDATE repos SET name = ?, project_name = ?, description = ?, private = ?, mirror = ?, hidden = ?, identity_id = ?, upstream_url = ?, upstream_public_branches = ?, upstream_public_tags = ?, upstream_sync_mode = ?, upstream_allow_trunk_push = ?, upstream_last_sync_at = ?, upstream_last_sync_status = ?, upstream_last_sync_error = ?, upstream_events = ?, upstream_release_workflow = ?, allow_squash_merge = ?, allow_merge_commit = ?, allow_rebase_merge = ?, upstream_allow_trunk_force_push = ?, updated_at = CURRENT_TIMESTAMP, revision = revision + 1
 		 WHERE id = ?`,
 		repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, repo.IdentityID,
 		repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
@@ -218,7 +218,7 @@ func updateRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 }
 
 func setRepoProject(ctx context.Context, q querier, repoID int64, projectID string) error {
-	res, err := q.ExecContext(ctx, `UPDATE repos SET project_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, projectID, repoID)
+	res, err := q.ExecContext(ctx, `UPDATE repos SET project_id = ?, updated_at = CURRENT_TIMESTAMP, revision = revision + 1 WHERE id = ?`, projectID, repoID)
 	if err != nil {
 		return err
 	}

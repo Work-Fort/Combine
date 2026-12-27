@@ -360,16 +360,21 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		if accessLevel < domain.ReadWriteAccess {
 			return git.ErrNotAuthed
 		}
+		if repo != nil {
+			scmd.Env = append(scmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
+		}
 		if repo == nil {
 			if pol != nil {
 				if !hasAuth || !pol.Allows(policy.CallerOf(authID), "repo:admin", name, "") {
 					return git.ErrNotAuthed
 				}
 			}
-			if _, err := be.CreateRepository(ctx, name, identity, domain.RepoOptions{Private: false}); err != nil {
+			created, err := be.CreateRepository(ctx, name, identity, domain.RepoOptions{Private: false})
+			if err != nil {
 				log.Errorf("failed to create repo: %s", err)
 				return err
 			}
+			scmd.Env = append(scmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(created.ID, 10))
 			createRepoCounter.WithLabelValues(name).Inc()
 		}
 

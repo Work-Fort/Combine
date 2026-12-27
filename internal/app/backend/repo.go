@@ -525,6 +525,10 @@ func (d *Backend) SetProject(ctx context.Context, repo *domain.Repo, projectID s
 	})
 }
 
+// Forget drops what is cached about the repository with this name. Call it after a
+// change that didn't go through the Backend was saved.
+func (d *Backend) Forget(name string) { d.cache.Delete(domain.CleanRepoName(name)) }
+
 // computeUpdatedAt returns the best "updated at" time for a repository.
 // It checks last-modified file, then latest commit, then falls back to the DB value.
 func (d *Backend) computeUpdatedAt(name string, fallback time.Time) time.Time {

@@ -117,6 +117,9 @@ func listWebhooksByRepoIDWhereEvent(ctx context.Context, q querier, repoID int64
 }
 
 func createWebhook(ctx context.Context, q querier, repoID int64, url string, contentType int, format string, active bool) (int64, error) {
+	if err := markRepoUsed(ctx, q, repoID); err != nil {
+		return 0, err
+	}
 	res, err := q.ExecContext(ctx,
 		`INSERT INTO webhooks (repo_id, url, content_type, format, active, updated_at)
 		 VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
@@ -133,18 +136,24 @@ func createWebhook(ctx context.Context, q querier, repoID int64, url string, con
 
 func updateWebhookByID(ctx context.Context, q querier, repoID, id int64, url string, contentType int, format string, active bool) error {
 	_, err := q.ExecContext(ctx,
-		`UPDATE webhooks SET url = ?, content_type = ?, format = ?, active = ?, updated_at = CURRENT_TIMESTAMP
+		`UPDATE webhooks SET url = ?, content_type = ?, format = ?, active = ?, updated_at = CURRENT_TIMESTAMP, revision = revision + 1
 		 WHERE repo_id = ? AND id = ?`,
 		url, contentType, format, active, repoID, id)
 	return err
 }
 
 func deleteWebhookByID(ctx context.Context, q querier, id int64) error {
+	if _, err := q.ExecContext(ctx, `UPDATE repos SET used = TRUE WHERE id = (SELECT repo_id FROM webhooks WHERE id = $1) AND NOT used`, id); err != nil {
+		return err
+	}
 	_, err := q.ExecContext(ctx, `DELETE FROM webhooks WHERE id = ?`, id)
 	return err
 }
 
 func deleteWebhookForRepoByID(ctx context.Context, q querier, repoID, id int64) error {
+	if err := markRepoUsed(ctx, q, repoID); err != nil {
+		return err
+	}
 	_, err := q.ExecContext(ctx, `DELETE FROM webhooks WHERE repo_id = ? AND id = ?`, repoID, id)
 	return err
 }
