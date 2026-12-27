@@ -95,6 +95,8 @@ type RepoImport struct {
 	AudienceDigest string
 	// Run identifies the provisioning run, as in RepoOrigin.
 	Run string
+	// GrantID is the ForgeGrant that the import has reserved, or empty.
+	GrantID string
 
 	State         ImportState
 	Phase         string

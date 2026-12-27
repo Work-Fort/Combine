@@ -38,6 +38,7 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 		&r.AllowMergeCommit,
 		&r.AllowRebaseMerge,
 		&r.UpstreamAllowTrunkForcePush,
+		&r.UpstreamByGrant,
 		&r.MergeCeiling,
 		&r.MergeCeilingRevision,
 		&ceilingAt,
@@ -98,7 +99,7 @@ func scanRepos(rows *sql.Rows) ([]*domain.Repo, error) {
 	return repos, rows.Err()
 }
 
-const repoColumns = `id, name, project_name, project_id, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, merge_ceiling, merge_ceiling_revision, merge_ceiling_updated_at, created_at, updated_at`
+const repoColumns = `id, name, project_name, project_id, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, upstream_by_grant, merge_ceiling, merge_ceiling_revision, merge_ceiling_updated_at, created_at, updated_at`
 
 func getRepoByName(ctx context.Context, q querier, name string) (*domain.Repo, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+repoColumns+` FROM repos WHERE name = ?`, name)
@@ -172,19 +173,19 @@ func createRepo(ctx context.Context, q querier, repo *domain.Repo) error {
 	}
 	if repo.IdentityID != nil {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, project_id, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, project_id, upstream_by_grant, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden, *repo.IdentityID,
 			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
-			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ProjectID,
+			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ProjectID, repo.UpstreamByGrant,
 		)
 	} else {
 		res, err = q.ExecContext(ctx,
-			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, project_id, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+			`INSERT INTO repos (name, project_name, description, private, mirror, hidden, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, project_id, upstream_by_grant, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
 			repo.Name, repo.ProjectName, repo.Description, repo.Private, repo.Mirror, repo.Hidden,
 			repo.UpstreamURL, branchesJSON, tagsJSON, syncMode, repo.UpstreamAllowTrunkPush, repo.UpstreamLastSyncAt, repo.UpstreamLastSyncStatus, repo.UpstreamLastSyncError, repo.UpstreamEvents, releaseWorkflow(repo),
-			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ProjectID,
+			repo.AllowSquashMerge, repo.AllowMergeCommit, repo.AllowRebaseMerge, repo.UpstreamAllowTrunkForcePush, repo.ProjectID, repo.UpstreamByGrant,
 		)
 	}
 	if err != nil {

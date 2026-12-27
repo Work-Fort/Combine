@@ -101,7 +101,7 @@ func (f *privateForge) serveAPI(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"id": 1, "login": "person-one"}`)
 	case r.URL.Path == "/user":
 		_, _ = io.WriteString(w, `{"id": 2, "login": "person-two"}`)
-	case r.URL.Path == "/repos/"+privateName:
+	case r.URL.Path == "/repos/"+privateName, r.URL.Path == fmt.Sprintf("/repositories/%d", f.repoID):
 		_, _ = fmt.Fprintf(w, `{"id": %d, "name": "private", "owner": {"login": "acme"}, "private": true, "visibility": "private",
 			"default_branch": "trunk", "permissions": {"pull": true, "push": false}}`, f.repoID)
 	default:
@@ -767,7 +767,7 @@ func TestImportSourceTokenIsNowhere(t *testing.T) {
 	t.Parallel()
 	start := func(t *testing.T, f *privateForge, dir string, logs *syncBuffer, later time.Duration) *sourceEnv {
 		t.Helper()
-		return &sourceEnv{startImports(t, openImportStore(t, dir), dir, importOptions{src: f.src, private: f, logs: logs, later: later}), f}
+		return &sourceEnv{startImports(t, openFileStore(t, dir), dir, importOptions{src: f.src, private: f, logs: logs, later: later}), f}
 	}
 	first := func(t *testing.T) (*sourceEnv, *syncBuffer) {
 		t.Helper()

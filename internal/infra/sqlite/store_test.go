@@ -23,6 +23,25 @@ func mustOpen(t *testing.T) *Store {
 	return s
 }
 
+// migrateDown goes back to an older version of the schema.
+func migrateDown(t *testing.T, st *Store, version int64) error {
+	t.Helper()
+	p, err := migrationsOf(st.db)
+	if err == nil {
+		_, err = p.DownTo(context.Background(), version)
+	}
+	return err
+}
+
+func migrateUp(t *testing.T, st *Store) error {
+	t.Helper()
+	p, err := migrationsOf(st.db)
+	if err == nil {
+		_, err = p.Up(context.Background())
+	}
+	return err
+}
+
 func TestRepoStore(t *testing.T) {
 	s := mustOpen(t)
 	ctx := context.Background()

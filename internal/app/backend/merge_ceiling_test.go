@@ -49,6 +49,8 @@ var branchWriters = []string{
 // uncheckedWriters are the functions that change a branch without asking the
 // merge ceiling. Add one only if what it does isn't a merge, a push or a publish.
 var uncheckedWriters = map[string]string{
+	"internal/app/backend/upstream.go:syncByServer":    "the sync from the upstream",
+	"internal/domain/git_ports.go:FetchUpstreamArgs":   "runs nothing: the arguments for the sync from the upstream",
 	"internal/app/backend/upstream.go:syncRepoLocked":  "the sync from the upstream",
 	"internal/app/backend/upstream.go:initTrackedRepo": "sets HEAD of a repository that is being created",
 	"internal/app/backend/mirror.go:UpdateMirror":      "the sync of a mirror",

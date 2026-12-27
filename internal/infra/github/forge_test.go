@@ -77,7 +77,7 @@ func (g *fakeGitHub) serve(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"name": req.Name, "owner": map[string]string{"login": "acme"}, "private": req.Private,
+				"id": 4711, "name": req.Name, "owner": map[string]string{"login": "acme"}, "private": req.Private,
 				"clone_url": "https://github.com/acme/" + req.Name + ".git", "html_url": "https://github.com/acme/" + req.Name,
 			})
 			return
@@ -89,6 +89,8 @@ func (g *fakeGitHub) serve(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			if !admin {
 				body = recorded("repo-restricted.json")
 			}
+		case "/repositories/1296269":
+			body = recorded("repo.json")
 		case "/user":
 			body = []byte(`{"login": "octo", "id": 583231, "type": "User"}`)
 		case "/repos/acme/app/rulesets":
@@ -146,7 +148,7 @@ func (g *fakeGitHub) forge(t *testing.T, token string) *Forge {
 		t.Fatal(err)
 	}
 	return NewForge(c, func(_ context.Context, repo domain.ForgeRepoRef) (string, error) {
-		if repo.Owner != "acme" {
+		if repo.Owner != "acme" && repo.Owner != "" {
 			return "", errors.New("no token for " + repo.Owner)
 		}
 		return token, nil

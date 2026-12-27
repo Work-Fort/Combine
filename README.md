@@ -1023,7 +1023,9 @@ who would see the new repository, and what stands in the way (`blocked_reasons`)
   with the default branch and, if the source is on a known forge, its ID there.
 - For an `import_ref` it answers with what Combine verified when the person made it. It
   doesn't use the reference up.
-- Forks and grants for other forges are blocked for now.
+- With a `forge_grant_id` it shows the grant as it is, and with `can_publish` whether its
+  account could push there now. That is never consent.
+- Forks are blocked for now.
 
 #### Imports in the background
 
@@ -1038,7 +1040,8 @@ who would see the new repository, and what stands in the way (`blocked_reasons`)
   a `public_url`: HTTPS, without credentials or parameters, on a host
   of `--upstream-allowed-hosts`. Combine reads it without any token or key, and checks
   each redirect like the address itself. What can't be read that way is
-  `SOURCE_NOT_PUBLIC`. `contribution` and `forge_grant_id` are refused for now.
+  `SOURCE_NOT_PUBLIC`. `contribution` is refused for now. With a `forge_grant_id` for
+  the same repository, public or private, Combine syncs it from then on.
 - **The content** is all branches and tags. LFS objects and submodules are not
   fetched, because their addresses come from the content: a repository with LFS files
   arrives with their pointers alone.
@@ -1085,6 +1088,36 @@ combine settings set import_max_size 5GiB        # on the disk, while it is fetc
 combine settings set import_max_duration 1h      # from the start to the end of the fetch, 1m to 24h
 combine settings set import_max_concurrent 4     # running at once, 1 to 64; more are refused
 ```
+
+#### Access to a repository on another forge
+
+A person can give Combine lasting access to one repository on GitHub. This needs the
+key and mark files for credentials. Only the person themselves can call these, signed
+in with OIDC:
+
+| Call | Does |
+|---|---|
+| `POST /api/v1/forge-grants` | Checks the token with the forge and stores it encrypted. No answer or log ever has it. |
+| `GET /api/v1/forge-grants` | Lists the person's grants, newest first |
+| `POST /api/v1/forge-grants/{id}/revoke` | Ends a grant, stops what uses it and deletes the token |
+
+- **A grant names what it allows:** `SYNC`, `PUSH_BRANCH`, `OPEN_PULL_REQUEST`, `MERGE` or
+  `CREATE_REPOSITORY`. Actions can be taken away, never added, and `MERGE` never passes
+  the merge policy. `OWNER_ONLY` is for the person alone, `PROJECT_LEADS` also for the
+  Leads of the project.
+- **It is for one repository,** by its ID on the forge. It waits for at most an hour
+  until a repository here is created with it (`forge_grant_id` in
+  `POST /api/v1/provisioning/repos` or `/imports`). An import that runs keeps it.
+- **Creating a repository on GitHub** takes `repo.upstream` with exactly the name in the
+  grant. If the answer of GitHub is lost, the call answers `OUTCOME_UNKNOWN`. Repeat it
+  with the same key: Combine looks for the repository and never creates a second one. It
+  never deletes one there either, and lists it in `retained`.
+- **Such a repository is synced with its grant only,** never with a token of the server.
+  Publishing with the server's token is refused for it.
+- **Combine ends a grant** and deletes the token when the person leaves the team, the
+  project moves, the token stops working, or the repository gets another owner or
+  visibility. It checks every minute, asks GitHub every 15 minutes, and checks everything
+  again before each use.
 
 ### Saving
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/pressly/goose/v3"
@@ -76,17 +77,27 @@ func Open(dsn string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 
 	// Run Goose migrations.
-	goose.SetBaseFS(migrations)
-	if err := goose.SetDialect("sqlite3"); err != nil {
+	provider, err := migrationsOf(db)
+	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("goose dialect: %w", err)
+		return nil, fmt.Errorf("goose migrations: %w", err)
 	}
-	if err := goose.Up(db, "migrations"); err != nil {
+	if _, err := provider.Up(context.Background()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("goose up: %w", err)
 	}
 
 	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, provisioning: provisioning{Q: db}}, nil
+}
+
+// migrationsOf returns what migrates db. It has no global state, so stores can open at
+// the same time.
+func migrationsOf(db *sql.DB) (*goose.Provider, error) {
+	files, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	return goose.NewProvider(goose.DialectSQLite3, db, files, goose.WithDisableGlobalRegistry(true))
 }
 
 // Ping checks that the database is reachable.

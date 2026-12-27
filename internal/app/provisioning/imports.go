@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -28,6 +29,7 @@ const (
 
 	codeNotPublic    = commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_SOURCE_NOT_PUBLIC
 	codeLimit        = commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_LIMIT_EXCEEDED
+	codeConsent      = commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONSENT_MISSING
 	codeUnavailable  = commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_UNAVAILABLE
 	codeConfirmation = commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONFIRMATION_REQUIRED
 	codeAudience     = commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_AUDIENCE_UNSUPPORTED
@@ -121,9 +123,6 @@ func checkImport(req *combinev1.StartImportRequest) (string, *delegation.Error) 
 	if req.GetContribution() != nil {
 		return "", unavailable("This server can't contribute through a fork yet.")
 	}
-	if req.GetForgeGrantId() != "" {
-		return "", unavailable("This server can't use a grant for another forge yet.")
-	}
 	if _, private := req.GetSource().(*combinev1.StartImportRequest_ImportRef); private {
 		return "", nil
 	}
@@ -213,8 +212,14 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 		}
 		return nil, refused
 	}
+	grant := pendingGrant(c.claim, req.GetForgeGrantId(), i.ProjectID, i.ID, true)
+	if grant.Grant != "" {
+		if refused := s.cfg.Grants.Usable(ctx, grant); refused != nil {
+			return nil, refused
+		}
+	}
 	if source == "" {
-		return s.startPrivate(ctx, c, op, i, req.GetImportRef(), limits.Running)
+		return s.startPrivate(ctx, c, op, i, req.GetImportRef(), grant, limits.Running)
 	}
 	found, refused := s.probe(ctx, source)
 	if refused != nil {
@@ -223,6 +228,16 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 	i.SourceURL, i.DefaultBranch = found.URL, found.DefaultBranch
 	if ref, ok := domain.ForgeRepoFromURL(found.URL); ok {
 		i.Provider = ref.Provider()
+	}
+	if grant.Grant != "" {
+		g, refused := s.cfg.Grants.ForSource(ctx, grant, found.URL)
+		if refused == nil {
+			refused = s.cfg.Grants.Claim(ctx, g)
+		}
+		if refused != nil {
+			return nil, refused
+		}
+		i.GrantID, i.Provider = g.ID, g.Provider
 	}
 
 	// One at a time, so that two calls don't both take the last place.
@@ -241,6 +256,11 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 			return err
 		} else if !created {
 			return inProgress("") // another server was faster
+		}
+		if i.GrantID != "" {
+			if err := s.cfg.Grants.Reserve(ctx, tx, grant); err != nil {
+				return err
+			}
 		}
 		return finish(ctx, tx, op, statusAccepted, op.ID, 0, &combinev1.StartImportResponse{})
 	})
@@ -377,6 +397,13 @@ func (s *Service) showImport(ctx context.Context, id string, show ShowRepo) (*co
 			return nil, failed(ctx, "read an imported repository", err)
 		}
 		out.Repo = show(repo)
+		if i.GrantID != "" {
+			g, err := s.cfg.Store.LockForgeGrant(ctx, i.GrantID)
+			if err != nil {
+				return nil, failed(ctx, "read a grant", err)
+			}
+			out.ForgeGrant = grants.Show(g)
+		}
 	}
 	return out, nil
 }

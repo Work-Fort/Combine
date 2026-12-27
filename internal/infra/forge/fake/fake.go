@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -28,9 +29,16 @@ type Forge struct {
 	// createErr, when set, is returned by CreateRepo.
 	createErr error
 	created   []domain.ForgeCreateRepoRequest
+	// accounts, when set, are the accounts by token. Calls need one of them.
+	accounts map[string]domain.ForgeAccount
+	// onCreate, when set, decides whether CreateRepo creates and what it returns.
+	onCreate func(create func()) error
+	// creators are the tokens that created something.
+	creators []string
 }
 
 type repoState struct {
+	info     domain.ForgeRepoInfo
 	settings domain.ForgeRepoSettings
 	rules    []domain.ForgeBranchRule
 	ci       *ciState
@@ -57,6 +65,12 @@ func WithCreateError(err error) Option {
 	return func(f *Forge) { f.createErr = err }
 }
 
+// WithAccounts makes every call about repositories and accounts need one of these
+// tokens, in the context as domain.WithForgeToken puts it there.
+func WithAccounts(byToken map[string]domain.ForgeAccount) Option {
+	return func(f *Forge) { f.accounts = byToken }
+}
+
 // New returns an empty forge supporting every operation and field.
 func New(opts ...Option) *Forge {
 	f := &Forge{
@@ -77,7 +91,94 @@ func New(opts ...Option) *Forge {
 func (f *Forge) Put(ref domain.ForgeRepoRef, settings domain.ForgeRepoSettings, rules []domain.ForgeBranchRule) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.repos[ref] = &repoState{settings: clone(settings), rules: clone(rules)}
+	f.repos[ref] = &repoState{info: newInfo(ref, domain.ForgePublic), settings: clone(settings), rules: clone(rules)}
+}
+
+func newInfo(ref domain.ForgeRepoRef, v domain.ForgeVisibility) domain.ForgeRepoInfo {
+	return domain.ForgeRepoInfo{ID: "fake:" + ref.String(), Ref: ref, Visibility: v, CanPush: true, CreatedAt: time.Now()}
+}
+
+// Change changes what the forge says about a repository, its name and owner
+// included. The ID stays.
+func (f *Forge) Change(ref domain.ForgeRepoRef, change func(*domain.ForgeRepoInfo)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.repos[ref]
+	id := st.info.ID
+	change(&st.info)
+	st.info.ID = id
+	delete(f.repos, ref)
+	f.repos[st.info.Ref] = st
+}
+
+// Remove deletes a repository.
+func (f *Forge) Remove(ref domain.ForgeRepoRef) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.repos, ref)
+}
+
+// SetAccounts replaces the accounts of WithAccounts.
+func (f *Forge) SetAccounts(byToken map[string]domain.ForgeAccount) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accounts = byToken
+}
+
+// OnCreate lets answer decide about each CreateRepo: whether it creates, by calling
+// create, and what error it returns. Nil undoes it.
+func (f *Forge) OnCreate(answer func(create func()) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onCreate = answer
+}
+
+// Creators returns the token of each CreateRepo that created something.
+func (f *Forge) Creators() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.creators)
+}
+
+// account checks the token of the call. Callers hold mu.
+func (f *Forge) account(ctx context.Context) (domain.ForgeAccount, string, error) {
+	if f.accounts == nil {
+		return domain.ForgeAccount{ID: "fake:1", Login: "somebody"}, "", nil
+	}
+	token, _ := domain.ForgeTokenFrom(ctx)
+	a, ok := f.accounts[token]
+	if !ok {
+		return a, token, &domain.ForgeRefusedError{Forge: Kind, Reason: domain.ForgeRefusedToken}
+	}
+	return a, token, nil
+}
+
+// GetAccount implements domain.Forge.
+func (f *Forge) GetAccount(ctx context.Context, _ domain.ForgeRepoRef) (*domain.ForgeAccount, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	a, _, err := f.account(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// GetRepoByID implements domain.Forge.
+func (f *Forge) GetRepoByID(ctx context.Context, host, id string) (*domain.ForgeRepoInfo, error) {
+	f.mu.Lock()
+	ref := domain.ForgeRepoRef{}
+	for r, st := range f.repos {
+		if st.info.ID == id && r.Host == host {
+			ref = r
+		}
+	}
+	f.mu.Unlock()
+	return f.GetRepo(ctx, ref)
 }
 
 // Created returns the requests of the repositories CreateRepo created.
@@ -128,22 +229,16 @@ func (f *Forge) GetRepo(ctx context.Context, ref domain.ForgeRepoRef) (*domain.F
 	if err != nil {
 		return nil, err
 	}
-	info := &domain.ForgeRepoInfo{ID: "fake:" + ref.String(), Ref: ref, Visibility: domain.ForgePublic, CanPush: !f.hideBypass}
+	if _, _, err := f.account(ctx); err != nil {
+		return nil, err
+	}
+	info := new(domain.ForgeRepoInfo)
+	*info = st.info
+	info.CanPush = info.CanPush && !f.hideBypass
 	if st.settings.DefaultBranch != nil {
 		info.DefaultBranch = *st.settings.DefaultBranch
 	}
 	return info, nil
-}
-
-// GetAccount implements domain.Forge.
-func (f *Forge) GetAccount(ctx context.Context, _ domain.ForgeRepoRef) (*domain.ForgeAccount, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls++
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return &domain.ForgeAccount{ID: "fake:account", Login: "fake-user"}, nil
 }
 
 // GetRepoSettings implements domain.Forge.
@@ -257,11 +352,33 @@ func (f *Forge) CreateRepo(ctx context.Context, req domain.ForgeCreateRepoReques
 	if _, ok := f.repos[req.Ref]; ok {
 		return nil, domain.ErrForgeRepoExists
 	}
+	_, token, err := f.account(ctx)
+	if err != nil {
+		return nil, err
+	}
 	desc := req.Description
-	f.repos[req.Ref] = &repoState{settings: domain.ForgeRepoSettings{Description: &desc}}
-	f.created = append(f.created, req)
+	visibility := req.Visibility
+	switch {
+	case visibility != "":
+	case req.Private:
+		visibility = domain.ForgePrivate
+	default:
+		visibility = domain.ForgePublic
+	}
+	st := &repoState{info: newInfo(req.Ref, visibility), settings: domain.ForgeRepoSettings{Description: &desc}}
+	create := func() {
+		f.repos[req.Ref] = st
+		f.created, f.creators = append(f.created, req), append(f.creators, token)
+	}
+	if f.onCreate != nil {
+		if err := f.onCreate(create); err != nil {
+			return nil, err
+		}
+	} else {
+		create()
+	}
 	base := "https://" + req.Ref.Host + "/" + req.Ref.Owner + "/" + req.Ref.Name
-	return &domain.ForgeCreatedRepo{Ref: req.Ref, CloneURL: base + ".git", HTMLURL: base, Private: req.Private}, nil
+	return &domain.ForgeCreatedRepo{ID: st.info.ID, Ref: req.Ref, CloneURL: base + ".git", HTMLURL: base, Private: visibility != domain.ForgePublic}, nil
 }
 
 func or[T any](a, b *T) *T {

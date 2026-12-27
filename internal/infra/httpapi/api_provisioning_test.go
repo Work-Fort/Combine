@@ -100,16 +100,19 @@ func newProvisioningEnv(t *testing.T, rules ...string) *provisioningEnv {
 // may put something between it and the directories of the repositories.
 func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(domain.RepoFiles) domain.RepoFiles) *provisioningEnv {
 	t.Helper()
-	return startProvisioningServer(t, st, dir, wrap, backend.BackendConfig{}, nil)
+	return startProvisioningServer(t, st, dir, wrap, backend.BackendConfig{}, nil, nil)
 }
 
 // startProvisioningServer is startProvisioningEnv with other backend settings and,
-// if imports is set, with imports.
+// if they are set, with imports and with logs of what it does.
 func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap func(domain.RepoFiles) domain.RepoFiles, bc backend.BackendConfig,
-	imports func(*backend.Backend, domain.ImportFiles) *provisioning.Imports, logs ...io.Writer,
+	imports func(*backend.Backend, domain.ImportFiles) *provisioning.Imports, logs io.Writer, more ...func(context.Context, *provisioningEnv, *provisioning.Config) context.Context,
 ) *provisioningEnv {
 	t.Helper()
-	logger := log.New(io.MultiWriter(logs...)) // without any, nowhere
+	if logs == nil {
+		logs = io.Discard
+	}
+	logger := log.New(logs)
 	logger.SetLevel(log.DebugLevel)
 	bc.Ports = testports.New(dir)
 	e := &provisioningEnv{t: t, st: st, dir: dir}
@@ -144,11 +147,15 @@ func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap fun
 	if imports != nil {
 		im = imports(backend.FromContext(ctx), stored)
 	}
-	e.service = provisioning.New(provisioning.Config{
+	pc := provisioning.Config{
 		Imports: im,
 		Gate:    e.gate, Store: e.st, Files: files, Hooks: webhook.Webhooks{}, Forget: backend.FromContext(ctx).Forget,
 		RefFormat: func(context.Context) (string, error) { return "files", nil },
-	})
+	}
+	for _, f := range more {
+		ctx = f(ctx, e, &pc)
+	}
+	e.service = provisioning.New(pc)
 	e.router = NewRouter(provisioning.WithContext(delegation.WithContext(ctx, e.gate), e.service), ha)
 	return e
 }
@@ -459,7 +466,7 @@ func TestPreviewProvisioning(t *testing.T) {
 			r.Source = &combinev1.PreviewRepoProvisioningRequest_PublicUrl{PublicUrl: "https://git.example.test/a"}
 		}, "source_unsupported@public_url", true},
 		"import":         {func(r *req) { r.Source = &combinev1.PreviewRepoProvisioningRequest_ImportRef{ImportRef: "imp-1"} }, "source_unsupported@import_ref", true},
-		"grant":          {func(r *req) { r.ForgeGrantId = "g-1" }, "forge_grant_unsupported@forge_grant_id", true},
+		"grant":          {func(r *req) { r.ForgeGrantId = "g-1" }, "forge_grant_unusable@forge_grant_id", true},
 		"planned person": {func(r *req) { r.PlannedAgentIds = []string{"person-2"} }, "invalid_agent@planned_agent_ids", false},
 	} {
 		t.Run(name, func(t *testing.T) {

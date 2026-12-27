@@ -17,6 +17,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/credentials"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -254,8 +255,9 @@ func (s *Service) PreviewImportRef(ctx context.Context, claim delegation.Claim, 
 }
 
 // startPrivate stores the import i and claims its source in one transaction. It
-// returns the operation of an equal call if that was faster.
-func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.ProvisioningOperation, i *domain.RepoImport, ref string, atOnce int) (*domain.ProvisioningOperation, *delegation.Error) {
+// returns the operation of an equal call if that was faster. A grant must be for the
+// same repository, and is reserved in that transaction too.
+func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.ProvisioningOperation, i *domain.RepoImport, ref string, grant grants.Pending, atOnce int) (*domain.ProvisioningOperation, *delegation.Error) {
 	p, src, refused := s.usableSource(ctx, c.claim, ref)
 	if refused != nil {
 		return nil, refused // also if an equal call just used it, which the caller looks up
@@ -267,6 +269,20 @@ func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.Provisio
 		"combine import", k.CallerID, k.ActorIssuer, k.ActorSubject, k.TeamID, k.Operation, k.Key,
 	}))).String()
 	i.ID, i.ImportRef, i.Provider, i.SourceURL, i.DefaultBranch = op.ID, src.Ref, src.Provider, src.URL, src.Repo.DefaultBranch
+	grant.Operation = op.ID
+	if grant.Grant != "" {
+		g, refused := s.cfg.Grants.ForSource(ctx, grant, src.URL)
+		if refused != nil {
+			return nil, refused
+		}
+		if g.ForgeRepoID != src.Repo.ID {
+			return nil, refuse(codeConsent, "This access is for another repository than the source.")
+		}
+		if refused := s.cfg.Grants.Claim(ctx, g); refused != nil {
+			return nil, refused
+		}
+		i.GrantID = g.ID
+	}
 
 	s.work.starting.Lock()
 	defer s.work.starting.Unlock()
@@ -277,6 +293,11 @@ func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.Provisio
 	}
 	if err := s.mayStart(ctx, s.cfg.Store, i, atOnce); err != nil {
 		return nil, s.refusal(ctx, "start an import", err)
+	}
+	if i.GrantID != "" {
+		if refused := s.cfg.Grants.Usable(ctx, grant); refused != nil {
+			return nil, refused
+		}
 	}
 	_, err := p.Credentials.Claim(ctx, src.Credential, src.Owner, op.ID, func(tx domain.Store, claimed *domain.ForgeCredential) error {
 		if created, err := tx.ReserveProvisioning(ctx, op); err != nil {
@@ -291,6 +312,11 @@ func (s *Service) startPrivate(ctx context.Context, c *call, op *domain.Provisio
 		}
 		if err := tx.UseImportSource(ctx, src.Ref, i.ID, claimed.Revision); err != nil {
 			return err
+		}
+		if i.GrantID != "" {
+			if err := s.cfg.Grants.Reserve(ctx, tx, grant); err != nil {
+				return err
+			}
 		}
 		return finish(ctx, tx, op, statusAccepted, op.ID, 0, &combinev1.StartImportResponse{})
 	})

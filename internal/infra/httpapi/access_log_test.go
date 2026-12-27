@@ -18,17 +18,12 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Every Git and LFS request leaves one line and one count, refused or not.
 func TestAccessLogHTTP(t *testing.T) {
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := openTestStore(t)
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
 		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,

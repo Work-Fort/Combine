@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -146,6 +148,44 @@ type GitUpstream struct {
 	// Token is sent to the host of an HTTPS URL. It may be empty.
 	Token   string
 	Network GitNetwork
+}
+
+// UpstreamRefsArgs returns the arguments with which Git lists the branches and tags
+// at url, for ParseUpstreamRefs.
+func UpstreamRefsArgs(url string) []string {
+	return []string{"ls-remote", "--heads", "--tags", url}
+}
+
+// ParseUpstreamRefs reads what Git printed for UpstreamRefsArgs: the commits of the
+// branches and the objects of the tags by short name.
+func ParseUpstreamRefs(out string) (branches, tags map[string]string) {
+	branches, tags = make(map[string]string), make(map[string]string)
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || strings.HasSuffix(fields[1], "^{}") {
+			continue
+		}
+		if head, ok := strings.CutPrefix(fields[1], "refs/heads/"); ok {
+			branches[head] = fields[0]
+		} else if tag, ok := strings.CutPrefix(fields[1], "refs/tags/"); ok {
+			tags[tag] = fields[0]
+		}
+	}
+	return branches, tags
+}
+
+// FetchUpstreamArgs returns the arguments with which Git gets branches and tags from
+// url, as GitRemote.FetchUpstream says.
+func FetchUpstreamArgs(url string, branches, tags []string) []string {
+	refspecs := make([]string, 0, len(branches)+len(tags))
+	for _, b := range branches {
+		refspecs = append(refspecs, fmt.Sprintf("refs/heads/%s:refs/remotes/upstream/heads/%s", b, b))
+	}
+	for _, t := range tags {
+		refspecs = append(refspecs, fmt.Sprintf("refs/tags/%s:refs/remotes/upstream/tags/%s", t, t))
+	}
+	slices.Sort(refspecs)
+	return append([]string{"fetch", "--no-tags", url}, refspecs...)
 }
 
 // GitPushError is a push that failed.

@@ -465,7 +465,7 @@ func (d *Backend) initTrackedRepo(ctx context.Context, repoRec *domain.Repo, ide
 		return nil, nil, fmt.Errorf("generate hooks: %w", err)
 	}
 
-	syncRes, syncErr := d.syncRepoLocked(ctx, r, repoRec, SyncOptions{}, conn)
+	syncRes, syncErr := d.syncByServer(ctx, r, repoRec, SyncOptions{}, conn)
 	now := time.Now().UTC()
 	repoRec.UpstreamLastSyncAt = &now
 	if syncErr != nil {
@@ -527,6 +527,9 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 				return nil, err
 			}
 		}
+		if repo.UpstreamByGrant && trimmed != "" && trimmed != oldURL {
+			return nil, grantNeeded()
+		}
 		if trimmed != oldURL {
 			if err := d.checkUpstreamURLChange(ctx, repo); err != nil {
 				return nil, err
@@ -562,6 +565,9 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 		repo.UpstreamAllowTrunkForcePush = *req.AllowTrunkForcePush
 	}
 	if req.UpstreamEvents != nil {
+		if repo.UpstreamByGrant && *req.UpstreamEvents {
+			return nil, grantNeeded()
+		}
 		repo.UpstreamEvents = *req.UpstreamEvents
 	}
 	if req.ReleaseWorkflow != nil {
@@ -665,7 +671,13 @@ func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOption
 	}
 
 	start := time.Now()
-	res, syncErr := d.syncRepoLocked(ctx, r, repo, opts, conn)
+	var res *SyncResult
+	var syncErr error
+	if repo.UpstreamByGrant {
+		res, syncErr = d.syncByGrant(ctx, r, repo, opts)
+	} else {
+		res, syncErr = d.syncByServer(ctx, r, repo, opts, conn)
+	}
 	upstreamSyncDurationSeconds.Observe(time.Since(start).Seconds())
 
 	if !opts.DryRun {
@@ -696,13 +708,30 @@ func (d *Backend) syncUpstream(ctx context.Context, name string, opts SyncOption
 	return res, nil
 }
 
-func (d *Backend) syncRepoLocked(ctx context.Context, r domain.GitRepository, repo *domain.Repo, opts SyncOptions, conn *upstreamConn) (*SyncResult, error) {
+// syncSource is where a sync reads from.
+type syncSource struct {
+	refs  func(ctx context.Context) (heads, tags map[string]string, err error)
+	fetch func(ctx context.Context, branches, tags []string) error
+}
+
+// syncByServer syncs with the access of this server.
+func (d *Backend) syncByServer(ctx context.Context, r domain.GitRepository, repo *domain.Repo, opts SyncOptions, conn *upstreamConn) (*SyncResult, error) {
 	up, err := d.gitUpstream(ctx, repo.UpstreamURL, conn)
 	if err != nil {
 		return nil, err
 	}
+	return d.syncRepoLocked(ctx, r, repo, opts, syncSource{
+		refs: func(ctx context.Context) (heads, tags map[string]string, err error) {
+			return d.cfg.Ports.Remote.UpstreamRefs(ctx, up, repo.Name)
+		},
+		fetch: func(ctx context.Context, branches, tags []string) error {
+			return d.cfg.Ports.Remote.FetchUpstream(ctx, up, repo.Name, branches, tags)
+		},
+	})
+}
 
-	upstreamHeads, upstreamTags, err := d.cfg.Ports.Remote.UpstreamRefs(ctx, up, repo.Name)
+func (d *Backend) syncRepoLocked(ctx context.Context, r domain.GitRepository, repo *domain.Repo, opts SyncOptions, from syncSource) (*SyncResult, error) {
+	upstreamHeads, upstreamTags, err := from.refs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -717,7 +746,7 @@ func (d *Backend) syncRepoLocked(ctx context.Context, r domain.GitRepository, re
 	}
 
 	if !opts.DryRun && (len(matchedBranches) > 0 || len(matchedTags) > 0) {
-		if err := d.cfg.Ports.Remote.FetchUpstream(ctx, up, repo.Name, sortedKeys(matchedBranches), sortedKeys(matchedTags)); err != nil {
+		if err := from.fetch(ctx, sortedKeys(matchedBranches), sortedKeys(matchedTags)); err != nil {
 			return res, err
 		}
 	}
@@ -838,6 +867,10 @@ func (d *Backend) PublishBranch(ctx context.Context, name string, opts PublishBr
 	if repo.UpstreamURL == "" {
 		upstreamPublishTotal.WithLabelValues("error").Inc()
 		return nil, fmt.Errorf("%w: repository %q has no upstream_url configured", ErrUpstreamValidation, name)
+	}
+	if repo.UpstreamByGrant {
+		upstreamPublishTotal.WithLabelValues("denied").Inc()
+		return nil, grantNeeded()
 	}
 	conn, err := d.connectUpstream(ctx, repo.UpstreamURL)
 	if err != nil {

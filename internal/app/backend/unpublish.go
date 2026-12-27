@@ -120,6 +120,9 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 		return nil, unpublishTrunkError(target)
 	}
 
+	if repo.UpstreamByGrant {
+		return nil, grantNeeded()
+	}
 	conn, err := d.connectUpstream(ctx, repo.UpstreamURL)
 	if err != nil {
 		return nil, err

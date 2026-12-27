@@ -32,6 +32,8 @@ type Git struct {
 	// Helper is the command that git runs as its credential helper. It must call
 	// RunHelper.
 	Helper []string
+	// RepoDir returns the directory of a repository that Combine hosts.
+	RepoDir func(name string) string
 }
 
 // RunWithToken implements domain.ForgeGit. Git gets the token from RunHelper
@@ -43,6 +45,13 @@ func (g Git) RunWithToken(ctx context.Context, origin, repository string, token 
 	}
 	if len(g.Helper) == 0 || !domain.ValidForgeRepository(repository) {
 		return "", errors.New("the git call isn't set up")
+	}
+	dir := call.Dir
+	if call.Repo != "" {
+		if g.RepoDir == nil || dir != "" {
+			return "", errors.New("the git call isn't set up")
+		}
+		dir = g.RepoDir(call.Repo)
 	}
 	path := repository + ".git"
 	rawURL := "https://" + o.Host + "/" + path
@@ -102,7 +111,7 @@ func (g Git) RunWithToken(ctx context.Context, origin, repository string, token 
 	defer theirs.Close() //nolint:errcheck
 
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir, cmd.Env, cmd.ExtraFiles = call.Dir, env, []*os.File{theirs}
+	cmd.Dir, cmd.Env, cmd.ExtraFiles = dir, env, []*os.File{theirs}
 	stdout, stderr := &limited{max: maxGitOutput}, &limited{max: maxGitError * 4}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// Git's own children must end with it, and git with this server.

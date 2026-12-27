@@ -115,6 +115,9 @@ type Repo struct {
 	UpstreamEvents bool
 	// UpstreamReleaseWorkflow names the Actions workflow that builds releases.
 	UpstreamReleaseWorkflow string
+	// UpstreamByGrant is whether Combine may reach the upstream only with a grant of
+	// a person (ForgeGrant), never with its own access. Only CreateRepo sets it.
+	UpstreamByGrant bool
 	// Merge method policy, mirroring GitHub's per-repository settings.
 	// Squash is disabled by default so conventional-commit history (and the
 	// semver tooling built on it) is preserved.

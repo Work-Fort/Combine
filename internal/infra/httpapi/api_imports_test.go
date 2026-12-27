@@ -63,6 +63,7 @@ type importOptions struct {
 	source func(domain.PublicSource) domain.PublicSource
 	limits *domain.ImportLimits
 	later  time.Duration
+	more   []func(context.Context, *provisioningEnv, *provisioning.Config) context.Context
 	// private is for sources with a token, and logs gets what the server logs.
 	private *privateForge
 	logs    io.Writer
@@ -97,7 +98,7 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 			im.Limits = func(context.Context) (domain.ImportLimits, error) { return *o.limits, nil }
 		}
 		return im
-	}, logWriters(o.logs)...)
+	}, o.logs, o.more...)
 	ctx, cancel := context.WithCancel(log.WithContext(context.WithoutCancel(t.Context()), e.logger))
 	done := make(chan struct{})
 	go func() {
@@ -109,32 +110,12 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 	return e
 }
 
-func logWriters(w io.Writer) []io.Writer {
-	if w == nil {
-		return nil
-	}
-	return []io.Writer{w}
-}
-
-// opening is held while a store opens, because the migrations have global state.
-var opening sync.Mutex
-
-func openImportStore(t *testing.T, dir string) domain.Store {
-	t.Helper()
-	opening.Lock()
-	defer opening.Unlock()
-	if dir == "" {
-		return openTestStore(t)
-	}
-	return openFileStore(t, dir)
-}
-
 func newImports(t *testing.T, o importOptions) *importEnv {
 	t.Helper()
 	if o.src == nil {
 		o.src = gitsource.New(t)
 	}
-	e := startImports(t, openImportStore(t, ""), t.TempDir(), o)
+	e := startImports(t, openTestStore(t), t.TempDir(), o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	return e
@@ -830,7 +811,7 @@ func TestImportCrash(t *testing.T) {
 		src: src, files: func(f domain.ImportFiles) domain.ImportFiles { return importSteps{f, at} },
 		source: func(s domain.PublicSource) domain.PublicSource { return sourceSteps{s, at} },
 	}
-	e := startImports(t, openImportStore(t, dir), dir, o)
+	e := startImports(t, openFileStore(t, dir), dir, o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	ids := map[string]string{"publish": e.start()}
@@ -840,7 +821,7 @@ func TestImportCrash(t *testing.T) {
 	mu.Lock()
 	ending, dir = "cancel", t.TempDir()
 	mu.Unlock()
-	e = startImports(t, openImportStore(t, dir), dir, o)
+	e = startImports(t, openFileStore(t, dir), dir, o)
 	e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"), hiveTeam("team-b", 1, 0, "prj-of-team-b"))
 	e.policy(teamRule, delegationRule("service-flow", "team-a"))
 	ids["cancel"], _ = e.waiting()
@@ -869,7 +850,7 @@ func TestImportCrash(t *testing.T) {
 			id := ids[ending]
 			var fetches atomic.Int32
 			// The lease of the server that is gone has run out.
-			next := startImports(t, openImportStore(t, dir), dir, importOptions{src: src, later: time.Minute, source: func(s domain.PublicSource) domain.PublicSource {
+			next := startImports(t, openFileStore(t, dir), dir, importOptions{src: src, later: time.Minute, source: func(s domain.PublicSource) domain.PublicSource {
 				return sourceSteps{s, func(string) error { fetches.Add(1); return nil }}
 			}})
 			if err := next.service.Recover(t.Context()); err != nil {
