@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -195,6 +196,22 @@ func TestForgePRMerge_LeadCeiling(t *testing.T) {
 		t.Errorf("%d merges reached the forge", got)
 	}
 	hive.err = nil
+	if err := merge("lead", "pr:merge"); !errors.Is(err, domain.ErrReviewNeeded) {
+		t.Errorf("without a review: %v", err)
+	}
+	head := x.ref("refs/heads/feature/a")
+	approve := func(sha string) {
+		e.f.PutPRReview(prRef, forgetest.PROpen, domain.ForgePRReview{Author: "reviewer", State: domain.ForgePRReviewApproved, HeadSHA: sha, Trusted: true})
+	}
+	approve(strings.Repeat("9", 40))
+	if err := merge("lead", "pr:merge"); !errors.Is(err, domain.ErrReviewNeeded) {
+		t.Errorf("with a review of another commit: %v", err)
+	}
+	approve(head)
+	if err := merge("lead", "pr:merge"); !errors.Is(err, domain.ErrChecksNeeded) {
+		t.Errorf("without the required check: %v", err)
+	}
+	e.f.PutChecks(prRef, head, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckSuccess}})
 	if err := merge("lead", "pr:merge"); err != nil {
 		t.Errorf("Lead: %v", err)
 	}

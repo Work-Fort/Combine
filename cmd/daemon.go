@@ -35,6 +35,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/settings"
+	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
@@ -331,7 +332,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Calls that a service makes on behalf of someone else. They need Hive's teams,
 	// which are synced further below.
-	delegationCfg := delegation.Config{Policies: policyProvider, Store: store, Issuer: oidcIssuer}
+	delegationCfg := delegation.Config{Policies: policyProvider, Store: store, Issuer: oidcIssuer, Leads: ProjectLeads(cfg, store)}
 	var hiveClient *hive.Client
 	var syncer *hive.Syncer
 	if cfg.Hive.URL != "" {
@@ -360,6 +361,11 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger.Error("cannot undo what was left of calls that were cut off", "err", err)
 	}
 	ctx = provisioning.WithContext(ctx, provisioner)
+	actions, watchActions, err := newWorkflowActions(ctx, store, gate, people, be)
+	if err != nil {
+		return fmt.Errorf("read the open workflow actions: %w", err)
+	}
+	ctx = workflow.WithContext(ctx, actions)
 	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
 		return policyProvider.Snapshot(ctx).Policy, nil
 	}))
@@ -503,6 +509,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Runs before the store and the credentials close.
 	defer watchGrants(ctx, people)()
+	defer watchActions()()
 
 	// Changes through the API apply at once; this catches those made by other
 	// processes.

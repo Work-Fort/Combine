@@ -169,6 +169,50 @@ func RunPRs(t *testing.T, h PRHarness) {
 		}
 	})
 
+	t.Run("Create", func(t *testing.T) {
+		f := h.New(t)
+		req := domain.ForgePRCreateRequest{Title: "Fix retry logic", Body: "Two lines.\n\nOf text.", Head: "feature/draft", Base: "release/1"}
+		if sha, err := f.BranchHead(t.Context(), h.Repo, req.Head); err != nil || sha != PROtherHeadSHA {
+			t.Errorf("head of %s = %s, %v, want %s", req.Head, sha, err, PROtherHeadSHA)
+		}
+		if _, err := f.BranchHead(t.Context(), h.Repo, "feature"); !errors.Is(err, domain.ErrForgeNotFound) {
+			t.Errorf("head of a branch that is only the start of others = %v, want ErrForgeNotFound", err)
+		}
+		pr, err := f.CreatePullRequest(t.Context(), h.Repo, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr.Number == 0 || pr.Title != req.Title || pr.Body != req.Body || pr.State != domain.ForgePRStateOpen || pr.Merged ||
+			pr.SourceBranch != req.Head || pr.TargetBranch != req.Base || pr.HeadSHA != PROtherHeadSHA || pr.HeadRepo != h.Repo.Owner+"/"+h.Repo.Name || pr.URL == "" {
+			t.Errorf("new PR = %s", asJSON(t, pr))
+		}
+		// That is how it is found again after a lost answer.
+		list, err := f.ListPullRequests(t.Context(), h.Repo, domain.ForgePRListOptions{State: domain.ForgePRStateAll, Head: req.Head, Base: req.Base})
+		if err != nil || len(list) != 1 || list[0].Number != pr.Number {
+			t.Errorf("PRs between the branches = %s, %v", asJSON(t, list), err)
+		}
+		if _, err := f.CreatePullRequest(t.Context(), h.Repo, req); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+			t.Errorf("second PR between the branches = %v, want ErrInvalidForgePRRequest", err)
+		}
+		if _, err := f.CreatePullRequest(t.Context(), h.Repo, domain.ForgePRCreateRequest{Head: "a", Base: "b"}); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+			t.Errorf("PR without a title = %v, want ErrInvalidForgePRRequest", err)
+		}
+	})
+
+	t.Run("Reviews", func(t *testing.T) {
+		f := h.New(t)
+		if _, err := f.ReviewPullRequest(t.Context(), h.Repo, PROpen, domain.ForgePRReviewRequest{Event: domain.ForgePRReviewApprove, HeadSHA: PRHeadSHA}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.ListPullRequestReviews(t.Context(), h.Repo, PROpen)
+		if err != nil || len(got) != 1 || got[0].State != domain.ForgePRReviewApproved || got[0].HeadSHA != PRHeadSHA || got[0].Author == "" || !got[0].Trusted {
+			t.Errorf("reviews = %s, %v", asJSON(t, got), err)
+		}
+		if _, err := f.ListPullRequestReviews(t.Context(), h.Repo, 999); !errors.Is(err, domain.ErrForgeNotFound) {
+			t.Errorf("reviews of unknown PR = %v, want ErrForgeNotFound", err)
+		}
+	})
+
 	t.Run("Diff", func(t *testing.T) {
 		f := h.New(t)
 		d, err := f.GetPullRequestDiff(t.Context(), h.Repo, PROpen, domain.DefaultDiffLimits(""))

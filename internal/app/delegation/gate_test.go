@@ -34,16 +34,14 @@ var merge = delegation.Operation{
 	May: func(g *delegation.Grant) bool { return g.Rules.Allows(g.Actor, "pr:merge", g.Target, "") },
 }
 
-type agents map[string]delegation.Agent
+// leads is what Hive says at this moment, which may differ from the stored copy.
+type leads struct {
+	teams []domain.Team
+	err   error
+}
 
-func (a agents) Agent(_ context.Context, id string) (delegation.Agent, error) {
-	if id == "agt-broken" {
-		return delegation.Agent{}, errors.New("no answer")
-	}
-	if found, ok := a[id]; ok {
-		return found, nil
-	}
-	return delegation.Agent{}, domain.ErrNotFound
+func (l *leads) CurrentProjectLeads(context.Context) (domain.ProjectLeads, error) {
+	return domain.NewProjectLeads(l.teams), l.err
 }
 
 func member(kind, id string) domain.TeamMember {
@@ -60,7 +58,7 @@ func newGate(t *testing.T, change func(*delegation.Config)) (*delegation.Gate, d
 	team := domain.Team{ID: "tm_a", Slug: "a", Projects: []domain.TeamProject{{ID: "prj-1"}, {ID: "prj-2"}}, Members: []domain.TeamMember{
 		member(domain.PrincipalUser, "person-1"), member(domain.PrincipalUser, "person-2"), member(domain.PrincipalUser, "both"),
 	}}
-	for _, id := range []string{"agt-1", "agt-off", "agt-moved", "agt-broken", "agt-unknown", "agt-idle", "both"} {
+	for _, id := range []string{"agt-1", "agt-worker", "agt-sibling", "agt-idle", "both"} {
 		team.Members = append(team.Members, member(domain.PrincipalAgent, id))
 	}
 	if err := st.ReplaceTeamDirectory(t.Context(), "e", []domain.Team{team}, time.Now()); err != nil {
@@ -68,7 +66,7 @@ func newGate(t *testing.T, change func(*delegation.Config)) (*delegation.Gate, d
 	}
 	p, err := policy.Parse([]byte(fmt.Sprintf(`{"combine": [
 		{"principals": ["flow"], "grants": [{"permission": "combine:%s", "scope": {"team": "tm_a"}}]},
-		{"repo": "orbit", "principals": ["person-1", "agt-1", "agt-off", "agt-moved", "agt-broken", "agt-unknown", "both", "flow"], "capabilities": ["pr:merge"]}]}`,
+		{"repo": "orbit", "principals": ["person-1", "agt-1", "agt-worker", "agt-sibling", "agt-unknown", "both", "flow"], "capabilities": ["pr:merge"]}]}`,
 		policy.CapDelegateRepoCreate)))
 	if err != nil {
 		t.Fatal(err)
@@ -76,13 +74,11 @@ func newGate(t *testing.T, change func(*delegation.Config)) (*delegation.Gate, d
 	if _, err := policy.Save(t.Context(), st, p, 0, "t", ""); err != nil {
 		t.Fatal(err)
 	}
+	now := team
+	now.Projects = []domain.TeamProject{{ID: "prj-1", LeadAgentIDs: []string{"agt-1", "agt-idle", "both", "person-1", "agt-unknown"}}, {ID: "prj-2", LeadAgentIDs: []string{"agt-sibling"}}}
 	cfg := delegation.Config{
 		Policies: testports.People(policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true}), st), Store: st, Issuer: issuer,
-		Agents: agents{
-			"agt-1": {ID: "agt-1", Enabled: true, ProjectID: "prj-1"}, "agt-off": {ID: "agt-off", ProjectID: "prj-1"},
-			"agt-moved": {ID: "agt-moved", Enabled: true, ProjectID: "prj-2"}, "agt-idle": {ID: "agt-idle", Enabled: true, ProjectID: "prj-1"},
-			"both": {ID: "both", Enabled: true, ProjectID: "prj-1"}, "person-1": {ID: "person-1", Enabled: true, ProjectID: "prj-1"},
-		},
+		Leads: &leads{teams: []domain.Team{now}},
 	}
 	if change != nil {
 		change(&cfg)
@@ -118,29 +114,28 @@ func TestWorkflowActors(t *testing.T) {
 		subject string
 		want    commonv1.ProvisioningErrorCode
 	}{
-		"person":                       {human, issuer, "person-1", 0},
-		"person without the right":     {human, issuer, "person-2", denied},
-		"unknown person":               {human, issuer, "person-9", denied},
-		"person by username":           {human, issuer, "name-of-person-1", denied},
-		"issuer without its slash":     {human, "https://id.example.test", "person-1", denied},
-		"person, issuer of agents":     {human, agentIssuer, "person-1", denied},
-		"agent as a person":            {human, issuer, "agt-1", denied},
-		"person and agent, as person":  {human, issuer, "both", denied},
-		"agent":                        {bot, agentIssuer, "agt-1", 0},
-		"agent, issuer of people":      {bot, issuer, "agt-1", denied},
-		"agent, issuer in upper case":  {bot, "URN:workfort:hive:agents", "agt-1", denied},
-		"agent, issuer with a slash":   {bot, agentIssuer + "/", "agt-1", denied},
-		"agent by name":                {bot, agentIssuer, "name-of-agt-1", denied},
-		"agent without the right":      {bot, agentIssuer, "agt-idle", denied},
-		"disabled agent":               {bot, agentIssuer, "agt-off", denied},
-		"agent of another project now": {bot, agentIssuer, "agt-moved", denied},
-		"agent unknown to Hive":        {bot, agentIssuer, "agt-unknown", denied},
-		"Hive doesn't answer":          {bot, agentIssuer, "agt-broken", gone},
-		"person as an agent":           {bot, agentIssuer, "person-1", denied},
-		"person and agent, as agent":   {bot, agentIssuer, "both", denied},
-		"no kind":                      {0, issuer, "person-1", invalid},
-		"unknown kind":                 {9, issuer, "person-1", invalid},
-		"no subject":                   {human, issuer, " ", invalid},
+		"person":                      {human, issuer, "person-1", 0},
+		"person without the right":    {human, issuer, "person-2", denied},
+		"unknown person":              {human, issuer, "person-9", denied},
+		"person by username":          {human, issuer, "name-of-person-1", denied},
+		"issuer without its slash":    {human, "https://id.example.test", "person-1", denied},
+		"person, issuer of agents":    {human, agentIssuer, "person-1", denied},
+		"agent as a person":           {human, issuer, "agt-1", denied},
+		"person and agent, as person": {human, issuer, "both", denied},
+		"Lead":                        {bot, agentIssuer, "agt-1", 0},
+		"agent, issuer of people":     {bot, issuer, "agt-1", denied},
+		"agent, issuer in upper case": {bot, "URN:workfort:hive:agents", "agt-1", denied},
+		"agent, issuer with a slash":  {bot, agentIssuer + "/", "agt-1", denied},
+		"agent by name":               {bot, agentIssuer, "name-of-agt-1", denied},
+		"Lead without the right":      {bot, agentIssuer, "agt-idle", denied},
+		"agent that is no Lead":       {bot, agentIssuer, "agt-worker", denied},
+		"Lead of a sibling project":   {bot, agentIssuer, "agt-sibling", denied},
+		"agent unknown to Hive":       {bot, agentIssuer, "agt-unknown", denied},
+		"person as an agent":          {bot, agentIssuer, "person-1", denied},
+		"person and agent, as agent":  {bot, agentIssuer, "both", denied},
+		"no kind":                     {0, issuer, "person-1", invalid},
+		"unknown kind":                {9, issuer, "person-1", invalid},
+		"no subject":                  {human, issuer, " ", invalid},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, st := newGate(t, nil)
@@ -174,7 +169,7 @@ func TestGateRefusesWhatItCannotCheck(t *testing.T) {
 		change func(*delegation.Config)
 		action *commonv1.WorkflowActionContext
 	}{
-		"no agent lookup":         {func(c *delegation.Config) { c.Agents = nil }, action(bot, delegation.AgentIssuer, "agt-1")},
+		"no Hive for the Leads":   {func(c *delegation.Config) { c.Leads = nil }, action(bot, delegation.AgentIssuer, "agt-1")},
 		"no issuer":               {func(c *delegation.Config) { c.Issuer = "" }, action(human, issuer, "person-1")},
 		"issuer that agents have": {func(c *delegation.Config) { c.Issuer = delegation.AgentIssuer }, action(human, delegation.AgentIssuer, "person-1")},
 	} {
@@ -202,6 +197,57 @@ func TestGateRefusesWhatItCannotCheck(t *testing.T) {
 		if _, err := delegation.Execution(c); err == nil || err.Code != invalid {
 			t.Errorf("no %s: %v", name, err)
 		}
+	}
+}
+
+// What Hive says now counts, never the stored copy or an earlier answer.
+func TestLeadIsCheckedAgain(t *testing.T) {
+	var hive *leads
+	g, _ := newGate(t, func(c *delegation.Config) { hive = c.Leads.(*leads) })
+	claim, refused := delegation.Workflow(action(bot, delegation.AgentIssuer, "agt-1"))
+	if refused != nil {
+		t.Fatal(refused)
+	}
+	req := delegation.Request{Operation: merge, Claim: claim, ProjectID: "prj-1", Target: "orbit"}
+	code := func(refused *delegation.Error) commonv1.ProvisioningErrorCode {
+		if refused == nil {
+			return 0
+		}
+		return refused.Code
+	}
+	check := func(when string, first, again commonv1.ProvisioningErrorCode) {
+		t.Helper()
+		_, a := g.Authorize(t.Context(), flow, req)
+		_, b := g.Again(t.Context(), flow, req)
+		if c := g.StillLead(t.Context(), claim, "prj-1"); code(a) != first || code(b) != again || code(c) != again {
+			t.Errorf("%s: %v, %v, %v", when, a, b, c)
+		}
+		// How its work ended stays readable.
+		status := req
+		status.Operation = delegation.ReadWorkflowAction
+		status.Operation.Permission = merge.Permission
+		if _, d := g.Authorize(t.Context(), flow, status); d != nil {
+			t.Errorf("%s: status: %v", when, d)
+		}
+	}
+	missing := commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONSENT_MISSING
+	check("a Lead", 0, 0)
+	was := hive.teams
+	hive.err = errors.New("no answer")
+	check("Hive doesn't answer", gone, gone)
+	hive.err = nil
+	moved := was[0]
+	moved.ID = "tm_b"
+	hive.teams = []domain.Team{moved}
+	check("the project is in another team", denied, missing)
+	removed := was[0]
+	removed.Projects = []domain.TeamProject{{ID: "prj-1"}, {ID: "prj-2", LeadAgentIDs: []string{"agt-1"}}}
+	hive.teams = []domain.Team{removed}
+	check("removed", denied, missing)
+
+	person, refused := delegation.Workflow(action(human, issuer, "person-1"))
+	if refused != nil || g.StillLead(t.Context(), person, "prj-1") != nil {
+		t.Error("a person needs no Lead's right")
 	}
 }
 

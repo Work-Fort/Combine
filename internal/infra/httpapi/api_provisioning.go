@@ -44,7 +44,9 @@ func RegisterProvisioningRoutes(r *mux.Router) {
 }
 
 func writeDelegationError(w http.ResponseWriter, r *http.Request, err *delegation.Error) {
-	writeProto(w, r, provisioningStatus[err.Code], &commonv1.ProvisioningError{Code: err.Code, Message: err.Message, OperationId: err.OperationID})
+	writeProto(w, r, provisioningStatus[err.Code], &commonv1.ProvisioningError{
+		Code: err.Code, Message: err.Message, OperationId: err.OperationID, CurrentHeadSha: err.HeadSHA,
+	})
 }
 
 func delegatingCaller(r *http.Request) domain.Caller {

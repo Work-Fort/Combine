@@ -53,6 +53,12 @@ var KnownCapabilities = map[string]struct{}{
 	CapDelegateImportStatus:             {},
 	CapDelegateImportCancel:             {},
 	CapDelegateImportResume:             {},
+	CapDelegateWorkflowPublish:          {},
+	CapDelegateWorkflowOpenPR:           {},
+	CapDelegateWorkflowUpdatePR:         {},
+	CapDelegateWorkflowMerge:            {},
+	CapDelegateWorkflowStatus:           {},
+	CapDelegateWorkflowRevoke:           {},
 }
 
 // Capabilities over the authorization policy itself, over agents' API keys and

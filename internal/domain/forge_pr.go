@@ -114,6 +114,44 @@ type ForgePR struct {
 type ForgePRListOptions struct {
 	// State is open (default), closed or all.
 	State string
+	// Head and Base, if set, are the exact branches it is between. Head is a branch
+	// of the repository itself, not of a fork.
+	Head, Base string
+}
+
+// ForgePRCreateRequest opens a pull request between two branches of a repository.
+type ForgePRCreateRequest struct {
+	Title, Body string
+	// Head is the source and Base the target branch.
+	Head, Base string
+}
+
+// Validate returns an error matching ErrInvalidForgePRRequest if something is
+// missing.
+func (r ForgePRCreateRequest) Validate() error {
+	if strings.TrimSpace(r.Title) == "" || r.Head == "" || r.Base == "" || r.Head == r.Base {
+		return fmt.Errorf("%w: a title and two different branches are required", ErrInvalidForgePRRequest)
+	}
+	return nil
+}
+
+// The states of a review on a forge that count as a verdict.
+const (
+	ForgePRReviewApproved         = "APPROVED"
+	ForgePRReviewChangesRequested = "CHANGES_REQUESTED"
+)
+
+// ForgePRReview is a review that somebody submitted on a forge.
+type ForgePRReview struct {
+	Author string
+	// State is ForgePRReviewApproved, ForgePRReviewChangesRequested or another one,
+	// which is no verdict. A verdict that was dismissed is no verdict either.
+	State string
+	// HeadSHA is the commit that was reviewed.
+	HeadSHA string
+	// Trusted says that the author may write to the repository, as far as the forge
+	// tells. Anybody can review a public repository.
+	Trusted bool
 }
 
 // ForgePRReviewRequest submits a review.
@@ -186,6 +224,13 @@ type ForgePRs interface {
 	GetPullRequest(ctx context.Context, repo ForgeRepoRef, number int) (*ForgePR, error)
 	// ListPullRequests returns pull requests, newest first.
 	ListPullRequests(ctx context.Context, repo ForgeRepoRef, opts ForgePRListOptions) ([]ForgePR, error)
+	// CreatePullRequest opens a pull request. What req.Validate or the forge refuses
+	// matches ErrInvalidForgePRRequest: nothing was opened then.
+	CreatePullRequest(ctx context.Context, repo ForgeRepoRef, req ForgePRCreateRequest) (*ForgePR, error)
+	// BranchHead returns the commit that a branch is at.
+	BranchHead(ctx context.Context, repo ForgeRepoRef, branch string) (string, error)
+	// ListPullRequestReviews returns the reviews of a pull request, oldest first.
+	ListPullRequestReviews(ctx context.Context, repo ForgeRepoRef, number int) ([]ForgePRReview, error)
 	// UpdatePullRequest changes the target branch, title or body of a pull
 	// request and returns it as changed. Updates that upd.Validate or the
 	// forge refuses match ErrInvalidForgePRRequest.

@@ -351,6 +351,11 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if headSHA, err = be.CheckReviewedMerge(ctx, repoName, pr, headSHA); err != nil {
+		writeMergeError(w, err)
+		return
+	}
+
 	message := req.Message
 	if message == "" {
 		message = fmt.Sprintf("Merge pull request #%d from %s\n\n%s", pr.Number, pr.SourceBranch, pr.Title)
@@ -376,7 +381,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	closeReferencedIssues(ctx, store, repo, pr.Body, identity)
+	be.CloseReferencedIssues(ctx, repo, pr.Body, identity)
 
 	writeProto(w, r, http.StatusOK, pullRequestToProto(ctx, store, pr))
 
@@ -564,22 +569,4 @@ func wantsJSONDiff(r *http.Request) bool {
 		}
 	}
 	return jsonQ > 0 && jsonQ > textQ
-}
-
-func closeReferencedIssues(ctx context.Context, store domain.Store, repo *domain.Repo, text string, identity *domain.Identity) {
-	nums := domain.ParseClosingKeywords(text)
-	for _, num := range nums {
-		issue, err := store.GetIssueByNumber(ctx, repo.ID, num)
-		if err != nil || issue.Status == domain.IssueStatusClosed {
-			continue
-		}
-		now := time.Now()
-		issue.Status = domain.IssueStatusClosed
-		issue.Resolution = domain.IssueResolutionFixed
-		issue.ClosedAt = &now
-		if err := store.UpdateIssue(ctx, issue); err != nil {
-			continue
-		}
-		sendEvent(ctx, repo, identity, domain.IssueClosed{Issue: issue, Resolution: "fixed"})
-	}
 }

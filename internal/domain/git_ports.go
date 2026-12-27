@@ -188,6 +188,17 @@ func FetchUpstreamArgs(url string, branches, tags []string) []string {
 	return append([]string{"fetch", "--no-tags", url}, refspecs...)
 }
 
+// PushUpstreamArgs returns the arguments with which Git makes a branch at a URL point at
+// commit, if it still is at was; empty means that there is no such branch. The caller
+// makes sure that it is a fast-forward: Git only looks at was.
+func PushUpstreamArgs(commit, branch, was string) func(url string) []string {
+	return func(url string) []string {
+		return []string{
+			"push", "--porcelain", "--no-verify", "--force-with-lease=refs/heads/" + branch + ":" + was, url, commit + ":refs/heads/" + branch,
+		}
+	}
+}
+
 // GitPushError is a push that failed.
 type GitPushError struct {
 	// Output is what Git said, without credentials.

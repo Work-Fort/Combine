@@ -25,6 +25,9 @@ func TestNewProjectLeads(t *testing.T) {
 			t.Errorf("%+v is a Lead without being an agent of the team", who)
 		}
 	}
+	if !l.HasIn(agent("lead"), "a", "prj_1") || l.HasIn(agent("lead"), "b", "prj_1") || l.HasIn(agent("lead"), "", "prj_1") || l.HasIn(agent("lead"), "a", "prj_both") {
+		t.Error("a Lead is one only in the team that owns the project")
+	}
 	if l.Has(agent("lead"), "prj_both") {
 		t.Error("a project of two teams has a Lead")
 	}

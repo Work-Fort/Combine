@@ -8,24 +8,11 @@ import (
 	"time"
 
 	"charm.land/log/v2"
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
-
-// Agent is what Hive says now about an agent.
-type Agent struct {
-	ID      string
-	Enabled bool
-	// ProjectID is the ID of the project that the agent works on.
-	ProjectID string
-}
-
-// Agents looks up agents in Hive, by their exact ID, for every call. An unknown
-// agent is domain.ErrNotFound.
-type Agents interface {
-	Agent(ctx context.Context, id string) (Agent, error)
-}
 
 // Config is what a Gate works with.
 type Config struct {
@@ -36,9 +23,9 @@ type Config struct {
 	Issuer string
 	// Refresh asks Hive for its teams at once. It may be nil.
 	Refresh func(context.Context) error
-	// Agents is nil if this server can't look agents up. Then it refuses to act for
-	// any.
-	Agents Agents
+	// Leads asks Hive who the Leads of projects are. Only they can be acted for among
+	// agents. It is nil without a Hive: then no agent can.
+	Leads domain.ProjectLeadDirectory
 }
 
 // Gate decides about calls on behalf of others. A nil *Gate refuses all.
@@ -55,6 +42,13 @@ type Operation struct {
 	Context ContextKind
 	// May decides whether the actor may do it now, by their own rights.
 	May func(*Grant) bool
+	// TakesAway is for a call that only takes rights away. It is allowed whatever
+	// happened to the person since they asked for it: the caller stored that.
+	TakesAway bool
+	// OwnOutcome is for a call that only reads what the actor started. The caller
+	// checks that. An agent may still read it when it is no Lead any more: that is how
+	// it learns why its work was refused.
+	OwnOutcome bool
 }
 
 // The operations of the routes in combine/v1/repo_provisioning.proto.
@@ -92,6 +86,47 @@ func CreateWebhook(sameRun bool) Operation {
 	}}
 }
 
+// The operations of the routes in combine/v1/workflow_action.proto. Each needs the
+// actor's usual right on the branch, as if they did it themselves.
+
+// PublishBranch is for a branch on a forge, or for its default branch.
+func PublishBranch(branch string, isDefault bool) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowPublish, Context: WorkflowContext, May: func(g *Grant) bool {
+		if isDefault {
+			return g.has("repo:write", branch)
+		}
+		return g.has("pr:write", branch) || g.has("repo:admin", "")
+	}}
+}
+
+// OpenPullRequest is for a pull request into base on a forge.
+func OpenPullRequest(base string) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowOpenPR, Context: WorkflowContext, May: func(g *Grant) bool { return g.has("pr:write", base) }}
+}
+
+// UpdatePullRequest is for the text of a pull request into base on a forge.
+func UpdatePullRequest(base string) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowUpdatePR, Context: WorkflowContext, May: func(g *Grant) bool { return g.has("pr:write", base) }}
+}
+
+// Merge is for a pull request into base, here or on a forge.
+func Merge(base string) Operation {
+	return Operation{Permission: domain.CapDelegateWorkflowMerge, Context: WorkflowContext, May: func(g *Grant) bool { return g.has("pr:merge", base) }}
+}
+
+var (
+	// ReadWorkflowAction needs no right on the repository: only whoever started an
+	// action may read it, see workflow.Service.Status.
+	ReadWorkflowAction = Operation{Permission: domain.CapDelegateWorkflowStatus, Context: WorkflowContext, May: PreviewRepo.May, OwnOutcome: true}
+	RevokePublication  = Operation{Permission: domain.CapDelegateWorkflowRevoke, Context: RevocationContext, TakesAway: true}
+)
+
+// has reports whether the actor has a right on a branch of the target, which is in a
+// project.
+func (g *Grant) has(capability, branch string) bool {
+	return g.ProjectID != "" && g.Target != "" && g.Rules.Allows(g.Actor, capability, g.Target, branch)
+}
+
 // Request is one call.
 type Request struct {
 	Operation Operation
@@ -122,6 +157,16 @@ func (g *Grant) MayCreate() bool {
 // verified identity. Call it for every call, replays included, before anything
 // else. It records the outcome with both identities.
 func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request) (*Grant, *Error) {
+	return g.authorize(ctx, caller, req, false)
+}
+
+// Again makes the same checks for work that Authorize allowed and that runs only now.
+// It records only a refusal. An agent that is no Lead any more gets CONSENT_MISSING.
+func (g *Gate) Again(ctx context.Context, caller domain.Caller, req Request) (*Grant, *Error) {
+	return g.authorize(ctx, caller, req, true)
+}
+
+func (g *Gate) authorize(ctx context.Context, caller domain.Caller, req Request, again bool) (*Grant, *Error) {
 	if g == nil || g.cfg.Policies == nil {
 		return nil, denied("this server does not act for others")
 	}
@@ -138,7 +183,10 @@ func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request)
 		return nil, err
 	}
 
-	grant, refused := g.authorizeActor(ctx, rules, caller, req)
+	grant, refused := g.authorizeActor(ctx, rules, caller, req, again)
+	if again && refused == nil {
+		return grant, nil
+	}
 	if err := g.record(ctx, caller, req, refused); err != nil {
 		log.FromContext(ctx).Error("cannot record a call on behalf of someone else, so it is refused", "err", err)
 		return nil, unavailable("This can't be recorded now, so it wasn't done. Try again.", "no audit record")
@@ -188,13 +236,23 @@ func mayDelegate(rules domain.Rules, caller domain.Caller, req Request) bool {
 }
 
 // authorizeActor makes the checks after the one of the caller.
-func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller domain.Caller, req Request) (*Grant, *Error) {
+func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller domain.Caller, req Request, again bool) (*Grant, *Error) {
 	who := req.Claim.Actor
 	switch {
 	case who.Kind == domain.PrincipalAgent && req.Claim.Issuer != AgentIssuer:
 		return nil, denied("an agent has the issuer " + AgentIssuer)
 	case who.Kind == domain.PrincipalUser && (g.cfg.Issuer == "" || g.cfg.Issuer == AgentIssuer || req.Claim.Issuer != g.cfg.Issuer):
 		return nil, denied("the issuer is not the one of this server's people")
+	}
+
+	if req.Operation.TakesAway || req.Operation.OwnOutcome && who.Kind == domain.PrincipalAgent {
+		return &Grant{Request: req, Rules: rules}, nil
+	}
+	if who.Kind == domain.PrincipalAgent {
+		// Before what the copy of the teams here says, because this is newer.
+		if refused := g.lead(ctx, req.Claim, req.ProjectID, again); refused != nil {
+			return nil, refused
+		}
 	}
 
 	known := func(t domain.Rules) bool {
@@ -245,9 +303,6 @@ func (g *Gate) actor(ctx context.Context, rules domain.Rules, req Request) (doma
 		if !isAgent {
 			return domain.Caller{}, denied("Hive has no such agent")
 		}
-		if refused := g.checkAgent(ctx, rules, req); refused != nil {
-			return domain.Caller{}, refused
-		}
 		return domain.Caller{Subject: who.ID, Username: who.ID, NameTrust: domain.NameVouched, Principal: who}, nil
 	}
 
@@ -262,26 +317,35 @@ func (g *Gate) actor(ctx context.Context, rules domain.Rules, req Request) (doma
 	return id, nil
 }
 
-// checkAgent requires that the agent is switched on, and works on the project of
-// the call.
-func (g *Gate) checkAgent(ctx context.Context, rules domain.Rules, req Request) *Error {
-	who := req.Claim.Actor
-	if g.cfg.Agents == nil {
-		return denied("this server can't look agents up in Hive")
+// StillLead asks Hive again, right before a write, whether the agent of an allowed call
+// is a Lead of the project. People need no such check.
+func (g *Gate) StillLead(ctx context.Context, c Claim, projectID string) *Error {
+	if c.Actor.Kind != domain.PrincipalAgent {
+		return nil
 	}
-	a, err := g.cfg.Agents.Agent(ctx, who.ID)
+	if g == nil {
+		return denied("this server does not act for others")
+	}
+	return g.lead(ctx, c, projectID, true)
+}
+
+// lead requires that the agent is a Lead of exactly this project of the team, by what
+// Hive says at this moment. The project that it works on now doesn't matter, and
+// working on this one gives it nothing. running is for work that was allowed before.
+func (g *Gate) lead(ctx context.Context, c Claim, projectID string, running bool) *Error {
+	err := domain.CheckTeamProjectLead(ctx, g.cfg.Leads, c.Actor, c.TeamID, projectID)
 	switch {
-	case errors.Is(err, domain.ErrNotFound):
-		return denied("Hive has no such agent")
-	case err != nil:
-		log.FromContext(ctx).Warn("cannot look up an agent in Hive", "err", err)
-		return unavailable("Combine can't look this agent up in Hive now. Try again.", "agent lookup failed")
-	case a.ID != who.ID || !a.Enabled:
-		return denied("the agent is switched off")
-	case req.ProjectID == "" || a.ProjectID != req.ProjectID || !rules.HasMember(req.Claim.TeamID, who):
-		return denied("the agent doesn't work on this project now")
+	case err == nil:
+		return nil
+	case errors.Is(err, domain.ErrProjectLeadsUnavailable):
+		return unavailable("Combine can't check who is a Lead of the project now. Try again.", "Hive can't say who is a Lead")
+	case running:
+		return &Error{
+			Code:    commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_CONSENT_MISSING,
+			Message: "The agent is not a Lead of the project any more.", reason: "the agent is no Lead of the project any more",
+		}
 	}
-	return nil
+	return denied("the agent is not a Lead of the project")
 }
 
 // refresh asks Hive once and returns what is known then, also after an error.

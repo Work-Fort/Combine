@@ -249,6 +249,9 @@ func (s *Service) use(ctx context.Context, g *domain.ForgeGrant, r credentials.R
 		if _, err := s.end(ctx, g.ID, domain.GrantInvalidated, gone.reason, nil); err != nil {
 			return err
 		}
+		if gone.reason == reasonMoved || gone.reason == reasonVisibility {
+			return refuse(codeConfirmation, "The repository on the forge is no longer what the person confirmed. They must give access again.")
+		}
 		return notUsable()
 	}
 	return err

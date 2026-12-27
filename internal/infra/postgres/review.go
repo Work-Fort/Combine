@@ -10,8 +10,8 @@ import (
 
 func createReview(ctx context.Context, q querier, review *domain.PullRequestReview) error {
 	row := q.QueryRowContext(ctx,
-		`INSERT INTO pull_request_reviews (pr_id, author_id, state, body) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-		review.PRID, review.AuthorID, review.State, review.Body,
+		`INSERT INTO pull_request_reviews (pr_id, author_id, state, body, head_sha) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`,
+		review.PRID, review.AuthorID, review.State, review.Body, review.HeadSHA,
 	)
 	if err := row.Scan(&review.ID, &review.CreatedAt); err != nil {
 		return err
@@ -28,7 +28,7 @@ func createReview(ctx context.Context, q querier, review *domain.PullRequestRevi
 
 func listReviewsByPRID(ctx context.Context, q querier, prID int64) ([]*domain.PullRequestReview, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT id, pr_id, author_id, state, body, created_at
+		`SELECT id, pr_id, author_id, state, body, head_sha, created_at
 		 FROM pull_request_reviews WHERE pr_id = $1 ORDER BY created_at ASC`, prID)
 	if err != nil {
 		return nil, err
@@ -38,7 +38,7 @@ func listReviewsByPRID(ctx context.Context, q querier, prID int64) ([]*domain.Pu
 	var reviews []*domain.PullRequestReview
 	for rows.Next() {
 		var r domain.PullRequestReview
-		if err := rows.Scan(&r.ID, &r.PRID, &r.AuthorID, &r.State, &r.Body, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.PRID, &r.AuthorID, &r.State, &r.Body, &r.HeadSHA, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		r.Comments, err = listReviewComments(ctx, q, r.ID)

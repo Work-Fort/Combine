@@ -400,6 +400,21 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 		return nil, &domain.ForgePRHeadMismatchError{Expected: in.HeadSHA, Actual: pr.HeadSHA}
 	}
 
+	if _, needed, err := d.leadApproves(ctx, repo.Name, pr.TargetBranch, d.forgeDefaultBranch(fctx, ref)); err != nil {
+		return nil, err
+	} else if needed {
+		verdicts, err := upstreamVerdicts(fctx, prs, ref, number)
+		if err != nil {
+			return nil, err
+		}
+		if err := domain.CheckReviewed(verdicts, pr.Author, pr.HeadSHA); err != nil {
+			return nil, err
+		}
+		if err := d.checkUpstreamChecks(fctx, repo, pr.TargetBranch, pr.HeadSHA); err != nil {
+			return nil, err
+		}
+	}
+
 	repo.ApplyDefaultMergePolicy()
 	method := in.MergeMethod
 	if method == "" {

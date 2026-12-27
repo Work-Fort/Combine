@@ -57,6 +57,7 @@ var protectingCapabilities = []string{
 	CapDelegateRepoPreview, CapDelegateRepoCreate, CapDelegateWebhookCreate,
 	CapDelegateRepoConditionalDelete, CapDelegateWebhookConditionalDelete,
 	CapDelegateImportStart, CapDelegateImportStatus, CapDelegateImportCancel, CapDelegateImportResume,
+	CapDelegateWorkflowPublish, CapDelegateWorkflowOpenPR, CapDelegateWorkflowUpdatePR, CapDelegateWorkflowMerge, CapDelegateWorkflowStatus, CapDelegateWorkflowRevoke,
 }
 
 // adminCapabilities make their holders admins, whose ordinary groups, teams and

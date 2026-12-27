@@ -147,7 +147,7 @@ func (g *Gate) ConfirmAudienceIn(ctx context.Context, tx domain.Store, caller do
 	if !mayDelegate(rules, caller, req) {
 		return denied("the service lost " + req.Operation.Permission)
 	}
-	grant, refused := in.authorizeActor(ctx, rules, caller, req)
+	grant, refused := in.authorizeActor(ctx, rules, caller, req, false)
 	if refused != nil {
 		return refused
 	}
