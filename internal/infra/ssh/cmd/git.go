@@ -22,7 +22,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
 var (
@@ -175,7 +174,7 @@ func AccessEntry(ctx context.Context, client net.Addr, args []string) *accesslog
 	e := &accesslog.Entry{Transport: accesslog.SSH, Client: client.String()}
 	if identity := domain.IdentityFromContext(ctx); identity != nil {
 		e.User = identity.Username
-	} else if pk := sshutils.PublicKeyFromContext(ctx); pk != nil {
+	} else if pk := PublicKeyFromContext(ctx); pk != nil {
 		e.Key = gossh.FingerprintSHA256(pk)
 	}
 	if len(args) > 0 {
@@ -246,7 +245,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 
 	// repo should be in the form of "repo.git"
 	name := domain.SanitizeRepo(args[0])
-	pk := sshutils.PublicKeyFromContext(ctx)
+	pk := PublicKeyFromContext(ctx)
 	ak := domain.MarshalAuthorizedKey(pk)
 	identity := domain.IdentityFromContext(ctx)
 	// Check access level: when policy-file is active, evaluate HuJSON policy;
@@ -320,7 +319,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	envs = append(envs, cfg.Environ()...)
 
 	// Add GIT_PROTOCOL from session.
-	if sess := sshutils.SessionFromContext(ctx); sess != nil {
+	if sess := SessionFromContext(ctx); sess != nil {
 		for _, env := range sess.Environ() {
 			if strings.HasPrefix(env, "GIT_PROTOCOL=") {
 				envs = append(envs, env)

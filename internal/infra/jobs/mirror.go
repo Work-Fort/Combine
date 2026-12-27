@@ -8,7 +8,6 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -23,7 +22,7 @@ func (m mirrorPull) Setting() string { return domain.SettingMirrorPullSchedule }
 
 // Func runs the (pull) mirror job task and implements Runner.
 func (m mirrorPull) Func(ctx context.Context) func() {
-	cfg := config.FromContext(ctx)
+	lfs := domain.ServerSettingsFromContext(ctx).LFS
 	logger := log.FromContext(ctx).WithPrefix("jobs.mirror")
 	b := backend.FromContext(ctx)
 	return func() {
@@ -58,7 +57,7 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 						logger.Error("error running git remote update", "repo", name, "err", err)
 					}
 
-					if cfg.LFS.Enabled {
+					if lfs.Enabled {
 						lfsEndpoint, err := r.LFSURL()
 						if err != nil {
 							logger.Error("error getting git config", "repo", name, "err", err)

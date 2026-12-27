@@ -1,4 +1,4 @@
-package sshutils
+package cmd
 
 import (
 	"context"

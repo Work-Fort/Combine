@@ -219,7 +219,7 @@ func accessLevelFor(ctx context.Context, repoName string, identity *domain.Ident
 func withAccess(next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		cfg := config.FromContext(ctx)
+		settings := domain.ServerSettingsFromContext(ctx)
 		logger := log.FromContext(ctx)
 		be := backend.FromContext(ctx)
 
@@ -324,7 +324,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 			}
 
 		case strings.HasPrefix(file, "info/lfs"):
-			if !cfg.LFS.Enabled {
+			if !settings.LFS.Enabled {
 				logger.Debug("LFS is not enabled, skipping")
 				renderNotFound(w, r)
 				return

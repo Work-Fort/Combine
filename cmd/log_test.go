@@ -1,4 +1,4 @@
-package log
+package cmd
 
 import (
 	"path/filepath"
@@ -13,7 +13,7 @@ func TestGoodNewLogger(t *testing.T) {
 		{},
 		{Log: config.LogConfig{Path: filepath.Join(t.TempDir(), "logfile.txt")}},
 	} {
-		_, f, err := NewLogger(c)
+		_, f, err := newLogger(c)
 		if err != nil {
 			t.Errorf("expected nil got %v", err)
 		}
@@ -30,7 +30,7 @@ func TestBadNewLogger(t *testing.T) {
 		nil,
 		{Log: config.LogConfig{Path: "\x00"}},
 	} {
-		_, f, err := NewLogger(c)
+		_, f, err := newLogger(c)
 		if err == nil {
 			t.Errorf("expected error got nil")
 		}

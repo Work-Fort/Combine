@@ -43,6 +43,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/localseed"
 	"github.com/Work-Fort/Combine/internal/infra/policyfile"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
+	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
@@ -275,8 +276,17 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	be.Settings().OnChange(schedules.Apply)
 
 	// Create SSH server
-	sshServer, err := sshsrv.NewSSHServer(ctx)
+	var userCAs domain.SSHUserCAs
+	if cfg.SSH.UserCA != "" {
+		if userCAs, err = sshkeys.NewUserCAs(cfg.SSH.UserCA); err != nil {
+			return fmt.Errorf("create ssh server: load ssh user CA: %w", err)
+		}
+	}
+	sshServer, err := sshsrv.NewSSHServer(ctx, userCAs)
 	if err != nil {
+		return fmt.Errorf("create ssh server: %w", err)
+	}
+	if err := sshkeys.EnsureClientKey(cfg.SSH.ClientKeyPath); err != nil {
 		return fmt.Errorf("create ssh server: %w", err)
 	}
 

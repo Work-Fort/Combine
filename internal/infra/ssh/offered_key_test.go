@@ -86,7 +86,7 @@ func TestOfferedKeyIsNotAnIdentity(t *testing.T) {
 	cfg.SSH.ClientKeyPath = filepath.Join(dir, "client")
 	sctx := config.WithContext(context.WithoutCancel(ctx), cfg)
 	sctx = log.WithContext(backend.WithContext(domain.WithStoreContext(sctx, store), be), log.Default())
-	srv, err := NewSSHServer(sctx)
+	srv, err := NewSSHServer(sctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

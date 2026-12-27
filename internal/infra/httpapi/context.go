@@ -21,6 +21,7 @@ import (
 // the request context.
 func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	cfg := config.FromContext(ctx)
+	settings := domain.ServerSettingsFromContext(ctx)
 	be := backend.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http")
 	datastore := domain.StoreFromContext(ctx)
@@ -34,7 +35,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			ctx = config.WithContext(ctx, cfg)
+			ctx = domain.WithServerSettings(config.WithContext(ctx, cfg), settings)
 			ctx = backend.WithContext(ctx, be)
 			ctx = log.WithContext(ctx, logger.With(
 				"method", r.Method,

@@ -9,23 +9,22 @@ import (
 
 	"charm.land/log/v2"
 
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/certexpiry"
 )
 
 // HTTPServer is an HTTP server.
 type HTTPServer struct {
 	ctx context.Context
-	cfg *config.Config
 
 	Server *http.Server
 	// wrapListener is nil unless the listener needs more than the TLS configuration.
 	wrapListener func(net.Listener) net.Listener
 }
 
-// NewHTTPServer creates a new HTTP server listening on cfg.HTTP.ListenAddr.
+// NewHTTPServer creates a new HTTP server listening on settings.HTTP.ListenAddr.
 func NewHTTPServer(ctx context.Context, httpAuth *HTTPAuth) (*HTTPServer, error) {
-	return newHTTPServerAt(ctx, config.FromContext(ctx).HTTP.ListenAddr, nil, httpAuth), nil
+	return newHTTPServerAt(ctx, domain.ServerSettingsFromContext(ctx).HTTP.ListenAddr, nil, httpAuth), nil
 }
 
 // NewMTLSServer creates a dedicated TLS 1.3 mutual-TLS HTTP server listening on addr.
@@ -38,11 +37,9 @@ func NewMTLSServer(ctx context.Context, addr string, tlsCfg *tls.Config, mtlsAut
 }
 
 func newHTTPServerAt(ctx context.Context, addr string, tlsCfg *tls.Config, httpAuth *HTTPAuth) *HTTPServer {
-	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx)
 	return &HTTPServer{
 		ctx: ctx,
-		cfg: cfg,
 		Server: &http.Server{
 			Addr:              addr,
 			Handler:           NewRouter(ctx, httpAuth),

@@ -20,7 +20,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/ssh/cmd"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
 // ErrPermissionDenied is returned when a user is not allowed connect.
@@ -99,13 +98,23 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 	}
 }
 
-// ContextMiddleware adds the config, backend, store, policy provider, and logger to the session context.
-func ContextMiddleware(cfg *config.Config, datastore domain.Store, be *backend.Backend, policyProvider *policy.Provider, logger *log.Logger) func(ssh.Handler) ssh.Handler {
+// configMiddleware adds the config, which the Git and LFS commands still use.
+func configMiddleware(cfg *config.Config) func(ssh.Handler) ssh.Handler {
+	return func(sh ssh.Handler) ssh.Handler {
+		return func(s ssh.Session) {
+			s.Context().SetValue(config.ContextKey, cfg)
+			sh(s)
+		}
+	}
+}
+
+// ContextMiddleware adds the settings, backend, store, policy provider, and logger to the session context.
+func ContextMiddleware(settings domain.ServerSettings, datastore domain.Store, be *backend.Backend, policyProvider *policy.Provider, logger *log.Logger) func(ssh.Handler) ssh.Handler {
 	return func(sh ssh.Handler) ssh.Handler {
 		return func(s ssh.Session) {
 			ctx := s.Context()
-			ctx.SetValue(sshutils.ContextKeySession, s)
-			ctx.SetValue(config.ContextKey, cfg)
+			ctx.SetValue(cmd.ContextKeySession, s)
+			ctx.SetValue(domain.ServerSettingsContextKey(), settings)
 			ctx.SetValue(domain.StoreContextKey(), datastore)
 			ctx.SetValue(backend.ContextKey, be)
 			ctx.SetValue(log.ContextKey, logger.WithPrefix("ssh"))
@@ -137,7 +146,7 @@ func CommandMiddleware(sh ssh.Handler) ssh.Handler {
 		// The session context belongs to the whole connection, so the entry goes
 		// into a context of its own.
 		sctx := s.Context()
-		cfg := config.FromContext(sctx)
+		lfs := domain.ServerSettingsFromContext(sctx).LFS
 
 		args := s.Command()
 		entry := cmd.AccessEntry(sctx, s.RemoteAddr(), args)
@@ -159,12 +168,12 @@ func CommandMiddleware(sh ssh.Handler) ssh.Handler {
 			cmd.GitReceivePackCommand(),
 		)
 
-		if cfg.LFS.Enabled {
+		if lfs.Enabled {
 			rootCmd.AddCommand(
 				cmd.GitLFSAuthenticateCommand(),
 			)
 
-			if cfg.LFS.SSHEnabled {
+			if lfs.SSHEnabled {
 				rootCmd.AddCommand(
 					cmd.GitLFSTransfer(),
 				)
@@ -221,7 +230,7 @@ func LoggingMiddleware(sh ssh.Handler) ssh.Handler {
 			}
 		}
 
-		if config.IsVerbose() {
+		if domain.ServerSettingsFromContext(ctx).Verbose {
 			logArgs = append(logArgs,
 				"key", hpk,
 				"envs", s.Environ(),
