@@ -62,8 +62,10 @@ type grantWorld struct {
 	gitTokens []string
 	beforeGit func(ctx context.Context, args []string)
 	ca        string
-	// remote, if set, is the bare repository that every URL stands for.
-	remote string
+	// remote, if set, is the bare repository that every URL stands for, and remotes
+	// those of some OWNER/REPO.
+	remote  string
+	remotes map[string]string
 	env    *provisioningEnv
 }
 
@@ -83,6 +85,11 @@ func leadsOfPrj1() domain.ProjectLeads {
 	return domain.NewProjectLeads([]domain.Team{team})
 }
 
+// RunPublic is RunWithToken without a token.
+func (g *grantWorld) RunPublic(ctx context.Context, origin, repository string, call domain.ForgeGitCall) (string, error) {
+	return g.RunWithToken(ctx, origin, repository, domain.ForgeToken{}, call)
+}
+
 // RunWithToken runs git in the repository, for the test server.
 func (g *grantWorld) RunWithToken(ctx context.Context, origin, repository string, token domain.ForgeToken, call domain.ForgeGitCall) (string, error) {
 	args := call.Args(origin + "/" + repository + ".git")
@@ -92,6 +99,9 @@ func (g *grantWorld) RunWithToken(ctx context.Context, origin, repository string
 	}
 	if g.remote != "" {
 		args = call.Args(g.remote)
+	}
+	if dir := g.remotes[repository]; dir != "" {
+		args = call.Args(dir)
 	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.env.path(call.Repo)}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_SSL_CAINFO="+g.ca)
@@ -128,6 +138,7 @@ func (g *grantWorld) connect(t *testing.T) func(context.Context, *provisioningEn
 		g.people = grants.New(grants.Config{
 			Store: e.st, Credentials: g.creds, Gate: e.gate, Leads: g.leads, Git: g, Issuer: vectorIssuer,
 			Forge:   func(string) (domain.Forge, error) { return g.forge, nil },
+			Public:  func(string) (domain.Forge, error) { return g.forge, nil },
 			Origins: map[string]string{"github": g.origin},
 			Now:     func() time.Time { return time.Now().Add(time.Duration(g.later.Load())) },
 		})
