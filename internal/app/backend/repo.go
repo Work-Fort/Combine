@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/task"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // CreateRepository creates a new repository.
@@ -77,8 +75,8 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 	}
 
 	tid := "import:" + name
-	if d.manager.Exists(tid) {
-		return nil, task.ErrAlreadyStarted
+	if d.cfg.Ports.Tasks.Exists(tid) {
+		return nil, domain.ErrTaskStarted
 	}
 
 	if exists, _ := d.cfg.Ports.Repos.Exists(name); exists {
@@ -88,7 +86,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 	done := make(chan error, 1)
 	repoc := make(chan *domain.Repo, 1)
 	d.logger.Info("importing repository", "name", name, "remote", remote)
-	d.manager.Add(tid, func(ctx context.Context) (err error) {
+	d.cfg.Ports.Tasks.Add(tid, func(ctx context.Context) (err error) {
 		ctx = domain.WithIdentityContext(ctx, identity)
 
 		net, err := d.network.Snapshot(ctx)
@@ -166,7 +164,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 
 	go func() {
 		d.logger.Info("running import", "name", name)
-		d.manager.Run(tid, done)
+		d.cfg.Ports.Tasks.Run(tid, done)
 	}()
 
 	return <-repoc, <-done
@@ -184,7 +182,7 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 
 	// We create the webhook event before deleting the repository so we can
 	// send the event after deleting the repository.
-	wh, err := webhook.NewRepositoryEvent(ctx, identity, r, webhook.RepositoryEventActionDelete)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.RepoDeleted{})
 	if err != nil {
 		return err
 	}
@@ -234,7 +232,7 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }
 
 // DeleteIdentityRepositories deletes all repositories owned by an identity.
@@ -301,12 +299,12 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 		return err
 	}
 
-	wh, err := webhook.NewRepositoryEvent(ctx, identity, repo, webhook.RepositoryEventActionRename)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, repo, identity, domain.RepoRenamed{})
 	if err != nil {
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }
 
 // Repositories returns a list of all repositories.
@@ -471,12 +469,12 @@ func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) err
 	}
 
 	if repo.Private != !private {
-		wh, err := webhook.NewRepositoryEvent(ctx, identity, repo, webhook.RepositoryEventActionVisibilityChange)
+		wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, repo, identity, domain.RepoVisibilityChanged{})
 		if err != nil {
 			return err
 		}
 
-		if err := webhook.SendEvent(ctx, wh); err != nil {
+		if err := d.cfg.Ports.Webhooks.Send(ctx, wh); err != nil {
 			return err
 		}
 	}

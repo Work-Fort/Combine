@@ -1,10 +1,8 @@
 package webhook
 
 import (
-	"context"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -69,8 +67,7 @@ type IssueCommentEvent struct {
 	Comment CommentPayload `json:"comment"`
 }
 
-func buildIssueCommon(ctx context.Context, repo *domain.Repo, event Event) Common {
-	cfg := config.FromContext(ctx)
+func (h Webhooks) buildIssueCommon(repo *domain.Repo, event domain.WebhookEventType) Common {
 	c := Common{
 		EventType: event,
 		Repository: Repository{
@@ -79,13 +76,13 @@ func buildIssueCommon(ctx context.Context, repo *domain.Repo, event Event) Commo
 			Description: repo.Description,
 			ProjectName: repo.ProjectName,
 			Private:     repo.Private,
-			HTTPURL:     repoURL(cfg.HTTP.PublicURL, repo.Name),
-			SSHURL:      repoURL(cfg.SSH.PublicURL, repo.Name),
+			HTTPURL:     repoURL(h.HTTPURL, repo.Name),
+			SSHURL:      repoURL(h.SSHURL, repo.Name),
 			CreatedAt:   repo.CreatedAt,
 			UpdatedAt:   repo.UpdatedAt,
 		},
 	}
-	c.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
+	c.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 	return c
 }
 
@@ -114,40 +111,40 @@ func identitySender(identity *domain.Identity) IdentitySender {
 	return IdentitySender{ID: identity.ID, Username: identity.Username}
 }
 
-// NewIssueOpenedEvent creates a new issue opened event.
-func NewIssueOpenedEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, issue *domain.Issue) (IssueOpenedEvent, error) {
+// newIssueOpenedEvent creates a new issue opened event.
+func (h Webhooks) newIssueOpenedEvent(identity *domain.Identity, repo *domain.Repo, issue *domain.Issue) IssueOpenedEvent {
 	return IssueOpenedEvent{
-		Common: buildIssueCommon(ctx, repo, EventIssueOpened),
+		Common: h.buildIssueCommon(repo, domain.WebhookEventIssueOpened),
 		Sender: identitySender(identity),
 		Issue:  buildIssuePayload(issue),
-	}, nil
+	}
 }
 
-// NewIssueStatusChangedEvent creates a new issue status changed event.
-func NewIssueStatusChangedEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, issue *domain.Issue, oldStatus, newStatus string) (IssueStatusChangedEvent, error) {
+// newIssueStatusChangedEvent creates a new issue status changed event.
+func (h Webhooks) newIssueStatusChangedEvent(identity *domain.Identity, repo *domain.Repo, issue *domain.Issue, oldStatus, newStatus string) IssueStatusChangedEvent {
 	return IssueStatusChangedEvent{
-		Common:    buildIssueCommon(ctx, repo, EventIssueStatusChanged),
+		Common:    h.buildIssueCommon(repo, domain.WebhookEventIssueStatusChanged),
 		Sender:    identitySender(identity),
 		Issue:     buildIssuePayload(issue),
 		OldStatus: oldStatus,
 		NewStatus: newStatus,
-	}, nil
+	}
 }
 
-// NewIssueClosedEvent creates a new issue closed event.
-func NewIssueClosedEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, issue *domain.Issue, resolution string) (IssueClosedEvent, error) {
+// newIssueClosedEvent creates a new issue closed event.
+func (h Webhooks) newIssueClosedEvent(identity *domain.Identity, repo *domain.Repo, issue *domain.Issue, resolution string) IssueClosedEvent {
 	return IssueClosedEvent{
-		Common:     buildIssueCommon(ctx, repo, EventIssueClosed),
+		Common:     h.buildIssueCommon(repo, domain.WebhookEventIssueClosed),
 		Sender:     identitySender(identity),
 		Issue:      buildIssuePayload(issue),
 		Resolution: resolution,
-	}, nil
+	}
 }
 
-// NewIssueCommentEvent creates a new issue comment event.
-func NewIssueCommentEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, issue *domain.Issue, comment *domain.IssueComment) (IssueCommentEvent, error) {
+// newIssueCommentEvent creates a new issue comment event.
+func (h Webhooks) newIssueCommentEvent(identity *domain.Identity, repo *domain.Repo, issue *domain.Issue, comment *domain.IssueComment) IssueCommentEvent {
 	return IssueCommentEvent{
-		Common: buildIssueCommon(ctx, repo, EventIssueComment),
+		Common: h.buildIssueCommon(repo, domain.WebhookEventIssueComment),
 		Sender: identitySender(identity),
 		Issue:  buildIssuePayload(issue),
 		Comment: CommentPayload{
@@ -156,5 +153,5 @@ func NewIssueCommentEvent(ctx context.Context, identity *domain.Identity, repo *
 			Author:    User{Username: identity.Username},
 			CreatedAt: comment.CreatedAt,
 		},
-	}, nil
+	}
 }

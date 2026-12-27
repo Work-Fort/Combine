@@ -190,4 +190,6 @@ type Ports struct {
 	Network   NetworkSystem
 	Resolver  HostResolver
 	LFS       LFSStorages
+	Webhooks  Webhooks
+	Tasks     Tasks
 }

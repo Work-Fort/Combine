@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // AddCollaborator adds a collaborator to a repository.
@@ -24,12 +23,12 @@ func (d *Backend) AddCollaborator(ctx context.Context, repo, identityID string, 
 	}
 
 	identity := domain.IdentityFromContext(ctx)
-	wh, err := webhook.NewCollaboratorEvent(ctx, identity, r, identityID, webhook.CollaboratorEventAdded)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.CollaboratorAdded{IdentityID: identityID})
 	if err != nil {
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }
 
 // Collaborators returns a list of collaborator identities for a repository.
@@ -65,7 +64,7 @@ func (d *Backend) RemoveCollaborator(ctx context.Context, repo, identityID strin
 	}
 
 	identity := domain.IdentityFromContext(ctx)
-	wh, err := webhook.NewCollaboratorEvent(ctx, identity, r, identityID, webhook.CollaboratorEventRemoved)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.CollaboratorRemoved{IdentityID: identityID})
 	if err != nil {
 		return err
 	}
@@ -77,5 +76,5 @@ func (d *Backend) RemoveCollaborator(ctx context.Context, repo, identityID strin
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }

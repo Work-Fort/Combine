@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
@@ -30,15 +31,15 @@ func RegisterWebhookRoutes(r *mux.Router) {
 func contentTypeFromString(s string) int {
 	switch s {
 	case "form":
-		return int(webhook.ContentTypeForm)
+		return int(domain.WebhookContentTypeForm)
 	default:
-		return int(webhook.ContentTypeJSON)
+		return int(domain.WebhookContentTypeJSON)
 	}
 }
 
 func contentTypeToString(ct int) string {
-	switch webhook.ContentType(ct) {
-	case webhook.ContentTypeForm:
+	switch domain.WebhookContentType(ct) {
+	case domain.WebhookContentTypeForm:
 		return "form"
 	default:
 		return "json"
@@ -49,7 +50,7 @@ func webhookToProto(w *domain.Webhook, events []*domain.WebhookEvent) *combinev1
 	return &combinev1.RepoWebhook{
 		Id:          w.ID,
 		Url:         w.URL,
-		Events:      protoList(events, func(e *domain.WebhookEvent) string { return webhook.Event(e.Event).String() }),
+		Events:      protoList(events, func(e *domain.WebhookEvent) string { return domain.WebhookEventType(e.Event).String() }),
 		ContentType: contentTypeToString(w.ContentType),
 		Format:      w.Format,
 		Active:      w.Active,
@@ -63,7 +64,7 @@ func webhookToProto(w *domain.Webhook, events []*domain.WebhookEvent) *combinev1
 func checkWebhookURL(w http.ResponseWriter, r *http.Request, rawURL string) bool {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	err := webhook.ValidateWebhookURL(ctx, rawURL)
+	err := backend.FromContext(ctx).CheckWebhookURL(ctx, rawURL)
 	if err == nil {
 		return true
 	}
@@ -74,6 +75,14 @@ func checkWebhookURL(w http.ResponseWriter, r *http.Request, rawURL string) bool
 	}
 	writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 	return false
+}
+
+// sendEvent tells the webhooks of repo what by did. The answer to by is already
+// written, so nobody hears of an error.
+func sendEvent(ctx context.Context, repo *domain.Repo, by *domain.Identity, e domain.RepoEvent) {
+	if be := backend.FromContext(ctx); be != nil {
+		be.SendEvent(ctx, repo, by, e) //nolint:errcheck
+	}
 }
 
 func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +113,7 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 
 	eventInts := make([]int, 0, len(req.Events))
 	for _, name := range req.Events {
-		ev, err := webhook.ParseEvent(name)
+		ev, err := domain.ParseWebhookEvent(name)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event: " + name})
 			return
@@ -117,7 +126,7 @@ func handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	if req.Format != nil {
 		format = *req.Format
 	}
-	if err := webhook.ValidateFormat(format, webhook.ContentType(ct)); err != nil { //nolint:gosec
+	if err := domain.ValidateWebhookFormat(format, domain.WebhookContentType(ct)); err != nil { //nolint:gosec
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -273,7 +282,7 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	if req.Format != nil {
 		format = *req.Format
 	}
-	if err := webhook.ValidateFormat(format, webhook.ContentType(ct)); err != nil { //nolint:gosec
+	if err := domain.ValidateWebhookFormat(format, domain.WebhookContentType(ct)); err != nil { //nolint:gosec
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -296,7 +305,7 @@ func handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	if newEvents != nil {
 		eventInts := make([]int, 0, len(newEvents))
 		for _, name := range newEvents {
-			ev, err := webhook.ParseEvent(name)
+			ev, err := domain.ParseWebhookEvent(name)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event: " + name})
 				return

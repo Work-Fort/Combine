@@ -10,19 +10,9 @@ var portExceptions = map[string]string{
 	"wi_a66d21de": `
 internal/app/appaccess/access.go internal/infra/auth Identity*2
 internal/app/appaccess/access.go internal/infra/policy CallerOf CapActForUser*2 ProjectOwner Provider*2 Teams*2
-internal/app/backend/backend.go internal/infra/task Manager NewManager
-internal/app/backend/backend.go internal/infra/webhook EventPayload Redelivery
-internal/app/backend/collab.go internal/infra/webhook CollaboratorEventAdded CollaboratorEventRemoved NewCollaboratorEvent*2 SendEvent*2
-internal/app/backend/hooks.go internal/infra/webhook NewBranchTagEvent NewPushEvent SendEvent*2
 internal/app/backend/merge_ceiling.go internal/infra/auth IdentityFromContext*2
 internal/app/backend/merge_ceiling.go internal/infra/policy ActiveFromContext
-internal/app/backend/pr_reconcile.go internal/config FromContext
-internal/app/backend/pr_reconcile.go internal/infra/webhook NewPullRequestMergedEvent SendEvent
-internal/app/backend/repo.go internal/infra/task ErrAlreadyStarted
-internal/app/backend/repo.go internal/infra/webhook NewRepositoryEvent*3 RepositoryEventActionDelete RepositoryEventActionRename RepositoryEventActionVisibilityChange SendEvent*3
 internal/app/backend/upstream_poller_health.go internal/infra/health Result*6 SeverityOK*3 SeverityWarning
-internal/app/backend/webhook_redeliver.go internal/infra/webhook Redeliver Redelivery*5
-internal/app/backend/webhooks.go internal/infra/webhook ContentType*4 Delivery*6 Event*8 Hook*7 ValidateFormat*2 ValidateWebhookURL*2
 internal/app/delegation/audience.go internal/infra/auth Identity
 internal/app/delegation/audience.go internal/infra/policy AudienceCount*4 RepoAudience
 internal/app/delegation/audience.go internal/infra/principal People
@@ -80,7 +70,6 @@ internal/infra/httpapi/api_forge.go internal/infra/auth IdentityFromContext*2
 internal/infra/httpapi/api_forge.go internal/infra/policy ActiveFromContext*2 CallerOf CapRepoForgeAdmin*3 ScopeAllows
 internal/infra/httpapi/api_forge_ci.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_forge_pr.go internal/infra/auth IdentityFromContext
-internal/infra/httpapi/api_issues.go internal/infra/webhook NewIssueClosedEvent NewIssueCommentEvent NewIssueOpenedEvent NewIssueStatusChangedEvent SendEvent*4
 internal/infra/httpapi/api_keys.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_policy.go internal/infra/auth Identity*2 IdentityFromContext NameForeign
 internal/infra/httpapi/api_policy.go internal/infra/policy AnySuperAdmin CallerOf*3 CanonicalSource CapPolicyAdmin*6 CapPolicyOnboard*2 CapPolicyRead CheckBundles CheckDelegated CheckDelegatedBranches CheckNote CheckSuperAdmins CheckTeams CheckWildcards DiffSuperAdmins ErrInvalidBundles ErrInvalidSuperAdmins ErrInvalidTeams ErrInvalidWildcard ErrProtected ErrSuperAdminRequired Grant*2 KnownCapabilities Parse*4 Policy*16 Provider ProviderFromContext RepoBranches*4 Rule*5 SaveSource Snapshot SourceDatabase TeamState TeamsActive
@@ -91,10 +80,8 @@ internal/infra/httpapi/api_policy_shared.go internal/infra/policy CapPolicyAdmin
 internal/infra/httpapi/api_policy_shared_save.go internal/infra/policy CapPolicyAdmin CheckNote*2 Draft*3 ErrInvalidBundles ErrInvalidSuperAdmins ErrInvalidTeams ErrProtected ErrScopedBundle ErrSuperAdminRequired NewDraft*2
 internal/infra/httpapi/api_provisioning.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_pulls.go internal/infra/git ParseClosingKeywords
-internal/infra/httpapi/api_pulls.go internal/infra/webhook NewIssueClosedEvent NewPullRequestClosedEvent NewPullRequestMergedEvent NewPullRequestOpenedEvent SendEvent*4
 internal/infra/httpapi/api_repos.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_repos.go internal/infra/policy ActiveFromContext CapRepoForgeAdmin ScopeAllows
-internal/infra/httpapi/api_reviews.go internal/infra/webhook NewPullRequestReviewEvent SendEvent
 internal/infra/httpapi/api_settings.go internal/infra/auth Identity*4 IdentityFromContext
 internal/infra/httpapi/api_settings.go internal/infra/policy CapPolicyAdmin*2 ProviderFromContext
 internal/infra/httpapi/api_tokens.go internal/infra/auth GenerateAPIKey IdentityFromContext
@@ -102,7 +89,7 @@ internal/infra/httpapi/api_tokens.go internal/infra/policy ScopesExceed
 internal/infra/httpapi/api_user.go internal/infra/auth IdentityFromContext
 internal/infra/httpapi/api_user.go internal/infra/policy CallerOf CapPolicyAdmin ProviderFromContext Snapshot
 internal/infra/httpapi/api_webhook_redeliver.go internal/infra/webhook ErrInternalScheme ErrPrivateIP
-internal/infra/httpapi/api_webhooks.go internal/infra/webhook ContentType*3 ContentTypeForm*2 ContentTypeJSON ErrInvalidURL Event ParseEvent*2 ValidateFormat*2 ValidateWebhookURL
+internal/infra/httpapi/api_webhooks.go internal/infra/webhook ErrInvalidURL
 internal/infra/httpapi/auth.go internal/config FromContext KeyPair
 internal/infra/httpapi/auth.go internal/infra/auth Identity*19 IsAPIKey*2 NameVouched
 internal/infra/httpapi/auth.go internal/infra/gitutil LFSClaims*3
@@ -164,13 +151,6 @@ internal/infra/ssh/ssh.go internal/config Config FromContext IsDebug
 internal/infra/ssh/ssh.go internal/infra/policy ProviderFromContext
 internal/infra/ssh/ssh.go os ReadFile Stat*3
 internal/infra/stats/stats.go internal/config Config FromContext
-internal/infra/webhook/branch_tag.go internal/config FromContext
-internal/infra/webhook/issue.go internal/config FromContext
-internal/infra/webhook/pull_request.go internal/config FromContext
-internal/infra/webhook/push.go internal/config FromContext
-internal/infra/webhook/repository.go internal/config FromContext
-internal/infra/webhook/validator.go internal/config FromContext
-internal/infra/webhook/webhook.go internal/config FromContext*2
 internal/infra/webhook/webhook.go internal/infra/auth ClientTLSConfig
 internal/infra/webhook/webhook.go internal/infra/git Open Repository
 `,

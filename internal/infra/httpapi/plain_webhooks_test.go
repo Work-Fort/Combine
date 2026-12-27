@@ -12,7 +12,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // The answers of api_webhooks.go and api_webhook_redeliver.go before they had
@@ -32,7 +31,7 @@ type webhookResponse struct {
 func webhookToResponse(w *domain.Webhook, events []*domain.WebhookEvent) webhookResponse {
 	evStrs := make([]string, 0, len(events))
 	for _, e := range events {
-		evStrs = append(evStrs, webhook.Event(e.Event).String())
+		evStrs = append(evStrs, domain.WebhookEventType(e.Event).String())
 	}
 	return webhookResponse{
 		ID:          w.ID,
@@ -62,7 +61,7 @@ type bulkRedeliveryResponse struct {
 }
 
 func TestWebhookAnswersStayPlain(t *testing.T) {
-	for _, events := range [][]*domain.WebhookEvent{nil, {{Event: int(webhook.EventPush)}}} {
+	for _, events := range [][]*domain.WebhookEvent{nil, {{Event: int(domain.WebhookEventPush)}}} {
 		samePlainFor(t, func(w *domain.Webhook) webhookResponse { return webhookToResponse(w, events) },
 			func(w *domain.Webhook) *combinev1.RepoWebhook { return webhookToProto(w, events) }, &domain.Webhook{})
 	}

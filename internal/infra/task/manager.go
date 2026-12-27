@@ -5,15 +5,12 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-var (
-	// ErrNotFound is returned when a process is not found.
-	ErrNotFound = errors.New("task not found")
-
-	// ErrAlreadyStarted is returned when a process is already started.
-	ErrAlreadyStarted = errors.New("task already started")
-)
+// ErrNotFound is returned when a process is not found.
+var ErrNotFound = errors.New("task not found")
 
 // Task is a task that can be started and stopped.
 type Task struct {
@@ -30,6 +27,8 @@ type Manager struct {
 	m   sync.Map
 	ctx context.Context
 }
+
+var _ domain.Tasks = (*Manager)(nil)
 
 // NewManager returns a new task manager.
 func NewManager(ctx context.Context) *Manager {

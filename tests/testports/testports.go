@@ -3,6 +3,7 @@
 package testports
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -12,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/internal/infra/task"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
@@ -52,6 +54,12 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 	}
 	if p.Tokens == nil {
 		p.Tokens = tokenfile.Reader{}
+	}
+	if p.Webhooks == nil {
+		p.Webhooks = webhooks{}
+	}
+	if p.Tasks == nil {
+		p.Tasks = task.NewManager(context.Background())
 	}
 	return p
 }

@@ -29,7 +29,7 @@ var (
 	fxClosed  = fxUpdated.Add(time.Hour)
 )
 
-func fxCommon(ev Event) Common {
+func fxCommon(ev domain.WebhookEventType) Common {
 	return Common{
 		EventType: ev,
 		Repository: Repository{
@@ -93,8 +93,8 @@ func fxIssue() IssuePayload {
 
 type contractCase struct {
 	name    string
-	legacy  EventPayload
-	event   Event
+	legacy  domain.WebhookMessage
+	event   domain.WebhookEventType
 	typ     string // expected Standard Webhooks type
 	payload proto.Message
 	newDst  func() proto.Message
@@ -121,7 +121,7 @@ func withRenames(extra map[string]string) map[string]string {
 func contractCases(t *testing.T) []contractCase {
 	t.Helper()
 	push := PushEvent{
-		Common: fxCommon(EventPush),
+		Common: fxCommon(domain.WebhookEventPush),
 		Ref:    "refs/heads/master",
 		Before: "1111111111111111111111111111111111111111",
 		After:  "2222222222222222222222222222222222222222",
@@ -135,41 +135,41 @@ func contractCases(t *testing.T) []contractCase {
 		}},
 	}
 	created := BranchTagEvent{
-		Common:  fxCommon(EventBranchTagCreate),
+		Common:  fxCommon(domain.WebhookEventBranchTagCreate),
 		Ref:     "refs/tags/v0.2.0",
 		Before:  "0000000000000000000000000000000000000000",
 		After:   "2222222222222222222222222222222222222222",
 		Created: true,
 	}
 	deleted := BranchTagEvent{
-		Common:  fxCommon(EventBranchTagDelete),
+		Common:  fxCommon(domain.WebhookEventBranchTagDelete),
 		Ref:     "refs/heads/feat/proto",
 		Before:  "2222222222222222222222222222222222222222",
 		After:   "0000000000000000000000000000000000000000",
 		Deleted: true,
 	}
-	prOpened := PullRequestOpenedEvent{Common: fxCommon(EventPullRequestOpened), Sender: fxSender(), PullRequest: fxPR()}
-	prClosed := PullRequestClosedEvent{Common: fxCommon(EventPullRequestClosed), Sender: fxSender(), PullRequest: fxPR()}
-	prMerged := PullRequestMergedEvent{Common: fxCommon(EventPullRequestMerged), Sender: fxSender(), PullRequest: fxPR()}
+	prOpened := PullRequestOpenedEvent{Common: fxCommon(domain.WebhookEventPullRequestOpened), Sender: fxSender(), PullRequest: fxPR()}
+	prClosed := PullRequestClosedEvent{Common: fxCommon(domain.WebhookEventPullRequestClosed), Sender: fxSender(), PullRequest: fxPR()}
+	prMerged := PullRequestMergedEvent{Common: fxCommon(domain.WebhookEventPullRequestMerged), Sender: fxSender(), PullRequest: fxPR()}
 	review := PullRequestReviewEvent{
-		Common:      fxCommon(EventPullRequestReview),
+		Common:      fxCommon(domain.WebhookEventPullRequestReview),
 		Sender:      fxSender(),
 		PullRequest: fxPR(),
 		Review:      ReviewPayload{ID: 99, Author: User{Username: "alice"}, State: string(domain.ReviewStateApproved), Body: "LGTM", Comments: 3},
 	}
-	issueOpened := IssueOpenedEvent{Common: fxCommon(EventIssueOpened), Sender: fxSender(), Issue: fxIssue()}
-	issueStatus := IssueStatusChangedEvent{Common: fxCommon(EventIssueStatusChanged), Sender: fxSender(), Issue: fxIssue(), OldStatus: "open", NewStatus: "in_progress"}
-	issueClosed := IssueClosedEvent{Common: fxCommon(EventIssueClosed), Sender: fxSender(), Issue: fxIssue(), Resolution: "fixed"}
+	issueOpened := IssueOpenedEvent{Common: fxCommon(domain.WebhookEventIssueOpened), Sender: fxSender(), Issue: fxIssue()}
+	issueStatus := IssueStatusChangedEvent{Common: fxCommon(domain.WebhookEventIssueStatusChanged), Sender: fxSender(), Issue: fxIssue(), OldStatus: "open", NewStatus: "in_progress"}
+	issueClosed := IssueClosedEvent{Common: fxCommon(domain.WebhookEventIssueClosed), Sender: fxSender(), Issue: fxIssue(), Resolution: "fixed"}
 	issueComment := IssueCommentEvent{
-		Common:  fxCommon(EventIssueComment),
+		Common:  fxCommon(domain.WebhookEventIssueComment),
 		Sender:  fxSender(),
 		Issue:   fxIssue(),
 		Comment: CommentPayload{ID: 123, Body: "+1", Author: User{Username: "alice"}, CreatedAt: fxUpdated},
 	}
-	repoRenamed := RepositoryEvent{Common: fxCommon(EventRepository), Action: RepositoryEventActionRename}
-	repoVisibility := RepositoryEvent{Common: fxCommon(EventRepositoryVisibilityChange), Action: RepositoryEventActionVisibilityChange}
+	repoRenamed := RepositoryEvent{Common: fxCommon(domain.WebhookEventRepository), Action: RepositoryEventActionRename}
+	repoVisibility := RepositoryEvent{Common: fxCommon(domain.WebhookEventRepositoryVisibilityChange), Action: RepositoryEventActionVisibilityChange}
 	collab := CollaboratorEvent{
-		Common:       fxCommon(EventCollaborator),
+		Common:       fxCommon(domain.WebhookEventCollaborator),
 		Action:       CollaboratorEventAdded,
 		AccessLevel:  domain.ReadWriteAccess,
 		Collaborator: User{ID: 8, Username: "dave"},
@@ -183,7 +183,7 @@ func contractCases(t *testing.T) []contractCase {
 	newIssue := func() proto.Message { return &combinev1.IssueEvent{} }
 	newRepo := func() proto.Message { return &combinev1.RepositoryEvent{} }
 
-	toProto := func(p EventPayload) proto.Message {
+	toProto := func(p domain.WebhookMessage) proto.Message {
 		t.Helper()
 		_, msg, err := eventToProto(p)
 		if err != nil {
@@ -193,20 +193,20 @@ func contractCases(t *testing.T) []contractCase {
 	}
 
 	return []contractCase{
-		{"push", push, EventPush, "repo.pushed", toProto(push), newRepoPushed, pushRenames},
-		{"branch_tag_create", created, EventBranchTagCreate, "repo.ref.created", toProto(created), newRefChanged, refRenames},
-		{"branch_tag_delete", deleted, EventBranchTagDelete, "repo.ref.deleted", toProto(deleted), newRefChanged, refRenames},
-		{"pull_request_opened", prOpened, EventPullRequestOpened, "pull_request.opened", toProto(prOpened), newPR, commonRenames},
-		{"pull_request_closed", prClosed, EventPullRequestClosed, "pull_request.closed", toProto(prClosed), newPR, commonRenames},
-		{"pull_request_merged", prMerged, EventPullRequestMerged, "pull_request.merged", toProto(prMerged), newPR, commonRenames},
-		{"pull_request_review", review, EventPullRequestReview, "pull_request.review.submitted", toProto(review), func() proto.Message { return &combinev1.PullRequestReviewEvent{} }, commonRenames},
-		{"issue_opened", issueOpened, EventIssueOpened, "issue.opened", toProto(issueOpened), newIssue, commonRenames},
-		{"issue_status_changed", issueStatus, EventIssueStatusChanged, "issue.status_changed", toProto(issueStatus), newIssue, commonRenames},
-		{"issue_closed", issueClosed, EventIssueClosed, "issue.closed", toProto(issueClosed), newIssue, commonRenames},
-		{"issue_comment", issueComment, EventIssueComment, "issue.commented", toProto(issueComment), newIssue, commonRenames},
-		{"repository_renamed", repoRenamed, EventRepository, "repo.renamed", toProto(repoRenamed), newRepo, commonRenames},
-		{"repository_visibility_change", repoVisibility, EventRepositoryVisibilityChange, "repo.visibility_changed", toProto(repoVisibility), newRepo, commonRenames},
-		{"collaborator", collab, EventCollaborator, "repo.collaborator.added", toProto(collab), func() proto.Message { return &combinev1.CollaboratorEvent{} }, commonRenames},
+		{"push", push, domain.WebhookEventPush, "repo.pushed", toProto(push), newRepoPushed, pushRenames},
+		{"branch_tag_create", created, domain.WebhookEventBranchTagCreate, "repo.ref.created", toProto(created), newRefChanged, refRenames},
+		{"branch_tag_delete", deleted, domain.WebhookEventBranchTagDelete, "repo.ref.deleted", toProto(deleted), newRefChanged, refRenames},
+		{"pull_request_opened", prOpened, domain.WebhookEventPullRequestOpened, "pull_request.opened", toProto(prOpened), newPR, commonRenames},
+		{"pull_request_closed", prClosed, domain.WebhookEventPullRequestClosed, "pull_request.closed", toProto(prClosed), newPR, commonRenames},
+		{"pull_request_merged", prMerged, domain.WebhookEventPullRequestMerged, "pull_request.merged", toProto(prMerged), newPR, commonRenames},
+		{"pull_request_review", review, domain.WebhookEventPullRequestReview, "pull_request.review.submitted", toProto(review), func() proto.Message { return &combinev1.PullRequestReviewEvent{} }, commonRenames},
+		{"issue_opened", issueOpened, domain.WebhookEventIssueOpened, "issue.opened", toProto(issueOpened), newIssue, commonRenames},
+		{"issue_status_changed", issueStatus, domain.WebhookEventIssueStatusChanged, "issue.status_changed", toProto(issueStatus), newIssue, commonRenames},
+		{"issue_closed", issueClosed, domain.WebhookEventIssueClosed, "issue.closed", toProto(issueClosed), newIssue, commonRenames},
+		{"issue_comment", issueComment, domain.WebhookEventIssueComment, "issue.commented", toProto(issueComment), newIssue, commonRenames},
+		{"repository_renamed", repoRenamed, domain.WebhookEventRepository, "repo.renamed", toProto(repoRenamed), newRepo, commonRenames},
+		{"repository_visibility_change", repoVisibility, domain.WebhookEventRepositoryVisibilityChange, "repo.visibility_changed", toProto(repoVisibility), newRepo, commonRenames},
+		{"collaborator", collab, domain.WebhookEventCollaborator, "repo.collaborator.added", toProto(collab), func() proto.Message { return &combinev1.CollaboratorEvent{} }, commonRenames},
 	}
 }
 
@@ -244,13 +244,13 @@ func flattenKeys(t *testing.T, raw []byte) map[string]bool {
 // Every 14 legacy repo webhook payloads maps onto one of the 7 combinev1
 // Standard Webhooks payloads; this covers all of them.
 func TestWebhookProto_CoversAllLegacyEvents(t *testing.T) {
-	seen := map[Event]bool{}
+	seen := map[domain.WebhookEventType]bool{}
 	payloads := map[string]bool{}
 	for _, tc := range contractCases(t) {
 		seen[tc.event] = true
 		payloads[string(tc.payload.ProtoReflect().Descriptor().FullName())] = true
 	}
-	for _, ev := range Events() {
+	for _, ev := range domain.WebhookEvents() {
 		if !seen[ev] {
 			t.Errorf("legacy event %q has no contract test case", ev)
 		}
@@ -349,7 +349,7 @@ func TestWebhookProto_StandardWebhookRoundTrip(t *testing.T) {
 // (string event name, integer IDs and numbers).
 func TestWebhookProto_LegacyWireUnchanged(t *testing.T) {
 	ev := PullRequestReviewEvent{
-		Common:      fxCommon(EventPullRequestReview),
+		Common:      fxCommon(domain.WebhookEventPullRequestReview),
 		Sender:      fxSender(),
 		PullRequest: fxPR(),
 		Review:      ReviewPayload{ID: 99, State: "approved", Comments: 3},
@@ -383,23 +383,23 @@ type unknownPayload struct{ Common }
 func TestWebhookProto_UnknownEventsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		payload      EventPayload
+		payload      domain.WebhookMessage
 		invalidEvent bool
 	}{
 		{"nil payload", nil, true},
-		{"unknown payload type", unknownPayload{fxCommon(EventPush)}, true},
-		{"unknown event", PushEvent{Common: fxCommon(Event(99))}, true},
-		{"unknown repository action", RepositoryEvent{Common: fxCommon(EventRepository), Action: "archive"}, false},
-		{"unknown collaborator action", CollaboratorEvent{Common: fxCommon(EventCollaborator), Action: "promoted"}, false},
-		{"unknown access level", CollaboratorEvent{Common: fxCommon(EventCollaborator), Action: CollaboratorEventAdded, AccessLevel: 99}, false},
+		{"unknown payload type", unknownPayload{fxCommon(domain.WebhookEventPush)}, true},
+		{"unknown event", PushEvent{Common: fxCommon(domain.WebhookEventType(99))}, true},
+		{"unknown repository action", RepositoryEvent{Common: fxCommon(domain.WebhookEventRepository), Action: "archive"}, false},
+		{"unknown collaborator action", CollaboratorEvent{Common: fxCommon(domain.WebhookEventCollaborator), Action: "promoted"}, false},
+		{"unknown access level", CollaboratorEvent{Common: fxCommon(domain.WebhookEventCollaborator), Action: CollaboratorEventAdded, AccessLevel: 99}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := MarshalStandardWebhook(tc.payload, fxUpdated)
 			if err == nil {
 				t.Fatalf("got body %s, want an error", raw)
 			}
-			if tc.invalidEvent && !errors.Is(err, ErrInvalidEvent) {
-				t.Errorf("err = %v, want ErrInvalidEvent", err)
+			if tc.invalidEvent && !errors.Is(err, domain.ErrInvalidWebhookEvent) {
+				t.Errorf("err = %v, want domain.ErrInvalidWebhookEvent", err)
 			}
 		})
 	}

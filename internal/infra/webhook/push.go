@@ -6,7 +6,6 @@ import (
 
 	gitm "github.com/aymanbagabas/git-module"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -24,9 +23,9 @@ type PushEvent struct {
 	Commits []Commit `json:"commits" url:"commits"`
 }
 
-// NewPushEvent sends a push event.
-func NewPushEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, ref, before, after string) (PushEvent, error) {
-	event := EventPush
+// newPushEvent sends a push event.
+func (h Webhooks) newPushEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, ref, before, after string) (PushEvent, error) {
+	event := domain.WebhookEventPush
 
 	payload := PushEvent{
 		Ref:    ref,
@@ -52,14 +51,12 @@ func NewPushEvent(ctx context.Context, identity *domain.Identity, repo *domain.R
 		}
 	}
 
-	cfg := config.FromContext(ctx)
-	payload.Repository.HTTPURL = repoURL(cfg.HTTP.PublicURL, repo.Name)
-	payload.Repository.SSHURL = repoURL(cfg.SSH.PublicURL, repo.Name)
+	payload.Repository.HTTPURL = repoURL(h.HTTPURL, repo.Name)
+	payload.Repository.SSHURL = repoURL(h.SSHURL, repo.Name)
 
 	// Find repo owner.
 	if repo.IdentityID != nil {
-		datastore := domain.StoreFromContext(ctx)
-		owner, err := datastore.GetIdentityByID(ctx, *repo.IdentityID)
+		owner, err := h.Store.GetIdentityByID(ctx, *repo.IdentityID)
 		if err != nil {
 			return PushEvent{}, err
 		}
@@ -67,12 +64,12 @@ func NewPushEvent(ctx context.Context, identity *domain.Identity, repo *domain.R
 	}
 
 	// Find commits.
-	r, err := openRepoFromContext(ctx, repo.Name)
+	r, err := h.openRepo(repo.Name)
 	if err != nil {
 		return PushEvent{}, err
 	}
 
-	payload.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
+	payload.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 
 	rev := after
 	if !domain.IsZeroHash(before) {
