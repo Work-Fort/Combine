@@ -233,7 +233,7 @@ func newPRsUpdateCmd(opts *cliOptions) *cobra.Command {
 }
 
 func newPRsMergeCmd(opts *cliOptions) *cobra.Command {
-	var method, message string
+	var method, message, headSHA string
 
 	mergeCmd := &cobra.Command{
 		Use:   "merge <repo> <number>",
@@ -255,6 +255,9 @@ func newPRsMergeCmd(opts *cliOptions) *cobra.Command {
 			if message != "" {
 				payload["message"] = message
 			}
+			if headSHA != "" {
+				payload["expected_head_sha"] = headSHA
+			}
 
 			client, err := opts.client()
 			if err != nil {
@@ -275,6 +278,7 @@ func newPRsMergeCmd(opts *cliOptions) *cobra.Command {
 	}
 	mergeCmd.Flags().StringVar(&method, "method", "merge", "Merge method (merge, squash, rebase)")
 	mergeCmd.Flags().StringVar(&message, "message", "", "Optional merge commit message")
+	mergeCmd.Flags().StringVar(&headSHA, "head-sha", "", "Full commit SHA the source branch must be at (required if only people may merge)")
 	return mergeCmd
 }
 

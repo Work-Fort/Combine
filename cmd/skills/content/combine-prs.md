@@ -28,6 +28,8 @@ description: Pull request workflow, diff/file inspection, inline reviews, and at
      ```sh
      combine prs merge org/repo 42 --method merge
      ```
+   - `403 merge_policy_denied`: the repository lets only a person (or nobody) merge. No right passes this, so don't retry: ask a person to merge.
+   - `--head-sha <full-sha>` merges only if the source branch is still there; otherwise `409 head_sha_mismatch`.
 
 # Upstream (GitHub) Pull Requests
 
@@ -55,6 +57,7 @@ needs `pr:merge`, on the pull request's target branch.
    ```
    - `409 head_sha_mismatch` (with the actual `head_sha`): the PR moved, or was merged at another head. Re-review.
    - `409 not_mergeable`: draft, closed, conflicts, failing checks or branch protection.
+   - `403 merge_policy_denied`: only a person, or only the upstream's maintainers, may merge. Don't retry.
    - `400 merge_method_not_allowed`: pick a method the repository allows (default: first of merge, squash, rebase).
    - `424 forge_access_denied`: the upstream token lacks `pull_requests:write` (or `contents:write` to delete branches).
    - Retrying a merge that went through returns `already_merged: true`. Auto-sync repositories sync the base branch right after (`base_synced`).

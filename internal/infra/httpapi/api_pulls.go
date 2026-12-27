@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -308,6 +309,23 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := be.CheckMerge(ctx, repoName, pr.TargetBranch); err != nil {
+		writeMergeError(w, err)
+		return
+	}
+	if req.ExpectedHeadSha == nil && repo.MergeCeiling == domain.MergeCeilingHuman {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "expected_head_sha is required by the merge policy of this repository",
+			"code":  "invalid_request",
+		})
+		return
+	}
+	headSHA := req.GetExpectedHeadSha()
+	if req.ExpectedHeadSha != nil && !isCommitSHA(headSHA) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expected_head_sha must be a full commit SHA", "code": "invalid_request"})
+		return
+	}
+
 	if !repo.AllowsMergeMethod(method) {
 		// Mirrors GitHub, which answers 405 for a merge method the repository
 		// settings disallow.
@@ -348,9 +366,8 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 	premerge := *pr
 	be.CapturePullRequestCommits(ctx, repoName, &premerge)
 
-	if _, err := be.MergePullRequest(ctx, repoName, pr.SourceBranch, pr.TargetBranch, method, message); err != nil {
-		status, msg := mergePullRequestError(err)
-		writeJSON(w, status, map[string]string{"error": msg})
+	if _, err := be.MergePullRequest(ctx, repoName, pr.SourceBranch, pr.TargetBranch, headSHA, method, message); err != nil {
+		writeMergeError(w, err)
 		return
 	}
 
@@ -373,6 +390,30 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 		webhook.SendEvent(ctx, wh) //nolint:errcheck
 	}
 }
+
+// writeMergeError answers a merge that was refused or failed.
+func writeMergeError(w http.ResponseWriter, err error) {
+	var moved *gitpkg.HeadMovedError
+	switch {
+	case errors.Is(err, domain.ErrMergeCeiling):
+		writeMergeCeilingError(w, err)
+	case errors.As(err, &moved):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": moved.Error(), "code": "head_sha_mismatch", "head_sha": moved.Actual})
+	default:
+		status, msg := mergePullRequestError(err)
+		writeJSON(w, status, map[string]string{"error": msg})
+	}
+}
+
+// writeMergeCeilingError answers a change that the merge ceiling refuses, on the
+// routes whose refusals are an ApiError.
+func writeMergeCeilingError(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": "merge_policy_denied"})
+}
+
+var fullSHA = regexp.MustCompile(`^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
+
+func isCommitSHA(s string) bool { return fullSHA.MatchString(s) }
 
 func mergePullRequestError(err error) (int, string) {
 	if errors.Is(err, gitpkg.ErrRefConflict) {

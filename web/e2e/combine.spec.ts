@@ -325,7 +325,7 @@ test('PR merge flow and commits tab', async ({ page }) => {
   await page.locator('void-button', { hasText: 'Merge pull request' }).click();
   await page.locator('void-button', { hasText: 'Confirm squash' }).click();
   await expect(page.locator('.cmb-pr-header void-badge', { hasText: 'merged' })).toBeVisible();
-  expect(state.merged).toEqual([{ merge_method: 'squash' }]);
+  expect(state.merged).toEqual([{ merge_method: 'squash', expected_head_sha: state.pr.head_sha }]);
   await expect(page.locator('void-button', { hasText: 'Merge pull request' })).toHaveCount(0);
 });
 

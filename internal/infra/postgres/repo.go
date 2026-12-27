@@ -13,7 +13,7 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 	var r domain.Repo
 	var identityID sql.NullString
 	var branchesJSON, tagsJSON string
-	var lastSyncAt sql.NullTime
+	var lastSyncAt, ceilingAt sql.NullTime
 	if err := row.Scan(
 		&r.ID,
 		&r.Name,
@@ -37,6 +37,9 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 		&r.AllowMergeCommit,
 		&r.AllowRebaseMerge,
 		&r.UpstreamAllowTrunkForcePush,
+		&r.MergeCeiling,
+		&r.MergeCeilingRevision,
+		&ceilingAt,
 		&r.CreatedAt,
 		&r.UpdatedAt,
 	); err != nil {
@@ -49,6 +52,10 @@ func scanRepo(row interface{ Scan(dest ...any) error }) (*domain.Repo, error) {
 	if lastSyncAt.Valid {
 		t := lastSyncAt.Time
 		r.UpstreamLastSyncAt = &t
+	}
+	if ceilingAt.Valid {
+		t := ceilingAt.Time
+		r.MergeCeilingUpdatedAt = &t
 	}
 	r.UpstreamPublicBranches = decodeJSONStringSlice(branchesJSON)
 	r.UpstreamPublicTags = decodeJSONStringSlice(tagsJSON)
@@ -90,7 +97,7 @@ func scanRepos(rows *sql.Rows) ([]*domain.Repo, error) {
 	return repos, rows.Err()
 }
 
-const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, created_at, updated_at`
+const repoColumns = `id, name, project_name, description, private, mirror, hidden, identity_id, upstream_url, upstream_public_branches, upstream_public_tags, upstream_sync_mode, upstream_allow_trunk_push, upstream_last_sync_at, upstream_last_sync_status, upstream_last_sync_error, upstream_events, upstream_release_workflow, allow_squash_merge, allow_merge_commit, allow_rebase_merge, upstream_allow_trunk_force_push, merge_ceiling, merge_ceiling_revision, merge_ceiling_updated_at, created_at, updated_at`
 
 func getRepoByName(ctx context.Context, q querier, name string) (*domain.Repo, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+repoColumns+` FROM repos WHERE name = $1`, name)
@@ -99,6 +106,32 @@ func getRepoByName(ctx context.Context, q querier, name string) (*domain.Repo, e
 		return nil, fmt.Errorf("%w: %q", domain.ErrRepoNotFound, name)
 	}
 	return r, err
+}
+
+func getRepoByID(ctx context.Context, q querier, id int64) (*domain.Repo, error) {
+	row := q.QueryRowContext(ctx, `SELECT `+repoColumns+` FROM repos WHERE id = $1`, id)
+	r, err := scanRepo(row)
+	if err == sql.ErrNoRows {
+		return nil, fmt.Errorf("%w: ID %d", domain.ErrRepoNotFound, id)
+	}
+	return r, err
+}
+
+func setMergeCeiling(ctx context.Context, q querier, c domain.MergeCeilingChange) error {
+	res, err := q.ExecContext(ctx,
+		`UPDATE repos SET merge_ceiling = $1, merge_ceiling_revision = merge_ceiling_revision + 1, merge_ceiling_updated_at = $2
+		 WHERE id = $3 AND merge_ceiling_revision = $4`,
+		c.Ceiling, c.At.UTC(), c.RepoID, c.ExpectedRevision)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	if _, err := getRepoByID(ctx, q, c.RepoID); err != nil {
+		return err
+	}
+	return domain.ErrMergeCeilingStale
 }
 
 func listRepos(ctx context.Context, q querier) ([]*domain.Repo, error) {
@@ -191,6 +224,14 @@ func (s *Store) GetRepoByName(ctx context.Context, name string) (*domain.Repo, e
 	return getRepoByName(ctx, s.q(), name)
 }
 
+func (s *Store) GetRepoByID(ctx context.Context, id int64) (*domain.Repo, error) {
+	return getRepoByID(ctx, s.q(), id)
+}
+
+func (s *Store) SetMergeCeiling(ctx context.Context, change domain.MergeCeilingChange) error {
+	return setMergeCeiling(ctx, s.q(), change)
+}
+
 func (s *Store) ListRepos(ctx context.Context) ([]*domain.Repo, error) {
 	return listRepos(ctx, s.q())
 }
@@ -215,6 +256,14 @@ func (s *Store) DeleteRepoByName(ctx context.Context, name string) error {
 
 func (ts *txStore) GetRepoByName(ctx context.Context, name string) (*domain.Repo, error) {
 	return getRepoByName(ctx, ts.q(), name)
+}
+
+func (ts *txStore) GetRepoByID(ctx context.Context, id int64) (*domain.Repo, error) {
+	return getRepoByID(ctx, ts.q(), id)
+}
+
+func (ts *txStore) SetMergeCeiling(ctx context.Context, change domain.MergeCeilingChange) error {
+	return setMergeCeiling(ctx, ts.q(), change)
 }
 
 func (ts *txStore) ListRepos(ctx context.Context) ([]*domain.Repo, error) {
