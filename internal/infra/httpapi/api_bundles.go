@@ -109,7 +109,9 @@ func checkBundlePolicy(w http.ResponseWriter, r *http.Request, capability, proje
 }
 
 func mayBundle(ctx context.Context, capability, projectID, appID string) bool {
-	return policy.ActiveFromContext(ctx) != nil && authorize(ctx, capability, policy.BundleTarget(projectID, appID), "")
+	return policy.ActiveFromContext(ctx) != nil && authorizeBy(ctx, capability, func(pol *policy.Policy, c policy.Caller) bool {
+		return pol.Allows(c, capability, policy.BundleTarget(projectID, appID), "")
+	})
 }
 
 // authorizeChannelRead checks the channel in the URL and that the caller may see

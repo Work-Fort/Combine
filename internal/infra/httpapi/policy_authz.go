@@ -7,10 +7,24 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
+// policyRepoName returns the name to check rights on for a repository name of a
+// request: the one the backend acts on. It returns false if cleaning the name
+// again changes it, because then the backend could act on another repository.
+func policyRepoName(repo string) (string, bool) {
+	clean := utils.SanitizeRepo(repo)
+	if clean == "" {
+		// No repository has such a name, and an empty one means no repository.
+		return repo, true
+	}
+	return clean, utils.SanitizeRepo(clean) == clean
+}
+
 func authorize(ctx context.Context, capability, repo, branch string) bool {
-	return authorizeBy(ctx, capability, func(pol *policy.Policy, c policy.Caller) bool {
+	repo, ok := policyRepoName(repo)
+	return ok && authorizeBy(ctx, capability, func(pol *policy.Policy, c policy.Caller) bool {
 		return pol.Allows(c, capability, repo, branch)
 	})
 }
@@ -18,7 +32,8 @@ func authorize(ctx context.Context, capability, repo, branch string) bool {
 // authorizeRef reports whether the caller may write to ref of repo, as
 // policy.Policy.AllowsRef decides it.
 func authorizeRef(ctx context.Context, repo, ref string) bool {
-	return authorizeBy(ctx, "repo:write", func(pol *policy.Policy, c policy.Caller) bool {
+	repo, ok := policyRepoName(repo)
+	return ok && authorizeBy(ctx, "repo:write", func(pol *policy.Policy, c policy.Caller) bool {
 		return pol.AllowsRef(c, repo, ref)
 	})
 }
