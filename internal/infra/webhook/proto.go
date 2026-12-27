@@ -21,7 +21,7 @@ import (
 // the matching workfort.combine.v1 message as data and at as the event time.
 // It returns an error for events the contract doesn't cover. Bytes that aren't
 // valid UTF-8 are replaced, as encoding/json does for the legacy payload.
-func MarshalStandardWebhook(payload EventPayload, at time.Time) ([]byte, error) {
+func MarshalStandardWebhook(payload domain.WebhookMessage, at time.Time) ([]byte, error) {
 	typ, msg, err := eventToProto(payload)
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func replaceInvalidUTF8(m protoreflect.Message) {
 
 // eventToProto converts a legacy payload to its Standard Webhooks type and
 // workfort.combine.v1 message.
-func eventToProto(payload EventPayload) (string, proto.Message, error) {
+func eventToProto(payload domain.WebhookMessage) (string, proto.Message, error) {
 	var (
 		msg    proto.Message
 		action string // only for events whose type depends on the action
@@ -118,7 +118,7 @@ func eventToProto(payload EventPayload) (string, proto.Message, error) {
 		}
 		action, msg = p.Action, p
 	default:
-		return "", nil, fmt.Errorf("%w: no Standard Webhooks payload for %T", ErrInvalidEvent, payload)
+		return "", nil, fmt.Errorf("%w: no Standard Webhooks payload for %T", domain.ErrInvalidWebhookEvent, payload)
 	}
 
 	typ, err := standardWebhookType(payload.Event(), action)
@@ -130,36 +130,36 @@ func eventToProto(payload EventPayload) (string, proto.Message, error) {
 
 // standardWebhookType maps a legacy event (and, where the legacy event is
 // shared by several actions, its action) to the Standard Webhooks type.
-func standardWebhookType(ev Event, action string) (string, error) {
+func standardWebhookType(ev domain.WebhookEventType, action string) (string, error) {
 	switch ev {
-	case EventPush:
+	case domain.WebhookEventPush:
 		return "repo.pushed", nil
-	case EventBranchTagCreate:
+	case domain.WebhookEventBranchTagCreate:
 		return "repo.ref.created", nil
-	case EventBranchTagDelete:
+	case domain.WebhookEventBranchTagDelete:
 		return "repo.ref.deleted", nil
-	case EventCollaborator:
+	case domain.WebhookEventCollaborator:
 		return "repo.collaborator." + action, nil
-	case EventRepository, EventRepositoryVisibilityChange:
+	case domain.WebhookEventRepository, domain.WebhookEventRepositoryVisibilityChange:
 		return "repo." + action, nil
-	case EventIssueOpened:
+	case domain.WebhookEventIssueOpened:
 		return "issue.opened", nil
-	case EventIssueStatusChanged:
+	case domain.WebhookEventIssueStatusChanged:
 		return "issue.status_changed", nil
-	case EventIssueClosed:
+	case domain.WebhookEventIssueClosed:
 		return "issue.closed", nil
-	case EventIssueComment:
+	case domain.WebhookEventIssueComment:
 		return "issue.commented", nil
-	case EventPullRequestOpened:
+	case domain.WebhookEventPullRequestOpened:
 		return "pull_request.opened", nil
-	case EventPullRequestClosed:
+	case domain.WebhookEventPullRequestClosed:
 		return "pull_request.closed", nil
-	case EventPullRequestMerged:
+	case domain.WebhookEventPullRequestMerged:
 		return "pull_request.merged", nil
-	case EventPullRequestReview:
+	case domain.WebhookEventPullRequestReview:
 		return "pull_request.review.submitted", nil
 	}
-	return "", fmt.Errorf("%w: no Standard Webhooks type for event %d", ErrInvalidEvent, int(ev))
+	return "", fmt.Errorf("%w: no Standard Webhooks type for event %d", domain.ErrInvalidWebhookEvent, int(ev))
 }
 
 // ts returns nil for a time that isn't set or that Proto can't encode, such as

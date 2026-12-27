@@ -11,7 +11,6 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // RegisterIssueRoutes registers the issue REST API routes on the given router.
@@ -112,9 +111,7 @@ func handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 
 	writeProto(w, r, http.StatusCreated, issueToProto(ctx, store, &issue))
 
-	if wh, err := webhook.NewIssueOpenedEvent(ctx, identity, repo, &issue); err == nil {
-		webhook.SendEvent(ctx, wh) //nolint:errcheck
-	}
+	sendEvent(ctx, repo, identity, domain.IssueOpened{Issue: &issue})
 }
 
 func handleGetIssue(w http.ResponseWriter, r *http.Request) {
@@ -261,13 +258,9 @@ func handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, r, http.StatusOK, issueToProto(ctx, store, issue))
 
 	if req.Status != nil && domain.IssueStatus(*req.Status) != oldStatus {
-		if wh, err := webhook.NewIssueStatusChangedEvent(ctx, identity, repo, issue, string(oldStatus), *req.Status); err == nil {
-			webhook.SendEvent(ctx, wh) //nolint:errcheck
-		}
+		sendEvent(ctx, repo, identity, domain.IssueStatusChanged{Issue: issue, Old: string(oldStatus), New: *req.Status})
 		if issue.Status == domain.IssueStatusClosed {
-			if wh, err := webhook.NewIssueClosedEvent(ctx, identity, repo, issue, string(issue.Resolution)); err == nil {
-				webhook.SendEvent(ctx, wh) //nolint:errcheck
-			}
+			sendEvent(ctx, repo, identity, domain.IssueClosed{Issue: issue, Resolution: string(issue.Resolution)})
 		}
 	}
 }
@@ -352,7 +345,5 @@ func handleCreateComment(w http.ResponseWriter, r *http.Request) {
 
 	writeProto(w, r, http.StatusCreated, commentToProto(ctx, store, &comment))
 
-	if wh, err := webhook.NewIssueCommentEvent(ctx, identity, repo, issue, &comment); err == nil {
-		webhook.SendEvent(ctx, wh) //nolint:errcheck
-	}
+	sendEvent(ctx, repo, identity, domain.IssueCommented{Issue: issue, Comment: &comment})
 }

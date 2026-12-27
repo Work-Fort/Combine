@@ -14,7 +14,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -397,7 +396,7 @@ func isRepoAdminCaller(ctx context.Context, be *backend.Backend, repoName string
 	if policy.ActiveFromContext(ctx) != nil {
 		return authorize(ctx, "repo:admin", repoName, "")
 	}
-	if authID, ok := auth.IdentityFromContext(ctx); ok && !policy.ScopeAllows(authID.Scopes, "repo:admin") {
+	if authID, ok := domain.CallerFromContext(ctx); ok && !policy.ScopeAllows(authID.Scopes, "repo:admin") {
 		return false
 	}
 	id := domain.IdentityFromContext(ctx)

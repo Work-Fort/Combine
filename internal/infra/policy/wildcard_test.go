@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
 // vouched is an agent whose issuer assigned it a username.
-func vouched(sub, username string) auth.Identity {
-	return auth.Identity{Subject: sub, Username: username, AuthMethod: "oidc", Type: "agent", NameTrust: auth.NameVouched}
+func vouched(sub, username string) domain.Caller {
+	return domain.Caller{Subject: sub, Username: username, AuthMethod: "oidc", Type: "agent", NameTrust: domain.NameVouched}
 }
 
 func TestWildcardGrants(t *testing.T) {
@@ -31,7 +31,7 @@ func TestWildcardGrants(t *testing.T) {
 	}`).WithTeams(teamsAged(0, team("eng-1", agent("member"))))
 
 	for name, c := range map[string]struct {
-		id   auth.Identity
+		id   domain.Caller
 		repo string
 		want bool
 	}{

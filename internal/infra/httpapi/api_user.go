@@ -7,7 +7,7 @@ import (
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/gorilla/mux"
 
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -19,7 +19,7 @@ func RegisterUserRoutes(r *mux.Router) {
 
 func handleCurrentUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	id, ok := auth.IdentityFromContext(ctx)
+	id, ok := domain.CallerFromContext(ctx)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return

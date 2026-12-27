@@ -15,7 +15,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 const maxVisibilityBody = 16 << 10
@@ -81,7 +80,7 @@ func handleSetBundleVisibility(w http.ResponseWriter, r *http.Request) {
 		writeBundleError(w, r, err)
 		return
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller, _ := domain.CallerFromContext(r.Context())
 	access := appaccess.FromContext(r.Context())
 	user, err := access.User(r.Context(), caller, "")
 	if err != nil || !access.Projects(r.Context(), user).Has(channel.ProjectID) {

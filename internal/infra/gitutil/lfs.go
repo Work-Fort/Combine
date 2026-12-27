@@ -17,7 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -246,7 +245,7 @@ func LockRefusal(ctx context.Context, repo, ref string) string {
 	if pol == nil {
 		return ""
 	}
-	if authID, ok := auth.IdentityFromContext(ctx); ok && pol.AllowsRef(policy.CallerOf(authID), repo, ref) {
+	if authID, ok := domain.CallerFromContext(ctx); ok && pol.AllowsRef(policy.CallerOf(authID), repo, ref) {
 		return ""
 	}
 	if ref == "" {

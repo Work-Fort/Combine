@@ -16,7 +16,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -38,7 +37,7 @@ func authorizeForgeAdmin(ctx context.Context, repo string) bool {
 	if policy.ActiveFromContext(ctx) != nil {
 		return authorize(ctx, policy.CapRepoForgeAdmin, repo, "")
 	}
-	if authID, ok := auth.IdentityFromContext(ctx); ok && !policy.ScopeAllows(authID.Scopes, policy.CapRepoForgeAdmin) {
+	if authID, ok := domain.CallerFromContext(ctx); ok && !policy.ScopeAllows(authID.Scopes, policy.CapRepoForgeAdmin) {
 		return false
 	}
 	id := domain.IdentityFromContext(ctx)
@@ -156,7 +155,7 @@ func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
 		Action:       r.Method + " " + r.URL.Path,
 		AllowLockout: req.AllowLockout,
 	}
-	if id, ok := auth.IdentityFromContext(ctx); ok {
+	if id, ok := domain.CallerFromContext(ctx); ok {
 		change.CreatedBy, change.ActorID, change.AuthMethod = id.CanonicalName(), id.Subject, id.AuthMethod
 		// Only people listed in super_admin, signed in as themselves, are
 		// super admins; being human or an admin is not enough.

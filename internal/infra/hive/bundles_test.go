@@ -13,7 +13,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -62,9 +61,9 @@ func TestBundleSync(t *testing.T) {
 	if err := sync(); err == nil {
 		t.Fatal("accepted a 403")
 	}
-	expect(false, false, health.SeverityOK, "waiting")
+	expect(false, false, domain.HealthOK, "waiting")
 	s.started = now.Add(-time.Hour)
-	expect(false, false, health.SeverityWarning, "no bundles have ever been fetched")
+	expect(false, false, domain.HealthWarning, "no bundles have ever been fetched")
 
 	status = http.StatusOK
 	if err := sync(); err != nil {
@@ -73,7 +72,7 @@ func TestBundleSync(t *testing.T) {
 	if path != "/v1/policy/shared/bundles" {
 		t.Errorf("path = %q", path)
 	}
-	expect(true, true, health.SeverityOK, "old")
+	expect(true, true, domain.HealthOK, "old")
 	if got := testutil.ToFloat64(bundlesSuccessGauge); got != float64(now.Unix()) {
 		t.Errorf("gauge = %v", got)
 	}
@@ -97,7 +96,7 @@ func TestBundleSync(t *testing.T) {
 			t.Errorf("%s: copy = %+v, %v", name, got, err)
 		}
 	}
-	expect(true, false, health.SeverityWarning, "past their max age")
+	expect(true, false, domain.HealthWarning, "past their max age")
 
 	// The next fetch brings the privileged grants back, without a new log entry
 	// for the same version.
@@ -105,7 +104,7 @@ func TestBundleSync(t *testing.T) {
 	if err := sync(); err != nil {
 		t.Fatal(err)
 	}
-	expect(true, true, health.SeverityOK, "old")
+	expect(true, true, domain.HealthOK, "old")
 	if n := strings.Count(logs.String(), "combine:bundle:read"); n != 1 {
 		t.Errorf("the refused grant was logged %d times", n)
 	}
@@ -114,7 +113,7 @@ func TestBundleSync(t *testing.T) {
 	if err := sync(); err != nil {
 		t.Fatal(err)
 	}
-	expect(false, false, health.SeverityOK, "old")
+	expect(false, false, domain.HealthOK, "old")
 	if got := s.interval(ctx); got != domain.DefaultHiveSyncInterval {
 		t.Errorf("interval = %s", got)
 	}

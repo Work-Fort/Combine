@@ -21,7 +21,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
@@ -250,10 +249,10 @@ func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName str
 		return false, nil
 	}
 	username := os.Getenv("COMBINE_USERNAME")
-	id := auth.Identity{
+	id := domain.Caller{
 		Subject:   os.Getenv("COMBINE_AUTH_SUBJECT"),
 		Username:  username,
-		NameTrust: auth.NameTrust(os.Getenv("COMBINE_AUTH_NAME_TRUST")),
+		NameTrust: domain.NameTrust(os.Getenv("COMBINE_AUTH_NAME_TRUST")),
 		Groups:    splitComma(os.Getenv("COMBINE_AUTH_GROUPS")),
 		Scopes:    splitComma(os.Getenv("COMBINE_AUTH_SCOPES")),
 		Principal: domain.Principal{

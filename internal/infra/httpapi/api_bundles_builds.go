@@ -13,7 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -28,7 +28,7 @@ func mayListBuilds(ctx context.Context, projectID, appID, onBehalfOf string) (ok
 	if reads && onBehalfOf == "" || mayBundle(ctx, policy.CapBundlePromote, projectID, appID) {
 		return true, false
 	}
-	caller, signedIn := auth.IdentityFromContext(ctx)
+	caller, signedIn := domain.CallerFromContext(ctx)
 	if !signedIn {
 		return false, true
 	}

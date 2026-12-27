@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // RegisterPullRequestRoutes registers the pull request REST API routes.
@@ -118,9 +117,7 @@ func handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
 
 	writeProto(w, r, http.StatusCreated, pullRequestToProto(ctx, store, &pr))
 
-	if wh, err := webhook.NewPullRequestOpenedEvent(ctx, identity, repo, &pr); err == nil {
-		webhook.SendEvent(ctx, wh) //nolint:errcheck
-	}
+	sendEvent(ctx, repo, identity, domain.PullRequestOpened{PullRequest: &pr})
 }
 
 func handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
@@ -265,9 +262,7 @@ func handleUpdatePullRequest(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, r, http.StatusOK, pullRequestToProto(ctx, store, pr))
 
 	if statusChanged && pr.Status == domain.PullRequestStatusClosed {
-		if wh, err := webhook.NewPullRequestClosedEvent(ctx, identity, repo, pr); err == nil {
-			webhook.SendEvent(ctx, wh) //nolint:errcheck
-		}
+		sendEvent(ctx, repo, identity, domain.PullRequestClosed{PullRequest: pr})
 	}
 }
 
@@ -386,9 +381,7 @@ func handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
 
 	writeProto(w, r, http.StatusOK, pullRequestToProto(ctx, store, pr))
 
-	if wh, err := webhook.NewPullRequestMergedEvent(ctx, identity, repo, pr); err == nil {
-		webhook.SendEvent(ctx, wh) //nolint:errcheck
-	}
+	sendEvent(ctx, repo, identity, domain.PullRequestMerged{PullRequest: pr})
 }
 
 // writeMergeError answers a merge that was refused or failed.
@@ -588,8 +581,6 @@ func closeReferencedIssues(ctx context.Context, store domain.Store, repo *domain
 		if err := store.UpdateIssue(ctx, issue); err != nil {
 			continue
 		}
-		if wh, err := webhook.NewIssueClosedEvent(ctx, identity, repo, issue, "fixed"); err == nil {
-			webhook.SendEvent(ctx, wh) //nolint:errcheck
-		}
+		sendEvent(ctx, repo, identity, domain.IssueClosed{Issue: issue, Resolution: "fixed"})
 	}
 }

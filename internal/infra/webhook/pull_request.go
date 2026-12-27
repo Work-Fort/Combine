@@ -1,10 +1,8 @@
 package webhook
 
 import (
-	"context"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -47,8 +45,7 @@ type PullRequestMergedEvent struct {
 	PullRequest PullRequestPayload `json:"pull_request"`
 }
 
-func buildPRCommon(ctx context.Context, repo *domain.Repo, event Event) Common {
-	cfg := config.FromContext(ctx)
+func (h Webhooks) buildPRCommon(repo *domain.Repo, event domain.WebhookEventType) Common {
 	c := Common{
 		EventType: event,
 		Repository: Repository{
@@ -57,13 +54,13 @@ func buildPRCommon(ctx context.Context, repo *domain.Repo, event Event) Common {
 			Description: repo.Description,
 			ProjectName: repo.ProjectName,
 			Private:     repo.Private,
-			HTTPURL:     repoURL(cfg.HTTP.PublicURL, repo.Name),
-			SSHURL:      repoURL(cfg.SSH.PublicURL, repo.Name),
+			HTTPURL:     repoURL(h.HTTPURL, repo.Name),
+			SSHURL:      repoURL(h.SSHURL, repo.Name),
 			CreatedAt:   repo.CreatedAt,
 			UpdatedAt:   repo.UpdatedAt,
 		},
 	}
-	c.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
+	c.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 	return c
 }
 
@@ -87,31 +84,31 @@ func buildPRPayload(pr *domain.PullRequest) PullRequestPayload {
 	return p
 }
 
-// NewPullRequestOpenedEvent creates a new pull request opened event.
-func NewPullRequestOpenedEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) (PullRequestOpenedEvent, error) {
+// newPullRequestOpenedEvent creates a new pull request opened event.
+func (h Webhooks) newPullRequestOpenedEvent(identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) PullRequestOpenedEvent {
 	return PullRequestOpenedEvent{
-		Common:      buildPRCommon(ctx, repo, EventPullRequestOpened),
+		Common:      h.buildPRCommon(repo, domain.WebhookEventPullRequestOpened),
 		Sender:      identitySender(identity),
 		PullRequest: buildPRPayload(pr),
-	}, nil
+	}
 }
 
-// NewPullRequestClosedEvent creates a new pull request closed event.
-func NewPullRequestClosedEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) (PullRequestClosedEvent, error) {
+// newPullRequestClosedEvent creates a new pull request closed event.
+func (h Webhooks) newPullRequestClosedEvent(identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) PullRequestClosedEvent {
 	return PullRequestClosedEvent{
-		Common:      buildPRCommon(ctx, repo, EventPullRequestClosed),
+		Common:      h.buildPRCommon(repo, domain.WebhookEventPullRequestClosed),
 		Sender:      identitySender(identity),
 		PullRequest: buildPRPayload(pr),
-	}, nil
+	}
 }
 
-// NewPullRequestMergedEvent creates a new pull request merged event.
-func NewPullRequestMergedEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) (PullRequestMergedEvent, error) {
+// newPullRequestMergedEvent creates a new pull request merged event.
+func (h Webhooks) newPullRequestMergedEvent(identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest) PullRequestMergedEvent {
 	return PullRequestMergedEvent{
-		Common:      buildPRCommon(ctx, repo, EventPullRequestMerged),
+		Common:      h.buildPRCommon(repo, domain.WebhookEventPullRequestMerged),
 		Sender:      identitySender(identity),
 		PullRequest: buildPRPayload(pr),
-	}, nil
+	}
 }
 
 // ReviewPayload is the review representation in webhook payloads.
@@ -131,10 +128,10 @@ type PullRequestReviewEvent struct {
 	Review      ReviewPayload      `json:"review"`
 }
 
-// NewPullRequestReviewEvent creates a new pull request review event.
-func NewPullRequestReviewEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest, review *domain.PullRequestReview) (PullRequestReviewEvent, error) {
+// newPullRequestReviewEvent creates a new pull request review event.
+func (h Webhooks) newPullRequestReviewEvent(identity *domain.Identity, repo *domain.Repo, pr *domain.PullRequest, review *domain.PullRequestReview) PullRequestReviewEvent {
 	return PullRequestReviewEvent{
-		Common:      buildPRCommon(ctx, repo, EventPullRequestReview),
+		Common:      h.buildPRCommon(repo, domain.WebhookEventPullRequestReview),
 		Sender:      identitySender(identity),
 		PullRequest: buildPRPayload(pr),
 		Review: ReviewPayload{
@@ -144,5 +141,5 @@ func NewPullRequestReviewEvent(ctx context.Context, identity *domain.Identity, r
 			Body:     review.Body,
 			Comments: len(review.Comments),
 		},
-	}, nil
+	}
 }

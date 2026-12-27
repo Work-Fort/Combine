@@ -11,8 +11,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/task"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // BackendConfig holds the configuration for the backend.
@@ -54,7 +52,6 @@ type Backend struct {
 	cfg       BackendConfig
 	logger    *log.Logger
 	cache     *cache
-	manager   *task.Manager
 	network   *network.Service
 	bundles   *bundles.Service
 	syncMu    sync.Mutex
@@ -68,11 +65,6 @@ type Backend struct {
 	// repositories created on GitHub, in tests.
 	githubWebURL string
 
-	// sendEvent delivers webhook events; nil means webhook.SendEvent. Tests
-	// replace it to observe events.
-	sendEvent func(ctx context.Context, payload webhook.EventPayload) error
-	// redeliver is the same for webhook.Redeliver.
-	redeliver func(ctx context.Context, w domain.Webhook, d domain.WebhookDelivery) (webhook.Redelivery, error)
 	// bulkRedeliveries holds the IDs of the webhooks with a running
 	// RedeliverFailedWebhookDeliveries.
 	bulkRedeliveries sync.Map
@@ -94,11 +86,10 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 		cfg.UpstreamAllowedHosts = []string{"github.com"}
 	}
 	b := &Backend{
-		ctx:     ctx,
-		store:   store,
-		cfg:     cfg,
-		logger:  logger,
-		manager: task.NewManager(ctx),
+		ctx:    ctx,
+		store:  store,
+		cfg:    cfg,
+		logger: logger,
 		network: network.New(store, network.Config{
 			Managed:     cfg.LocalMode,
 			CACertFile:  cfg.UpstreamCACert,

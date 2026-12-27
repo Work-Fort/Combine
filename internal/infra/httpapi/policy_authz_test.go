@@ -23,14 +23,14 @@ import (
 )
 
 type mapTokenValidator struct {
-	tokens map[string]auth.Identity
+	tokens map[string]domain.Caller
 }
 
-func (m *mapTokenValidator) Validate(_ context.Context, tok string) (auth.Identity, error) {
+func (m *mapTokenValidator) Validate(_ context.Context, tok string) (domain.Caller, error) {
 	if id, ok := m.tokens[tok]; ok {
 		return id, nil
 	}
-	return auth.Identity{}, auth.ErrInvalidToken
+	return domain.Caller{}, auth.ErrInvalidToken
 }
 
 func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
@@ -74,7 +74,7 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 	}, logger)
 
 	validator := &mapTokenValidator{
-		tokens: map[string]auth.Identity{
+		tokens: map[string]domain.Caller{
 			"alice-tok":    {Subject: "sub-alice", Username: "alice", Name: "Alice", AuthMethod: "oidc"},
 			"agent-tok":    {Subject: "sub-agent", Username: "agent-alpha", Name: "Agent Alpha", AuthMethod: "oidc"},
 			"outsider-tok": {Subject: "sub-out", Username: "outsider", Name: "Outsider", AuthMethod: "oidc"},

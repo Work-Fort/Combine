@@ -1,10 +1,8 @@
-package utils
+package domain
 
 import (
 	"errors"
 	"testing"
-
-	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestValidateRepo(t *testing.T) {
@@ -35,7 +33,7 @@ func TestValidateRepo(t *testing.T) {
 			"app.GIT/x",
 		} {
 			t.Run(repo, func(t *testing.T) {
-				var invalid *domain.InvalidRepoNameError
+				var invalid *InvalidRepoNameError
 				if err := ValidateRepo(repo); !errors.As(err, &invalid) {
 					t.Errorf("expected an InvalidRepoNameError, got %v", err)
 				}

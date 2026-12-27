@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/Work-Fort/Combine/internal/config"
@@ -11,12 +12,15 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/internal/infra/task"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
+	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // corePorts creates the adapters that the core works with.
-func corePorts(cfg *config.Config) domain.Ports {
-	repos := git.NewRepositories(filepath.Join(cfg.DataPath, "repos"))
+func corePorts(ctx context.Context, cfg *config.Config, store domain.Store) domain.Ports {
+	reposDir := filepath.Join(cfg.DataPath, "repos")
+	repos := git.NewRepositories(reposDir)
 	return domain.Ports{
 		Repos: repos,
 		Remote: &git.Remote{
@@ -32,5 +36,20 @@ func corePorts(cfg *config.Config) domain.Ports {
 		Resolver:  outbound.Resolver{},
 		Tokens:    tokenfile.Reader{},
 		LFS:       storage.LFS{Dir: filepath.Join(cfg.DataPath, "lfs")},
+		Webhooks:  webhooks(cfg, store),
+		Tasks:     task.NewManager(ctx),
 	}
+}
+
+// webhooks connects the core to what makes, checks and sends webhook messages.
+func webhooks(cfg *config.Config, store domain.Store) webhook.Webhooks {
+	return webhook.Webhooks{Store: store, Settings: webhook.Settings{
+		HTTPURL:       cfg.HTTP.PublicURL,
+		SSHURL:        cfg.SSH.PublicURL,
+		ReposDir:      filepath.Join(cfg.DataPath, "repos"),
+		InternalHosts: cfg.Webhook.InternalHosts,
+		CertFile:      cfg.Hive.Cert,
+		KeyFile:       cfg.Hive.Key,
+		CACertFile:    cfg.Hive.CACert,
+	}}
 }

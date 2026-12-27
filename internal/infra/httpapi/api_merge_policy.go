@@ -104,7 +104,7 @@ func handleSetMergePolicy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 	repo := mergePolicyRepo(w, r, "Only a person who administers the repository may set its merge policy, signed in directly.", func(repo *domain.Repo) bool {
-		return backend.CallerIsPerson(ctx) && isRepoAdminCaller(ctx, be, repo.Name)
+		return be.CallerIsPerson(ctx) && isRepoAdminCaller(ctx, be, repo.Name)
 	})
 	if repo == nil {
 		return

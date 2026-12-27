@@ -5,13 +5,11 @@ import (
 	"errors"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // AddCollaborator adds a collaborator to a repository.
 func (d *Backend) AddCollaborator(ctx context.Context, repo, identityID string, level domain.AccessLevel) error {
-	repo = utils.SanitizeRepo(repo)
+	repo = domain.SanitizeRepo(repo)
 	r, err := d.Repository(ctx, repo)
 	if err != nil {
 		return err
@@ -25,17 +23,17 @@ func (d *Backend) AddCollaborator(ctx context.Context, repo, identityID string, 
 	}
 
 	identity := domain.IdentityFromContext(ctx)
-	wh, err := webhook.NewCollaboratorEvent(ctx, identity, r, identityID, webhook.CollaboratorEventAdded)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.CollaboratorAdded{IdentityID: identityID})
 	if err != nil {
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }
 
 // Collaborators returns a list of collaborator identities for a repository.
 func (d *Backend) Collaborators(ctx context.Context, repo string) ([]*domain.Identity, error) {
-	repo = utils.SanitizeRepo(repo)
+	repo = domain.SanitizeRepo(repo)
 	return d.store.ListCollabsByRepoAsIdentities(ctx, repo)
 }
 
@@ -45,7 +43,7 @@ func (d *Backend) IsCollaborator(ctx context.Context, repo, identityID string) (
 		return -1, false, nil
 	}
 
-	repo = utils.SanitizeRepo(repo)
+	repo = domain.SanitizeRepo(repo)
 	m, err := d.store.GetCollabByIdentityAndRepo(ctx, identityID, repo)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrCollaboratorNotFound) {
@@ -59,14 +57,14 @@ func (d *Backend) IsCollaborator(ctx context.Context, repo, identityID string) (
 
 // RemoveCollaborator removes a collaborator from a repository.
 func (d *Backend) RemoveCollaborator(ctx context.Context, repo, identityID string) error {
-	repo = utils.SanitizeRepo(repo)
+	repo = domain.SanitizeRepo(repo)
 	r, err := d.Repository(ctx, repo)
 	if err != nil {
 		return err
 	}
 
 	identity := domain.IdentityFromContext(ctx)
-	wh, err := webhook.NewCollaboratorEvent(ctx, identity, r, identityID, webhook.CollaboratorEventRemoved)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.CollaboratorRemoved{IdentityID: identityID})
 	if err != nil {
 		return err
 	}
@@ -78,5 +76,5 @@ func (d *Backend) RemoveCollaborator(ctx context.Context, repo, identityID strin
 		return err
 	}
 
-	return webhook.SendEvent(ctx, wh)
+	return d.cfg.Ports.Webhooks.Send(ctx, wh)
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -39,18 +38,18 @@ func find(ctx context.Context, lookup func(context.Context, string) (*domain.Ide
 
 // Trust qualifies the stored username of ident, for credentials that say
 // nothing about it themselves, such as API keys and SSH keys.
-func Trust(ctx context.Context, store domain.IdentityStore, ident *domain.Identity) (auth.NameTrust, error) {
+func Trust(ctx context.Context, store domain.IdentityStore, ident *domain.Identity) (domain.NameTrust, error) {
 	if ownName(ident) {
-		return auth.NameVouched, nil
+		return domain.NameVouched, nil
 	}
 	other, err := find(ctx, store.GetIdentityByID, ident.Username)
 	if err != nil {
-		return auth.NameForeign, err
+		return domain.NameForeign, err
 	}
 	if other != nil {
-		return auth.NameForeign, nil
+		return domain.NameForeign, nil
 	}
-	return auth.NameClaimed, nil
+	return domain.NameClaimed, nil
 }
 
 // ownName reports whether the username of ident is its own beyond doubt. The
@@ -63,7 +62,7 @@ func ownName(ident *domain.Identity) bool {
 // SignIn stores the holder of a verified OIDC token and returns the stored
 // identity with id completed. It returns ErrNameTaken if the token's username
 // belongs to another identity.
-func SignIn(ctx context.Context, store domain.Store, id auth.Identity) (*domain.Identity, auth.Identity, error) {
+func SignIn(ctx context.Context, store domain.Store, id domain.Caller) (*domain.Identity, domain.Caller, error) {
 	id, err := resolve(ctx, store, id)
 	if err != nil {
 		if errors.Is(err, ErrNameTaken) {
@@ -88,7 +87,7 @@ func SignIn(ctx context.Context, store domain.Store, id auth.Identity) (*domain.
 }
 
 // resolve completes an OIDC identity from the store, without changing it.
-func resolve(ctx context.Context, store domain.Store, id auth.Identity) (auth.Identity, error) {
+func resolve(ctx context.Context, store domain.Store, id domain.Caller) (domain.Caller, error) {
 	stored, err := find(ctx, store.GetIdentityByID, id.Subject)
 	if err != nil {
 		return id, err
@@ -110,7 +109,7 @@ func resolve(ctx context.Context, store domain.Store, id auth.Identity) (auth.Id
 		}
 		// The policy may mean an agent that has not connected yet, so nobody
 		// gets such a name by changing theirs.
-		if named && id.Username != stored.Username && id.NameTrust != auth.NameVouched && policy.ActiveFromContext(ctx).Mentions(id.Username) {
+		if named && id.Username != stored.Username && id.NameTrust != domain.NameVouched && policy.ActiveFromContext(ctx).Mentions(id.Username) {
 			log.FromContext(ctx).Warn("ignoring a changed username that the policy already names; use the subject in the policy instead",
 				"subject", id.Subject, "username", id.Username, "kept", stored.Username)
 			keep = true
@@ -190,10 +189,10 @@ func Agent(ctx context.Context, store domain.Store, name, displayName string) (*
 // Certificate returns the stored identity for the principal of an SSH user
 // certificate, creating it if needed. Certificates are issued to people by
 // username as well as to agents, and don't say which.
-func Certificate(ctx context.Context, store domain.Store, name string) (*domain.Identity, auth.NameTrust, error) {
+func Certificate(ctx context.Context, store domain.Store, name string) (*domain.Identity, domain.NameTrust, error) {
 	ident, err := find(ctx, store.GetIdentityByID, name)
 	if err != nil {
-		return nil, auth.NameForeign, err
+		return nil, domain.NameForeign, err
 	}
 	if ident != nil {
 		trust, err := Trust(ctx, store, ident)
@@ -203,14 +202,21 @@ func Certificate(ctx context.Context, store domain.Store, name string) (*domain.
 	if err == nil && ident == nil {
 		ident, err = store.UpsertIdentity(ctx, name, name, name, domain.IdentityTypeUser)
 	}
-	return ident, auth.NameVouched, err
+	return ident, domain.NameVouched, err
+}
+
+// Person returns the person with the OIDC subject id as if they were signed in, but
+// without the groups of their token. It stores nothing.
+func Person(ctx context.Context, store domain.Store, id string) (domain.Caller, error) {
+	who := domain.Principal{Kind: domain.PrincipalUser, ID: id}
+	return Preview(ctx, store, domain.Caller{Subject: id, Principal: who}, who.Kind, true)
 }
 
 // Preview completes a hypothetical caller as a real request would, without
 // storing anything. human asks about an OIDC sign-in, and kind
 // domain.PrincipalAgent about a client certificate. Otherwise it is about the
 // keys of a stored identity, or an agent that has not connected yet.
-func Preview(ctx context.Context, store domain.Store, id auth.Identity, kind string, human bool) (auth.Identity, error) {
+func Preview(ctx context.Context, store domain.Store, id domain.Caller, kind string, human bool) (domain.Caller, error) {
 	var holder *domain.Identity // of the username
 	var err error
 	if id.Username != "" {
@@ -220,14 +226,14 @@ func Preview(ctx context.Context, store domain.Store, id auth.Identity, kind str
 	}
 	switch {
 	case human:
-		id.AuthMethod, id.Type = auth.AuthMethodOIDC, domain.IdentityTypeUser
+		id.AuthMethod, id.Type = domain.AuthMethodOIDC, domain.IdentityTypeUser
 		if id.Subject == "" && holder != nil && holder.ID != holder.Username && holder.Type != domain.IdentityTypeAgent {
 			id.Subject = holder.ID
 		}
 		return resolve(ctx, store, id)
 
 	case kind == domain.PrincipalAgent:
-		id.NameTrust = auth.NameVouched
+		id.NameTrust = domain.NameVouched
 		if id.Subject == "" {
 			id.Subject = id.Username
 		} else if id.Username == "" {
@@ -251,8 +257,8 @@ func Preview(ctx context.Context, store domain.Store, id auth.Identity, kind str
 		return id, nameTaken(id.Username)
 	}
 	id.NameTrust, err = Trust(ctx, store, &domain.Identity{ID: id.Subject, Username: id.Username})
-	if id.NameTrust == auth.NameClaimed && kind == "" {
-		id.NameTrust = auth.NameVouched
+	if id.NameTrust == domain.NameClaimed && kind == "" {
+		id.NameTrust = domain.NameVouched
 	}
 	return id, err
 }

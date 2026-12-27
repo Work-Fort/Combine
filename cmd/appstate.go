@@ -24,7 +24,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/health"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
@@ -57,12 +56,12 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 	if err != nil {
 		return ctx, nil, errors.Join(err, m.Close())
 	}
-	checks.Register("app-state", func(context.Context) health.Result {
+	checks.Register("app-state", func(context.Context) domain.HealthResult {
 		if problem := m.StorageProblem(); problem != "" {
 			// The rest of Combine works, so this must not take it out of service.
-			return health.Result{Severity: health.SeverityWarning, Message: problem + "; new app state is refused"}
+			return domain.HealthResult{Severity: domain.HealthWarning, Message: problem + "; new app state is refused"}
 		}
-		return health.Result{Severity: health.SeverityOK}
+		return domain.HealthResult{Severity: domain.HealthOK}
 	})
 	m.Start()
 	ctx = stats.WithAppState(ctx, m)
@@ -141,7 +140,7 @@ func (n userNames) name(ctx context.Context, userID string) (string, error) {
 // signedInUser accepts only the sign-in of a person, not an API key or a client
 // certificate. The ID is the OIDC subject, which never changes.
 func signedInUser(r *http.Request) (string, bool) {
-	id, ok := infraauth.IdentityFromContext(r.Context())
+	id, ok := domain.CallerFromContext(r.Context())
 	return id.Subject, ok && id.IsHuman()
 }
 
@@ -149,7 +148,7 @@ func signedInUser(r *http.Request) (string, bool) {
 // a person.
 func appGateway(rule *appaccess.Access) func(*http.Request) bool {
 	return func(r *http.Request) bool {
-		id, ok := infraauth.IdentityFromContext(r.Context())
+		id, ok := domain.CallerFromContext(r.Context())
 		return ok && rule.ActsForUsers(r.Context(), id)
 	}
 }

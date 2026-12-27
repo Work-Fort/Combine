@@ -11,9 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 // Agent is what Hive says now about an agent.
@@ -32,7 +29,7 @@ type Agents interface {
 
 // Config is what a Gate works with.
 type Config struct {
-	Policies *policy.Provider
+	Policies domain.Policies
 	Store    domain.Store
 	// Issuer is the issuer that the tokens of people carry, exactly. Without it
 	// nobody can be acted for but agents.
@@ -52,7 +49,7 @@ func NewGate(cfg Config) *Gate { return &Gate{cfg: cfg} }
 
 // Operation is something that a service may do on behalf of someone else.
 type Operation struct {
-	// Permission is what the service needs, one of policy.CapDelegate*.
+	// Permission is what the service needs, one of domain.CapDelegate*.
 	Permission string
 	// Context is the only context that the operation takes.
 	Context ContextKind
@@ -65,12 +62,12 @@ var (
 	// PreviewRepo needs no right to create, because the answer says whether the
 	// person has it. But only members of the team, and those who may create
 	// anywhere, may know about the team.
-	PreviewRepo = Operation{Permission: policy.CapDelegateRepoPreview, Context: PreviewContext, May: func(g *Grant) bool {
-		return g.Teams().HasMember(g.Claim.TeamID, g.Claim.Actor) || g.MayCreate()
+	PreviewRepo = Operation{Permission: domain.CapDelegateRepoPreview, Context: PreviewContext, May: func(g *Grant) bool {
+		return g.Rules.HasMember(g.Claim.TeamID, g.Claim.Actor) || g.MayCreate()
 	}}
 	// DeleteRepo and DeleteWebhook undo what a run created for the same person: the
 	// replay key makes sure of that. Whoever may create here may do it.
-	CreateRepo    = Operation{Permission: policy.CapDelegateRepoCreate, Context: ExecutionContext, May: (*Grant).MayCreate}
+	CreateRepo    = Operation{Permission: domain.CapDelegateRepoCreate, Context: ExecutionContext, May: (*Grant).MayCreate}
 	DeleteRepo    = Operation{Permission: domain.CapDelegateRepoConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
 	DeleteWebhook = Operation{Permission: domain.CapDelegateWebhookConditionalDelete, Context: ExecutionContext, May: (*Grant).MayCreate}
 
@@ -91,7 +88,7 @@ func CreateWebhook(sameRun bool) Operation {
 		if g.ProjectID == "" || g.Target == "" {
 			return false
 		}
-		return g.Snapshot.Policy.Allows(g.Actor, "webhook:admin", g.Target, "") || sameRun && g.MayCreate()
+		return g.Rules.Allows(g.Actor, "webhook:admin", g.Target, "") || sameRun && g.MayCreate()
 	}}
 }
 
@@ -109,25 +106,22 @@ type Request struct {
 // Grant is an allowed call. It holds for this call only: a replay asks again.
 type Grant struct {
 	Request
-	// Snapshot is what the decision was made by.
-	Snapshot policy.Snapshot
+	// Rules is what the decision was made by.
+	Rules domain.Rules
 	// Actor has the actor's own rights, never those of the service.
-	Actor policy.Caller
+	Actor domain.Caller
 }
-
-// Teams returns the teams that the decision was made by.
-func (g *Grant) Teams() *policy.Teams { return g.Snapshot.Teams }
 
 // MayCreate reports whether the actor may create the repository Target in the
 // team, for the project if there is one.
 func (g *Grant) MayCreate() bool {
-	return g.Snapshot.Policy.MayCreateIn(g.Actor, g.Target, g.Claim.TeamID, g.ProjectID)
+	return g.Rules.MayCreateIn(g.Actor, g.Target, g.Claim.TeamID, g.ProjectID)
 }
 
 // Authorize makes the six checks of the contract for one call of caller, a
 // verified identity. Call it for every call, replays included, before anything
 // else. It records the outcome with both identities.
-func (g *Gate) Authorize(ctx context.Context, caller auth.Identity, req Request) (*Grant, *Error) {
+func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request) (*Grant, *Error) {
 	if g == nil || g.cfg.Policies == nil {
 		return nil, denied("this server does not act for others")
 	}
@@ -135,17 +129,16 @@ func (g *Gate) Authorize(ctx context.Context, caller auth.Identity, req Request)
 		return nil, invalidContext("This call takes another context.")
 	}
 	// Rights from an earlier try don't count, nor those of a moment ago.
-	g.cfg.Policies.Invalidate()
-	snap := g.cfg.Policies.Snapshot(ctx)
+	rules := g.cfg.Policies.Latest(ctx)
 	// Before anything about the team or the actor, so that a caller without the
 	// right learns nothing. It isn't recorded either: anyone could fill the trail.
-	if !mayDelegate(snap, caller, req) {
+	if !mayDelegate(rules, caller, req) {
 		err := denied("the service has no " + req.Operation.Permission + " for this team")
 		g.log(ctx, caller, req, err)
 		return nil, err
 	}
 
-	grant, refused := g.authorizeActor(ctx, snap, caller, req)
+	grant, refused := g.authorizeActor(ctx, rules, caller, req)
 	if err := g.record(ctx, caller, req, refused); err != nil {
 		log.FromContext(ctx).Error("cannot record a call on behalf of someone else, so it is refused", "err", err)
 		return nil, unavailable("This can't be recorded now, so it wasn't done. Try again.", "no audit record")
@@ -156,14 +149,12 @@ func (g *Gate) Authorize(ctx context.Context, caller auth.Identity, req Request)
 	return grant, nil
 }
 
-func mayDelegate(snap policy.Snapshot, caller auth.Identity, req Request) bool {
-	// Without a policy everything is allowed elsewhere, but never this.
-	return snap.Policy != nil && policy.ScopeAllows(caller.Scopes, req.Operation.Permission) &&
-		snap.Policy.MayDelegate(policy.CallerOf(caller), req.Operation.Permission, req.Claim.TeamID)
+func mayDelegate(rules domain.Rules, caller domain.Caller, req Request) bool {
+	return rules.MayDelegate(caller, req.Operation.Permission, req.Claim.TeamID)
 }
 
 // authorizeActor makes the checks after the one of the caller.
-func (g *Gate) authorizeActor(ctx context.Context, snap policy.Snapshot, caller auth.Identity, req Request) (*Grant, *Error) {
+func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller domain.Caller, req Request) (*Grant, *Error) {
 	who := req.Claim.Actor
 	switch {
 	case who.Kind == domain.PrincipalAgent && req.Claim.Issuer != AgentIssuer:
@@ -172,30 +163,30 @@ func (g *Gate) authorizeActor(ctx context.Context, snap policy.Snapshot, caller 
 		return nil, denied("the issuer is not the one of this server's people")
 	}
 
-	known := func(t *policy.Teams) bool {
+	known := func(t domain.Rules) bool {
 		return t.HasTeam(req.Claim.TeamID) && (req.ProjectID == "" || t.HasProject(req.ProjectID))
 	}
-	if !known(snap.Teams) {
+	if !known(rules) {
 		var err error
-		if snap, err = g.refresh(ctx); err != nil {
+		if rules, err = g.refresh(ctx); err != nil {
 			log.FromContext(ctx).Warn("cannot refresh the teams from Hive", "err", err)
 		}
-		if !mayDelegate(snap, caller, req) {
+		if !mayDelegate(rules, caller, req) {
 			return nil, denied("the service lost " + req.Operation.Permission)
 		}
-		if !known(snap.Teams) {
+		if !known(rules) {
 			return nil, unavailable("Combine doesn't know this team or project yet. Try again.", "team or project missing in the directory")
 		}
 	}
-	if req.ProjectID != "" && snap.Teams.Owner(req.ProjectID).TeamID != req.Claim.TeamID {
+	if req.ProjectID != "" && rules.Owner(req.ProjectID).TeamID != req.Claim.TeamID {
 		return nil, denied("the project belongs to another team")
 	}
 
-	actor, refused := g.actor(ctx, snap, req)
+	actor, refused := g.actor(ctx, rules, req)
 	if refused != nil {
 		return nil, refused
 	}
-	grant := &Grant{Request: req, Snapshot: snap, Actor: actor}
+	grant := &Grant{Request: req, Rules: rules, Actor: actor}
 	if req.Operation.May == nil || !req.Operation.May(grant) {
 		return nil, denied("the actor has no right to do this")
 	}
@@ -204,42 +195,42 @@ func (g *Gate) authorizeActor(ctx context.Context, snap policy.Snapshot, caller 
 
 // actor returns the actor with their own rights, once Hive's data confirms the
 // kind that the context claims.
-func (g *Gate) actor(ctx context.Context, snap policy.Snapshot, req Request) (policy.Caller, *Error) {
+func (g *Gate) actor(ctx context.Context, rules domain.Rules, req Request) (domain.Caller, *Error) {
 	who := req.Claim.Actor
-	isPerson, isAgent := snap.Teams.Kinds(who.ID)
+	isPerson, isAgent := rules.Kinds(who.ID)
 	stored, err := g.cfg.Store.GetIdentityByID(ctx, who.ID)
 	if err != nil && !errors.Is(err, domain.ErrIdentityNotFound) {
 		log.FromContext(ctx).Error("cannot look up whom a service acts for", "err", err)
-		return policy.Caller{}, unavailable("Combine can't look this person or agent up now. Try again.", "store error")
+		return domain.Caller{}, unavailable("Combine can't look this person or agent up now. Try again.", "store error")
 	}
 	if isPerson && (isAgent || stored != nil && stored.Type == domain.IdentityTypeAgent) {
-		return policy.Caller{}, denied("the ID belongs to a person and to an agent")
+		return domain.Caller{}, denied("the ID belongs to a person and to an agent")
 	}
 
 	if who.Kind == domain.PrincipalAgent {
 		if !isAgent {
-			return policy.Caller{}, denied("Hive has no such agent")
+			return domain.Caller{}, denied("Hive has no such agent")
 		}
-		if refused := g.checkAgent(ctx, snap, req); refused != nil {
-			return policy.Caller{}, refused
+		if refused := g.checkAgent(ctx, rules, req); refused != nil {
+			return domain.Caller{}, refused
 		}
-		return policy.Caller{Subject: who.ID, Username: who.ID, NameVouched: true, Principal: who}, nil
+		return domain.Caller{Subject: who.ID, Username: who.ID, NameTrust: domain.NameVouched, Principal: who}, nil
 	}
 
 	if !isPerson {
-		return policy.Caller{}, denied("Hive has no such person")
+		return domain.Caller{}, denied("Hive has no such person")
 	}
 	// As if they were signed in, but without the groups of their token.
-	id, err := principal.Preview(policy.WithProviderContext(ctx, g.cfg.Policies), g.cfg.Store, auth.Identity{Subject: who.ID, Principal: who}, who.Kind, true)
+	id, err := rules.Person(ctx, who.ID)
 	if err != nil {
-		return policy.Caller{}, denied("the person can't be resolved: " + err.Error())
+		return domain.Caller{}, denied("the person can't be resolved: " + err.Error())
 	}
-	return policy.CallerOf(id), nil
+	return id, nil
 }
 
 // checkAgent requires that the agent is switched on, and works on the project of
 // the call.
-func (g *Gate) checkAgent(ctx context.Context, snap policy.Snapshot, req Request) *Error {
+func (g *Gate) checkAgent(ctx context.Context, rules domain.Rules, req Request) *Error {
 	who := req.Claim.Actor
 	if g.cfg.Agents == nil {
 		return denied("this server can't look agents up in Hive")
@@ -253,23 +244,22 @@ func (g *Gate) checkAgent(ctx context.Context, snap policy.Snapshot, req Request
 		return unavailable("Combine can't look this agent up in Hive now. Try again.", "agent lookup failed")
 	case a.ID != who.ID || !a.Enabled:
 		return denied("the agent is switched off")
-	case req.ProjectID == "" || a.ProjectID != req.ProjectID || !snap.Teams.HasMember(req.Claim.TeamID, who):
+	case req.ProjectID == "" || a.ProjectID != req.ProjectID || !rules.HasMember(req.Claim.TeamID, who):
 		return denied("the agent doesn't work on this project now")
 	}
 	return nil
 }
 
 // refresh asks Hive once and returns what is known then, also after an error.
-func (g *Gate) refresh(ctx context.Context) (policy.Snapshot, error) {
+func (g *Gate) refresh(ctx context.Context) (domain.Rules, error) {
 	var err error
 	if g.cfg.Refresh != nil {
 		err = g.cfg.Refresh(ctx)
 	}
-	g.cfg.Policies.Invalidate()
-	return g.cfg.Policies.Snapshot(ctx), err
+	return g.cfg.Policies.Latest(ctx), err
 }
 
-func (g *Gate) log(ctx context.Context, caller auth.Identity, req Request, refused *Error) {
+func (g *Gate) log(ctx context.Context, caller domain.Caller, req Request, refused *Error) {
 	fields := []any{
 		"operation", req.Operation.Permission, "caller", caller.Subject, "actor_issuer", req.Claim.Issuer, "actor", req.Claim.Actor.ID,
 		"actor_kind", req.Claim.Actor.Kind, "team", req.Claim.TeamID, "project", req.ProjectID, "target", req.Target,
@@ -282,7 +272,7 @@ func (g *Gate) log(ctx context.Context, caller auth.Identity, req Request, refus
 	logger.Info("allowed a call on behalf of someone else", fields...)
 }
 
-func (g *Gate) record(ctx context.Context, caller auth.Identity, req Request, refused *Error) error {
+func (g *Gate) record(ctx context.Context, caller domain.Caller, req Request, refused *Error) error {
 	g.log(ctx, caller, req, refused)
 	c := req.Claim
 	a := &domain.DelegationAudit{

@@ -18,7 +18,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 const (
@@ -136,7 +135,7 @@ func (s *seed) validateUpdate() error {
 	}
 	ident := s.Identities[0]
 	switch {
-	case utils.ValidateUsername(ident.Username) != nil:
+	case domain.ValidateUsername(ident.Username) != nil:
 		return errors.New("identities[0].username is missing or invalid")
 	case ident.Type != domain.IdentityTypeService:
 		return fmt.Errorf("identities[0].type must be %q", domain.IdentityTypeService)
@@ -165,14 +164,14 @@ func (s *seed) validate() error {
 		strings.HasPrefix(sub, "team:") || strings.HasPrefix(sub, "group:") {
 		return errors.New("human.sub is missing or invalid")
 	}
-	if utils.ValidateUsername(s.Human.Username) != nil {
+	if domain.ValidateUsername(s.Human.Username) != nil {
 		return errors.New("human.username is missing or invalid")
 	}
 	if s.Human.Role != roleSuperAdmin {
 		return fmt.Errorf("human.role must be %q", roleSuperAdmin)
 	}
 	prefix := s.WorkerPolicy.PrincipalPrefix
-	if utils.ValidateUsername(prefix) != nil {
+	if domain.ValidateUsername(prefix) != nil {
 		return errors.New("worker_policy.principal_prefix is missing or invalid")
 	}
 	if s.WorkerPolicy.Role != roleLocalWorker {
@@ -187,7 +186,7 @@ func (s *seed) validate() error {
 	keys := map[string]bool{}
 	for i, ident := range s.Identities {
 		field := fmt.Sprintf("identities[%d]", i)
-		if utils.ValidateUsername(ident.Username) != nil {
+		if domain.ValidateUsername(ident.Username) != nil {
 			return fmt.Errorf("%s.username is missing or invalid", field)
 		}
 		if names[ident.Username] {

@@ -17,16 +17,16 @@ import (
 func TestRedeliver_Form(t *testing.T) {
 	url, got := newReceiver(t)
 	ctx, s, w := newHook(t, url, domain.WebhookFormatLegacy)
-	w.ContentType = int(ContentTypeForm)
-	if err := SendWebhook(ctx, *w, EventPush, pushFor(w, "a <b> & c")); err != nil {
+	w.ContentType = int(domain.WebhookContentTypeForm)
+	if err := fromContext(ctx).SendWebhook(ctx, *w, domain.WebhookEventPush, pushFor(w, "a <b> & c")); err != nil {
 		t.Fatal(err)
 	}
 	ds, err := s.ListWebhookDeliveriesByWebhookID(ctx, w.ID)
 	if err != nil || len(ds) != 1 {
 		t.Fatalf("deliveries = %v, %v", ds, err)
 	}
-	w.ContentType = int(ContentTypeJSON)
-	res, err := Redeliver(ctx, *w, *ds[0])
+	w.ContentType = int(domain.WebhookContentTypeJSON)
+	res, err := fromContext(ctx).Redeliver(ctx, *w, *ds[0])
 	if err != nil || !res.Succeeded() {
 		t.Fatalf("redelivery = %+v, %v", res, err)
 	}
@@ -53,8 +53,8 @@ func TestRedeliver_AddressRules(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
 	defer srv.Close()
 	ctx, s, w := newHook(t, srv.URL, domain.WebhookFormatLegacy)
-	d := domain.WebhookDelivery{ID: uuid.New(), Event: int(EventPush), RequestBody: "{}"}
-	res, err := Redeliver(ctx, *w, d)
+	d := domain.WebhookDelivery{ID: uuid.New(), Event: int(domain.WebhookEventPush), RequestBody: "{}"}
+	res, err := fromContext(ctx).Redeliver(ctx, *w, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRedeliver_AddressRules(t *testing.T) {
 
 	ca := newTestCA(t)
 	w.URL = "http://" + internalHost + "/hook"
-	if res, err = Redeliver(domain.WithStoreContext(internalContext(t, ca), s), *w, d); err != nil || !errors.Is(res.RequestError, ErrInternalScheme) {
+	if res, err = fromContext(domain.WithStoreContext(internalContext(t, ca), s)).Redeliver(domain.WithStoreContext(internalContext(t, ca), s), *w, d); err != nil || !errors.Is(res.RequestError, ErrInternalScheme) {
 		t.Errorf("http to an internal host = %+v, %v, want ErrInternalScheme", res, err)
 	}
 	if ds, err := s.ListWebhookDeliveriesByWebhookID(ctx, w.ID); err != nil || len(ds) != 2 {
@@ -83,7 +83,7 @@ func TestSendWebhook_AnswerCutShort(t *testing.T) {
 	secureHTTPClient = srv.Client()
 	defer func() { secureHTTPClient = old }()
 	ctx, s, w := newHook(t, srv.URL, domain.WebhookFormatLegacy)
-	if err := SendWebhook(ctx, *w, EventPush, pushFor(w, "x")); err != nil {
+	if err := fromContext(ctx).SendWebhook(ctx, *w, domain.WebhookEventPush, pushFor(w, "x")); err != nil {
 		t.Fatal(err)
 	}
 	ds, err := s.ListWebhookDeliveriesByWebhookID(ctx, w.ID)

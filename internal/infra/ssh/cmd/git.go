@@ -19,12 +19,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 var (
@@ -221,7 +219,7 @@ func describe(e *accesslog.Entry, command string, args []string) {
 		return
 	}
 	if len(args) > 0 {
-		e.Repo = utils.SanitizeRepo(args[0])
+		e.Repo = domain.SanitizeRepo(args[0])
 	}
 }
 
@@ -247,16 +245,16 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	start := time.Now()
 
 	// repo should be in the form of "repo.git"
-	name := utils.SanitizeRepo(args[0])
+	name := domain.SanitizeRepo(args[0])
 	pk := sshutils.PublicKeyFromContext(ctx)
-	ak := sshutils.MarshalAuthorizedKey(pk)
+	ak := domain.MarshalAuthorizedKey(pk)
 	identity := domain.IdentityFromContext(ctx)
 	// Check access level: when policy-file is active, evaluate HuJSON policy;
 	// otherwise use identity/public-key DB + admin key checks.
 	var accessLevel domain.AccessLevel
 	// One snapshot for the whole command.
 	pol := policy.ActiveFromContext(ctx)
-	authID, hasAuth := auth.IdentityFromContext(ctx)
+	authID, hasAuth := domain.CallerFromContext(ctx)
 	if pol != nil {
 		if hasAuth {
 			switch {
@@ -300,7 +298,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		"COMBINE_PUBLIC_KEY=" + ak,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 	}
-	envs = append(envs, domain.HookCallerEnv(backend.CeilingCaller(ctx))...)
+	envs = append(envs, domain.HookCallerEnv(be.CeilingCaller(ctx))...)
 
 	if identity != nil {
 		envs = append(envs,

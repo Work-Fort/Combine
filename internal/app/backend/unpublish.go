@@ -12,7 +12,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
 var upstreamUnpublishTotal = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -75,7 +74,7 @@ func (d *Backend) UnpublishBranch(ctx context.Context, name string, opts Unpubli
 }
 
 func (d *Backend) unpublishBranch(ctx context.Context, name string, opts UnpublishBranchOptions) (*UnpublishResult, error) {
-	name = utils.SanitizeRepo(name)
+	name = domain.SanitizeRepo(name)
 	target := strings.TrimSpace(opts.UpstreamBranch)
 	if strings.HasPrefix(target, "refs/") && !strings.HasPrefix(target, "refs/heads/") {
 		return nil, fmt.Errorf("%w: only branches can be unpublished, not %q", ErrUpstreamValidation, target)
@@ -110,7 +109,7 @@ func (d *Backend) unpublishBranch(ctx context.Context, name string, opts Unpubli
 		return nil, fmt.Errorf("%w: repository %q has no upstream_url configured", ErrUpstreamValidation, name)
 	}
 	// Main branches are refused below, for everyone.
-	if err := d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPublish, branch: target}, CeilingCaller(ctx)); err != nil {
+	if err := d.checkMergeCeiling(ctx, name, branchWrite{change: domain.BranchPublish, branch: target}, d.CeilingCaller(ctx)); err != nil {
 		return nil, err
 	}
 	r, err := d.OpenRepo(name)

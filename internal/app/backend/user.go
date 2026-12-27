@@ -7,7 +7,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
 // AccessLevel returns the access level of an identity (by username) for a repository.
@@ -19,7 +18,7 @@ func (d *Backend) AccessLevel(ctx context.Context, repo, username string) domain
 // AccessLevelByPublicKey returns the access level of a public key for a repository.
 func (d *Backend) AccessLevelByPublicKey(ctx context.Context, repo string, pk ssh.PublicKey) domain.AccessLevel {
 	for _, k := range d.cfg.AdminKeys {
-		if sshutils.KeysEqual(pk, k) {
+		if domain.PublicKeysEqual(pk, k) {
 			return domain.AdminAccess
 		}
 	}
@@ -106,7 +105,7 @@ func (d *Backend) IdentityByPublicKey(ctx context.Context, pk ssh.PublicKey) (*d
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, domain.ErrUserNotFound
 		}
-		d.logger.Error("error finding identity", "pk", sshutils.MarshalAuthorizedKey(pk), "error", err)
+		d.logger.Error("error finding identity", "pk", domain.MarshalAuthorizedKey(pk), "error", err)
 		return nil, err
 	}
 	return identity, nil

@@ -11,9 +11,6 @@ import (
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 // maxPlannedAgents bounds how many agents a preview may count.
@@ -47,18 +44,16 @@ func (g *Gate) Audience(ctx context.Context, grant *Grant, scope commonv1.Audien
 		}
 	}
 	for _, id := range planned {
-		if person, _ := grant.Teams().Kinds(id); person || id == "" || strings.TrimSpace(id) != id {
+		if person, _ := grant.Rules.Kinds(id); person || id == "" || strings.TrimSpace(id) != id {
 			return nil, []*commonv1.BlockedReason{{Code: "invalid_agent", Message: "A planned agent has no valid ID, or its ID belongs to a person.", Field: "planned_agent_ids"}}, nil
 		}
 	}
 
-	pol := grant.Snapshot.Policy.Planned(grant.Target, grant.Claim.TeamID, grant.ProjectID, planned)
-	people, err := principal.People(ctx, g.cfg.Store, pol, pol.Teams())
+	a, err := grant.Rules.Audience(ctx, domain.NewRepo{Name: grant.Target, TeamID: grant.Claim.TeamID, ProjectID: grant.ProjectID, Agents: planned})
 	if err != nil {
 		log.FromContext(ctx).Error("cannot list who has access to a new repository", "err", err)
 		return nil, nil, unavailable("Combine can't work out who would see the repository now. Try again.", "store error")
 	}
-	a := pol.Audience(people, grant.Target, grant.Claim.TeamID)
 
 	something, files := a.Everyone()
 	if scope == commonv1.AudienceScope_AUDIENCE_SCOPE_FORT {
@@ -77,16 +72,16 @@ func (g *Gate) Audience(ctx context.Context, grant *Grant, scope commonv1.Audien
 	team := a.Team()
 	others, open := a.Others()
 	summary := count(team) + " of the team"
-	if others != (policy.AudienceCount{}) {
+	if others != (domain.AudienceCount{}) {
 		summary += ", and " + count(others) + " outside it, such as administrators"
 	}
 	if open {
 		summary += ", and whoever matches a name pattern or a sign-in group in the rules of this server"
 	}
-	return effective(scope, a, summary, policy.AudienceCount{People: team.People + others.People, Agents: team.Agents + others.Agents}), nil, nil
+	return effective(scope, a, summary, domain.AudienceCount{People: team.People + others.People, Agents: team.Agents + others.Agents}), nil, nil
 }
 
-func effective(scope commonv1.AudienceScope, a *policy.RepoAudience, summary string, n policy.AudienceCount) *commonv1.EffectiveAudience {
+func effective(scope commonv1.AudienceScope, a domain.RepoAudience, summary string, n domain.AudienceCount) *commonv1.EffectiveAudience {
 	return &commonv1.EffectiveAudience{
 		Scope: scope, Digest: a.Digest(scope.String()), Summary: summary,
 		HumanCount: uint32(n.People), AgentCount: uint32(n.Agents), //nolint:gosec // numbers of principals
@@ -94,7 +89,7 @@ func effective(scope commonv1.AudienceScope, a *policy.RepoAudience, summary str
 }
 
 // count writes n as text, without what there is none of.
-func count(n policy.AudienceCount) string {
+func count(n domain.AudienceCount) string {
 	var parts []string
 	for _, p := range []struct {
 		n         int
@@ -116,7 +111,7 @@ func count(n policy.AudienceCount) string {
 // it with the digest that the person confirmed. Call it right before each such
 // write, whatever was checked before. If the digest differs, it asks Hive for its
 // teams once, because agents that the person confirmed may be missing here.
-func (g *Gate) ConfirmAudience(ctx context.Context, caller auth.Identity, req Request, scope commonv1.AudienceScope, confirmed string) (*Grant, *Error) {
+func (g *Gate) ConfirmAudience(ctx context.Context, caller domain.Caller, req Request, scope commonv1.AudienceScope, confirmed string) (*Grant, *Error) {
 	grant, refused := g.Authorize(ctx, caller, req)
 	if refused != nil {
 		return nil, refused
@@ -148,11 +143,11 @@ func (g *Gate) ConfirmAudienceIn(ctx context.Context, tx domain.Store, caller do
 		return denied("this server does not act for others")
 	}
 	in := &Gate{cfg: Config{Policies: g.cfg.Policies.In(tx), Store: tx, Issuer: g.cfg.Issuer}}
-	snap := in.cfg.Policies.Snapshot(ctx)
-	if !mayDelegate(snap, caller, req) {
+	rules := in.cfg.Policies.Latest(ctx)
+	if !mayDelegate(rules, caller, req) {
 		return denied("the service lost " + req.Operation.Permission)
 	}
-	grant, refused := in.authorizeActor(ctx, snap, caller, req)
+	grant, refused := in.authorizeActor(ctx, rules, caller, req)
 	if refused != nil {
 		return refused
 	}

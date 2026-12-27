@@ -10,7 +10,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 func reviewToProto(ctx context.Context, store domain.Store, rev *domain.PullRequestReview) *combinev1.PullRequestReview {
@@ -132,7 +131,5 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 	writePlain(w, r, http.StatusCreated, reviewToProto(ctx, store, &review))
 
 	// Fire webhook.
-	if wh, err := webhook.NewPullRequestReviewEvent(ctx, identity, repo, pr, &review); err == nil {
-		webhook.SendEvent(ctx, wh) //nolint:errcheck
-	}
+	sendEvent(ctx, repo, identity, domain.PullRequestReviewed{PullRequest: pr, Review: &review})
 }

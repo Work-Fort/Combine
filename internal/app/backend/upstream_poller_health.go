@@ -9,7 +9,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
-	"github.com/Work-Fort/Combine/internal/infra/health"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // pollStaleMin is the least time without a successful poll before a
@@ -96,14 +96,14 @@ func (h *pollHealth) success(id int64, now time.Time) {
 // check is a warning while any polled repository has had no successful poll
 // for max(3 × interval, 15m). Repository names stay out of the message: the
 // health endpoint needs no authentication and repositories may be private.
-func (h *pollHealth) check(now time.Time) health.Result {
+func (h *pollHealth) check(now time.Time) domain.HealthResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.interval == 0 {
-		return health.Result{Severity: health.SeverityOK, Message: "polling is off"}
+		return domain.HealthResult{Severity: domain.HealthOK, Message: "polling is off"}
 	}
 	if len(h.repos) == 0 {
-		return health.Result{Severity: health.SeverityOK, Message: "no repositories poll upstream events"}
+		return domain.HealthResult{Severity: domain.HealthOK, Message: "no repositories poll upstream events"}
 	}
 	staleAfter := max(pollStaleIntervals*h.interval, pollStaleMin)
 	stale := 0
@@ -117,17 +117,17 @@ func (h *pollHealth) check(now time.Time) health.Result {
 		}
 	}
 	if stale > 0 {
-		return health.Result{
-			Severity: health.SeverityWarning,
+		return domain.HealthResult{
+			Severity: domain.HealthWarning,
 			Message:  fmt.Sprintf("%d of %d repositories have not polled successfully in %s", stale, len(h.repos), staleAfter),
 		}
 	}
-	return health.Result{Severity: health.SeverityOK, Message: fmt.Sprintf("%d repositories polled successfully within %s", len(h.repos), staleAfter)}
+	return domain.HealthResult{Severity: domain.HealthOK, Message: fmt.Sprintf("%d repositories polled successfully within %s", len(h.repos), staleAfter)}
 }
 
 // HealthCheck reports whether upstream event polls keep succeeding. A stale
 // poll is a warning, never an error: GitHub being down must not make Combine
 // look down.
-func (p *UpstreamPoller) HealthCheck(context.Context) health.Result {
+func (p *UpstreamPoller) HealthCheck(context.Context) domain.HealthResult {
 	return p.health.check(p.now())
 }

@@ -41,10 +41,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
 	"github.com/Work-Fort/Combine/internal/infra/localseed"
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/principal"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -179,29 +179,6 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		return fmt.Errorf("seed admin key identities: %w", err)
 	}
 
-	// Create backend
-	beCfg := backend.BackendConfig{
-		AdminKeys:            cfg.AdminKeys(),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
-		Access:               cfg.Access,
-		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
-		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
-		UpstreamCACert:       cfg.Upstream.CACert,
-		LocalMode:            cfg.LocalMode,
-		ServiceURLs:          cfg.ServiceURLs(),
-		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),
-		Ports:                corePorts(cfg),
-	}
-	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
-	ctx = backend.WithContext(ctx, be)
-	be.WarmForgeCIStates()
-	if err := be.ReportAccessSettings(ctx); err != nil {
-		return err
-	}
-	if err := warnStaticSettings(ctx, cfg, be.Settings(), logger); err != nil {
-		return err
-	}
-
 	// Authorization policy: database revisions are authoritative; the
 	// HuJSON policy-file is only a fallback until one is imported.
 	latestPolicy, err := store.GetLatestPolicyRevisionNumber(ctx)
@@ -235,8 +212,33 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		HiveTeams:   cfg.Hive.URL != "",
 		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
 		Leads:       ProjectLeads(cfg, store),
-	})
+	}).WithLookup(principal.Lookup(store))
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
+
+	// Create backend
+	ports := corePorts(ctx, cfg, store)
+	ports.Policies = policyProvider
+	beCfg := backend.BackendConfig{
+		AdminKeys:            cfg.AdminKeys(),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
+		Access:               cfg.Access,
+		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
+		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
+		UpstreamCACert:       cfg.Upstream.CACert,
+		LocalMode:            cfg.LocalMode,
+		ServiceURLs:          cfg.ServiceURLs(),
+		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),
+		Ports:                ports,
+	}
+	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
+	ctx = backend.WithContext(ctx, be)
+	be.WarmForgeCIStates()
+	if err := be.ReportAccessSettings(ctx); err != nil {
+		return err
+	}
+	if err := warnStaticSettings(ctx, cfg, be.Settings(), logger); err != nil {
+		return err
+	}
 
 	appOwner, err := localAppOwner(ctx, cfg, store, logger)
 	if err != nil {
@@ -333,7 +335,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	ctx = delegation.WithContext(ctx, gate)
 	files := repoFiles(cfg)
 	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhook.Rules{}, Forget: be.Forget,
+		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhooks(cfg, store), Forget: be.Forget,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
 		},

@@ -11,9 +11,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 const (
@@ -26,12 +26,12 @@ const (
 	bot   = commonv1.ActingPrincipalKind_ACTING_PRINCIPAL_KIND_AGENT
 )
 
-var flow = auth.Identity{Subject: "flow", Username: "flow", AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "flow"}}
+var flow = domain.Caller{Subject: "flow", Username: "flow", AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "flow"}}
 
 // merge stands for the actions on work items, whose routes come later.
 var merge = delegation.Operation{
 	Permission: policy.CapDelegateRepoCreate, Context: delegation.WorkflowContext,
-	May: func(g *delegation.Grant) bool { return g.Snapshot.Policy.Allows(g.Actor, "pr:merge", g.Target, "") },
+	May: func(g *delegation.Grant) bool { return g.Rules.Allows(g.Actor, "pr:merge", g.Target, "") },
 }
 
 type agents map[string]delegation.Agent
@@ -77,7 +77,7 @@ func newGate(t *testing.T, change func(*delegation.Config)) (*delegation.Gate, d
 		t.Fatal(err)
 	}
 	cfg := delegation.Config{
-		Policies: policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true}), Store: st, Issuer: issuer,
+		Policies: testports.People(policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true}), st), Store: st, Issuer: issuer,
 		Agents: agents{
 			"agt-1": {ID: "agt-1", Enabled: true, ProjectID: "prj-1"}, "agt-off": {ID: "agt-off", ProjectID: "prj-1"},
 			"agt-moved": {ID: "agt-moved", Enabled: true, ProjectID: "prj-2"}, "agt-idle": {ID: "agt-idle", Enabled: true, ProjectID: "prj-1"},
@@ -162,7 +162,7 @@ func TestWorkflowActors(t *testing.T) {
 				audit[0].WorkItemID != "w" || audit[0].PolicyRevision != 3 || (audit[0].Result == domain.DelegationAllowed) != (c.want == 0) {
 				t.Errorf("audit = %+v", audit)
 			}
-			if grant != nil && (grant.Actor.Principal != grant.Claim.Actor || grant.Actor.Human != (c.kind == human)) {
+			if grant != nil && (grant.Actor.Principal != grant.Claim.Actor || grant.Actor.IsHuman() != (c.kind == human)) {
 				t.Errorf("actor = %+v", grant.Actor)
 			}
 		})

@@ -3,7 +3,6 @@ package webhook
 import (
 	"context"
 
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -29,14 +28,14 @@ const (
 	RepositoryEventActionDefaultBranchChange RepositoryEventAction = "default_branch_change"
 )
 
-// NewRepositoryEvent sends a repository event.
-func NewRepositoryEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, action RepositoryEventAction) (RepositoryEvent, error) {
-	var event Event
+// newRepositoryEvent sends a repository event.
+func (h Webhooks) newRepositoryEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, action RepositoryEventAction) (RepositoryEvent, error) {
+	var event domain.WebhookEventType
 	switch action {
 	case RepositoryEventActionVisibilityChange:
-		event = EventRepositoryVisibilityChange
+		event = domain.WebhookEventRepositoryVisibilityChange
 	default:
-		event = EventRepository
+		event = domain.WebhookEventRepository
 	}
 
 	payload := RepositoryEvent{
@@ -61,21 +60,19 @@ func NewRepositoryEvent(ctx context.Context, identity *domain.Identity, repo *do
 		}
 	}
 
-	cfg := config.FromContext(ctx)
-	payload.Repository.HTTPURL = repoURL(cfg.HTTP.PublicURL, repo.Name)
-	payload.Repository.SSHURL = repoURL(cfg.SSH.PublicURL, repo.Name)
+	payload.Repository.HTTPURL = repoURL(h.HTTPURL, repo.Name)
+	payload.Repository.SSHURL = repoURL(h.SSHURL, repo.Name)
 
 	// Find repo owner.
 	if repo.IdentityID != nil {
-		datastore := domain.StoreFromContext(ctx)
-		owner, err := datastore.GetIdentityByID(ctx, *repo.IdentityID)
+		owner, err := h.Store.GetIdentityByID(ctx, *repo.IdentityID)
 		if err != nil {
 			return RepositoryEvent{}, err
 		}
 		payload.Repository.Owner.Username = owner.Username
 	}
 
-	payload.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
+	payload.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 
 	return payload, nil
 }

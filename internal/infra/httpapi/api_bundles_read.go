@@ -12,7 +12,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -57,7 +56,7 @@ func authorizeBundleRead(w http.ResponseWriter, r *http.Request) (domain.AppBuil
 		writeBundleError(w, r, &bundles.Error{Code: bundles.CodeInvalidRequest, Message: userSubjectHeader + " must name the user once"})
 		return build, false
 	}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller, _ := domain.CallerFromContext(r.Context())
 	access := appaccess.FromContext(r.Context())
 	user, err := access.User(r.Context(), caller, subject[0])
 	if err != nil {
@@ -109,7 +108,7 @@ func handleGetBundleFile(w http.ResponseWriter, r *http.Request) {
 func handleGetBundleCover(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	build := domain.AppBuild{ProjectID: vars["project"], AppID: vars["app"], Digest: vars["digest"]}
-	caller, _ := auth.IdentityFromContext(r.Context())
+	caller, _ := domain.CallerFromContext(r.Context())
 	access := appaccess.FromContext(r.Context())
 	user, err := access.User(r.Context(), caller, "")
 	if err != nil {

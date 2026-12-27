@@ -18,7 +18,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
@@ -397,7 +396,7 @@ func TestLFSTransferLocksFollowBranchLimits(t *testing.T) {
 			ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
 			ctx = domain.WithIdentityContext(log.WithContext(ctx, log.New(io.Discard)), id)
 			if who != "no policy" {
-				ctx = auth.ContextWithIdentity(policy.WithProviderContext(ctx, provider), auth.Identity{Subject: who, Username: who})
+				ctx = domain.WithCaller(policy.WithProviderContext(ctx, provider), domain.Caller{Subject: who, Username: who})
 			}
 			if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{repo.Name, lfs.OperationUpload}}); err != nil {
 				t.Fatal(err)

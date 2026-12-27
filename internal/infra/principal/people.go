@@ -7,6 +7,17 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
+// Lookup connects the rules to the identities in store.
+func Lookup(store domain.Store) policy.Lookup {
+	return policy.Lookup{
+		People: func(ctx context.Context, p *policy.Policy, t *policy.Teams) (*policy.People, error) {
+			return People(ctx, store, p, t)
+		},
+		Person: func(ctx context.Context, id string) (domain.Caller, error) { return Person(ctx, store, id) },
+		In:     Lookup,
+	}
+}
+
 // People returns everyone Combine knows as they would call it with their
 // strongest credential: a person signed in, an agent with its certificate. These
 // are the stored identities and the members of Hive's teams.
