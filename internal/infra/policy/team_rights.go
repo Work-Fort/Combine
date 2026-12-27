@@ -15,9 +15,13 @@ type TeamRightsWarning struct {
 }
 
 // strong describes r if a delegated admin may not grant it because of what it
-// is, or returns "". The branches of repositories are not looked at.
+// is, or returns "". The branches of repositories are not looked at. The normal
+// rights of a team on its own projects are not strong: to create repositories, and
+// to push to branches that are not the default one.
 func (r right) strong() string {
 	switch {
+	case r.capability == CapRepoCreate, r.capability == capRepoWrite && r.ownRepos() && r.offDefault():
+		return ""
 	case isPrivileged([]string{r.capability}):
 		return r.capability
 	case r.checkDelegable() == nil:
@@ -28,6 +32,14 @@ func (r right) strong() string {
 		return r.capability + " (not limited to named repositories)"
 	}
 	return r.capability
+}
+
+// offDefault reports whether the branches of r leave out the default one, as far
+// as patterns can tell.
+func (r right) offDefault() bool {
+	return slices.ContainsFunc(r.branches, func(patterns []string) bool {
+		return !slices.ContainsFunc(patterns, func(p string) bool { return p != branchNotDefault && !isWorkBranches(p) })
+	})
 }
 
 // effectiveRights is rights without those that never apply because a scope has a
@@ -72,7 +84,8 @@ func (b *Bundles) effectiveRights(a BundleAssignment) []right {
 
 // TeamRightsWarnings lists the rules and bundle assignments of p, without
 // Hive's central ones, that give a team strong rights: Combine does not check
-// who adds members to a team. There is one for each team that an entry names.
+// who adds members to a team. There is one for each team that an entry names, and
+// one for an entry that gives everyone such rights on their teams' repositories.
 // They change nothing about access.
 func (p *Policy) TeamRightsWarnings() []TeamRightsWarning {
 	if p == nil {
@@ -80,11 +93,20 @@ func (p *Policy) TeamRightsWarnings() []TeamRightsWarning {
 	}
 	var out []TeamRightsWarning
 	add := func(path, name string, principals []string, rights []right) {
-		var strong []string
+		var strong, own []string
 		for _, r := range rights {
-			if s := r.strong(); s != "" && !slices.Contains(strong, s) {
+			s := r.strong()
+			if s != "" && !slices.Contains(strong, s) {
 				strong = append(strong, s)
 			}
+			if s != "" && r.ownRepos() && !slices.Contains(own, s) {
+				own = append(own, s)
+			}
+		}
+		if len(own) > 0 && slices.Contains(principals, "*") {
+			out = append(out, TeamRightsWarning{Path: path, Message: fmt.Sprintf(
+				"%s gives every team strong rights on the repositories of its projects: %s; Hive decides who is in a team, so give them to a group in Combine's policy instead",
+				name, strings.Join(own, ", "))})
 		}
 		if len(strong) == 0 {
 			return

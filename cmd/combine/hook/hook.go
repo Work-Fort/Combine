@@ -188,7 +188,7 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
 	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != ""})
+	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos")})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return err

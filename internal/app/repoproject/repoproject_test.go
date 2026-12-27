@@ -1,0 +1,117 @@
+package repoproject_test
+
+import (
+	"errors"
+	"io"
+	"testing"
+	"time"
+
+	"charm.land/log/v2"
+
+	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/repoproject"
+	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+)
+
+func robot(name string) auth.Identity {
+	return auth.Identity{Subject: name, Username: name, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: name}}
+}
+
+func TestService(t *testing.T) {
+	ctx := t.Context()
+	st, err := sqlite.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	dir := t.TempDir()
+	be := backend.New(ctx, st, backend.BackendConfig{RepoDir: dir, DataDir: t.TempDir()}, log.New(io.Discard))
+	pol, err := policy.Parse([]byte(`{"combine": [
+		{"principals": ["*"], "grants": [{"permission": "combine:repo:read", "scope": {"repo": "self"}}, {"permission": "combine:repo:create", "scope": {"repo": "self"}}]},
+		{"repo": "*", "principals": ["lead"], "capabilities": ["repo:admin"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Save(ctx, st, pol, 0, "t", ""); err != nil {
+		t.Fatal(err)
+	}
+	member := func(names ...string) (out []domain.TeamMember) {
+		for _, n := range names {
+			out = append(out, domain.TeamMember{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: n}})
+		}
+		return out
+	}
+	if err := st.ReplaceTeamDirectory(ctx, "e", []domain.Team{
+		{ID: "t1", Slug: "eng", Members: member("dev", "lead"), Projects: []domain.TeamProject{{ID: "prj_1"}, {ID: "prj_1b"}, {ID: "prj_both"}}},
+		{ID: "t2", Slug: "ops", Members: member("other"), Projects: []domain.TeamProject{{ID: "prj_2"}, {ID: "prj_both"}}},
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	provider := policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir})
+	s := repoproject.New(provider, be)
+	reads := func(who, repo string) bool {
+		return provider.Snapshot(ctx).Policy.Allows(policy.CallerOf(robot(who)), "repo:read", repo, "")
+	}
+	create := func(who, name, project string, want error) {
+		t.Helper()
+		_, err := s.Create(ctx, robot(who), nil, name, domain.RepoOptions{ProjectID: project, Description: who})
+		if !errors.Is(err, want) || want == nil && err != nil {
+			t.Errorf("%s creates %q for %q: %v, want %v", who, name, project, err, want)
+		}
+	}
+	link := func(who, name, project string, want error) {
+		t.Helper()
+		if err := s.SetProject(ctx, robot(who), name, project); !errors.Is(err, want) || want == nil && err != nil {
+			t.Errorf("%s links %q to %q: %v, want %v", who, name, project, err, want)
+		}
+	}
+
+	create("dev", "org/app", "prj_1", nil)
+	create("dev", "org/x", "prj_2", repoproject.ErrForbidden)
+	create("dev", "org/x", "prj_both", repoproject.ErrForbidden)
+	create("dev", "org/x", "prj_gone", repoproject.ErrForbidden)
+	create("dev", "org/x", "", repoproject.ErrNoProject)
+	if !reads("dev", "org/app") || reads("other", "org/app") {
+		t.Error("the new repository is not for its team alone")
+	}
+	if !s.ProjectKnown(ctx, "prj_1") || s.ProjectKnown(ctx, "prj_both") || s.ProjectKnown(ctx, "prj_gone") {
+		t.Error("ProjectKnown is wrong")
+	}
+
+	// A taken name is a conflict, however it is written, and changes nothing.
+	for _, name := range []string{"org/app", "/org/app.git", "x/../org/app", "org//app", "\x1b[1morg/app"} {
+		create("other", name, "prj_2", domain.ErrRepoExist)
+	}
+	var invalid *domain.InvalidRepoNameError
+	for _, name := range []string{"", "/", "..", "org/app.git/x", "org/app.git.git", "org/a pp"} {
+		if _, err := s.Create(ctx, robot("other"), nil, name, domain.RepoOptions{ProjectID: "prj_2"}); !errors.As(err, &invalid) {
+			t.Errorf("create %q: %v", name, err)
+		}
+	}
+	repos, err := st.ListRepos(ctx)
+	if err != nil || len(repos) != 1 || repos[0].ProjectID != "prj_1" || repos[0].Description != "dev" {
+		t.Errorf("repositories = %+v, %v", repos, err)
+	}
+
+	link("dev", "org/app", "prj_1b", repoproject.ErrForbidden) // no repo:admin
+	link("other", "org/app", "prj_2", repoproject.ErrForbidden)
+	link("lead", "org/app", "prj_2", repoproject.ErrForbidden) // not in the target team
+	link("lead", "org/none", "prj_1", domain.ErrRepoNotFound)
+	link("lead", "org/app", "prj_1b", nil)
+
+	// Writing back an old copy must not undo the change.
+	repos[0].Description = "late"
+	if err := st.UpdateRepo(ctx, repos[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := be.Repository(ctx, "org/app"); err != nil || got.ProjectID != "prj_1b" || got.Description != "late" {
+		t.Errorf("after a late write: %+v, %v", got, err)
+	}
+	link("lead", "org/app", "", nil)
+	if reads("dev", "org/app") {
+		t.Error("the team still has access after the link was removed")
+	}
+}

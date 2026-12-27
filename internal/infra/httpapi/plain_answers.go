@@ -26,6 +26,7 @@ var leftOutWhenEmpty = map[protoreflect.Name][]protoreflect.Name{
 	"Repo": {
 		"upstream_url", "upstream_public_branches", "upstream_public_tags", "upstream_sync_mode", "upstream_allow_trunk_push",
 		"upstream_last_sync_status", "upstream_last_sync_error", "upstream_allow_trunk_force_push", "default_branch",
+		"id", "project_id", "merge_policy", "merge_policy_revision",
 	},
 	"RepoUpstream":                    {"last_sync_status", "last_sync_error"},
 	"UpstreamEventSource":             {"error"},

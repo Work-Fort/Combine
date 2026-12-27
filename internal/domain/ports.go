@@ -16,7 +16,11 @@ type RepoStore interface {
 	ListRepos(ctx context.Context) ([]*Repo, error)
 	ListReposByIdentityID(ctx context.Context, identityID string) ([]*Repo, error)
 	CreateRepo(ctx context.Context, repo *Repo) error
+	// UpdateRepo writes everything but the project.
 	UpdateRepo(ctx context.Context, repo *Repo) error
+	// SetRepoProject sets the Hive project of a repository, or none if projectID
+	// is empty. It returns ErrRepoNotFound if there is no such repository.
+	SetRepoProject(ctx context.Context, repoID int64, projectID string) error
 	DeleteRepoByName(ctx context.Context, name string) error
 }
 

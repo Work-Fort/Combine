@@ -145,6 +145,7 @@ type FakeHive struct {
 	mu          sync.Mutex
 	rev         int
 	teams       map[string][]Member
+	projects    map[string][]string
 	raw         string
 	full, unmod int
 }
@@ -153,7 +154,7 @@ type FakeHive struct {
 // certified as "combine".
 func StartFakeHive(t *testing.T, ca *CA) *FakeHive {
 	t.Helper()
-	h := &FakeHive{teams: map[string][]Member{}}
+	h := &FakeHive{teams: map[string][]Member{}, projects: map[string][]string{}}
 	srv := httptest.NewUnstartedServer(h)
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	certFile, keyFile := ca.Issue(t, "hive")
@@ -174,6 +175,14 @@ func (h *FakeHive) Set(slug string, members []Member) {
 		return
 	}
 	h.teams[slug] = members
+}
+
+// SetProjects replaces the IDs of the projects that a team owns.
+func (h *FakeHive) SetProjects(slug string, ids ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.rev++
+	h.projects[slug] = ids
 }
 
 // Break makes every answer the given body until called with "".
@@ -225,8 +234,12 @@ func (h *FakeHive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.full++
 	teams := []map[string]any{}
 	for slug, members := range h.teams {
+		projects := []map[string]any{}
+		for _, id := range h.projects[slug] {
+			projects = append(projects, map[string]any{"id": id, "name": "project " + id})
+		}
 		teams = append(teams, map[string]any{
-			"id": "tm_" + slug, "slug": slug, "display_name": slug, "sharkfin_handle": nil, "members": members,
+			"id": "tm_" + slug, "slug": slug, "display_name": slug, "sharkfin_handle": nil, "members": members, "projects": projects,
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"$schema": "x", "etag": etag, "teams": teams})

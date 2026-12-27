@@ -33,6 +33,14 @@ const (
 type target struct {
 	repo, branch string
 	mode         matchMode
+	// project is the Hive project that a repository is created for.
+	project string
+	// own reports whether the target is the caller's own; without it, it is not.
+	// assumeOwn leaves that to Policy.covers, because there is no caller yet.
+	own       func() bool
+	assumeOwn bool
+	// defaultBranch returns the default branch of repo, or "" if it is unknown.
+	defaultBranch func() string
 }
 
 // hit is a grant that gives a capability on a target to principals.
@@ -41,6 +49,11 @@ type hit struct {
 	source     func(matchedPrincipal string) *policyv1.GrantSource
 	// stale is set if the grant has stopped because the bundles are too old.
 	stale bool
+	// own is set if the grant is only for the caller's own repositories. Then
+	// Policy.covers must decide about capability on target.
+	own        bool
+	capability string
+	target     target
 }
 
 // Reasons for a denied decision.
@@ -127,7 +140,7 @@ func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
 			return false
 		}
 		i := slices.Index(r.Branches, pattern)
-		return t.branch == "" || !r.branchGlobs[i].Match(t.branch)
+		return t.branch == "" || !r.branchGlobs[i].onBranch(t)
 	})
 }
 
@@ -309,11 +322,13 @@ func (e *Evaluator) hits(capability string) []hit {
 
 // hits yields every grant that gives capability on t, those of rules first.
 func (p *Policy) hits(capability string, t target) iter.Seq[hit] {
+	t = p.withDefaultBranch(t)
+	t.assumeOwn = true
 	return func(yield func(hit) bool) {
 		for i := range p.Combine {
 			r := &p.Combine[i]
 			for _, g := range r.grantsOf(capability, t) {
-				if !yield(hit{principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
+				if !yield(hit{own: ownOnly(capability, g.GetScope()), capability: capability, target: t, principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
 					return &policyv1.GrantSource{Kind: "rule", Rule: r.sourceName(i), MatchedPrincipal: matched, Grant: g}
 				}}) {
 					return
@@ -358,6 +373,8 @@ func (e *Evaluator) decide(name string, c Caller, capability string, hits []hit)
 		switch {
 		case matched == "":
 			unknown = unknown || !h.stale && len(e.pol.unresolvedTeams(h.principals)) > 0
+		case !e.pol.covers(h, c):
+			unknown = unknown || !h.stale && e.pol.teams.State() != TeamsActive
 		case h.stale:
 			stale = true
 		default:
@@ -406,7 +423,8 @@ func (e *Evaluator) Everything(name string) []*policyv1.EvalDecision {
 // WhoMay returns the decisions of all principals that may exercise capability
 // and whose name contains query, ignoring case, by name.
 //
-// A grant to "*" is the principal "*": it does not list everyone. A wildcard is
+// A grant to "*" is the principal "*": it does not list everyone, unless it is for
+// their own repositories only, which depends on who asks. A wildcard is
 // listed as written, beside the known names that it matches. A team that Combine
 // cannot resolve is "team:<slug>".
 func (e *Evaluator) WhoMay(capability, query string) []*policyv1.EvalDecision {
@@ -420,7 +438,10 @@ func (e *Evaluator) WhoMay(capability, query string) []*policyv1.EvalDecision {
 			return
 		}
 		d := e.decide(name, c, capability, hits)
-		if name == "*" && d.Allowed || slices.ContainsFunc(d.Sources, func(s *policyv1.GrantSource) bool { return s.GetMatchedPrincipal() != "*" }) {
+		if name == "*" && d.Allowed || slices.ContainsFunc(d.Sources, func(s *policyv1.GrantSource) bool {
+			return s.GetMatchedPrincipal() != "*" ||
+				ownOnly(capability, s.GetGrant().GetScope(), s.GetAssignmentScope())
+		}) {
 			out = append(out, d)
 		}
 	}
@@ -440,7 +461,7 @@ func (e *Evaluator) WhoMay(capability, query string) []*policyv1.EvalDecision {
 		for _, team := range e.pol.unresolvedTeams(h.principals) {
 			slug, _ := teamSlug(team)
 			name := teamPrefix + slug
-			if h.stale || teams[name] || !wanted(name) {
+			if h.stale || h.own || teams[name] || !wanted(name) {
 				continue
 			}
 			teams[name] = true
@@ -455,8 +476,8 @@ func (e *Evaluator) WhoMay(capability, query string) []*policyv1.EvalDecision {
 func (e *Evaluator) team(name, capability string, hits []hit) *policyv1.EvalDecision {
 	d := &policyv1.EvalDecision{Principal: name, Allowed: true, Permission: sharedName(capability)}
 	for _, h := range hits {
-		if h.stale {
-			continue
+		if h.stale || h.own {
+			continue // the team may own nothing
 		}
 		i := slices.IndexFunc(h.principals, func(pr string) bool { return strings.TrimSpace(pr) == name })
 		if i < 0 {

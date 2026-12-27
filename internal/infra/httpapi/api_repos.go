@@ -45,6 +45,7 @@ func repoToProto(r *domain.Repo) *combinev1.Repo {
 		Name:                   r.Name,
 		Description:            r.Description,
 		ProjectName:            r.ProjectName,
+		ProjectId:              r.ProjectID,
 		Private:                r.Private,
 		Mirror:                 r.Mirror,
 		Hidden:                 r.Hidden,

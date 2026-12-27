@@ -23,6 +23,7 @@ var KnownCapabilities = map[string]struct{}{
 	"repo:read":       {},
 	"repo:write":      {},
 	"repo:admin":      {},
+	CapRepoCreate:     {},
 	CapRepoForgeAdmin: {},
 	CapBundleUpload:   {},
 	CapBundleRead:     {},
@@ -122,6 +123,8 @@ type Policy struct {
 	teams *Teams
 	// bundles is the synced copy of Hive's permission bundles, likewise.
 	bundles *Bundles
+	// repos finds out what some rules depend on, likewise.
+	repos *Repos
 }
 
 // Rule grants permissions to matching principals, in one of two forms: either
@@ -459,6 +462,11 @@ func (p *Policy) can(c Caller, capability string, t target) bool {
 		return true
 	}
 
+	t = p.forCaller(c, capability, t)
+	if capability == CapRepoCreate && !t.isOwn() {
+		return false
+	}
+
 	groupSet := p.groupSet(c)
 	for rule := range p.plainRules() {
 		if rule.gives(capability, t) && p.matchesPrincipal(rule.Principals, c, groupSet) {
@@ -535,17 +543,17 @@ func (r *Rule) gives(capability string, t target) bool {
 	if IsGlobalCapability(capability) && (r.Repo != "*" || len(r.Branches) > 0) {
 		return false
 	}
-	return matchRepo(r, t.repo) && matchBranch(r, t) && ruleGrants(r, capability)
+	return matchRepo(r, t) && matchBranch(r, t) && ruleGrants(r, capability)
 }
 
-func matchRepo(rule *Rule, repo string) bool {
+func matchRepo(rule *Rule, t target) bool {
 	if rule.Repo == "*" {
 		return true
 	}
-	if repo == "" || rule.repoGlob == nil {
+	if t.repo == "" || rule.repoGlob == nil {
 		return false
 	}
-	return rule.repoGlob.Match(repo)
+	return rule.repoGlob.onRepo(t)
 }
 
 func matchBranch(rule *Rule, t target) bool {
@@ -559,7 +567,7 @@ func matchBranch(rule *Rule, t target) bool {
 		return true
 	}
 	for _, bg := range rule.branchGlobs {
-		if bg.Match(t.branch) {
+		if bg.onBranch(t) {
 			return true
 		}
 	}

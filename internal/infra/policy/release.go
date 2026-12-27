@@ -149,8 +149,15 @@ func fixedStart(pattern string) string {
 	return nodes[0].Text
 }
 
+// ownRepos reports whether r is only for the repositories of the caller's teams.
+func (r right) ownRepos() bool { return slices.Contains(r.repos, scopeSelf) }
+
 // namesRepos reports whether a repository pattern starts with a letter or digit.
+// scopeSelf names no repository.
 func namesRepos(pattern string) bool {
+	if pattern == scopeSelf {
+		return false
+	}
 	start := fixedStart(pattern)
 	return start != "" && strings.Contains(idAlnum, start[:1])
 }
@@ -174,7 +181,7 @@ func (r right) checkDelegable() error {
 		what = fmt.Sprintf("you cannot add members to group %q, because it has %s", r.group, r.capability)
 	}
 	switch r.capability {
-	case capPRMerge, capRepoAdmin:
+	case capPRMerge, capRepoAdmin, CapRepoCreate:
 		return fmt.Errorf("%w: %s; you may grant repo:read, pr:write, and repo:write for %s, and work branches, such as \"feat/*\"", ErrProtected, what, repos)
 	case capRepoWrite:
 		if !named || !onWork {
@@ -292,8 +299,9 @@ func (r right) compile() (compiledRight, error) {
 	return out, nil
 }
 
+// matchesRepo reports whether c may cover repo: any may be someone's own.
 func (c compiledRight) matchesRepo(repo string) bool {
-	return !slices.ContainsFunc(c.repos, func(p *pattern) bool { return !p.Match(repo) })
+	return !slices.ContainsFunc(c.repos, func(p *pattern) bool { return p.text != scopeSelf && !p.Match(repo) })
 }
 
 // allowsBranch reports whether one pattern of every list satisfies ok.
@@ -318,6 +326,8 @@ func (c compiledRight) mayReach(protected string) bool {
 // not literal it compares only how they start, so it can be true for no name.
 func mayOverlap(a, b *pattern) bool {
 	switch {
+	case a.text == branchNotDefault || b.text == branchNotDefault:
+		return true
 	case a.literal():
 		return b.Match(a.text)
 	case b.literal():

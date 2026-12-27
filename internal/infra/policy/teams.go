@@ -296,7 +296,7 @@ func (p *Policy) TeamWarnings() []string {
 		return nil
 	}
 	refs := p.teamRefs()
-	if len(refs) == 0 {
+	if len(refs) == 0 && !p.dependsOnOwner() {
 		return nil
 	}
 	var out []string

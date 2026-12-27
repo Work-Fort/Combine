@@ -40,6 +40,9 @@ type repoResponse struct {
 	UpstreamAllowTrunkForcePush bool `json:"upstream_allow_trunk_force_push,omitempty"`
 
 	DefaultBranch string `json:"default_branch,omitempty"`
+
+	// Added later, and left out without a project.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 func repoToResponse(r *domain.Repo) repoResponse {
@@ -65,6 +68,8 @@ func repoToResponse(r *domain.Repo) repoResponse {
 		UpdatedAt:              r.UpdatedAt,
 
 		UpstreamAllowTrunkForcePush: r.UpstreamAllowTrunkForcePush,
+
+		ProjectID: r.ProjectID,
 	}
 	if r.UpstreamURL != "" {
 		resp.UpstreamSyncMode = r.UpstreamSyncMode

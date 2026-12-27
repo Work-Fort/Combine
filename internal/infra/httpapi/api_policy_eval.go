@@ -134,7 +134,7 @@ func handleEvalSharedPolicy(w http.ResponseWriter, r *http.Request) {
 			bad(err.Error())
 			return
 		}
-		pol = draft.WithBootstrap(req.provider.Bootstrap()).WithTeams(req.snap.Teams).WithBundles(req.snap.Bundles)
+		pol = req.snap.Attach(draft.WithBootstrap(req.provider.Bootstrap()))
 	}
 	if !req.holds(policy.CapPolicyAdmin) {
 		// As in handleCheckPolicy, only they learn who the bootstrap admins are.

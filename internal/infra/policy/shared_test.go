@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestSharedCapabilitiesDescribeEveryKnownCapability(t *testing.T) {
@@ -44,10 +47,16 @@ func TestSharedCapabilitiesDescribeEveryKnownCapability(t *testing.T) {
 		t.Errorf("capabilities = %q, want %q", aliases, want)
 	}
 
+	// In a team with a project, because CapRepoCreate is for those alone.
+	u := Caller{Subject: "u", Username: "u", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "u"}}
+	teams := NewTeams(true, domain.TeamDirectory{CheckedAt: time.Now(), Teams: []domain.Team{{
+		ID: "t", Slug: "t", Members: []domain.TeamMember{{Principal: u.Principal}}, Projects: []domain.TeamProject{{ID: "p"}},
+	}}}, domain.TeamSyncSettings{StaleAfter: time.Hour})
+
 	// Explicit-only are exactly those that "*" gives in no rule.
-	star := mustParse(t, `{"combine": [{"repo": "*", "principals": ["u"], "capabilities": ["*"]}]}`)
+	star := mustParse(t, `{"combine": [{"repo": "*", "principals": ["u"], "capabilities": ["*"]}]}`).WithTeams(teams)
 	for _, c := range resp.GetCapabilities() {
-		if got, want := c.GetExplicitOnly(), !star.Allows(Caller{Username: "u"}, c.GetAliases()[0], "r", ""); got != want || got && !c.GetPrivileged() {
+		if got, want := c.GetExplicitOnly(), !star.Allows(u, c.GetAliases()[0], "r", ""); got != want || got && !c.GetPrivileged() {
 			t.Errorf("%s explicit_only = %t, want %t; privileged = %t", c.GetName(), got, want, c.GetPrivileged())
 		}
 	}
@@ -57,8 +66,9 @@ func TestSharedCapabilitiesDescribeEveryKnownCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scoped = scoped.WithTeams(teams)
 	for c := range KnownCapabilities {
-		if got, want := slices.Contains(privileged, c), !scoped.Allows(Caller{Username: "u"}, c, "r", "b"); got != want {
+		if got, want := slices.Contains(privileged, c), !scoped.Allows(u, c, "r", "b"); got != want {
 			t.Errorf("%s privileged = %t, want %t", c, got, want)
 		}
 	}
@@ -78,12 +88,12 @@ func TestSharedGrants(t *testing.T) {
 			[]string{"combine:repo:read", "combine:policy:admin", "combine:bundle:upload"},
 		},
 		{"star on one repository", `"repo": "flow", "capabilities": ["repo:read", "*"]`, []string{
-			"combine:repo:read repo=flow", "combine:repo:write repo=flow", "combine:repo:admin repo=flow",
+			"combine:repo:read repo=flow", "combine:repo:write repo=flow", "combine:repo:admin repo=flow", "combine:repo:create repo=flow",
 			"combine:pr:read repo=flow", "combine:pr:write repo=flow", "combine:pr:merge repo=flow",
 			"combine:issue:read repo=flow", "combine:issue:write repo=flow", "combine:webhook:admin repo=flow",
 		}},
 		{"star on branches", `"repo": "*", "capabilities": ["*"], "branches": ["*"]`, []string{
-			"combine:repo:read", "combine:repo:write branch=*", "combine:repo:admin",
+			"combine:repo:read", "combine:repo:write branch=*", "combine:repo:admin", "combine:repo:create",
 			"combine:pr:read", "combine:pr:write branch=*", "combine:pr:merge branch=*",
 			"combine:issue:read", "combine:issue:write", "combine:webhook:admin", "combine:key:manage",
 		}},

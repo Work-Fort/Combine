@@ -45,6 +45,7 @@ var sharedCapabilities = []sharedCapability{
 	{"repo:read", "Repositories", "Read repositories", "Clone and fetch repositories, browse their files and history, and see their upstream and CI status.", false, byRepo},
 	{"repo:write", "Repositories", "Push to repositories", "Push commits, and create, update or delete branches and tags. Also start, re-run and cancel CI. A branch limits all of this to matching branches, without tags, unless it is \"*\".", false, byRepoBranch},
 	{"repo:admin", "Repositories", "Administer repositories", "Create, change, rename and delete repositories, and manage how they sync with their upstream.", false, byRepo},
+	{CapRepoCreate, "Repositories", "Create repositories for a project", "Create a repository for a Hive project of one's own team. It gives no rights on repositories that exist, and none for the projects of other teams.", false, byRepo},
 	{CapRepoForgeAdmin, "Repositories", "Manage forge settings", "Change a repository's settings on its upstream forge (GitHub), and create repositories there.", true, byRepo},
 
 	{"pr:read", "Pull requests", "Read pull requests", "See pull requests with their changes, comments and reviews.", false, byRepo},
@@ -66,20 +67,20 @@ var sharedCapabilities = []sharedCapability{
 	{CapBundleUploadForOwner, "Web apps", "Upload builds for an owner", "Upload web app builds for an owner that the service names, who must be allowed to upload them. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
 
 	{CapPolicyRead, "Permissions", "Read permissions", "See the permission policy, its earlier revisions and its audit trail.", true, nil},
-	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission and apply to no admin. This excludes rules that allow merging, administering repositories, or pushing or managing webhooks without limits. Also see the permission policy.", true, nil},
+	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission and apply to no admin. This excludes rules that allow merging, creating or administering repositories, or pushing or managing webhooks without limits. Also see the permission policy.", true, nil},
 	{CapPolicyAdmin, "Permissions", "Administer permissions", "Replace the whole permission policy and roll it back. Also manage server settings.", true, nil},
 }
 
 var sharedScopeKeys = []*policyv1.ScopeKey{
 	{
 		Key: scopeRepo, Label: "Repository", ValueSyntax: "glob",
-		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\".",
-		Examples:    []string{"proto", "flow*", "*"},
+		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\". \"self\" stands for the repositories whose Hive project belongs to a team of the person or agent who asks; for a repository named self, write [s]elf.",
+		Examples:    []string{"proto", "flow*", scopeSelf, "*"},
 	},
 	{
 		Key: scopeBranch, Label: "Branch", ValueSyntax: "glob",
-		Description: "Branch name pattern. \"*\" stands for any text, also with a \"/\". Tags are not branches: only \"*\" alone includes them.",
-		Examples:    []string{"master", "release/*"},
+		Description: "Branch name pattern. \"*\" stands for any text, also with a \"/\". Tags are not branches: only \"*\" alone includes them. \"" + branchNotDefault + "\" stands for every branch but the default one, and for none while a repository is empty.",
+		Examples:    []string{"master", "release/*", branchNotDefault},
 	},
 	{
 		Key: scopeBundle, Label: "Web app", ValueSyntax: "glob",

@@ -89,9 +89,13 @@ const (
 
 // Repo is a Git repository.
 type Repo struct {
-	ID                     int64
-	Name                   string
-	ProjectName            string
+	ID   int64
+	Name string
+	// ProjectName is only a label.
+	ProjectName string
+	// ProjectID is the Hive project that the repository belongs to, or empty. The
+	// team that owns the project may have access through it.
+	ProjectID              string
 	Description            string
 	Private                bool
 	Mirror                 bool
@@ -150,6 +154,7 @@ type RepoOptions struct {
 	Private                bool
 	Description            string
 	ProjectName            string
+	ProjectID              string
 	Mirror                 bool
 	Hidden                 bool
 	LFS                    bool
