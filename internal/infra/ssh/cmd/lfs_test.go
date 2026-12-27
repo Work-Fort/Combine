@@ -1,7 +1,8 @@
-package git
+package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,13 +17,19 @@ import (
 	"charm.land/log/v2"
 	"github.com/charmbracelet/git-lfs-transfer/transfer"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
+
+// withLFSFiles adds a backend that keeps LFS files below dir.
+func withLFSFiles(ctx context.Context, st domain.Store, dir string) context.Context {
+	return backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard)))
+}
 
 // Bad uploads over SSH are refused, and a good one can follow on the same
 // connection.
@@ -69,13 +76,13 @@ func TestLFSTransferUploadChecksContent(t *testing.T) {
 	put(content, "and", strings.Repeat("more", 10000))
 
 	dir := t.TempDir()
-	ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+	ctx := withLFSFiles(t.Context(), st, dir)
 	ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
 	ctx = log.WithContext(ctx, log.New(io.Discard))
 	run := func() string {
 		t.Helper()
 		out.Reset()
-		if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{"app", lfs.OperationUpload}}); err != nil {
+		if err := LFSTransfer(ctx, &in, &out, lfs.OperationUpload); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
@@ -139,7 +146,7 @@ func TestLFSTransferDownloadRefusesPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+	ctx := withLFSFiles(t.Context(), st, dir)
 	ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
 	ctx = log.WithContext(ctx, log.New(io.Discard))
 
@@ -152,7 +159,7 @@ func TestLFSTransferDownloadRefusesPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The connection may end with an error; what counts is what was sent.
-	_ = LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{"app", lfs.OperationDownload}})
+	_ = LFSTransfer(ctx, &in, &out, lfs.OperationDownload)
 	if got := out.String(); strings.Contains(got, "top secret") || strings.Contains(got, "status 200") {
 		t.Errorf("answer = %q", got)
 	}
@@ -240,10 +247,10 @@ func TestLFSTransferDownloadSessionRefusesWrites(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+	ctx := withLFSFiles(t.Context(), st, dir)
 	ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
 	ctx = log.WithContext(ctx, log.New(io.Discard))
-	if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{"app", lfs.OperationDownload}}); err != nil {
+	if err := LFSTransfer(ctx, &in, &out, lfs.OperationDownload); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); strings.Contains(got, "status 200") || !strings.Contains(got, "status 403") {
@@ -302,10 +309,10 @@ func TestLFSTransferLockOfAnotherUser(t *testing.T) {
 		if err := client.WriteFlush(); err != nil {
 			t.Fatal(err)
 		}
-		ctx := config.WithContext(t.Context(), &config.Config{DataPath: t.TempDir()})
+		ctx := withLFSFiles(t.Context(), st, t.TempDir())
 		ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
 		ctx = domain.WithIdentityContext(log.WithContext(ctx, log.New(io.Discard)), ids[who])
-		if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{repo.Name, lfs.OperationUpload}}); err != nil {
+		if err := LFSTransfer(ctx, &in, &out, lfs.OperationUpload); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
@@ -392,13 +399,13 @@ func TestLFSTransferLocksFollowBranchLimits(t *testing.T) {
 			if err := client.WriteFlush(); err != nil {
 				t.Fatal(err)
 			}
-			ctx := config.WithContext(t.Context(), &config.Config{DataPath: dir})
+			ctx := withLFSFiles(t.Context(), st, dir)
 			ctx = domain.WithRepoContext(domain.WithStoreContext(ctx, st), repo)
 			ctx = domain.WithIdentityContext(log.WithContext(ctx, log.New(io.Discard)), id)
 			if who != "no policy" {
 				ctx = domain.WithCaller(policy.WithProviderContext(ctx, provider), domain.Caller{Subject: who, Username: who})
 			}
-			if err := LFSTransfer(ctx, ServiceCommand{Stdin: &in, Stdout: &out, Args: []string{repo.Name, lfs.OperationUpload}}); err != nil {
+			if err := LFSTransfer(ctx, &in, &out, lfs.OperationUpload); err != nil {
 				t.Fatal(err)
 			}
 			return out.String()

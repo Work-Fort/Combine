@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -23,12 +23,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	gitb "github.com/Work-Fort/Combine/internal/infra/git"
-	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 )
 
 // GitRoute is a route for git services.
@@ -78,8 +75,6 @@ var (
 
 func withParams(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		cfg := config.FromContext(ctx)
 		vars := mux.Vars(r)
 		repo := vars["repo"]
 
@@ -88,15 +83,14 @@ func withParams(next http.Handler) http.Handler {
 
 		// Set service type
 		switch {
-		case strings.HasSuffix(r.URL.Path, git.UploadPackService.String()):
-			vars["service"] = git.UploadPackService.String()
-		case strings.HasSuffix(r.URL.Path, git.ReceivePackService.String()):
-			vars["service"] = git.ReceivePackService.String()
+		case strings.HasSuffix(r.URL.Path, domain.GitUploadPack.String()):
+			vars["service"] = domain.GitUploadPack.String()
+		case strings.HasSuffix(r.URL.Path, domain.GitReceivePack.String()):
+			vars["service"] = domain.GitReceivePack.String()
 		}
 
 		repo = domain.SanitizeRepo(repo)
 		vars["repo"] = repo
-		vars["dir"] = filepath.Join(cfg.DataPath, "repos", repo+".git")
 
 		// Add repo suffix (.git)
 		r.URL.Path = fmt.Sprintf("%s.git/%s", repo, vars["file"])
@@ -260,7 +254,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 			logger.Debug("authenticated", "username", identity.Username)
 		}
 
-		service := git.Service(mux.Vars(r)["service"])
+		service := domain.GitService(mux.Vars(r)["service"])
 		file := mux.Vars(r)["file"]
 		if service == "" && file == "info/refs" {
 			// Only this route names its service in the query. Anywhere else the
@@ -276,7 +270,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 		unreadable := repo == nil || accessLevel < domain.ReadOnlyAccess
 
 		switch {
-		case service == git.ReceivePackService:
+		case service == domain.GitReceivePack:
 			if accessLevel < domain.ReadWriteAccess && repo != nil && authID.AuthMethod != "" && provisioning.PushesFromContext(ctx).MayStart(ctx, authID, repo.ID) {
 				// The hook checks that it is only this one push.
 				accessLevel = domain.ReadWriteAccess
@@ -309,7 +303,7 @@ func withAccess(next http.Handler) http.HandlerFunc {
 			}
 
 			fallthrough
-		case service == git.UploadPackService || service == git.UploadArchiveService:
+		case service == domain.GitUploadPack || service == domain.GitUploadArchive:
 			switch {
 			case errors.Is(err, ErrInvalidToken):
 				renderForbidden(w, r)
@@ -397,16 +391,16 @@ func withAccess(next http.Handler) http.HandlerFunc {
 //nolint:revive
 func serviceRpc(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx)
-	service, dir, repoName := git.Service(mux.Vars(r)["service"]), mux.Vars(r)["dir"], mux.Vars(r)["repo"]
+	be := backend.FromContext(ctx)
+	service, repoName := domain.GitService(mux.Vars(r)["service"]), mux.Vars(r)["repo"]
 
 	if !isSmart(r, service) {
 		renderForbidden(w, r)
 		return
 	}
 
-	if service == git.ReceivePackService {
+	if service == domain.GitReceivePack {
 		gitHttpReceiveCounter.WithLabelValues(repoName)
 	}
 
@@ -418,48 +412,9 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 
 	version := r.Header.Get("Git-Protocol")
 
-	var stdout bytes.Buffer
-	cmd := git.ServiceCommand{
-		Stdout: &stdout,
-		Dir:    dir,
-	}
-
-	switch service {
-	case git.UploadPackService, git.ReceivePackService:
-		cmd.Args = append(cmd.Args, "--stateless-rpc")
-	}
-
-	identity := domain.IdentityFromContext(ctx)
-	cmd.Env = cfg.Environ()
-	cmd.Env = append(cmd.Env, []string{
-		"COMBINE_REPO_NAME=" + repoName,
-		"COMBINE_REPO_PATH=" + dir,
-		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
-	}...)
-	cmd.Env = append(cmd.Env, domain.HookCallerEnv(backend.FromContext(ctx).CeilingCaller(ctx))...)
-	if repo := domain.RepoFromContext(ctx); repo != nil {
-		cmd.Env = append(cmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
-	}
-	if identity != nil {
-		cmd.Env = append(cmd.Env, []string{
-			"COMBINE_USERNAME=" + identity.Username,
-		}...)
-	}
-	if authID, ok := domain.CallerFromContext(ctx); ok {
-		cmd.Env = append(cmd.Env,
-			"COMBINE_AUTH_SUBJECT="+authID.Subject,
-			"COMBINE_AUTH_NAME_TRUST="+string(authID.NameTrust),
-			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
-			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
-			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),
-			"COMBINE_AUTH_PRINCIPAL_KIND="+authID.Principal.Kind,
-			"COMBINE_AUTH_PRINCIPAL_ID="+authID.Principal.ID,
-		)
-	}
-	if len(version) != 0 {
-		cmd.Env = append(cmd.Env, []string{
-			fmt.Sprintf("GIT_PROTOCOL=%s", version),
-		}...)
+	call := domain.GitCall{StatelessRPC: service == domain.GitUploadPack || service == domain.GitReceivePack}
+	if version != "" {
+		call.Env = append(call.Env, "GIT_PROTOCOL="+version)
 	}
 
 	var (
@@ -480,18 +435,18 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		defer reader.Close() //nolint: errcheck
 	}
 
-	cmd.Stdin = reader
-	cmd.Stdout = &flushResponseWriter{w}
+	call.Stdin = reader
+	call.Stdout = &flushResponseWriter{w}
 
-	if err := service.Handler(ctx, cmd); err != nil {
+	if err := be.ServeGit(ctx, service, repoName, call); err != nil {
 		// The status was sent before git ran.
 		accesslog.FromContext(ctx).Fail()
 		logger.Error("failed to handle git service", "service", service, "err", err, "repo", repoName)
 		return
 	}
 
-	if service == git.ReceivePackService {
-		if err := git.EnsureDefaultBranch(ctx, cmd.Dir); err != nil {
+	if service == domain.GitReceivePack {
+		if err := be.EnsureDefaultBranch(ctx, repoName); err != nil {
 			logger.Errorf("failed to ensure default branch: %s", err)
 		}
 	}
@@ -530,36 +485,19 @@ func (f *flushResponseWriter) ReadFrom(r io.Reader) (int64, error) {
 
 func getInfoRefs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg := config.FromContext(ctx)
-	dir, repoName, file := mux.Vars(r)["dir"], mux.Vars(r)["repo"], mux.Vars(r)["file"]
+	be := backend.FromContext(ctx)
+	repoName, file := mux.Vars(r)["repo"], mux.Vars(r)["file"]
 	service := getServiceType(r)
 	protocol := r.Header.Get("Git-Protocol")
 
 	gitHttpUploadCounter.WithLabelValues(repoName, file).Inc()
 
-	if service != "" && (service == git.UploadPackService || service == git.ReceivePackService) {
+	if service != "" && (service == domain.GitUploadPack || service == domain.GitReceivePack) {
 		// Smart HTTP
 		var refs bytes.Buffer
-		cmd := git.ServiceCommand{
-			Stdout: &refs,
-			Dir:    dir,
-			Args:   []string{"--stateless-rpc", "--advertise-refs"},
-		}
-
-		identity := domain.IdentityFromContext(ctx)
-		cmd.Env = cfg.Environ()
-		cmd.Env = append(cmd.Env, []string{
-			"COMBINE_REPO_NAME=" + repoName,
-			"COMBINE_REPO_PATH=" + dir,
-			"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
-		}...)
-		if identity != nil {
-			cmd.Env = append(cmd.Env, []string{
-				"COMBINE_USERNAME=" + identity.Username,
-			}...)
-		}
-		if len(protocol) != 0 {
-			cmd.Env = append(cmd.Env, fmt.Sprintf("GIT_PROTOCOL=%s", protocol))
+		call := domain.GitCall{Stdout: &refs, StatelessRPC: true, AdvertiseRefs: true}
+		if protocol != "" {
+			call.Env = append(call.Env, "GIT_PROTOCOL="+protocol)
 		}
 
 		var version int
@@ -571,7 +509,7 @@ func getInfoRefs(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if err := service.Handler(ctx, cmd); err != nil {
+		if err := be.ServeGit(ctx, service, repoName, call); err != nil {
 			log.FromContext(ctx).Error("failed to advertise git refs", "service", service, "err", err, "repo", repoName)
 			renderNotFound(w, r)
 			return
@@ -581,12 +519,12 @@ func getInfoRefs(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", fmt.Sprintf("application/x-%s-advertisement", service))
 		w.WriteHeader(http.StatusOK)
 		if version < 2 {
-			git.WritePktline(w, "# service="+service.String()) //nolint: errcheck
+			writePktline(w, "# service="+service.String()) //nolint: errcheck
 		}
 		w.Write(refs.Bytes()) //nolint: errcheck
 	} else {
 		// Dumb HTTP
-		updateServerInfo(ctx, dir) //nolint: errcheck
+		be.UpdateGitFiles(ctx, repoName) //nolint: errcheck
 		hdrNocache(w)
 		sendFile("text/plain; charset=utf-8", w, r)
 	}
@@ -618,11 +556,10 @@ func getTextFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func sendFile(contentType string, w http.ResponseWriter, r *http.Request) {
-	dir, file := mux.Vars(r)["dir"], mux.Vars(r)["file"]
-	reqFile := filepath.Join(dir, file)
-
-	f, err := os.Stat(reqFile)
-	if os.IsNotExist(err) {
+	files := backend.FromContext(r.Context()).GitFiles(mux.Vars(r)["repo"])
+	file := path.Clean(mux.Vars(r)["file"])
+	f, err := fs.Stat(files, file)
+	if err != nil {
 		renderNotFound(w, r)
 		return
 	}
@@ -630,25 +567,21 @@ func sendFile(contentType string, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", f.Size()))
 	w.Header().Set("Last-Modified", f.ModTime().Format(http.TimeFormat))
-	http.ServeFile(w, r, reqFile)
+	http.ServeFileFS(w, r, files, file)
 }
 
-func getServiceType(r *http.Request) git.Service {
+func getServiceType(r *http.Request) domain.GitService {
 	service := r.FormValue("service")
 	if !strings.HasPrefix(service, "git-") {
 		return ""
 	}
 
-	return git.Service(service)
+	return domain.GitService(service)
 }
 
-func isSmart(r *http.Request, service git.Service) bool {
+func isSmart(r *http.Request, service domain.GitService) bool {
 	contentType := r.Header.Get("Content-Type")
 	return strings.HasPrefix(contentType, fmt.Sprintf("application/x-%s-request", service))
-}
-
-func updateServerInfo(ctx context.Context, dir string) error {
-	return gitb.UpdateServerInfo(ctx, dir)
 }
 
 // HTTP error response handling functions

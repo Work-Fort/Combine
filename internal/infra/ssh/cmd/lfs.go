@@ -1,4 +1,4 @@
-package git
+package cmd
 
 import (
 	"context"
@@ -7,25 +7,22 @@ import (
 	"io"
 	"io/fs"
 	"path"
-	"path/filepath"
 	"strconv"
 	"time"
 
 	"charm.land/log/v2"
 	"github.com/charmbracelet/git-lfs-transfer/transfer"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
 // lfsTransfer implements transfer.Backend.
 type lfsTransfer struct {
 	ctx     context.Context
-	cfg     *config.Config
 	store   domain.Store
 	logger  *log.Logger
 	storage domain.LFSStorage
@@ -37,19 +34,15 @@ type lfsTransfer struct {
 
 var _ transfer.Backend = &lfsTransfer{}
 
-// LFSTransfer is a Git LFS transfer service handler.
-func LFSTransfer(ctx context.Context, cmd ServiceCommand) error {
-	if len(cmd.Args) < 2 {
-		return errors.New("missing args")
-	}
-
-	op := cmd.Args[1]
+// LFSTransfer serves the Git LFS transfer protocol for the operation op, which the
+// caller must have checked access for.
+func LFSTransfer(ctx context.Context, stdin io.Reader, stdout io.Writer, op string) error {
 	if op != lfs.OperationDownload && op != lfs.OperationUpload {
 		return errors.New("invalid operation")
 	}
 
 	logger := log.FromContext(ctx).WithPrefix("lfs-transfer")
-	handler := transfer.NewPktline(cmd.Stdin, cmd.Stdout, &lfsLogger{logger})
+	handler := transfer.NewPktline(stdin, stdout, &lfsLogger{logger})
 	repo := domain.RepoFromContext(ctx)
 	if repo == nil {
 		logger.Error("no repository in context")
@@ -69,15 +62,12 @@ func LFSTransfer(ctx context.Context, cmd ServiceCommand) error {
 		return err
 	}
 
-	repoID := strconv.FormatInt(repo.ID, 10)
-	cfg := config.FromContext(ctx)
 	datastore := domain.StoreFromContext(ctx)
 	processor := transfer.NewProcessor(handler, &lfsTransfer{
 		ctx:     ctx,
-		cfg:     cfg,
 		store:   datastore,
 		logger:  logger,
-		storage: storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID)),
+		storage: backend.FromContext(ctx).LFSFiles(repo.ID),
 		repo:    repo,
 		op:      op,
 	}, &lfsLogger{logger})
@@ -134,11 +124,8 @@ func (t *lfsTransfer) Download(oid string, _ transfer.Args) (io.ReadCloser, int6
 		return nil, 0, fs.ErrNotExist
 	}
 
-	cfg := config.FromContext(t.ctx)
-	repoID := strconv.FormatInt(t.repo.ID, 10)
-	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
 	pointer := transfer.Pointer{Oid: oid}
-	obj, err := strg.Open(path.Join("objects", pointer.RelativePath()))
+	obj, err := t.storage.Open(path.Join("objects", pointer.RelativePath()))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			entry.RefuseObject(oid, accesslog.NotFound)
@@ -237,29 +224,12 @@ func (t *lfsTransfer) LockBackend(args transfer.Args) transfer.LockBackend {
 	return &lfsLockBackend{t, args, identity}
 }
 
-// LockRefusal returns why the caller may not make or remove a lock for ref of
-// repo, or "" if they may. Access to the repository must have been checked: that
-// check asks about any branch, and no hook sees the ref of a lock.
-func LockRefusal(ctx context.Context, repo, ref string) string {
-	pol := policy.ActiveFromContext(ctx)
-	if pol == nil {
-		return ""
-	}
-	if authID, ok := domain.CallerFromContext(ctx); ok && pol.AllowsRef(policy.CallerOf(authID), repo, ref) {
-		return ""
-	}
-	if ref == "" {
-		return "a lock without a ref needs repo:write that is not limited to branches"
-	}
-	return fmt.Sprintf("your repo:write access does not cover locks for %q", ref)
-}
-
 // Create implements transfer.LockBackend.
 func (l *lfsLockBackend) Create(path, refname string) (transfer.Lock, error) {
 	if l.op != lfs.OperationUpload {
 		return nil, fmt.Errorf("%w: locks need a session opened for upload", transfer.ErrForbidden)
 	}
-	if reason := LockRefusal(l.ctx, l.repo.Name, refname); reason != "" {
+	if reason := policy.LockRefusal(l.ctx, l.repo.Name, refname); reason != "" {
 		return nil, fmt.Errorf("%w: %s", transfer.ErrForbidden, reason)
 	}
 	var lock LFSLock
@@ -422,9 +392,9 @@ func (l *lfsLockBackend) Unlock(lock transfer.Lock) error {
 		if held.IdentityID != l.identity.ID {
 			return fs.ErrPermission
 		}
-		reason := LockRefusal(l.ctx, l.repo.Name, l.args[transfer.RefnameKey])
+		reason := policy.LockRefusal(l.ctx, l.repo.Name, l.args[transfer.RefnameKey])
 		if reason == "" && held.Refname != "" {
-			reason = LockRefusal(l.ctx, l.repo.Name, held.Refname)
+			reason = policy.LockRefusal(l.ctx, l.repo.Name, held.Refname)
 		}
 		if reason != "" {
 			return fmt.Errorf("%w: %s", transfer.ErrForbidden, reason)

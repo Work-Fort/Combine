@@ -184,6 +184,8 @@ type Ports struct {
 	Repos     GitRepositories
 	Remote    GitRemote
 	Hooks     GitHooks
+	Server    GitServer
+	LFSTokens LFSTokens
 	Tokens    UpstreamTokenReader
 	Bundles   WebBundleFiles
 	LFSRemote LFSRemote

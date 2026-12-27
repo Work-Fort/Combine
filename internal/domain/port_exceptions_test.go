@@ -13,29 +13,7 @@ cmd/combine/admin/credentials.go internal/infra/credfile Files*2
 cmd/combine/admin/policy.go internal/config FromContext
 cmd/combine/hook/hook.go internal/config Config FromContext
 cmd/combine/hook/hook.go os/exec CommandContext
-internal/infra/gitutil/git.go internal/infra/git HEAD Open RefsHeads
-internal/infra/gitutil/lfs.go internal/app/policy ActiveFromContext CallerOf
-internal/infra/gitutil/lfs.go internal/config Config FromContext*2
-internal/infra/gitutil/lfs.go internal/infra/storage NewLocalStorage*2
-internal/infra/gitutil/lfs_auth.go internal/config FromContext
-internal/infra/gitutil/lfs_auth.go internal/infra/jwk NewPair SigningMethod
 internal/infra/hive/bundles.go internal/app/policy Bundles BundlesActive BundlesStale LoadBundles ParseBundles
-internal/infra/httpapi/access_log.go internal/infra/gitutil ReceivePackService*2 Service*2 UploadArchiveService UploadPackService*2
-internal/infra/httpapi/auth.go internal/config FromContext KeyPair
-internal/infra/httpapi/auth.go internal/infra/gitutil LFSClaims*3
-internal/infra/httpapi/context.go internal/config FromContext WithContext
-internal/infra/httpapi/git.go internal/config FromContext*3
-internal/infra/httpapi/git.go internal/infra/git UpdateServerInfo
-internal/infra/httpapi/git.go internal/infra/gitutil EnsureDefaultBranch ReceivePackService*7 Service*5 ServiceCommand*2 UploadArchiveService UploadPackService*5 WritePktline
-internal/infra/httpapi/git.go os Stat
-internal/infra/httpapi/git_lfs.go internal/config FromContext*4
-internal/infra/httpapi/git_lfs.go internal/infra/gitutil LockRefusal*3
-internal/infra/httpapi/git_lfs.go internal/infra/storage NewLocalStorage*4
-internal/infra/jwk/jwk.go internal/config Config KeyPair
 internal/infra/localseed/import.go internal/app/policy CapActForUser CapAgentKeyManage CapBundleRead CapRepoForgeAdmin IsGlobalCapability KnownCapabilities Parse*3 Policy*2 Rule*4 Save SaveSource SuperAdminGroup*2
-internal/infra/ssh/cmd/git.go internal/config FromContext
-internal/infra/ssh/cmd/git.go internal/infra/gitutil EnsureDefaultBranch EnsureWithin ErrInvalidRepo*6 ErrInvalidRequest*2 ErrNotAuthed*6 ErrSystemMalfunction*4 LFSAuthenticateService*2 LFSTransferService*3 ReceivePackService*2 Service*2 ServiceCommand UploadArchiveService*3 UploadPackService*2
-internal/infra/ssh/middleware.go internal/config Config ContextKey
-internal/infra/ssh/ssh.go internal/config FromContext
 `,
 }

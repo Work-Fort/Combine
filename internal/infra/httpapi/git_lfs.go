@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -19,12 +18,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/storage"
 )
 
 // serviceLfsBatch handles a Git LFS batch requests.
@@ -90,10 +86,8 @@ func serviceLfsBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.FromContext(ctx)
 	datastore := domain.StoreFromContext(ctx)
-	repoID := strconv.FormatInt(repo.ID, 10)
-	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
+	strg := backend.FromContext(ctx).LFSFiles(repo.ID)
 
 	baseHref := fmt.Sprintf("%s/%s/info/lfs/objects/basic", linkBaseURL(ctx, r), name+".git")
 
@@ -271,11 +265,9 @@ func serviceLfsBasicDownload(w http.ResponseWriter, r *http.Request) {
 	entry := accesslog.FromContext(ctx)
 	entry.AddObjects(1)
 	repo := domain.RepoFromContext(ctx)
-	cfg := config.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http.lfs-basic")
 	datastore := domain.StoreFromContext(ctx)
-	repoID := strconv.FormatInt(repo.ID, 10)
-	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
+	strg := backend.FromContext(ctx).LFSFiles(repo.ID)
 
 	obj, err := datastore.GetLFSObjectByOid(ctx, repo.ID, oid)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -321,13 +313,11 @@ func serviceLfsBasicUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	oid := mux.Vars(r)["oid"]
-	cfg := config.FromContext(ctx)
 	be := backend.FromContext(ctx)
 	datastore := domain.StoreFromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http.lfs-basic")
 	repo := domain.RepoFromContext(ctx)
-	repoID := strconv.FormatInt(repo.ID, 10)
-	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
+	strg := backend.FromContext(ctx).LFSFiles(repo.ID)
 	name := mux.Vars(r)["repo"]
 	entry := accesslog.FromContext(ctx)
 	entry.AddObjects(1)
@@ -420,10 +410,8 @@ func serviceLfsBasicVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.FromContext(ctx)
 	datastore := domain.StoreFromContext(ctx)
-	repoID := strconv.FormatInt(repo.ID, 10)
-	strg := storage.NewLocalStorage(filepath.Join(cfg.DataPath, "lfs", repoID))
+	strg := backend.FromContext(ctx).LFSFiles(repo.ID)
 	if stat, err := strg.Stat(path.Join("objects", pointer.RelativePath())); err == nil {
 		obj, err := datastore.GetLFSObjectByOid(ctx, repo.ID, pointer.Oid)
 		if err != nil {
@@ -517,7 +505,7 @@ func serviceLfsLocksCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if reason := git.LockRefusal(ctx, repo.Name, req.Ref.Name); reason != "" {
+	if reason := policy.LockRefusal(ctx, repo.Name, req.Ref.Name); reason != "" {
 		renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{Message: reason})
 		return
 	}
@@ -964,9 +952,9 @@ func serviceLfsLocksDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reason := git.LockRefusal(ctx, repo.Name, req.Ref.Name)
+	reason := policy.LockRefusal(ctx, repo.Name, req.Ref.Name)
 	if reason == "" && lock.Refname != "" {
-		reason = git.LockRefusal(ctx, repo.Name, lock.Refname)
+		reason = policy.LockRefusal(ctx, repo.Name, lock.Refname)
 	}
 	if reason != "" {
 		renderJSON(w, http.StatusForbidden, lfs.ErrorResponse{Message: reason})

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 func TestServeGitConfigArgs(t *testing.T) {
@@ -38,14 +40,14 @@ func TestServiceErrorIncludesStderr(t *testing.T) {
 	const want = "does not appear to be a git repository"
 
 	// HTTP passes no stderr writer.
-	err := UploadPack(t.Context(), ServiceCommand{Stdout: io.Discard, Dir: t.TempDir()})
+	err := serve(t.Context(), domain.GitUploadPack, t.TempDir(), domain.GitCall{Stdout: io.Discard})
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("without a stderr writer: got error %v, want it to contain %q", err, want)
 	}
 
 	// SSH passes one, and the client still gets the output.
 	var stderr bytes.Buffer
-	err = UploadPack(t.Context(), ServiceCommand{Stdout: io.Discard, Stderr: &stderr, Dir: t.TempDir()})
+	err = serve(t.Context(), domain.GitUploadPack, t.TempDir(), domain.GitCall{Stdout: io.Discard, Stderr: &stderr})
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("with a stderr writer: got error %v, want it to contain %q", err, want)
 	}

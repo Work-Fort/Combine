@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -15,48 +17,48 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-// Service is a Git service type.
-type Service string
-
-const (
-	// UploadPackService is the upload-pack service.
-	UploadPackService Service = "git-upload-pack"
-	// UploadArchiveService is the upload-archive service.
-	UploadArchiveService Service = "git-upload-archive"
-	// ReceivePackService is the receive-pack service.
-	ReceivePackService Service = "git-receive-pack"
-	// LFSTransferService is the LFS transfer service.
-	LFSTransferService Service = "git-lfs-transfer"
-	// LFSAuthenticateService is the LFS authenticate service.
-	LFSAuthenticateService = "git-lfs-authenticate"
-)
-
-// String returns the string representation of the service.
-func (s Service) String() string {
-	return string(s)
+// Server is the domain.GitServer that runs Git's own commands.
+type Server struct {
+	Repos *Repositories
+	// LogDir gets the log of the hooks.
+	LogDir string
+	// Env returns the settings that hooks get.
+	Env func() []string
 }
 
-// Name returns the name of the service.
-func (s Service) Name() string {
-	return strings.TrimPrefix(s.String(), "git-")
-}
+var _ domain.GitServer = Server{}
 
-// Handler is the service handler.
-func (s Service) Handler(ctx context.Context, cmd ServiceCommand) error {
-	switch s {
-	case UploadPackService, UploadArchiveService, ReceivePackService:
-		return gitServiceHandler(ctx, s, cmd)
-	case LFSTransferService:
-		return LFSTransfer(ctx, cmd)
-	case LFSAuthenticateService:
-		return LFSAuthenticate(ctx, cmd)
+// Serve implements domain.GitServer.
+func (s Server) Serve(ctx context.Context, service domain.GitService, repo string, call domain.GitCall) error {
+	switch service {
+	case domain.GitUploadPack, domain.GitUploadArchive, domain.GitReceivePack:
 	default:
-		return fmt.Errorf("unsupported service: %s", s)
+		return fmt.Errorf("unsupported service: %s", service)
 	}
+	dir := s.Repos.Path(repo)
+	var env []string
+	if s.Env != nil {
+		env = s.Env()
+	}
+	call.Env = append(append(env,
+		"COMBINE_REPO_PATH="+dir,
+		"COMBINE_LOG_PATH="+filepath.Join(s.LogDir, "hooks.log"),
+	), call.Env...)
+	return serve(ctx, service, dir, call)
 }
 
-// ServiceHandler is a git service command handler.
-type ServiceHandler func(ctx context.Context, cmd ServiceCommand) error
+// EnsureDefaultBranch implements domain.GitServer.
+func (s Server) EnsureDefaultBranch(ctx context.Context, repo string) error {
+	return EnsureDefaultBranch(ctx, s.Repos.Path(repo))
+}
+
+// UpdateServerInfo implements domain.GitServer.
+func (s Server) UpdateServerInfo(ctx context.Context, repo string) error {
+	return UpdateServerInfo(ctx, s.Repos.Path(repo))
+}
+
+// Files implements domain.GitServer.
+func (s Server) Files(repo string) fs.FS { return os.DirFS(s.Repos.Path(repo)) }
 
 // ServeGitConfigArgs returns per-invocation `-c key=value` flags for Git
 // upload-pack, upload-archive, and receive-pack server processes.
@@ -88,26 +90,20 @@ func ServeGitConfigArgs() []string {
 	}
 }
 
-// gitServiceHandler is the default service handler using the git binary.
-func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) error {
+// serve runs a service with the git binary.
+func serve(ctx context.Context, svc domain.GitService, dir string, scmd domain.GitCall) error {
 	cmd := exec.CommandContext(ctx, "git")
-	cmd.Dir = scmd.Dir
+	cmd.Dir = dir
 	cmd.Args = append(cmd.Args, ServeGitConfigArgs()...)
 	cmd.Args = append(cmd.Args, svc.Name())
-	if len(scmd.Args) > 0 {
-		cmd.Args = append(cmd.Args, scmd.Args...)
+	if scmd.StatelessRPC {
+		cmd.Args = append(cmd.Args, "--stateless-rpc")
 	}
-
+	if scmd.AdvertiseRefs {
+		cmd.Args = append(cmd.Args, "--advertise-refs")
+	}
 	cmd.Args = append(cmd.Args, ".")
-
-	cmd.Env = domain.WithoutHookCallerEnv(os.Environ())
-	if len(scmd.Env) > 0 {
-		cmd.Env = append(cmd.Env, scmd.Env...)
-	}
-
-	if scmd.CmdFunc != nil {
-		scmd.CmdFunc(cmd)
-	}
+	cmd.Env = append(domain.WithoutHookCallerEnv(os.Environ()), scmd.Env...)
 
 	var (
 		err    error
@@ -144,7 +140,7 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return ErrInvalidRepo
+			return domain.ErrInvalidRepo
 		}
 		return err
 	}
@@ -156,7 +152,7 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 		go func() {
 			defer stdin.Close() //nolint: errcheck
 			if _, err := io.Copy(stdin, scmd.Stdin); err != nil {
-				log.Errorf("gitServiceHandler: failed to copy stdin: %v", err)
+				log.Errorf("git service: failed to copy stdin: %v", err)
 			}
 		}()
 	}
@@ -167,7 +163,7 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 		go func() {
 			defer wg.Done()
 			if _, err := io.Copy(scmd.Stdout, stdout); err != nil {
-				log.Errorf("gitServiceHandler: failed to copy stdout: %v", err)
+				log.Errorf("git service: failed to copy stdout: %v", err)
 			}
 		}()
 	}
@@ -177,7 +173,7 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 	go func() {
 		defer wg.Done()
 		if _, err := io.Copy(errOut, stderr); err != nil {
-			log.Errorf("gitServiceHandler: failed to copy stderr: %v", err)
+			log.Errorf("git service: failed to copy stderr: %v", err)
 		}
 	}()
 
@@ -188,7 +184,7 @@ func gitServiceHandler(ctx context.Context, svc Service, scmd ServiceCommand) er
 
 	err = cmd.Wait()
 	if err != nil && errors.Is(err, os.ErrNotExist) {
-		return ErrInvalidRepo
+		return domain.ErrInvalidRepo
 	} else if err != nil {
 		if msg := errTail.String(); msg != "" {
 			return fmt.Errorf("%w: %s", err, msg)
@@ -220,32 +216,4 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 // String returns the kept output without surrounding whitespace.
 func (t *tailBuffer) String() string {
 	return strings.TrimSpace(string(t.buf))
-}
-
-// ServiceCommand is used to run a git service command.
-type ServiceCommand struct {
-	Stdin  io.Reader
-	Stdout io.Writer
-	Stderr io.Writer
-	Dir    string
-	Env    []string
-	Args   []string
-
-	// Modifier functions
-	CmdFunc func(*exec.Cmd)
-}
-
-// UploadPack runs the git upload-pack protocol against the provided repo.
-func UploadPack(ctx context.Context, cmd ServiceCommand) error {
-	return gitServiceHandler(ctx, UploadPackService, cmd)
-}
-
-// UploadArchive runs the git upload-archive protocol against the provided repo.
-func UploadArchive(ctx context.Context, cmd ServiceCommand) error {
-	return gitServiceHandler(ctx, UploadArchiveService, cmd)
-}
-
-// ReceivePack runs the git receive-pack protocol against the provided repo.
-func ReceivePack(ctx context.Context, cmd ServiceCommand) error {
-	return gitServiceHandler(ctx, ReceivePackService, cmd)
 }

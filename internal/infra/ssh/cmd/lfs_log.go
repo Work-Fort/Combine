@@ -1,4 +1,4 @@
-package git
+package cmd
 
 import (
 	"charm.land/log/v2"

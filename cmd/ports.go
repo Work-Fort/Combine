@@ -4,11 +4,14 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/charmbracelet/keygen"
+
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/bundlefiles"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/jwk"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
@@ -30,6 +33,8 @@ func corePorts(ctx context.Context, cfg *config.Config, store domain.Store) doma
 			SSHKnownHostsPath: filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
 		},
 		Hooks:     hooks.Hooks{DataPath: cfg.DataPath},
+		Server:    git.Server{Repos: repos, LogDir: filepath.Join(cfg.DataPath, "log"), Env: cfg.Environ},
+		LFSTokens: jwk.LFSTokens{Key: func() (*keygen.SSHKeyPair, error) { return config.KeyPair(cfg) }, Issuer: cfg.HTTP.PublicURL},
 		Bundles:   bundlefiles.Dir(filepath.Join(cfg.DataPath, "bundles")),
 		LFSRemote: lfs.Remote{HTTPClient: outbound.HTTPClient},
 		Network:   outbound.System{CADir: filepath.Join(cfg.DataPath, "upstream-ca")},

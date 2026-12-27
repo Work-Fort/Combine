@@ -14,7 +14,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infragit "github.com/Work-Fort/Combine/internal/infra/git"
-	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -67,7 +66,7 @@ func TestGitCommandsForProjectTeam(t *testing.T) {
 		c.SetOut(io.Discard)
 		c.SetErr(io.Discard)
 		c.SilenceErrors, c.SilenceUsage = true, true
-		return !errors.Is(c.Execute(), git.ErrNotAuthed)
+		return !errors.Is(c.Execute(), ErrNotAuthed)
 	}
 	for _, c := range []struct {
 		who, service, repo string

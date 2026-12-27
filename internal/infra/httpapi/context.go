@@ -12,15 +12,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // NewContextHandler returns a new context middleware.
-// This middleware adds the config, backend, store, logger, and health checks to
+// This middleware adds the settings, backend, store, logger, and health checks to
 // the request context.
 func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
-	cfg := config.FromContext(ctx)
 	settings := domain.ServerSettingsFromContext(ctx)
 	be := backend.FromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("http")
@@ -35,7 +33,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			ctx = domain.WithServerSettings(config.WithContext(ctx, cfg), settings)
+			ctx = domain.WithServerSettings(ctx, settings)
 			ctx = backend.WithContext(ctx, be)
 			ctx = log.WithContext(ctx, logger.With(
 				"method", r.Method,

@@ -16,7 +16,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/principal"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/ssh/cmd"
@@ -95,16 +94,6 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 		}
 
 		sh(s)
-	}
-}
-
-// configMiddleware adds the config, which the Git and LFS commands still use.
-func configMiddleware(cfg *config.Config) func(ssh.Handler) ssh.Handler {
-	return func(sh ssh.Handler) ssh.Handler {
-		return func(s ssh.Session) {
-			s.Context().SetValue(config.ContextKey, cfg)
-			sh(s)
-		}
 	}
 }
 

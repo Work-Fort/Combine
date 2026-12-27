@@ -10,13 +10,20 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
-// webhooks is the real adapter with the settings and the store of each call, which
-// tests put into the context.
-type webhooks struct{}
+// webhooks is the real adapter with the store of each call, and the settings that
+// tests put into its context or else cfg.
+type webhooks struct{ cfg *config.Config }
 
-func (webhooks) of(ctx context.Context) webhook.Webhooks {
+// Webhooks returns the port with the settings in cfg.
+func Webhooks(cfg *config.Config) domain.Webhooks { return webhooks{cfg} }
+
+func (w webhooks) of(ctx context.Context) webhook.Webhooks {
 	h := webhook.Webhooks{Store: domain.StoreFromContext(ctx)}
-	if cfg := config.FromContext(ctx); cfg != nil {
+	cfg := config.FromContext(ctx)
+	if cfg == nil {
+		cfg = w.cfg
+	}
+	if cfg != nil {
 		h.Repos = git.NewRepositories(filepath.Join(cfg.DataPath, "repos"))
 		h.Settings = webhook.Settings{
 			HTTPURL: cfg.HTTP.PublicURL, SSHURL: cfg.SSH.PublicURL,

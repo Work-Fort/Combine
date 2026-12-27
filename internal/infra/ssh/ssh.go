@@ -17,7 +17,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -72,7 +71,6 @@ func NewSSHServer(ctx context.Context, userCA domain.SSHUserCAs) (*SSHServer, er
 			AuthenticationMiddleware,
 			// Context middleware.
 			ContextMiddleware(settings, datastore, be, policy.ProviderFromContext(ctx), logger),
-			configMiddleware(config.FromContext(ctx)),
 		),
 	}
 

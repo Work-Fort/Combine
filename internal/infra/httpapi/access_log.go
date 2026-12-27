@@ -7,8 +7,8 @@ import (
 	"charm.land/log/v2"
 	"github.com/gorilla/mux"
 
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
 )
 
 // withAccessLog records each request to a Git or LFS route.
@@ -39,22 +39,22 @@ func withAccessLog(logger *log.Logger, next http.Handler) http.Handler {
 // handler replaces the name once it has read the request.
 func httpOperation(r *http.Request) string {
 	vars := mux.Vars(r)
-	switch git.Service(vars["service"]) {
-	case git.UploadPackService:
+	switch domain.GitService(vars["service"]) {
+	case domain.GitUploadPack:
 		return accesslog.Fetch
-	case git.ReceivePackService:
+	case domain.GitReceivePack:
 		return accesslog.Push
-	case git.UploadArchiveService:
+	case domain.GitUploadArchive:
 		return accesslog.Archive
 	}
 
 	file, isLFS := strings.CutPrefix(vars["file"], "info/lfs/")
 	switch {
 	case !isLFS && file == "info/refs":
-		switch git.Service(r.URL.Query().Get("service")) {
-		case git.UploadPackService:
+		switch domain.GitService(r.URL.Query().Get("service")) {
+		case domain.GitUploadPack:
 			return accesslog.FetchRefs
-		case git.ReceivePackService:
+		case domain.GitReceivePack:
 			return accesslog.PushRefs
 		}
 		return accesslog.ReadFile

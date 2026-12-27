@@ -94,6 +94,7 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 	if beCfg.Ports.Repos == nil {
 		beCfg.Ports = testports.Repos(t.TempDir())
 	}
+	beCfg.Ports.Webhooks = testports.Webhooks(cfg)
 	beCfg.Ports = testports.Fill(beCfg.Ports, cfg.DataPath)
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
