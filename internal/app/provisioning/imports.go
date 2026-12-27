@@ -186,8 +186,13 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 		Audience: int32(req.GetRequestedAudience()), AudienceDigest: req.GetExpectedAudienceDigest(), Run: c.runID(),
 		State: domain.ImportRunning, Phase: domain.ImportFetching, CreatedAt: now, UpdatedAt: now,
 	}
-	// Before the source is asked. The transaction below checks it again.
-	if err := s.mayStart(ctx, s.cfg.Store, i); err != nil {
+	// Not in the transaction below: the settings have their own connection.
+	limits, err := s.cfg.Imports.Limits(ctx)
+	if err != nil {
+		return nil, failed(ctx, "read the limits for imports", err)
+	}
+	// Before the source is asked. The transaction checks it again.
+	if err := s.mayStart(ctx, s.cfg.Store, i, limits.Running); err != nil {
 		return nil, s.refusal(ctx, "start an import", err)
 	}
 	if taken, refused := s.cfg.Gate.RepoNameTaken(ctx, i.Name); refused != nil || taken {
@@ -208,11 +213,13 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 	// One at a time, so that two calls don't both take the last place.
 	s.work.starting.Lock()
 	defer s.work.starting.Unlock()
-	err := s.cfg.Store.Transaction(ctx, func(tx domain.Store) error {
-		if created, err := tx.ReserveProvisioning(ctx, op); err != nil || !created {
-			return errors.Join(err, errAgain)
+	err = s.cfg.Store.Transaction(ctx, func(tx domain.Store) error {
+		if created, err := tx.ReserveProvisioning(ctx, op); err != nil {
+			return err
+		} else if !created {
+			return errAgain
 		}
-		if err := s.mayStart(ctx, tx, i); err != nil {
+		if err := s.mayStart(ctx, tx, i, limits.Running); err != nil {
 			return err
 		}
 		if created, err := tx.CreateImport(ctx, i); err != nil {
@@ -249,7 +256,7 @@ func inProgress(id string) *delegation.Error {
 
 // mayStart refuses if the step has an import that a new one can't replace, or if too
 // many are running.
-func (s *Service) mayStart(ctx context.Context, store domain.Store, i *domain.RepoImport) error {
+func (s *Service) mayStart(ctx context.Context, store domain.Store, i *domain.RepoImport, atOnce int) error {
 	other, err := store.FindStepImport(ctx, i)
 	if err == nil {
 		return inProgress(other.ID)
@@ -257,15 +264,11 @@ func (s *Service) mayStart(ctx context.Context, store domain.Store, i *domain.Re
 	if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
-	limits, err := s.importLimits(ctx, store)
-	if err != nil {
-		return err
-	}
 	running, err := store.CountRunningImports(ctx)
 	if err != nil {
 		return err
 	}
-	if running >= limits.Running {
+	if running >= atOnce {
 		return refuse(codeLimit, "Too many imports are running on this server.")
 	}
 	return nil

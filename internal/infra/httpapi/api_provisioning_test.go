@@ -44,6 +44,10 @@ func delegationRule(service, team string) string {
 	return fmt.Sprintf(`{"principals": [%q], "grants": [
 		{"permission": "combine:delegate:repo-preview", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:repo-create", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:import-start", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:import-status", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:import-cancel", "scope": {"team": %[2]q}},
+		{"permission": "combine:delegate:import-resume", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:webhook-create", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:repo-conditional-delete", "scope": {"team": %[2]q}},
 		{"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": %[2]q}}]}`, service, team)
@@ -96,9 +100,19 @@ func newProvisioningEnv(t *testing.T, rules ...string) *provisioningEnv {
 // may put something between it and the directories of the repositories.
 func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(domain.RepoFiles) domain.RepoFiles) *provisioningEnv {
 	t.Helper()
+	return startProvisioningServer(t, st, dir, wrap, backend.BackendConfig{}, nil)
+}
+
+// startProvisioningServer is startProvisioningEnv with other backend settings and,
+// if imports is set, with imports.
+func startProvisioningServer(t *testing.T, st domain.Store, dir string, wrap func(domain.RepoFiles) domain.RepoFiles, bc backend.BackendConfig,
+	imports func(*backend.Backend, domain.ImportFiles) *provisioning.Imports,
+) *provisioningEnv {
+	t.Helper()
+	bc.Ports = testports.New(dir)
 	e := &provisioningEnv{t: t, st: st, dir: dir}
 	cfg := config.DefaultConfig()
-	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))
+	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, bc, log.New(io.Discard))
 	cfg.DataPath = dir
 	e.gate = delegation.NewGate(delegation.Config{
 		Policies: policy.ProviderFromContext(ctx), Store: e.st, Issuer: vectorIssuer,
@@ -111,19 +125,25 @@ func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(d
 			return nil
 		},
 	})
-	e.files = repofiles.New(dir, repofiles.Git{
+	stored := repofiles.New(dir, repofiles.Git{
 		Init: func(ctx context.Context, path, format string) error {
 			_, err := git.InitWithRefFormat(ctx, path, true, format)
 			return err
 		},
 		HasRefs: git.HasRefs, HasBranch: git.HasBranch, SetHead: git.SetHead, WriteHooks: hooks.GenerateHooksWithPaths,
 	})
+	e.files = stored
 	files := e.files
 	if wrap != nil {
 		files = wrap(files)
 	}
+	var im *provisioning.Imports
+	if imports != nil {
+		im = imports(backend.FromContext(ctx), stored)
+	}
 	e.service = provisioning.New(provisioning.Config{
-		Gate: e.gate, Store: e.st, Files: files, Hooks: webhook.Rules{}, Forget: backend.FromContext(ctx).Forget,
+		Imports: im,
+		Gate:    e.gate, Store: e.st, Files: files, Hooks: webhook.Rules{}, Forget: backend.FromContext(ctx).Forget,
 		RefFormat: func(context.Context) (string, error) { return "files", nil },
 	})
 	e.router = NewRouter(provisioning.WithContext(delegation.WithContext(ctx, e.gate), e.service), ha)

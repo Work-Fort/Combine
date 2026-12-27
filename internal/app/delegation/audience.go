@@ -143,7 +143,7 @@ func (g *Gate) ConfirmAudience(ctx context.Context, caller auth.Identity, req Re
 // ConfirmAudienceIn is ConfirmAudience inside of tx, the transaction that makes the
 // repository visible. It reads the rules, teams and people anew in tx, and asks
 // nobody else. It records nothing: call ConfirmAudience first.
-func (g *Gate) ConfirmAudienceIn(ctx context.Context, tx domain.Store, caller auth.Identity, req Request, scope commonv1.AudienceScope, confirmed string) *Error {
+func (g *Gate) ConfirmAudienceIn(ctx context.Context, tx domain.Store, caller domain.Caller, req Request, scope commonv1.AudienceScope, confirmed string) *Error {
 	if g == nil || g.cfg.Policies == nil {
 		return denied("this server does not act for others")
 	}

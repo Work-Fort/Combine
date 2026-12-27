@@ -161,7 +161,7 @@ func readCapabilities(r io.Reader) ([]string, error) {
 }
 
 // refused is what git says if a server wants a sign-in or hides the repository.
-var refused = regexp.MustCompile(`(?i)authentication failed|could not read (username|password)|terminal prompts disabled|returned error: 40[134]|repository .* not found`)
+var refused = regexp.MustCompile(`(?i)authentication failed|could not read (username|password)|unable to get password|terminal prompts disabled|returned error: 40[134]|HTTP 40[134]\b|repository .* not found`)
 
 // Fetch implements domain.PublicSource.
 func (s Source) Fetch(ctx context.Context, access domain.SourceAccess, rawURL string, staged domain.StagedRepo, maxBytes int64, progress func(int64)) error {

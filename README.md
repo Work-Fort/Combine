@@ -967,10 +967,16 @@ The right names one service, one operation and one Hive team by its ID:
   {"permission": "combine:delegate:repo-create", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:webhook-create", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:repo-conditional-delete", "scope": {"team": "tm_7"}},
-  {"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": "tm_7"}}
+  {"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-start", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-status", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-cancel", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-resume", "scope": {"team": "tm_7"}}
 ]}
 ```
 
+- None of these rights implies another, so a service that may start an import can't
+  read, cancel or resume one.
 - `*`, admin status, patterns, groups, teams, bundles and `bundle:act-for-user` never
   give it, so each new team needs its own grants.
 - Without an active policy these calls are refused, and so are calls for agents, which
@@ -1013,7 +1019,44 @@ who would see the new repository, and what stands in the way (`blocked_reasons`)
   A repository for named members is never possible.
 - The audience has a digest of who has access and how. Unrelated changes to the policy
   don't change it.
-- Imports, forks and grants for other forges are blocked for now.
+- For a `public_url` it reads the refs of the source like an import does, and answers
+  with the default branch and, if the source is on a known forge, its ID there.
+- Import references, forks and grants for other forges are blocked for now.
+
+#### Imports in the background
+
+| Call | Does |
+|---|---|
+| `POST /api/v1/provisioning/imports` | Starts an import of a public repository and answers `202` with an `operation_id` |
+| `POST /api/v1/provisioning/imports/{id}/status` | Shows the import as it is now |
+| `POST /api/v1/provisioning/imports/{id}/cancel` | Stops it. A repository that is published already stays, and is in `retained`. |
+| `POST /api/v1/provisioning/imports/{id}/resume` | Publishes an import that waits, to the audience confirmed now, without a second fetch |
+
+- **The source** is a `public_url`: HTTPS, without credentials or parameters, on a host
+  of `--upstream-allowed-hosts`. Combine reads it without any token or key, and checks
+  each redirect like the address itself. What can't be read that way is
+  `SOURCE_NOT_PUBLIC`. `import_ref`, `contribution` and `forge_grant_id` are refused
+  for now.
+- **The content** is all branches and tags. LFS objects and submodules are not
+  fetched, because their addresses come from the content: a repository with LFS files
+  arrives with their pointers alone.
+- **Until it is published** the content is in `<data>/repos/.provisioning`, where no
+  route and no Git access reaches it. The repository appears in one step.
+- **The audience** is checked at the start and again before publishing. If it changed,
+  the import waits for a `resume` for at most 24 hours after the fetch, then expires.
+- **After a restart** an import goes on. A fetch that was cut off starts again, one
+  that was complete never does.
+- **A replacement** for the same step can start once `staged_disposed_at` is set, which
+  means that nothing of the earlier import is left.
+- An imported repository counts as used, so `conditional-delete` never removes it.
+
+Over a limit, an import fails with `LIMIT_EXCEEDED`:
+
+```sh
+combine settings set import_max_size 5GiB        # on the disk, while it is fetched
+combine settings set import_max_duration 1h      # from the start to the end of the fetch, 1m to 24h
+combine settings set import_max_concurrent 4     # running at once, 1 to 64; more are refused
+```
 
 ### Saving
 

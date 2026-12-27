@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	stagingDir = ".provisioning"
+	stagingDir = domain.StagingName
 	retiredDir = "retired.git"
 	// sealedDir has the complete content of an import.
 	sealedDir = "import.git"
@@ -96,7 +96,12 @@ func (f Files) Stage(ctx context.Context, operationID, description, refFormat st
 
 // Publish implements domain.RepoFiles.
 func (f Files) Publish(staged domain.StagedRepo, name string) error {
-	return move(string(staged), f.repo(name))
+	if err := move(string(staged), f.repo(name)); err != nil {
+		return err
+	}
+	// Only if it is empty: another call may still work there.
+	_ = os.Remove(filepath.Dir(string(staged)))
+	return nil
 }
 
 // move renames a directory. It never replaces anything.

@@ -272,7 +272,11 @@ The routes under `/api/v1/provisioning/` take a context that names a person, the
   {"permission": "combine:delegate:repo-create", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:webhook-create", "scope": {"team": "tm_7"}},
   {"permission": "combine:delegate:repo-conditional-delete", "scope": {"team": "tm_7"}},
-  {"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": "tm_7"}}
+  {"permission": "combine:delegate:webhook-conditional-delete", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-start", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-status", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-cancel", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:import-resume", "scope": {"team": "tm_7"}}
 ]}
 ```
 
@@ -280,6 +284,7 @@ The routes under `/api/v1/provisioning/` take a context that names a person, the
 - `403` `DELEGATION_DENIED` never says which check failed; the reason is in the table `delegation_audit` and the log. `503` `UNAVAILABLE` means that Combine doesn't know the team or project yet: try again.
 - Without an active policy, and for agents, these calls are refused.
 - `POST /api/v1/provisioning/preview` changes nothing. `blocked_reasons` says what stands in the way. `audience` counts everyone with access by the rules, administrators included. Its `digest` changes only if who has access, or how, changes.
+- `POST /api/v1/provisioning/imports` starts an import of a `public_url` in the background and answers `202`; `/imports/{id}/status`, `/cancel` and `/resume` go with it, each with its own right. Combine reads the source without credentials (`SOURCE_NOT_PUBLIC` otherwise), and doesn't fetch LFS objects or submodules. In `WAITING_FOR_CONFIRMATION` the audience changed: resume with the new digest before `staged_until`. Start a replacement only after `staged_disposed_at`. Limits: the settings `import_max_size`, `import_max_duration` and `import_max_concurrent`.
 - `POST /api/v1/provisioning/repos` and `/webhooks` create; `/repos/{id}/conditional-delete` and `/webhooks/{id}/conditional-delete` remove what the same key created, if nobody used or changed it. Repeat a call with the same `idempotency_key` to get the original answer, also after a timeout or `OUTCOME_UNKNOWN`. Never use a new key for that.
 - The person that a repository was created for may make its first push, once: exactly one new branch, which becomes the default. It must go over HTTPS with their OIDC token; an SSH key, an API key or a certificate is refused, and that uses nothing up. Agents and other members can't, and neither can anyone if the merge policy is Upstream only.
 
@@ -293,7 +298,7 @@ The routes under `/api/v1/provisioning/` take a context that names a person, the
 | `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
 | `bundle:act-for-user` | Open apps on behalf of a user (see App Access); for Pylon alone |
 | `bundle:upload-for-owner` | Name the owner that a web bundle is uploaded for (see Uploading Web Bundles for an Owner); for Nexus alone |
-| `delegate:repo-preview`, `delegate:repo-create`, `delegate:webhook-create`, `delegate:repo-conditional-delete`, `delegate:webhook-conditional-delete` | Preview or create repositories, add webhooks, or remove unused ones on behalf of a person, for one Hive team; none implies another (see Calls on Behalf of Someone Else); for Flow alone |
+| `delegate:repo-preview`, `delegate:repo-create`, `delegate:webhook-create`, `delegate:repo-conditional-delete`, `delegate:webhook-conditional-delete`, `delegate:import-start`, `delegate:import-status`, `delegate:import-cancel`, `delegate:import-resume` | Preview or create repositories, add webhooks, remove unused ones, or start, read, cancel or resume imports on behalf of a person, for one Hive team; none implies another (see Calls on Behalf of Someone Else); for Flow alone |
 
 `policy:*`, `agent-key:manage`, `bundle:act-for-user` and `bundle:upload-for-owner` only work in rules with `"repo": "*"` and no `branches`.
 

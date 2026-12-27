@@ -43,10 +43,6 @@ var (
 	errNoContent = errors.New("the staged content is missing")
 )
 
-func (s *Service) importLimits(ctx context.Context, store domain.Store) (domain.ImportLimits, error) {
-	return s.cfg.Imports.Limits(domain.WithStoreContext(ctx, store))
-}
-
 func (s *Service) wakeImports() {
 	select {
 	case s.work.wake <- struct{}{}:
@@ -340,7 +336,7 @@ func (s *Service) runPhases(ctx context.Context, id, worker string, received *at
 // fetch stages the content of the source.
 func (s *Service) fetch(ctx context.Context, i *domain.RepoImport, received *atomic.Int64) error {
 	im := s.cfg.Imports
-	limits, err := s.importLimits(ctx, s.cfg.Store)
+	limits, err := im.Limits(ctx)
 	if err != nil {
 		return err
 	}
@@ -638,14 +634,14 @@ func (s *Service) saveImported(ctx context.Context, tx domain.Store, i *domain.R
 func (s *Service) settleImport(ctx context.Context, id string, cause error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	published := false
+	published, name := false, ""
 	err := s.cfg.Store.Transaction(ctx, func(tx domain.Store) error {
 		i, err := tx.LockImport(ctx, id)
 		if err != nil {
 			return err
 		}
+		name = i.Name
 		if published = i.State == domain.ImportPublished; published {
-			s.cfg.Forget(i.Name)
 			return nil
 		}
 		return s.restage(ctx, tx, i)
@@ -657,6 +653,7 @@ func (s *Service) settleImport(ctx context.Context, id string, cause error) erro
 		return refused
 	}
 	if published {
+		s.cfg.Forget(name)
 		return nil
 	}
 	return fmt.Errorf("publish: %w", cause)
