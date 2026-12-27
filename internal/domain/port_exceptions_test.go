@@ -12,77 +12,50 @@ cmd/combine/admin/admin.go internal/config FromContext
 cmd/combine/admin/credentials.go internal/config FromContext
 cmd/combine/admin/credentials.go internal/infra/credfile Files*2
 cmd/combine/admin/policy.go internal/config FromContext
-cmd/combine/admin/policy.go internal/infra/policy AnySuperAdmin Bootstrap*2 Caller CheckBundles CheckSuperAdmins CheckTeams CheckWildcards LoadFile Parse Policy*3 Resolve Save
 cmd/combine/admin/token.go internal/infra/auth GenerateAPIKey
 cmd/combine/hook/hook.go internal/config Config FromContext
 cmd/combine/hook/hook.go internal/infra/hooks PostReceiveHook*2 PostUpdateHook PreReceiveHook*2 UpdateHook
-cmd/combine/hook/hook.go internal/infra/policy Bootstrap CallerOf LoadFile Policy*2 Resolve
 cmd/combine/hook/hook.go os/exec CommandContext
-cmd/policy/policy.go internal/infra/policy LoadFile RunTestsFile
-cmd/policy/remote.go internal/infra/policy Parse
 internal/infra/apiclient/client.go internal/infra/auth NewHTTPClient NewMTLSHTTPClient
 internal/infra/gitutil/git.go internal/infra/git HEAD Open RefsHeads
+internal/infra/gitutil/lfs.go internal/app/policy ActiveFromContext CallerOf
 internal/infra/gitutil/lfs.go internal/config Config FromContext*2
 internal/infra/gitutil/lfs.go internal/infra/lfs DefaultLocksLimit OperationDownload*2 OperationUpload*4 Pointer*5
-internal/infra/gitutil/lfs.go internal/infra/policy ActiveFromContext CallerOf
 internal/infra/gitutil/lfs.go internal/infra/storage NewLocalStorage*2
 internal/infra/gitutil/lfs_auth.go internal/config FromContext
 internal/infra/gitutil/lfs_auth.go internal/infra/jwk NewPair SigningMethod
 internal/infra/gitutil/lfs_auth.go internal/infra/lfs AuthenticateResponse OperationDownload OperationUpload
-internal/infra/hive/bundles.go internal/infra/policy Bundles BundlesActive BundlesStale LoadBundles ParseBundles
+internal/infra/hive/bundles.go internal/app/policy Bundles BundlesActive BundlesStale LoadBundles ParseBundles
 internal/infra/hive/client.go internal/infra/auth NewMTLSHTTPClient
 internal/infra/hive/syncer.go internal/infra/health Heartbeat NewHeartbeat
 internal/infra/hooks/gen.go internal/config Config
 internal/infra/httpapi/access_log.go internal/infra/gitutil ReceivePackService*2 Service*2 UploadArchiveService UploadPackService*2
 internal/infra/httpapi/api_admin_keys.go internal/infra/auth GenerateAPIKey
-internal/infra/httpapi/api_admin_keys.go internal/infra/policy Caller CapAgentKeyManage CapPolicyAdmin*2 IsGlobalCapability KnownCapabilities
-internal/infra/httpapi/api_bundles.go internal/infra/policy ActiveFromContext*2 BundleTarget*2 Caller CapBundlePromote*2 CapBundleRead CapBundleUpload*3 CapBundleUploadForOwner Policy
-internal/infra/httpapi/api_bundles_builds.go internal/infra/policy CapBundlePromote CapBundleRead
-internal/infra/httpapi/api_bundles_promoted.go internal/infra/policy CapBundleRead
-internal/infra/httpapi/api_bundles_read.go internal/infra/policy CapBundleRead
 internal/infra/httpapi/api_bundles_visibility.go internal/config FromContext
-internal/infra/httpapi/api_forge.go internal/infra/policy ActiveFromContext*2 CallerOf CapRepoForgeAdmin*3 ScopeAllows
-internal/infra/httpapi/api_policy.go internal/infra/policy AnySuperAdmin CallerOf*3 CanonicalSource CapPolicyAdmin*6 CapPolicyOnboard*2 CapPolicyRead CheckBundles CheckDelegated CheckDelegatedBranches CheckNote CheckSuperAdmins CheckTeams CheckWildcards DiffSuperAdmins ErrInvalidBundles ErrInvalidSuperAdmins ErrInvalidTeams ErrInvalidWildcard ErrProtected ErrSuperAdminRequired Grant*2 KnownCapabilities Parse*4 Policy*16 Provider ProviderFromContext RepoBranches*4 Rule*5 SaveSource Snapshot SourceDatabase TeamState TeamsActive
-internal/infra/httpapi/api_policy.go internal/infra/principal ErrNameTaken Preview
-internal/infra/httpapi/api_policy_eval.go internal/infra/policy CapPolicyAdmin Evaluator IsScopeKey NewEvaluator Parse SharedPermission SharedPermissionName Snapshot
-internal/infra/httpapi/api_policy_eval.go internal/infra/principal People
-internal/infra/httpapi/api_policy_shared.go internal/infra/policy CapPolicyAdmin CapPolicyOnboard Parse SharedCapabilities SourceDatabase
-internal/infra/httpapi/api_policy_shared_save.go internal/infra/policy CapPolicyAdmin CheckNote*2 Draft*3 ErrInvalidBundles ErrInvalidSuperAdmins ErrInvalidTeams ErrProtected ErrScopedBundle ErrSuperAdminRequired NewDraft*2
 internal/infra/httpapi/api_pulls.go internal/infra/git ParseClosingKeywords
-internal/infra/httpapi/api_repos.go internal/infra/policy ActiveFromContext CapRepoForgeAdmin ScopeAllows
-internal/infra/httpapi/api_settings.go internal/infra/policy CapPolicyAdmin*2 ProviderFromContext
 internal/infra/httpapi/api_tokens.go internal/infra/auth GenerateAPIKey
-internal/infra/httpapi/api_tokens.go internal/infra/policy ScopesExceed
-internal/infra/httpapi/api_user.go internal/infra/policy CallerOf CapPolicyAdmin ProviderFromContext Snapshot
 internal/infra/httpapi/api_webhook_redeliver.go internal/infra/webhook ErrInternalScheme ErrPrivateIP
 internal/infra/httpapi/api_webhooks.go internal/infra/webhook ErrInvalidURL
 internal/infra/httpapi/auth.go internal/config FromContext KeyPair
 internal/infra/httpapi/auth.go internal/infra/auth IsAPIKey*2
 internal/infra/httpapi/auth.go internal/infra/gitutil LFSClaims*3
-internal/infra/httpapi/auth.go internal/infra/principal ErrNameTaken*3 Trust
 internal/infra/httpapi/context.go internal/config FromContext WithContext
 internal/infra/httpapi/context.go internal/infra/health FromContext WithContext
-internal/infra/httpapi/context.go internal/infra/policy ProviderFromContext WithProviderContext
 internal/infra/httpapi/git.go internal/config FromContext*4
 internal/infra/httpapi/git.go internal/infra/git UpdateServerInfo
 internal/infra/httpapi/git.go internal/infra/gitutil EnsureDefaultBranch ReceivePackService*7 Service*5 ServiceCommand*2 UploadArchiveService UploadPackService*5 WritePktline
 internal/infra/httpapi/git.go internal/infra/lfs ErrorResponse*5
-internal/infra/httpapi/git.go internal/infra/policy ActiveFromContext*2
-internal/infra/httpapi/git.go internal/infra/principal ErrNameTaken
 internal/infra/httpapi/git.go os Stat
 internal/infra/httpapi/git_lfs.go internal/config FromContext*4
 internal/infra/httpapi/git_lfs.go internal/infra/gitutil LockRefusal*3
 internal/infra/httpapi/git_lfs.go internal/infra/lfs ActionDownload ActionUpload ActionVerify BatchRequest BatchResponse DefaultLocksLimit*2 ErrorResponse*60 Link*5 Lock*10 LockCreateRequest LockDeleteRequest LockListResponse*3 LockResponse*3 LockVerifyRequest LockVerifyResponse MediaType*5 ObjectError*4 ObjectResponse*7 OperationDownload*2 OperationUpload*2 Owner*7 Pointer*5 TransferBasic*2
-internal/infra/httpapi/git_lfs.go internal/infra/policy ActiveFromContext
 internal/infra/httpapi/git_lfs.go internal/infra/storage NewLocalStorage*4
 internal/infra/httpapi/goget.go internal/config Config FromContext
 internal/infra/httpapi/health.go internal/infra/health Check FromContext StatusCode
 internal/infra/httpapi/http.go internal/config Config FromContext*2
 internal/infra/httpapi/http.go internal/infra/auth ExpiringListener RefuseExpiredCert
 internal/infra/httpapi/http_auth.go internal/infra/auth ErrUnauthorized*5 ExtractMTLSIdentity HashAPIKey IsAPIKey*2 Validator
-internal/infra/httpapi/http_auth.go internal/infra/principal Agent ErrNameTaken*2 SignIn Trust
 internal/infra/httpapi/link_base.go internal/config FromContext
-internal/infra/httpapi/policy_authz.go internal/infra/policy ActiveFromContext Caller*3 CallerOf Policy*3 ScopeAllows
 internal/infra/httpapi/server.go internal/config FromContext
 internal/infra/jobs/maintenance.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jobs/mirror.go internal/config FromContext
@@ -90,25 +63,18 @@ internal/infra/jobs/mirror.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jobs/schedules.go internal/infra/cron Scheduler*2
 internal/infra/jobs/upstream_sync.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jwk/jwk.go internal/config Config KeyPair
+internal/infra/localseed/import.go internal/app/policy CapActForUser CapAgentKeyManage CapBundleRead CapRepoForgeAdmin IsGlobalCapability KnownCapabilities Parse*3 Policy*2 Rule*4 Save SaveSource SuperAdminGroup*2
 internal/infra/localseed/import.go internal/infra/auth APIKeyPrefix HashAPIKey*2
-internal/infra/localseed/import.go internal/infra/policy CapActForUser CapAgentKeyManage CapBundleRead CapRepoForgeAdmin IsGlobalCapability KnownCapabilities Parse*3 Policy*2 Rule*4 Save SaveSource SuperAdminGroup*2
 internal/infra/localseed/seed.go internal/infra/auth CheckHTTPURL*2
 internal/infra/log/log.go internal/config Config ErrNilConfig IsDebug IsVerbose
-internal/infra/policy/own.go internal/infra/git Open
-internal/infra/principal/people.go internal/infra/policy Caller*3 Candidate*3 MayBePerson NamesOne*2 NewPeople People Policy Teams
-internal/infra/principal/principal.go internal/infra/policy ActiveFromContext
 internal/infra/ssh/cmd/cmd.go internal/config FromContext
 internal/infra/ssh/cmd/git.go internal/config FromContext
 internal/infra/ssh/cmd/git.go internal/infra/gitutil EnsureDefaultBranch EnsureWithin ErrInvalidRepo*6 ErrInvalidRequest*2 ErrNotAuthed*6 ErrSystemMalfunction*4 LFSAuthenticateService*2 LFSTransferService*3 ReceivePackService*2 Service*2 ServiceCommand UploadArchiveService*3 UploadPackService*2
 internal/infra/ssh/cmd/git.go internal/infra/lfs OperationDownload*3 OperationUpload*3
-internal/infra/ssh/cmd/git.go internal/infra/policy ActiveFromContext CallerOf*4
 internal/infra/ssh/cmd/git.go internal/infra/sshutils PublicKeyFromContext*2 SessionFromContext
 internal/infra/ssh/middleware.go internal/config Config ContextKey FromContext IsVerbose
-internal/infra/ssh/middleware.go internal/infra/policy Provider ProviderContextKey
-internal/infra/ssh/middleware.go internal/infra/principal Certificate Trust
 internal/infra/ssh/middleware.go internal/infra/sshutils ContextKeySession
 internal/infra/ssh/ssh.go internal/config Config FromContext IsDebug
-internal/infra/ssh/ssh.go internal/infra/policy ProviderFromContext
 internal/infra/ssh/ssh.go os ReadFile Stat*3
 internal/infra/stats/stats.go internal/config Config FromContext
 internal/infra/webhook/webhook.go internal/infra/auth ClientTLSConfig

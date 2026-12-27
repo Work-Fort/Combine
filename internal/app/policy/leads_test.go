@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // fakeLeads is Hive's answer about Leads.
@@ -34,7 +35,7 @@ const leadRule = `{"id": "project-lead-access", "principals": ["*"], "grants": [
 
 func newLeadWorld(t *testing.T, doc string) (*projectWorld, *fakeLeads) {
 	w, f := newProjectWorld(t, doc), &fakeLeads{}
-	w.Provider = policy.NewProvider(w.st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: w.dir, SuperAdmins: []string{"sub-boss"}, Leads: f})
+	w.Provider = policy.NewProvider(w.st, nil, policy.Bootstrap{HiveTeams: true, Git: git.NewRepositories(w.dir), SuperAdmins: []string{"sub-boss"}, Leads: f})
 	w.repo("app", "prj_1", "main")
 	w.repo("sib", "prj_2", "main")
 	w.repo("free", "", "main")
@@ -134,7 +135,7 @@ func TestLeadGrantUnknownWithBroaderGrant(t *testing.T) {
 		}
 	}
 	// Without a Hive nobody is a Lead.
-	none := policy.NewProvider(w.st, nil, policy.Bootstrap{RepoDir: w.dir})
+	none := policy.NewProvider(w.st, nil, policy.Bootstrap{Git: git.NewRepositories(w.dir)})
 	if got := decision(none.Snapshot(t.Context()).Policy, mtls("lead"), "pr:merge", "app"); got != "no" {
 		t.Errorf("without a Hive: %s", got)
 	}

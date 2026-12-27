@@ -12,8 +12,8 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // This file has the routes of workfort.policy.v1 that save or check a policy.

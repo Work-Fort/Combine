@@ -11,9 +11,9 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // RegisterTokenRoutes registers scoped cbk_ API token management routes.

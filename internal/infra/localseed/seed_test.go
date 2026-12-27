@@ -18,10 +18,10 @@ import (
 	"charm.land/log/v2"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (

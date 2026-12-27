@@ -37,9 +37,9 @@ type Bootstrap struct {
 	SuperAdmins []string
 	// HiveTeams enables team grants and shared permission bundles. It is set when a Hive URL is configured.
 	HiveTeams bool
-	// RepoDir has the files of the repositories, for rules that depend on the
-	// default branch. Without it, those match no branch.
-	RepoDir string
+	// Git has the repositories, for rules that depend on the default branch.
+	// Without it, those match no branch.
+	Git domain.GitRepositories
 	// Leads asks Hive who the Leads of projects are, for rules with "self:lead".
 	Leads domain.ProjectLeadDirectory
 }

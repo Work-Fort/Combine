@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/tailscale/hujson"
 )
@@ -75,13 +74,4 @@ func RunTests(pol *Policy, testData []byte) ([]TestResult, error) {
 		})
 	}
 	return results, nil
-}
-
-// RunTestsFile reads a test suite file from disk and evaluates it against pol.
-func RunTestsFile(pol *Policy, testFilePath string) ([]TestResult, error) {
-	data, err := os.ReadFile(testFilePath)
-	if err != nil {
-		return nil, fmt.Errorf("read policy tests %s: %w", testFilePath, err)
-	}
-	return RunTests(pol, data)
 }

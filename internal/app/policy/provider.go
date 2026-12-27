@@ -78,7 +78,7 @@ func Resolve(ctx context.Context, store Store, file func() (*Policy, error), boo
 	if err != nil {
 		return Snapshot{}, err
 	}
-	repos := NewRepos(ctx, store, bootstrap.RepoDir)
+	repos := NewRepos(ctx, store, bootstrap.Git)
 	return snap.with(teams, bundles, repos, newLeadCheck(repos, bootstrap)), nil
 }
 
@@ -149,7 +149,7 @@ func (p *Provider) Bootstrap() Bootstrap { return p.bootstrap }
 func (p *Provider) Snapshot(ctx context.Context) Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	repos := NewRepos(ctx, p.store, p.bootstrap.RepoDir)
+	repos := NewRepos(ctx, p.store, p.bootstrap.Git)
 	return p.policySnapshot(ctx).with(p.currentTeams(ctx), p.currentBundles(ctx), repos, newLeadCheck(repos, p.bootstrap))
 }
 

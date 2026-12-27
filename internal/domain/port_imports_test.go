@@ -189,6 +189,8 @@ var coreNames = map[string]names{
 	"github.com/Work-Fort/Proto/wire":                         everything,
 	"github.com/Work-Fort/Proto/gen/go/workfort/combine/v1":   everything,
 	"github.com/Work-Fort/Proto/gen/go/workfort/common/v1":    everything,
+	"github.com/Work-Fort/Proto/gen/go/workfort/policy/v1":    everything,
+	"github.com/tailscale/hujson":                             everything, // a parser
 }
 
 // adapterNames are the packages with I/O that the API, SSH, jobs and commands
@@ -246,6 +248,7 @@ var packageNames = map[string]string{
 	"github.com/hashicorp/golang-lru/v2":                    "lru",
 	"github.com/Work-Fort/Proto/gen/go/workfort/combine/v1": "combinev1",
 	"github.com/Work-Fort/Proto/gen/go/workfort/common/v1":  "commonv1",
+	"github.com/Work-Fort/Proto/gen/go/workfort/policy/v1":  "policyv1",
 }
 
 func packageName(pkg string) string {

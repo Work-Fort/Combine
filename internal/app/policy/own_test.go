@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
@@ -42,7 +43,7 @@ func newProjectWorld(t *testing.T, doc string) *projectWorld {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	w := &projectWorld{t: t, st: st, dir: t.TempDir()}
-	w.Provider = policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: w.dir, SuperAdmins: []string{"sub-boss"}})
+	w.Provider = policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, Git: git.NewRepositories(w.dir), SuperAdmins: []string{"sub-boss"}})
 	if _, err := policy.Save(t.Context(), st, mustParse(t, doc), 0, "t", ""); err != nil {
 		t.Fatal(err)
 	}

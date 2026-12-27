@@ -3,8 +3,8 @@ package principal
 import (
 	"context"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // People returns everyone Combine knows as they would call it with their

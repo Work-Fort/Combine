@@ -2,14 +2,12 @@ package policy
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"sync"
 
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // This file decides about grants that depend on the repository: those for the
@@ -44,7 +42,7 @@ type RepoReader interface {
 type Repos struct {
 	ctx   context.Context
 	store RepoReader
-	dir   string
+	git   domain.GitRepositories
 
 	mu       sync.Mutex
 	projects map[string]string
@@ -54,9 +52,9 @@ type Repos struct {
 	listed   bool
 }
 
-// NewRepos returns a Repos for the repositories of store, whose files are in dir.
-func NewRepos(ctx context.Context, store RepoReader, dir string) *Repos {
-	return &Repos{ctx: ctx, store: store, dir: dir, projects: map[string]string{}, failed: map[string]error{}, defaults: map[string]string{}}
+// NewRepos returns a Repos for the repositories of store, whose files are in git.
+func NewRepos(ctx context.Context, store RepoReader, git domain.GitRepositories) *Repos {
+	return &Repos{ctx: ctx, store: store, git: git, projects: map[string]string{}, failed: map[string]error{}, defaults: map[string]string{}}
 }
 
 // project returns the ID of the Hive project of a repository, or "".
@@ -111,14 +109,14 @@ func (r *Repos) linkedProjects() []string {
 
 // defaultBranch returns the default branch of a repository if it exists, or "".
 func (r *Repos) defaultBranch(name string) string {
-	if r == nil || r.dir == "" || name == "" {
+	if r == nil || r.git == nil || name == "" {
 		return ""
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	branch, known := r.defaults[name]
 	if !known {
-		repo, err := git.Open(filepath.Join(r.dir, filepath.FromSlash(name)+".git"))
+		repo, err := r.git.Open(name)
 		if err == nil {
 			if b := repo.DefaultBranch(); b != "" {
 				if _, err := repo.RefID("refs/heads/" + b); err == nil {

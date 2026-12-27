@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	internalpolicy "github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/infra/apiclient"
-	internalpolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 const apiPolicy = "/api/v1/policy"

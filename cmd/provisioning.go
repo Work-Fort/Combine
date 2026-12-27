@@ -2,14 +2,13 @@ package cmd
 
 import (
 	"context"
-	"path/filepath"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
-	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 )
 
@@ -26,20 +25,14 @@ func repoFiles(cfg *config.Config) domain.RepoFiles {
 
 // newPushes returns what decides about first pushes, in the server and in the hooks
 // that Git runs.
-func newPushes(cfg *config.Config, store domain.Store, pol func(context.Context) (*infrapolicy.Policy, error)) *provisioning.Pushes {
-	return provisioning.NewPushes(store, repoFiles(cfg), infrapolicy.StartRights{Policy: pol}, cfg.OIDC.TokenIssuer())
+func newPushes(cfg *config.Config, store domain.Store, pol func(context.Context) (*policy.Policy, error)) *provisioning.Pushes {
+	return provisioning.NewPushes(store, repoFiles(cfg), policy.StartRights{Policy: pol}, cfg.OIDC.TokenIssuer())
 }
 
 // storedPolicy reads the policy anew, for a process without a policy.Provider.
-func storedPolicy(cfg *config.Config, store domain.Store) func(context.Context) (*infrapolicy.Policy, error) {
-	return func(ctx context.Context) (*infrapolicy.Policy, error) {
-		var file func() (*infrapolicy.Policy, error)
-		if cfg.PolicyFile != "" {
-			file = func() (*infrapolicy.Policy, error) { return infrapolicy.LoadFile(cfg.PolicyFile) }
-		}
-		snap, err := infrapolicy.Resolve(ctx, store, file, infrapolicy.Bootstrap{
-			Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos"),
-		})
+func storedPolicy(cfg *config.Config, store domain.Store) func(context.Context) (*policy.Policy, error) {
+	return func(ctx context.Context) (*policy.Policy, error) {
+		snap, err := resolvePolicy(ctx, cfg, store, nil)
 		return snap.Policy, err
 	}
 }

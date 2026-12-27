@@ -18,11 +18,11 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (
@@ -235,11 +235,7 @@ func beginPush(ctx context.Context, repoName string, changes []provisioning.RefC
 // first is set if it is allowed only as the first push of a new repository by the
 // person that it was created for: then beginPush must agree.
 func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []domain.HookArg, stderr io.Writer) (first bool, err error) {
-	var file func() (*policy.Policy, error)
-	if cfg.PolicyFile != "" {
-		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
-	}
-	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos"), Leads: cmd.ProjectLeads(cfg, domain.StoreFromContext(ctx))})
+	snap, err := cmd.ResolvePolicy(ctx, cfg, domain.StoreFromContext(ctx))
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
 		return false, err

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 type httpAuthContextKey struct{}

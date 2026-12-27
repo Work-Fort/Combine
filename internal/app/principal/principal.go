@@ -15,8 +15,8 @@ import (
 	"charm.land/log/v2"
 	"github.com/google/uuid"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // ErrNameTaken is returned when the name in a credential belongs to another

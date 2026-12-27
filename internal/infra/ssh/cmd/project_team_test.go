@@ -10,10 +10,11 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
+	infragit "github.com/Work-Fort/Combine/internal/infra/git"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -50,7 +51,7 @@ func TestGitCommandsForProjectTeam(t *testing.T) {
 	}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: repoDir}))
+	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, Git: infragit.NewRepositories(repoDir)}))
 	ctx = log.WithContext(backend.WithContext(domain.WithStoreContext(config.WithContext(ctx, cfg), st), be), log.New(io.Discard))
 
 	// allowed reports whether the command gets past the checks. It has no input,

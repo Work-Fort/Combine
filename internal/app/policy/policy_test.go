@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Combine/internal/infra/policyfile"
 )
 
 const samplePolicyHuJSON = `{
@@ -123,7 +125,7 @@ func TestReloader_AtomicRenameAndInvalidFallback(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rel, err := NewReloader(ctx, path, 20*time.Millisecond)
+	rel, err := NewReloader(ctx, watchPolicyFile(t, path, 20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("NewReloader: %v", err)
 	}
@@ -168,4 +170,13 @@ func TestReloader_AtomicRenameAndInvalidFallback(t *testing.T) {
 	if rel.Current().Can(Caller{Username: "alice"}, "repo:read", "r1", "") {
 		t.Fatal("expected reloaded policy to deny alice")
 	}
+}
+
+func watchPolicyFile(t *testing.T, path string, debounce time.Duration) *policyfile.File {
+	t.Helper()
+	file, err := policyfile.Watch(path, debounce)
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	return file
 }

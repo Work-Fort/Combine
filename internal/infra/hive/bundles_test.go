@@ -12,8 +12,8 @@ import (
 	"charm.land/log/v2"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 func TestBundleSync(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -365,15 +364,6 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 		return fmt.Errorf("unexpected trailing data")
 	}
 	return nil
-}
-
-// LoadFile reads, parses, and validates a policy file from disk.
-func LoadFile(filePath string) (*Policy, error) {
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("read policy file %s: %w", filePath, err)
-	}
-	return Parse(data)
 }
 
 // settle drops the username of c if it evidently belongs to someone else: it has

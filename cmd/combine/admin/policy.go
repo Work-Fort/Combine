@@ -5,16 +5,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/Work-Fort/Combine/cmd"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // offlineActor is the recorded author of changes made on the server host.
@@ -69,11 +68,7 @@ func newPolicyCmd() *cobra.Command {
 			if len(cfg.BootstrapAdmins) == 0 && !bootSuper && !granted {
 				return fmt.Errorf("refusing a policy that grants policy:admin to nobody without a bootstrap admin")
 			}
-			var file func() (*policy.Policy, error)
-			if cfg.PolicyFile != "" {
-				file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
-			}
-			active, err := policy.Resolve(ctx, store, file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos"), Leads: cmd.ProjectLeads(cfg, store)})
+			active, err := cmd.ResolvePolicy(ctx, cfg, store)
 			if err != nil {
 				return err
 			}

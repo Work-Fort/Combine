@@ -27,6 +27,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -40,8 +42,7 @@ import (
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
 	"github.com/Work-Fort/Combine/internal/infra/localseed"
-	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
+	"github.com/Work-Fort/Combine/internal/infra/policyfile"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
@@ -185,13 +186,17 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if err != nil {
 		return fmt.Errorf("read policy revision: %w", err)
 	}
-	var policyFileReloader *infrapolicy.Reloader
+	var policyFileReloader *policy.Reloader
 	switch {
 	case cfg.PolicyFile != "" && latestPolicy > 0:
 		logger.Warn("--policy-file is deprecated and ignored: the database holds a policy", "revision", latestPolicy)
 	case cfg.PolicyFile != "":
 		logger.Warn("--policy-file is deprecated: import it with `combine policy import`", "path", cfg.PolicyFile)
-		policyFileReloader, err = infrapolicy.NewReloader(ctx, cfg.PolicyFile, 0)
+		file, ferr := policyfile.Watch(cfg.PolicyFile, 0)
+		if ferr != nil {
+			return fmt.Errorf("init policy reloader: %w", ferr)
+		}
+		policyFileReloader, err = policy.NewReloader(ctx, file)
 		if err != nil {
 			return fmt.Errorf("init policy reloader: %w", err)
 		}
@@ -206,21 +211,15 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			logger.Warn("--bootstrap-super-admin has no effect without --oidc-issuer: only an OIDC sign-in proves a caller is a person")
 		}
 	}
-	policyProvider := infrapolicy.NewProvider(store, policyFileReloader, infrapolicy.Bootstrap{
-		Admins:      cfg.BootstrapAdmins,
-		SuperAdmins: cfg.BootstrapSuperAdmins,
-		HiveTeams:   cfg.Hive.URL != "",
-		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
-		Leads:       ProjectLeads(cfg, store),
-	}).WithLookup(infrapolicy.Lookup{
-		People: func(ctx context.Context, p *infrapolicy.Policy, t *infrapolicy.Teams) (*infrapolicy.People, error) {
+	policyProvider := policy.NewProvider(store, policyFileReloader, policyBootstrap(cfg, ProjectLeads(cfg, store))).WithLookup(policy.Lookup{
+		People: func(ctx context.Context, p *policy.Policy, t *policy.Teams) (*policy.People, error) {
 			return principal.People(ctx, store, p, t)
 		},
 		Person: func(ctx context.Context, id string) (domain.Caller, error) {
 			return principal.Person(ctx, store, id)
 		},
 	})
-	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
+	ctx = policy.WithProviderContext(ctx, policyProvider)
 
 	// Create backend
 	ports := corePorts(ctx, cfg, store)
@@ -351,7 +350,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger.Error("cannot undo what was left of calls that were cut off", "err", err)
 	}
 	ctx = provisioning.WithContext(ctx, provisioner)
-	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*infrapolicy.Policy, error) {
+	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
 		return policyProvider.Snapshot(ctx).Policy, nil
 	}))
 

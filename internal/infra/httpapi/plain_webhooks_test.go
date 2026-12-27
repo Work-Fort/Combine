@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // The answers of api_webhooks.go and api_webhook_redeliver.go before they had

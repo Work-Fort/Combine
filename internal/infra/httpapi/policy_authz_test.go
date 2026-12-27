@@ -15,10 +15,11 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/policyfile"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -62,7 +63,7 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	rel, err := policy.NewReloader(ctx, policyPath, 20*time.Millisecond)
+	rel, err := policy.NewReloader(ctx, watchPolicyFile(t, policyPath, 20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("NewReloader: %v", err)
 	}
@@ -229,4 +230,13 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("outsider was not granted repo:read after policy hot-reload")
+}
+
+func watchPolicyFile(t *testing.T, path string, debounce time.Duration) *policyfile.File {
+	t.Helper()
+	file, err := policyfile.Watch(path, debounce)
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	return file
 }
