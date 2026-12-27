@@ -357,3 +357,32 @@ func TestOIDCProvider_CacheOfAnotherSource(t *testing.T) {
 		})
 	}
 }
+
+// Issuer is exactly what accepted tokens carry, whatever slash the configuration
+// has.
+func TestOIDCProvider_Issuer(t *testing.T) {
+	idp := newTestIdP(t)
+	url := idp.server.URL
+	for name, c := range map[string]struct {
+		cfg  OIDCConfig
+		want string
+	}{
+		"discovery":                {OIDCConfig{Issuer: url}, url},
+		"discovery, ends in slash": {OIDCConfig{Issuer: url + "/"}, url},
+		"key URL":                  {OIDCConfig{Issuer: url, JWKSURL: url + "/jwks"}, url},
+		"key URL, ends in slash":   {OIDCConfig{Issuer: url + "/", JWKSURL: url + "/jwks"}, url + "/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProvider(t, c.cfg)
+			if p.Issuer() != c.want {
+				t.Errorf("Issuer = %q, want %q", p.Issuer(), c.want)
+			}
+			for _, iss := range []string{url, url + "/"} {
+				_, err := p.Validate(t.Context(), idp.sign(t, claimsFor(iss, "combine")))
+				if (err == nil) != (iss == p.Issuer()) {
+					t.Errorf("token with issuer %q: %v", iss, err)
+				}
+			}
+		})
+	}
+}

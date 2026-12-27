@@ -104,7 +104,7 @@ func TestSharedPolicyAPI(t *testing.T) {
 
 	var caps policyv1.ListCapabilitiesResponse
 	get(200, "bot", "/capabilities", &caps)
-	if len(caps.GetCapabilities()) != len(policy.KnownCapabilities) || len(caps.GetScopeKeys()) != 3 {
+	if len(caps.GetCapabilities()) != len(policy.KnownCapabilities) || len(caps.GetScopeKeys()) != 4 {
 		t.Errorf("capabilities = %v", &caps)
 	}
 }

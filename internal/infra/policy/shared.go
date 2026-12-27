@@ -17,6 +17,7 @@ const (
 	scopeRepo   = "repo"
 	scopeBranch = "branch"
 	scopeBundle = "bundle"
+	scopeTeam   = "team"
 
 	bundleTargetPrefix = "bundle:"
 )
@@ -37,6 +38,7 @@ var (
 	byRepo       = []string{scopeRepo}
 	byRepoBranch = []string{scopeRepo, scopeBranch}
 	byBundle     = []string{scopeBundle}
+	byTeam       = []string{scopeTeam}
 )
 
 // sharedCapabilities describes every one of KnownCapabilities, in the order that
@@ -66,6 +68,9 @@ var sharedCapabilities = []sharedCapability{
 	{CapActForUser, "Web apps", "Act for a user", "Read web app builds on behalf of a user that the service names. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
 	{CapBundleUploadForOwner, "Web apps", "Upload builds for an owner", "Upload web app builds for an owner that the service names, who must be allowed to upload them. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
 
+	{CapDelegateRepoPreview, "Acting for others", "Preview repositories for a person", "Ask what a new repository would be like for a person that the service names, by that person's own rights. Only a grant that names this permission and one team gives it, to a service that the rule names; \"*\" and super admin status do not.", true, byTeam},
+	{CapDelegateRepoCreate, "Acting for others", "Create repositories for a person", "Create a repository on behalf of a person that the service names, who must have the right to create it. Only a grant that names this permission and one team gives it, to a service that the rule names; \"*\" and super admin status do not.", true, byTeam},
+
 	{CapPolicyRead, "Permissions", "Read permissions", "See the permission policy, its earlier revisions and its audit trail.", true, nil},
 	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission and apply to no admin. This excludes rules that allow merging, creating or administering repositories, or pushing or managing webhooks without limits. Also see the permission policy.", true, nil},
 	{CapPolicyAdmin, "Permissions", "Administer permissions", "Replace the whole permission policy and roll it back. Also manage server settings.", true, nil},
@@ -86,6 +91,11 @@ var sharedScopeKeys = []*policyv1.ScopeKey{
 		Key: scopeBundle, Label: "Web app", ValueSyntax: "glob",
 		Description: "Web app pattern, written <project ID>/<app ID>. \"*\" stands for any text, also with a \"/\".",
 		Examples:    []string{"prj_1/app_1", "prj_1/*"},
+	},
+	{
+		Key: scopeTeam, Label: "Team", ValueSyntax: "glob",
+		Description: "Hive team ID, written in full. Patterns are refused: permissions to act for others name each team.",
+		Examples:    []string{"tm_1"},
 	},
 }
 

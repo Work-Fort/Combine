@@ -146,6 +146,9 @@ func (p *Policy) WithRepos(r *Repos) *Policy {
 // of t, or about any project if it names none.
 func (p *Policy) owns(c Caller, capability string, t target) bool {
 	if capability == CapRepoCreate {
+		if t.project == "" && t.team != "" {
+			return p.teams.HasMember(t.team, c.Principal)
+		}
 		if t.project == "" {
 			return len(p.teams.ProjectsOf(c.Principal)) > 0
 		}

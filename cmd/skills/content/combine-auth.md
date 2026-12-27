@@ -9,6 +9,7 @@ description: Authentication (OIDC, TLS 1.3 mTLS, cbk_ scoped keys, SSH user CA) 
 
 - **People / UI (`--oidc-*`):** OIDC Bearer JWTs validated on the main HTTP listener with disk-cached discovery & JWKS (`--jwks-cache-file`). `--oidc-jwks-url` / `COMBINE_OIDC_JWKS_URL` fetches the keys from that URL without contacting the issuer; tokens must still match `--oidc-issuer` exactly, and the audience. The caller's ID is `sub` and their username is `preferred_username`; see [Usernames](#usernames). A token without `preferred_username` keeps the stored username.
 - **Agents & Services (`--mtls-*`):** Dedicated TLS 1.3 mTLS listener (`GetConfigForClient` + `SIGHUP` CA bundle reload). Identity extracts a single-label DNS SAN under `--mtls-san-suffix` (or `Subject.CommonName`).
+  - **Expiry:** a connection ends when the client certificate that opened it expires, with every request and stream on it, long clones included. Open a new one with the renewed certificate.
   - **Links (`--mtls-public-url` / `COMBINE_MTLS_PUBLIC_URL` / `mtls.public_url`):** links in responses to mTLS requests, such as Git LFS transfer links, use this URL first, then a matching `--http-internal-urls` entry, then `--http-public-url`. Falling back to the public URL logs one warning naming `mtls.public_url`. The `Host` header never becomes part of a link.
   - **Git LFS over mTLS:** `git-lfs` ignores `GIT_SSL_CERT`, `GIT_SSL_KEY` and `GIT_SSL_CAINFO` (and they override Git's own settings), so set the client certificate per URL in Git config instead; see the example below.
 - **Scoped API Keys (`cbk_`):** Generated via `POST /api/v1/user/tokens` or `combine admin token create --username <user> --name <label> --scopes repo:read,repo:write`, stored SHA-256 hashed at rest. Admins manage the keys of agents through `/api/v1/api-keys`; see below.
@@ -55,7 +56,7 @@ curl -sS -X POST "$COMBINE_URL/api/v1/api-keys" -H @admin-auth-header -H 'Conten
 `--local-mode` / `COMBINE_LOCAL_MODE` imports the seed at `--seed-file` / `COMBINE_SEED_FILE` (default `/seed/seed.json`, schema `workfort.local-seed/v1`) while the database has no policy. Without a valid seed the daemon exits and saves nothing. Later starts ignore the file, unless it is an update (below), and log `seed ignored: already initialized` if it is still there. To start over, use an empty database.
 
 - The seed's issuer, key URL and audience are saved in the database, but are not part of `combine settings`. The `--oidc-*` flags win over them. They only count with `--local-mode`.
-- `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*`, `agent-key:manage`, `bundle:act-for-user` and `bundle:upload-for-owner`.
+- `human.sub` is a super admin when signed in through OIDC. Their `cbk_` and SSH keys get every capability except `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner` and the `delegate:*` permissions.
 - Services with the role `admin`, such as Flow, get `agent-key:manage`, `repo:read`, `pr:read`, `pr:write`, `issue:read` and `issue:write`, so they cannot push or merge. Servers seeded by an older version, which gave only `agent-key:manage`, keep their saved policy and key scopes.
 - The service with the role `app-gateway` (deprecated name: `arcade-gateway`), such as Pylon, gets exactly `bundle:read` and `bundle:act-for-user`.
 - A file with `"update": true` adds an app gateway to a server that is already set up. Besides `schema` and `service` it needs exactly one identity with the role `app-gateway` and one key; the rest is ignored. A new key replaces the one a seed gave before. Each key is applied once, so a revoked key stays revoked until the file has a new one. A bad update is logged and changes nothing. A server without a policy refuses an update and exits.
@@ -208,7 +209,7 @@ A bundle reaches people and agents in two ways:
 - `scope` may have `repo`, `branch` and `bundle` patterns. It narrows the scope that a grant has in the bundle and never replaces it. A permission that a key cannot narrow is not granted: with a `repo` scope, `key:manage` is left out.
 - A central assignment to a `group:` or `role:` name matches nobody. Hive sends the holders of a role by name.
 - Privileged permissions (`policy:*`, `agent-key:manage`, `repo:forge_admin`, `bundle:upload`, `bundle:read`, `bundle:promote`) count only without any scope, and only if the bundle names them: `*:*:read` does not include `policy:read`.
-- `bundle:act-for-user` and `bundle:upload-for-owner` never come from a bundle. Name them in a rule.
+- `bundle:act-for-user`, `bundle:upload-for-owner` and `delegate:*` permissions never come from a bundle. Name them in a rule.
 - Adding an assignment of a bundle that Hive does not have is refused, as is adding any before the first fetch, or a scope for a privileged bundle. Only `policy:admin` may assign a privileged bundle.
 - If Hive cannot be reached for longer than the bundles' `max_age` (15 minutes by default), their privileged grants stop until the next fetch. Ordinary ones keep working. Keep a super admin or a rule for recovery.
 - The last copy survives a restart, with its age. Before the first fetch, only Combine's own rules apply.
@@ -259,6 +260,24 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 {"repo": "bundle:prj_1/*", "principals": ["group:web-publishers"], "capabilities": ["bundle:upload"]}
 ```
 
+## Calls on Behalf of Someone Else
+
+The routes under `/api/v1/provisioning/` take a context that names a person, the issuer of their sign-in and a Hive team. Combine checks the service's right and the person's own rights on every call, repeats included.
+
+- Grant the right per service, operation and team. Nothing else gives it: not `*`, admin status, a pattern, group, team, bundle or `bundle:act-for-user`. A new team needs its own grants.
+
+```jsonc
+{"principals": ["flow"], "grants": [
+  {"permission": "combine:delegate:repo-preview", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:repo-create", "scope": {"team": "tm_7"}}
+]}
+```
+
+- `actor_issuer` must equal the `iss` of the person's tokens exactly. With only `--oidc-issuer` that has no slash at the end.
+- `403` `DELEGATION_DENIED` never says which check failed; the reason is in the table `delegation_audit` and the log. `503` `UNAVAILABLE` means that Combine doesn't know the team or project yet: try again.
+- Without an active policy, and for agents, these calls are refused.
+- `POST /api/v1/provisioning/preview` changes nothing. `blocked_reasons` says what stands in the way. `audience` counts everyone with access by the rules, administrators included. Its `digest` changes only if who has access, or how, changes.
+
 ## Admin Tiers
 
 | Capability | May do |
@@ -269,10 +288,11 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 | `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
 | `bundle:act-for-user` | Open apps on behalf of a user (see App Access); for Pylon alone |
 | `bundle:upload-for-owner` | Name the owner that a web bundle is uploaded for (see Uploading Web Bundles for an Owner); for Nexus alone |
+| `delegate:repo-preview`, `delegate:repo-create` | Preview or create repositories on behalf of a person, for one Hive team (see Calls on Behalf of Someone Else); for Flow alone |
 
 `policy:*`, `agent-key:manage`, `bundle:act-for-user` and `bundle:upload-for-owner` only work in rules with `"repo": "*"` and no `branches`.
 
-A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or it is assigned a bundle that may give any of these. A principal that such a rule or assignment names directly is protected too, and a wildcard such as `infra-*` protects every name it matches. Teams are protected the same way, including their members.
+A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`, `policy:admin`, `policy:onboard`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, a `delegate:*` permission, `repo:forge_admin`, `bundle:upload`, `bundle:read` or `bundle:promote`, or it is assigned a bundle that may give any of these. A principal that such a rule or assignment names directly is protected too, and a wildcard such as `infra-*` protects every name it matches. Teams are protected the same way, including their members.
 
 `policy:onboard` callers get `403` if they try to:
 
