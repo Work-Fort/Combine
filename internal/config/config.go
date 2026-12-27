@@ -179,6 +179,10 @@ func InitViper() {
 	// What hosted web apps store for a user
 	viper.SetDefault("app_state.enabled", false)
 
+	// Encrypted forge credentials
+	viper.SetDefault("credentials.key_file", "")
+	viper.SetDefault("credentials.mark_file", "")
+
 	// Test run
 	viper.SetDefault("testrun", false)
 
@@ -388,6 +392,8 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"local-mode":               "local_mode",
 		"seed-file":                "seed_file",
 		"app-state-enabled":        "app_state.enabled",
+		"credentials-key-file":     "credentials.key_file",
+		"credentials-mark-file":    "credentials.mark_file",
 		"allow-keyless":            "allow_keyless",
 		"anon-access":              "anon_access",
 		"bootstrap-admin":          "bootstrap_admins",
@@ -571,6 +577,12 @@ type Config struct {
 	// for each user. It is on by default in local mode.
 	AppStateEnabled bool
 
+	// CredentialsKeyFile and CredentialsMarkFile hold the key and the freshness
+	// mark of the tokens that people give for a forge. Both must be outside
+	// DataPath. In local mode they are in the state directory by default.
+	CredentialsKeyFile  string
+	CredentialsMarkFile string
+
 	TestRun bool
 }
 
@@ -678,6 +690,14 @@ func FromViper() (*Config, error) {
 	appStateEnabled, err := parseSwitch("app_state.enabled", localMode)
 	if err != nil {
 		return nil, err
+	}
+	credentialsKey := strings.TrimSpace(viper.GetString("credentials.key_file"))
+	credentialsMark := strings.TrimSpace(viper.GetString("credentials.mark_file"))
+	if localMode && credentialsKey == "" {
+		credentialsKey = filepath.Join(GlobalPaths.StateDir, "credentials.key")
+	}
+	if localMode && credentialsMark == "" {
+		credentialsMark = filepath.Join(GlobalPaths.StateDir, "credentials.mark")
 	}
 	// In local mode the issuer may come from the database.
 	if (oidcIssuer != "" || localMode) && jwksCacheFile == "" {
@@ -796,6 +816,8 @@ func FromViper() (*Config, error) {
 		BootstrapSuperAdmins: bootstrapSuperAdmins,
 		LocalMode:            localMode,
 		AppStateEnabled:      appStateEnabled,
+		CredentialsKeyFile:   credentialsKey,
+		CredentialsMarkFile:  credentialsMark,
 		SeedFile:             strings.TrimSpace(viper.GetString("seed_file")),
 		TestRun:              viper.GetBool("testrun"),
 		OIDC: OIDCConfig{
