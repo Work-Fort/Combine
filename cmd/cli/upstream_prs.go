@@ -30,17 +30,17 @@ func newUpstreamPRsCmd(opts *cliOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "prs",
 		Aliases: []string{"pr"},
-		Short:   "List, read, review, merge and close pull requests on a repository's upstream forge",
-		Long: `List, read, review, merge and close pull requests on a repository's upstream
-forge (GitHub), e.g. Dependabot or external contributions. Combine calls the
+		Short:   "List, read, update, review, merge and close pull requests on a repository's upstream forge",
+		Long: `List, read, update, review, merge and close pull requests on a repository's
+upstream forge (GitHub), e.g. Dependabot or external contributions. Combine calls the
 forge with the repository's upstream token, which never leaves the daemon.
 
-Reading needs pr:read on the repository. Reviewing and closing need pr:write,
-merging pr:merge, on the pull request's target branch.`,
+Reading needs pr:read on the repository. Updating, reviewing and closing need
+pr:write, merging pr:merge, on the pull request's target branch.`,
 	}
 	cmd.AddCommand(
-		newUpstreamPRsListCmd(opts), newUpstreamPRsGetCmd(opts), newUpstreamPRsReviewCmd(opts),
-		newUpstreamPRsMergeCmd(opts), newUpstreamPRsCloseCmd(opts),
+		newUpstreamPRsListCmd(opts), newUpstreamPRsGetCmd(opts), newUpstreamPRsUpdateCmd(opts),
+		newUpstreamPRsReviewCmd(opts), newUpstreamPRsMergeCmd(opts), newUpstreamPRsCloseCmd(opts),
 	)
 	return cmd
 }
@@ -147,6 +147,58 @@ func newUpstreamPRsGetCmd(opts *cliOptions) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newUpstreamPRsUpdateCmd(opts *cliOptions) *cobra.Command {
+	var base, title, body, onBehalfOf string
+	cmd := &cobra.Command{
+		Use:   "update <repo> <number> [--base <branch>] [--title <text>] [--body <text>]",
+		Short: "Change the base branch, title or body of a pull request on the upstream forge (pr:write)",
+		Long: `Change the base branch, title or body of a pull request on the upstream forge.
+At least one is required; the others stay as they are. --body "" clears the
+body. Needs pr:write on the pull request's target branch and, with --base, on
+the new base branch too. --on-behalf-of is recorded in Combine's audit log
+only, never on the forge.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			path, err := upstreamPRPath(args[0], args[1])
+			if err != nil {
+				return err
+			}
+			req := &combinev1.PatchUpstreamPullRequestRequest{OnBehalfOf: onBehalfOf}
+			if c.Flags().Changed("base") {
+				req.Base = &base
+			}
+			if c.Flags().Changed("title") {
+				req.Title = &title
+			}
+			if c.Flags().Changed("body") {
+				req.Body = &body
+			}
+			if req.Base == nil && req.Title == nil && req.Body == nil {
+				return fmt.Errorf("--base, --title or --body is required")
+			}
+			client, err := opts.ciClient()
+			if err != nil {
+				return err
+			}
+			var p combinev1.UpstreamPullRequest
+			raw, err := client.DoJSON(c.Context(), http.MethodPatch, path, req, &p)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "updated #%d %s (%s -> %s): %s\n", p.Number, p.Title, p.SourceBranch, p.TargetBranch, p.Url)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&base, "base", "", "New base (target) branch")
+	cmd.Flags().StringVar(&title, "title", "", "New title")
+	cmd.Flags().StringVar(&body, "body", "", "New body; empty clears it")
+	cmd.Flags().StringVar(&onBehalfOf, "on-behalf-of", "", "Who this is done for, recorded in Combine's audit log only")
+	return cmd
 }
 
 func newUpstreamPRsReviewCmd(opts *cliOptions) *cobra.Command {

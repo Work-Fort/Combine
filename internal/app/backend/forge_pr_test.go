@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,6 +146,64 @@ func TestForgePRReview(t *testing.T) {
 	}
 	if out := e.logs.String(); !strings.Contains(out, "on_behalf_of=combine-lead") || !strings.Contains(out, "actor_name=flow-bot") {
 		t.Errorf("audit log lacks the actor: %s", out)
+	}
+}
+
+func TestForgePRUpdate(t *testing.T) {
+	e := newPREnv(t, nil)
+	ctx := t.Context()
+	update := func(n int, in ForgePRUpdateInput, authz ForgePRAuthorizer) (*domain.ForgePR, error) {
+		return e.be.UpdateForgePullRequest(ctx, "org/app", n, in, bot, authz)
+	}
+	on := func(branches ...string) ForgePRAuthorizer {
+		return func(capability, branch string) (bool, error) {
+			return capability == "pr:write" && slices.Contains(branches, branch), nil
+		}
+	}
+	ptr := func(s string) *string { return &s }
+
+	for name, in := range map[string]ForgePRUpdateInput{
+		"nothing": {}, "empty base": {Base: ptr(" ")}, "empty title": {Title: ptr("")},
+	} {
+		if _, err := update(forgetest.PROpen, in, e.allow("pr:write")); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+			t.Errorf("%s = %v, want invalid", name, err)
+		}
+	}
+	if _, err := update(forgetest.PROpen, ForgePRUpdateInput{Base: ptr("refs/heads/release/1")}, e.allow("pr:write")); !errors.Is(err, ErrUpstreamValidation) {
+		t.Errorf("full ref as base = %v, want invalid", err)
+	}
+
+	// pr:write is needed on the current and the new target branch.
+	for name, authz := range map[string]ForgePRAuthorizer{
+		"no pr:write": e.allow("pr:read"), "only the current branch": on("main"), "only the new branch": on("release/1"), "no authorizer": nil,
+	} {
+		if _, err := update(forgetest.PROpen, ForgePRUpdateInput{Base: ptr("release/1"), Title: ptr("New")}, authz); !errors.Is(err, ErrForgePRForbidden) {
+			t.Errorf("%s = %v, want forbidden", name, err)
+		}
+	}
+	if pr := e.f.PR(prRef, forgetest.PROpen); pr.TargetBranch != "main" || pr.Title != "Open" {
+		t.Fatalf("refused updates reached the forge: %+v", pr)
+	}
+
+	pr, err := update(forgetest.PROpen, ForgePRUpdateInput{Title: ptr("New"), Body: ptr("")}, on("main"))
+	if err != nil || pr.Title != "New" || pr.Body != "" || pr.TargetBranch != "main" {
+		t.Fatalf("update = %+v, %v", pr, err)
+	}
+	pr, err = update(forgetest.PROpen, ForgePRUpdateInput{Base: ptr(" release/1 ")}, on("main", "release/1"))
+	if err != nil || pr.TargetBranch != "release/1" || pr.Title != "New" {
+		t.Fatalf("new base = %+v, %v", pr, err)
+	}
+	if out := e.logs.String(); !strings.Contains(out, "forge_pr_update") || !strings.Contains(out, "on_behalf_of=combine-lead") || !strings.Contains(out, "new_target_branch=release/1") {
+		t.Errorf("audit log = %s", out)
+	}
+	if got := e.f.PR(prRef, forgetest.PROpen); strings.Contains(got.Title+got.Body, "combine-lead") || len(e.f.PRComments(prRef, forgetest.PROpen)) != 0 {
+		t.Errorf("on_behalf_of reached the forge: %+v", got)
+	}
+	if _, err := update(forgetest.PRClosed, ForgePRUpdateInput{Base: ptr("release/1")}, e.allow("pr:write")); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+		t.Errorf("new base of a closed PR = %v", err)
+	}
+	if _, err := update(99, ForgePRUpdateInput{Title: ptr("x")}, e.allow("pr:write")); !errors.Is(err, domain.ErrForgeNotFound) {
+		t.Errorf("unknown PR = %v", err)
 	}
 }
 

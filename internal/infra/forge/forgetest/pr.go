@@ -270,6 +270,39 @@ func RunPRs(t *testing.T, h PRHarness) {
 		}
 	})
 
+	t.Run("Update", func(t *testing.T) {
+		f := h.New(t)
+		base, title, empty := "release/1", "New title", ""
+		got, err := f.UpdatePullRequest(t.Context(), h.Repo, PROpen, domain.ForgePRUpdate{Base: &base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Number != PROpen || got.TargetBranch != base || got.Title != "Open" || got.Body != "Body of Open" || got.State != domain.ForgePRStateOpen {
+			t.Errorf("PR with a new base = %s", asJSON(t, got))
+		}
+		if _, err := f.UpdatePullRequest(t.Context(), h.Repo, PROpen, domain.ForgePRUpdate{Title: &title, Body: &empty}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = f.GetPullRequest(t.Context(), h.Repo, PROpen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.TargetBranch != base || got.Title != title || got.Body != "" {
+			t.Errorf("PR after both updates = %s", asJSON(t, got))
+		}
+		for name, upd := range map[string]domain.ForgePRUpdate{"nothing": {}, "an empty base": {Base: &empty}, "an empty title": {Title: &empty}} {
+			if _, err := f.UpdatePullRequest(t.Context(), h.Repo, PROpen, upd); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+				t.Errorf("update with %s = %v, want ErrInvalidForgePRRequest", name, err)
+			}
+		}
+		if _, err := f.UpdatePullRequest(t.Context(), h.Repo, PRClosed, domain.ForgePRUpdate{Base: &base}); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+			t.Errorf("new base of a closed PR = %v, want ErrInvalidForgePRRequest", err)
+		}
+		if _, err := f.UpdatePullRequest(t.Context(), h.Repo, 999, domain.ForgePRUpdate{Title: &title}); !errors.Is(err, domain.ErrForgeNotFound) {
+			t.Errorf("update of unknown PR = %v, want ErrForgeNotFound", err)
+		}
+	})
+
 	t.Run("DeleteBranch", func(t *testing.T) {
 		f := h.New(t)
 		if err := f.DeleteBranch(t.Context(), h.Repo, "feature/a"); err != nil {

@@ -148,6 +148,11 @@ func newPRFake(t *testing.T) *prFake {
 			return write(200, `{"sha":"`+prMerge+`","merged":true,"message":"Pull Request successfully merged"}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues/7/comments":
 			return write(201, `{"id":1}`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/pulls/7" && body["state"] == nil:
+			if body["base"] == "gone" {
+				return write(422, `{"message":"Validation Failed","errors":[{"message":"Proposed base branch 'gone' was not found"}]}`)
+			}
+			return write(200, strings.Replace(ghPRJSON(7, "open", false, false, prHead, "acme/app"), `"base":{"ref":"main"`, `"base":{"ref":"release/1"`, 1))
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/pulls/7":
 			return write(200, ghPRJSON(7, "closed", false, false, prHead, "acme/app"))
 		case r.Method == http.MethodDelete && r.URL.EscapedPath() == "/repos/acme/app/git/refs/heads/dependabot/go/x":
@@ -258,6 +263,48 @@ func TestForgePRs(t *testing.T) {
 	}
 }
 
+func TestForgePRUpdate(t *testing.T) {
+	f := newPRFake(t)
+	fg := f.g.forge(t, adminToken)
+	ctx := t.Context()
+	base, title, empty, gone := "release/1", "New title", "", "gone"
+
+	pr, err := fg.UpdatePullRequest(ctx, appRef, 7, domain.ForgePRUpdate{Base: &base})
+	if err != nil || pr.Number != 7 || pr.TargetBranch != base {
+		t.Fatalf("UpdatePullRequest = %+v, %v", pr, err)
+	}
+	// Only the given fields are sent.
+	if req, body := f.last(); req != "PATCH /repos/acme/app/pulls/7" || len(body) != 1 || body["base"] != base {
+		t.Errorf("base request = %s %v", req, body)
+	}
+	if _, err := fg.UpdatePullRequest(ctx, appRef, 7, domain.ForgePRUpdate{Title: &title, Body: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := f.last(); len(body) != 2 || body["title"] != title || body["body"] != "" {
+		t.Errorf("title and body request = %v", body)
+	}
+
+	if _, err := fg.UpdatePullRequest(ctx, appRef, 7, domain.ForgePRUpdate{Base: &gone}); !errors.Is(err, domain.ErrInvalidForgePRRequest) || !strings.Contains(err.Error(), "was not found") {
+		t.Errorf("422 = %v, want invalid", err)
+	}
+	if _, err := fg.UpdatePullRequest(ctx, appRef, 8, domain.ForgePRUpdate{Title: &title}); !errors.Is(err, domain.ErrForgeNotFound) {
+		t.Errorf("unknown PR = %v", err)
+	}
+	f.mu.Lock()
+	n := len(f.requests)
+	f.mu.Unlock()
+	for _, upd := range []domain.ForgePRUpdate{{}, {Base: &empty}, {Title: &empty}} {
+		if _, err := fg.UpdatePullRequest(ctx, appRef, 7, upd); !errors.Is(err, domain.ErrInvalidForgePRRequest) {
+			t.Errorf("update %+v = %v, want invalid", upd, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) != n {
+		t.Errorf("invalid updates reached GitHub: %v", f.requests[n:])
+	}
+}
+
 func TestForgePRMergeErrors(t *testing.T) {
 	f := newPRFake(t)
 	fg := f.g.forge(t, adminToken)
@@ -310,6 +357,10 @@ func TestForgePRPermissions(t *testing.T) {
 	}
 	if _, err := none.ClosePullRequest(ctx, appRef, 7, domain.ForgePRCloseRequest{}); !errors.As(err, &perm) || perm.Permission != "pull_requests:write" {
 		t.Errorf("close without pull_requests:write = %v", err)
+	}
+	title := "x"
+	if _, err := none.UpdatePullRequest(ctx, appRef, 7, domain.ForgePRUpdate{Title: &title}); !errors.As(err, &perm) || perm.Permission != "pull_requests:write" || !errors.Is(err, domain.ErrForgeAccessDenied) {
+		t.Errorf("update without pull_requests:write = %v", err)
 	}
 	if err := none.DeleteBranch(ctx, appRef, "x"); !errors.As(err, &perm) || perm.Permission != "contents:write" {
 		t.Errorf("delete without contents:write = %v", err)

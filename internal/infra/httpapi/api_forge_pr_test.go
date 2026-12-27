@@ -111,6 +111,28 @@ func TestForgePRAPI(t *testing.T) {
 		t.Errorf("forge reviews = %+v", got)
 	}
 
+	// Updates: pr:write on the target branch, and on the new one.
+	expect(403, "ops", "PATCH", "/repos/org/app/upstream/prs/6", `{"title":"New"}`, `"code":"forbidden"`)
+	expect(403, "kazw", "PATCH", "/repos/org/app/upstream/prs/1", `{"base":"release/1"}`, `pr:write on branch \"main\"`)
+	expect(403, "kazw", "PATCH", "/repos/org/app/upstream/prs/6", `{"base":"main"}`, `pr:write on branch \"main\"`)
+	expect(400, "bot", "PATCH", "/repos/org/app/upstream/prs/6", ``, `"code":"invalid_request"`)
+	expect(400, "bot", "PATCH", "/repos/org/app/upstream/prs/6", `{"on_behalf_of":"flow"}`, "base, title or body is required")
+	expect(400, "bot", "PATCH", "/repos/org/app/upstream/prs/6", `{"base":"refs/heads/main"}`, `"code":"invalid_request"`)
+	expect(400, "bot", "PATCH", "/repos/org/app/upstream/prs/3", `{"base":"release/1"}`, `"code":"invalid_request"`)
+	expect(404, "bot", "PATCH", "/repos/org/app/upstream/prs/99", `{"title":"New"}`, `"code":"not_found"`)
+	resp = expect(200, "kazw", "PATCH", "/repos/org/app/upstream/prs/6", `{"base":"release/2","title":"New","on_behalf_of":"trail-lead"}`, `"target_branch":"release/2"`)
+	pr.Reset()
+	if err := wire.Unmarshal([]byte(resp), &pr); err != nil || pr.Number != 6 || pr.Title != "New" || pr.Body != "Body of Open" {
+		t.Errorf("update = %s (%v)", resp, err)
+	}
+	expect(200, "kazw", "PATCH", "/repos/org/app/upstream/prs/6", `{"body":""}`, `"title":"New"`)
+	if got := f.PR(ref, 6); got.Body != "" || got.TargetBranch != "release/2" {
+		t.Errorf("updated PR = %+v", got)
+	}
+	if text := logs.String(); !strings.Contains(text, "on_behalf_of=trail-lead") {
+		t.Errorf("audit log lacks the update's actor: %s", text)
+	}
+
 	// Merges: pr:merge on the target branch.
 	merge := func(head, extra string) string {
 		return `{"head_sha":"` + head + `"` + extra + `}`
@@ -161,6 +183,7 @@ func TestForgePRAPI(t *testing.T) {
 
 	// Missing token permissions are 424.
 	f.DenyPRs(ref, "pull_requests:write")
+	expect(424, "bot", "PATCH", "/repos/org/app/upstream/prs/2", `{"title":"New"}`, `"code":"forge_access_denied"`)
 	expect(424, "bot", "POST", "/repos/org/app/upstream/prs/2/close", `{}`, `"code":"forge_access_denied"`)
 }
 

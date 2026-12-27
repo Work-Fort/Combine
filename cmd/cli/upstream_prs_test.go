@@ -15,7 +15,7 @@ func TestUpstreamPRsCLI(t *testing.T) {
 	var mu sync.Mutex
 	bodies := map[string]map[string]any{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
+		if r.Method == http.MethodPost || r.Method == http.MethodPatch {
 			var body map[string]any
 			data, _ := io.ReadAll(r.Body)
 			if err := json.Unmarshal(data, &body); err != nil {
@@ -33,6 +33,8 @@ func TestUpstreamPRsCLI(t *testing.T) {
 				{"number":8,"title":"WIP","state":"open","draft":true,"author":"x","source_branch":"main","target_branch":"main","head_sha":"abc"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/org/app/upstream/prs/7":
 			_, _ = w.Write([]byte(pr))
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/repos/org/app/upstream/prs/7":
+			_, _ = w.Write([]byte(strings.Replace(pr, `"target_branch":"main"`, `"target_branch":"master"`, 1)))
 		case r.URL.Path == "/api/v1/repos/org/app/upstream/prs/7/review":
 			_, _ = w.Write([]byte(`{"id":80,"state":"APPROVED","url":"https://github.com/acme/app/pull/7#r80"}`))
 		case r.URL.Path == "/api/v1/repos/org/app/upstream/prs/7/merge":
@@ -81,6 +83,25 @@ func TestUpstreamPRsCLI(t *testing.T) {
 	}
 	if _, err := run("prs", "get", "org/app", "x"); err == nil {
 		t.Error("get with a bad number succeeded")
+	}
+
+	if out := must("prs", "update", "org/app", "7", "--base", "master", "--on-behalf-of", "lead"); !strings.Contains(out, "updated #7 Bump x (dependabot/x -> master)") {
+		t.Errorf("update = %q", out)
+	}
+	b := body("7")
+	_, hasTitle := b["title"]
+	_, hasBody := b["body"]
+	if b["base"] != "master" || b["on_behalf_of"] != "lead" || hasTitle || hasBody {
+		t.Errorf("update body = %v", b)
+	}
+	must("prs", "update", "org/app", "7", "--title", "New", "--body", "")
+	b = body("7")
+	_, hasBase := b["base"]
+	if text, ok := b["body"].(string); b["title"] != "New" || !ok || text != "" || hasBase {
+		t.Errorf("update body = %v, want an empty body and no base", b)
+	}
+	if _, err := run("prs", "update", "org/app", "7"); err == nil || !strings.Contains(err.Error(), "--base, --title or --body") {
+		t.Errorf("update of nothing = %v", err)
 	}
 
 	if out := must("prs", "review", "org/app", "7", "--event", "approve", "--head-sha", "0123456789abcdef0123", "--on-behalf-of", "lead"); !strings.Contains(out, "APPROVED") {

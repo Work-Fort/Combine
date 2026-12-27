@@ -69,6 +69,16 @@ type ForgePRCloseInput struct {
 	Comment string
 }
 
+// ForgePRUpdateInput changes an upstream pull request. Nil fields stay as they
+// are.
+type ForgePRUpdateInput struct {
+	// Base is the new target branch, by its name on the upstream.
+	Base  *string
+	Title *string
+	// Body is the new description; empty clears it.
+	Body *string
+}
+
 // ForgePRMergeOutput is the outcome of a merge. AlreadyMerged is true when
 // the pull request was merged before at the same head commit.
 type ForgePRMergeOutput struct {
@@ -178,16 +188,26 @@ func fetchAuthorizedPR(ctx context.Context, prs domain.ForgePRs, ref domain.Forg
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOnBranch(authorize, capability, pr.TargetBranch); err != nil {
+		return nil, err
+	}
+	return pr, nil
+}
+
+// requireOnBranch returns ErrForgePRForbidden unless the caller holds
+// capability on branch.
+func requireOnBranch(authorize ForgePRAuthorizer, capability, branch string) error {
 	allowed := false
 	if authorize != nil {
-		if allowed, err = authorize(capability, pr.TargetBranch); err != nil {
-			return nil, err
+		var err error
+		if allowed, err = authorize(capability, branch); err != nil {
+			return err
 		}
 	}
 	if !allowed {
-		return nil, fmt.Errorf("%w: %s on branch %q is required", ErrForgePRForbidden, capability, pr.TargetBranch)
+		return fmt.Errorf("%w: %s on branch %q is required", ErrForgePRForbidden, capability, branch)
 	}
-	return pr, nil
+	return nil
 }
 
 func (d *Backend) prAudit(action string, repo *domain.Repo, ref domain.ForgeRepoRef, number int, actor ForgePRActor) []any {
@@ -241,6 +261,53 @@ func (d *Backend) ReviewForgePullRequest(ctx context.Context, name string, numbe
 	}
 	logger.Info("forge pr review", "review_id", res.ID)
 	return res, nil
+}
+
+// UpdateForgePullRequest changes the target branch, title or body of a pull
+// request of a repository's upstream. The caller needs pr:write on its target
+// branch and, to change that, on the new one too, so rights on some branches
+// can't be used to move pull requests from or to others.
+func (d *Backend) UpdateForgePullRequest(ctx context.Context, name string, number int, in ForgePRUpdateInput, actor ForgePRActor, authorize ForgePRAuthorizer) (*domain.ForgePR, error) {
+	if err := checkPRNumber(number); err != nil {
+		return nil, err
+	}
+	upd := domain.ForgePRUpdate{Base: in.Base, Title: in.Title, Body: in.Body}
+	if err := upd.Validate(); err != nil {
+		return nil, err
+	}
+	if in.Base != nil {
+		// The checked branch must be the one the forge gets: no refs/heads/.
+		base := strings.TrimSpace(*in.Base)
+		if err := ValidateBranchName(base); err != nil {
+			return nil, err
+		}
+		upd.Base = &base
+	}
+	repo, ref, prs, err := d.forgePRContext(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, forgeReadTimeout)
+	defer cancel()
+	pr, err := fetchAuthorizedPR(ctx, prs, ref, number, "pr:write", authorize)
+	if err != nil {
+		return nil, err
+	}
+	logger := d.logger.With(d.prAudit("update", repo, ref, number, actor)...).With(
+		"target_branch", pr.TargetBranch, "head_sha", pr.HeadSHA, "title_changed", upd.Title != nil, "body_changed", upd.Body != nil)
+	if upd.Base != nil {
+		if err := requireOnBranch(authorize, "pr:write", *upd.Base); err != nil {
+			return nil, err
+		}
+		logger = logger.With("new_target_branch", *upd.Base)
+	}
+	updated, err := prs.UpdatePullRequest(ctx, ref, number, upd)
+	if err != nil {
+		logger.Warn("forge refused pull request update", "err", err)
+		return nil, err
+	}
+	logger.Info("forge pr update")
+	return updated, nil
 }
 
 // CloseForgePullRequest closes a pull request of a repository's upstream

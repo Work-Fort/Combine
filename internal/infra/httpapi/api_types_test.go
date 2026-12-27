@@ -22,6 +22,7 @@ var typedBodies = map[string]proto.Message{
 	"POST /api/v1/repos/{repo:.+}/pulls":                                    &combinev1.CreatePullRequestRequest{},
 	"PATCH /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}":                   &combinev1.UpdatePullRequestRequest{},
 	"POST /api/v1/repos/{repo:.+}/upstream/publish":                         &combinev1.PublishBranchRequest{},
+	"PATCH /api/v1/repos/{repo:.+}/upstream/prs/{number:[0-9]+}":            &combinev1.PatchUpstreamPullRequestRequest{},
 	"POST /api/v1/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/review":      &combinev1.ReviewUpstreamPullRequestRequest{},
 	"POST /api/v1/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/merge":       &combinev1.MergeUpstreamPullRequestRequest{},
 	"POST /api/v1/repos/{repo:.+}/upstream/prs/{number:[0-9]+}/close":       &combinev1.CloseUpstreamPullRequestRequest{},

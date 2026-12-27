@@ -257,6 +257,28 @@ func (f *Forge) ClosePullRequest(ctx context.Context, repo domain.ForgeRepoRef, 
 	return pr.domain(), nil
 }
 
+// UpdatePullRequest implements domain.ForgePRs.
+func (f *Forge) UpdatePullRequest(ctx context.Context, repo domain.ForgeRepoRef, number int, upd domain.ForgePRUpdate) (*domain.ForgePR, error) {
+	if err := upd.Validate(); err != nil {
+		return nil, err
+	}
+	token, err := f.token(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]string{}
+	for key, value := range map[string]*string{"base": upd.Base, "title": upd.Title, "body": upd.Body} {
+		if value != nil {
+			body[key] = *value
+		}
+	}
+	var pr ghPullRequest
+	if _, err := f.client.Patch(ctx, Request{Path: prPath(repo, number), Token: token, Body: body}, &pr); err != nil {
+		return nil, prError(err, permPullRequestsWrite, prWhat(repo, number))
+	}
+	return pr.domain(), nil
+}
+
 // DeleteBranch implements domain.ForgePRs.
 func (f *Forge) DeleteBranch(ctx context.Context, repo domain.ForgeRepoRef, branch string) error {
 	if branch == "" {
