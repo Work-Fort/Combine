@@ -43,9 +43,13 @@ type repoState struct {
 	info     domain.ForgeRepoInfo
 	settings domain.ForgeRepoSettings
 	rules    []domain.ForgeBranchRule
-	ci       *ciState
-	pr       *prState
-	issue    *issueState
+	// protection has the checks that branches require besides the rules, by branch.
+	protection map[string][]string
+	// protectionErr, when set, is returned by BranchProtectionChecks.
+	protectionErr error
+	ci            *ciState
+	pr            *prState
+	issue         *issueState
 }
 
 // Option configures a Forge.
@@ -56,8 +60,8 @@ func WithCapabilities(c domain.ForgeCapabilities) Option {
 	return func(f *Forge) { f.caps = c }
 }
 
-// WithoutBypassVisibility makes bypass actors unknown, as for a token without
-// admin rights.
+// WithoutBypassVisibility makes bypass actors unknown and the branch protection
+// unreadable, as for a token without admin rights.
 func WithoutBypassVisibility() Option {
 	return func(f *Forge) { f.hideBypass = true }
 }
@@ -305,6 +309,43 @@ func (f *Forge) ListBranchRules(ctx context.Context, ref domain.ForgeRepoRef) ([
 		rules = []domain.ForgeBranchRule{}
 	}
 	return rules, nil
+}
+
+// ProtectBranch sets the checks that a branch requires besides the branch rules.
+func (f *Forge) ProtectBranch(ref domain.ForgeRepoRef, branch string, checks ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.repos[ref]
+	if st.protection == nil {
+		st.protection = map[string][]string{}
+	}
+	st.protection[branch] = slices.Clone(checks)
+}
+
+// SetProtectionError makes BranchProtectionChecks of a repository fail with err.
+func (f *Forge) SetProtectionError(ref domain.ForgeRepoRef, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.repos[ref].protectionErr = err
+}
+
+// BranchProtectionChecks implements domain.Forge.
+func (f *Forge) BranchProtectionChecks(ctx context.Context, ref domain.ForgeRepoRef, branch string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, err := f.enter(ctx, ref, f.caps.ReadBranchRules, "reading branch protection")
+	if err != nil {
+		return nil, err
+	}
+	if st.protectionErr != nil {
+		return nil, st.protectionErr
+	}
+	if f.hideBypass {
+		return nil, domain.ErrForgeAccessDenied
+	}
+	checks := append([]string{}, st.protection[branch]...)
+	slices.Sort(checks)
+	return slices.Compact(checks), nil
 }
 
 // ApplySettings implements domain.Forge.

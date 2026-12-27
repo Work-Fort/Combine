@@ -116,7 +116,8 @@ func (d *Backend) checksUnreadable(repo string, err error) error {
 }
 
 // checkForgeChecks returns a MergeCeilingError unless the checks that a forge wants
-// for a branch have passed for the commit head, see domain.CheckChecks.
+// for a branch have passed for the commit head, see domain.CheckChecks. It wants those of
+// the branch rules and those of the branch protection.
 func checkForgeChecks(ctx context.Context, f domain.Forge, ref domain.ForgeRepoRef, target, defaultBranch, head string) error {
 	known := true
 	rules, err := f.ListBranchRules(ctx, ref)
@@ -133,7 +134,16 @@ func checkForgeChecks(ctx context.Context, f domain.Forge, ref domain.ForgeRepoR
 	if !known {
 		return domain.CheckChecks(nil, nil, false)
 	}
-	required := domain.RequiredChecks(rules, target, defaultBranch)
+	protection, err := f.BranchProtectionChecks(ctx, ref, target)
+	switch {
+	case errors.Is(err, domain.ErrForgeAccessDenied), errors.Is(err, domain.ErrUnsupported):
+		return domain.CheckChecks(nil, nil, false)
+	case err != nil:
+		return err
+	}
+	required := append(domain.RequiredChecks(rules, target, defaultBranch), protection...)
+	slices.Sort(required)
+	required = slices.Compact(required)
 	ci, ok := f.(domain.ForgeCI)
 	if !ok {
 		return domain.CheckChecks(nil, required, true)

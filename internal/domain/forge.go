@@ -271,6 +271,11 @@ type Forge interface {
 	// ListBranchRules returns the rules in force, sorted by name. It returns
 	// ErrForgeAccessDenied if the token may not list them at all.
 	ListBranchRules(ctx context.Context, repo ForgeRepoRef) ([]ForgeBranchRule, error)
+	// BranchProtectionChecks returns the names of the checks that a branch requires by
+	// settings that ListBranchRules leaves out, such as GitHub's older branch
+	// protection, sorted and without duplicates. It is empty if there are none. It
+	// returns ErrForgeAccessDenied if the token may not read them, or if nobody can tell.
+	BranchProtectionChecks(ctx context.Context, repo ForgeRepoRef, branch string) ([]string, error)
 	// ApplySettings sets the non-nil fields of s.
 	ApplySettings(ctx context.Context, repo ForgeRepoRef, s ForgeRepoSettings) error
 	// ApplyBranchRules makes rules the complete set of branch rules.

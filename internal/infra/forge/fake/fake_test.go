@@ -20,6 +20,9 @@ func harness(opts ...fake.Option) forgetest.Harness {
 		return func(*testing.T) domain.Forge {
 			f := fake.New(append(append([]fake.Option{}, opts...), extra...)...)
 			f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
+			for branch, checks := range forgetest.FixtureProtection() {
+				f.ProtectBranch(repo, branch, checks...)
+			}
 			f.SetID(repo, "1")
 			f.Put(fork, forgetest.FixtureSettings(), nil)
 			f.Change(fork, func(r *domain.ForgeRepoInfo) { r.ForkOf = []string{"1"} })

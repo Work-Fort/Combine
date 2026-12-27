@@ -83,6 +83,27 @@ func (g *fakeGitHub) serve(t *testing.T) func(w http.ResponseWriter, r *http.Req
 			return
 		}
 		var body []byte
+		if branch, ok := strings.CutPrefix(r.URL.EscapedPath(), "/repos/acme/app/branches/"); ok {
+			// A slash in the name of a branch must be escaped, or GitHub finds no route.
+			answers := map[string]string{
+				"main/protection":        "protection-main.json",
+				"release%2F1/protection": "protection-release.json",
+				"docs/protection":        "protection-docs.json",
+			}
+			switch {
+			case !admin:
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"Resource not accessible by personal access token","status":"403"}`))
+				return
+			case answers[branch] != "":
+				_, _ = w.Write(recorded(answers[branch]))
+				return
+			case branch == "unprotected/protection" || branch == "feat%2Funprotected/protection":
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"Branch not protected","status":"404"}`))
+				return
+			}
+		}
 		switch r.URL.Path {
 		case "/repos/acme/app":
 			body = recorded("repo.json")
@@ -240,6 +261,42 @@ func TestForgeErrors(t *testing.T) {
 		if err := fn(); !errors.Is(err, domain.ErrUnsupported) {
 			t.Errorf("write = %v, want ErrUnsupported", err)
 		}
+	}
+}
+
+// Only a 404 that is about the branch says that it has no protection.
+func TestBranchProtectionChecksStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		message string
+		want    error
+	}{
+		{http.StatusNotFound, "Branch not protected", nil},
+		{http.StatusNotFound, "Branch not found", nil},
+		{http.StatusNotFound, "Not Found", domain.ErrForgeAccessDenied},
+		{http.StatusNotFound, "", domain.ErrForgeAccessDenied},
+		{http.StatusForbidden, "Upgrade to GitHub Pro or make this repository public to enable this feature.", domain.ErrForgeAccessDenied},
+		{http.StatusUnauthorized, "Bad credentials", domain.ErrForgeAccessDenied},
+	} {
+		g := newFakeGitHub(t)
+		g.override = func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(tc.status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": tc.message})
+			return true
+		}
+		got, err := g.forge(t, adminToken).BranchProtectionChecks(t.Context(), appRef, "main")
+		if !errors.Is(err, tc.want) || len(got) != 0 {
+			t.Errorf("%d %q = %v, %v; want %v", tc.status, tc.message, got, err, tc.want)
+		}
+	}
+
+	g := newFakeGitHub(t)
+	g.override = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		return true
+	}
+	if _, err := g.forge(t, adminToken).BranchProtectionChecks(t.Context(), appRef, "main"); err == nil || errors.Is(err, domain.ErrForgeAccessDenied) {
+		t.Errorf("another failure = %v", err)
 	}
 }
 

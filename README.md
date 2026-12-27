@@ -1243,7 +1243,9 @@ With `MERGE_POLICY_LEAD_APPROVES`, a merge into the main branch also needs an ap
 exactly this commit by somebody other than the author, and passed checks on the forge.
 For a pull request on the forge, only its own reviews there count, not those in Combine.
 This holds for `workflow-actions/merge` too: its `expected_head_sha` is no review. If
-Combine can't read which checks the forge requires, it refuses the merge. Reviews from
+Combine can't read which checks the forge requires, it refuses the merge. On GitHub these
+are the checks of rulesets and of the older branch protection, and to read the latter the
+token needs the *Administration* permission (read). Reviews from
 before this rule don't count, so review again. See
 [which reviews and checks count](docs/2026-12-27-workflow-actions-design.md#reviews-and-checks).
 

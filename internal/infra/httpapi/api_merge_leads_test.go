@@ -133,7 +133,16 @@ func TestLeadMergeRoutes(t *testing.T) {
 	upstream("a required check is missing", "ci/test")
 	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckFailure}})
 	upstream("a required check failed", "ci/test")
-	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckSuccess}})
+	ruled := domain.ForgeCheck{Name: "ci/test", State: domain.ForgeCheckSuccess}
+	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{ruled})
+	e.forge.SetProtectionError(orbitUpstream, domain.ErrForgeAccessDenied)
+	upstream("the branch protection can't be read", "can't read which checks")
+	e.forge.SetProtectionError(orbitUpstream, nil)
+	e.forge.ProtectBranch(orbitUpstream, "main", "legacy")
+	upstream("a check of the branch protection is missing", "required check legacy")
+	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{ruled, {Name: "legacy", State: domain.ForgeCheckFailure}})
+	upstream("a check of the branch protection failed", "required check legacy")
+	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{ruled, {Name: "legacy", State: domain.ForgeCheckSuccess}})
 	e.want(http.StatusOK, "robot", "POST", "/repos/orbit/upstream/prs/42/merge", routes["/repos/orbit/upstream/prs/42/merge"])
 	if got := e.forge.PRMerges(orbitUpstream, 42); len(got) != 1 {
 		t.Errorf("merges on the forge: %+v", got)

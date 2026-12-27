@@ -69,7 +69,8 @@ The order of the checks is: rights, `UPSTREAM_ONLY`, revision of the merge polic
 - The checks that the branch rules of the forge require must be `success`, `neutral` or `skipped` for this commit.
 - If the rules require none, every check that the commit has must have passed. Having none at all is fine.
 - If the rules can't be read, or not in full, nothing merges: a passed check doesn't show that no required one is missing. The account must be allowed to read the rules, and a forge plan that doesn't show them blocks these merges.
-- On GitHub, the rules are its rulesets (see [the forge port](2026-12-16-forge-port-design.md)). Combine doesn't read the older branch protection settings, so it doesn't know the checks that only those require. GitHub itself still enforces them when it merges, except for accounts that may bypass them.
+- On GitHub, the rules are its rulesets and the older branch protection of the target branch (see [the forge port](2026-12-16-forge-port-design.md)). The checks of both are required, also for accounts that may bypass them on GitHub.
+- To read the branch protection, the token needs GitHub's *Administration: read* permission, and its account must administer the repository. Rulesets alone don't need that. Without it, or if the plan has no branch protection for a private repository, nothing merges.
 - A repository without an upstream has no checks.
 - `workflow-actions/merge` wants the checks under every merge policy when it merges on the forge.
 
