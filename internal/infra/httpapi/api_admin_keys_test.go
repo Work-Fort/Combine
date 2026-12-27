@@ -13,10 +13,9 @@ import (
 	"charm.land/log/v2"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // eachStore runs fn on SQLite and, if COMBINE_TEST_POSTGRES_DSN names a
@@ -111,7 +110,7 @@ func (k *keyAPI) create(user, principal, scopes, extra string) (id, key string) 
 		ID string `json:"id"`
 		flowMintedKey
 	}
-	if err := json.Unmarshal([]byte(resp), &out); err != nil || out.ID == "" || !auth.IsAPIKey(out.Key) {
+	if err := json.Unmarshal([]byte(resp), &out); err != nil || out.ID == "" || !domain.IsAPIKey(out.Key) {
 		k.t.Fatalf("create = %s (%v)", resp, err)
 	}
 	return out.ID, out.Key
@@ -136,7 +135,7 @@ func TestAdminAPIKeys_FlowContract(t *testing.T) {
 		if ident, err := st.GetIdentityByUsername(t.Context(), "local-worker-1"); err != nil || ident.Type != domain.IdentityTypeAgent || ident.IsAdmin {
 			t.Errorf("identity = %+v, %v", ident, err)
 		}
-		if stored, _, err := st.GetAPIKeyByHash(t.Context(), auth.HashAPIKey(key)); err != nil || stored.Principal != (domain.Principal{}) {
+		if stored, _, err := st.GetAPIKeyByHash(t.Context(), domain.HashAPIKey(key)); err != nil || stored.Principal != (domain.Principal{}) {
 			t.Errorf("stored key = %+v, %v: it must record no creator", stored, err)
 		}
 
@@ -387,7 +386,7 @@ func TestAgentKeyManage(t *testing.T) {
 		}
 		seedKey := func(owner string, scopes ...string) (string, string) {
 			t.Helper()
-			plaintext, prefix, hash, err := auth.GenerateAPIKey()
+			plaintext, prefix, hash, err := domain.GenerateAPIKey()
 			if err != nil {
 				t.Fatal(err)
 			}

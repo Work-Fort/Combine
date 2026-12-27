@@ -17,8 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -38,7 +37,7 @@ func TestAccessLogHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, prefix, hash, err := auth.GenerateAPIKey()
+	key, prefix, hash, err := domain.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)
 	}

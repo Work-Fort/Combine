@@ -12,9 +12,9 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 

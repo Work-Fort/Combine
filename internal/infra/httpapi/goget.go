@@ -12,7 +12,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -28,7 +27,7 @@ var repoIndexHTMLTpl = template.Must(template.New("index").Parse(`<!DOCTYPE html
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
     <meta http-equiv="refresh" content="0; url=https://godoc.org/{{ .ImportRoot }}/{{.Repo}}">
-    <meta name="go-import" content="{{ .ImportRoot }}/{{ .Repo }} git {{ .Config.HTTP.PublicURL }}/{{ .Repo }}.git">
+    <meta name="go-import" content="{{ .ImportRoot }}/{{ .Repo }} git {{ .PublicURL }}/{{ .Repo }}.git">
 </head>
 <body>
 Redirecting to docs at <a href="https://godoc.org/{{ .ImportRoot }}/{{ .Repo }}">godoc.org/{{ .ImportRoot }}/{{ .Repo }}</a>...
@@ -39,7 +38,7 @@ Redirecting to docs at <a href="https://godoc.org/{{ .ImportRoot }}/{{ .Repo }}"
 // GoGetHandler handles go get requests.
 func GoGetHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg := config.FromContext(ctx)
+	settings := domain.ServerSettingsFromContext(ctx)
 	be := backend.FromContext(ctx)
 	logger := log.FromContext(ctx)
 	repo := mux.Vars(r)["repo"]
@@ -54,7 +53,7 @@ func GoGetHandler(w http.ResponseWriter, r *http.Request) {
 	// https://go.dev/ref/mod#vcs-branch
 	if r.URL.Query().Get("go-get") == "1" {
 		repo := repo
-		importRoot, err := url.Parse(cfg.HTTP.PublicURL)
+		importRoot, err := url.Parse(settings.HTTP.PublicURL)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -79,11 +78,11 @@ func GoGetHandler(w http.ResponseWriter, r *http.Request) {
 
 		if err := repoIndexHTMLTpl.Execute(w, struct {
 			Repo       string
-			Config     *config.Config
+			PublicURL  string
 			ImportRoot string
 		}{
 			Repo:       domain.SanitizeRepo(repo),
-			Config:     cfg,
+			PublicURL:  settings.HTTP.PublicURL,
 			ImportRoot: importRoot.Host,
 		}); err != nil {
 			logger.Error("failed to render go get template", "err", err)

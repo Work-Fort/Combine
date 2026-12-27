@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -18,12 +17,10 @@ import (
 	"github.com/charmbracelet/keygen"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -112,7 +109,7 @@ func (n *names) mtls(name string) (*domain.Identity, domain.Caller) {
 // uses it.
 func (n *names) newKey(identityID string) func() domain.Caller {
 	n.Helper()
-	plain, prefix, hash, err := auth.GenerateAPIKey()
+	plain, prefix, hash, err := domain.GenerateAPIKey()
 	if err != nil {
 		n.Fatal(err)
 	}
@@ -443,15 +440,9 @@ func TestNames_LFSToken(t *testing.T) {
 		ctx = domain.WithRepoContext(ctx, repo)
 		token := func(ident *domain.Identity, trust domain.NameTrust) domain.Caller {
 			t.Helper()
-			var out bytes.Buffer
 			c := domain.WithCaller(domain.WithIdentityContext(ctx, ident), domain.Caller{Subject: ident.ID, NameTrust: trust})
-			if err := git.LFSAuthenticate(c, git.ServiceCommand{Args: []string{"person", "download"}, Stdout: &out}); err != nil {
-				t.Fatal(err)
-			}
-			var resp struct {
-				Header map[string]string `json:"header"`
-			}
-			if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			resp, err := backend.FromContext(c).NewLFSToken(c)
+			if err != nil {
 				t.Fatal(err)
 			}
 			r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)

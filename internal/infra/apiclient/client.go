@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/clienttls"
 )
 
 const defaultServerURL = "http://localhost:23232"
@@ -92,7 +92,7 @@ func New(cfg Config) (*Client, error) {
 	)
 
 	if clientCert != "" || clientKey != "" {
-		httpClient, err = auth.NewMTLSHTTPClient(clientCert, clientKey, caCert, timeout)
+		httpClient, err = clienttls.NewMTLSHTTPClient(clientCert, clientKey, caCert, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("init mTLS client: %w", err)
 		}
@@ -101,7 +101,7 @@ func New(cfg Config) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		httpClient, err = auth.NewHTTPClient(caCert, timeout)
+		httpClient, err = clienttls.NewHTTPClient(caCert, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("init HTTP client: %w", err)
 		}

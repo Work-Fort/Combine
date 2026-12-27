@@ -16,8 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -41,7 +40,7 @@ func TestGitRouteAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plain, prefix, hash, err := auth.GenerateAPIKey()
+		plain, prefix, hash, err := domain.GenerateAPIKey()
 		if err != nil {
 			t.Fatal(err)
 		}

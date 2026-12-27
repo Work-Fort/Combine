@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -207,6 +208,9 @@ func (e *GitPushError) Unwrap() error { return e.Err }
 type GitHooks interface {
 	// Install writes the hook scripts of a repository.
 	Install(ctx context.Context, repo string) error
+	// RunCustom runs the hook of this name that the administrator of the server
+	// added for all repositories, if there is one.
+	RunCustom(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
 	// Pusher returns who pushes, inside of a hook.
 	Pusher() Pusher
 }
@@ -224,6 +228,8 @@ type Ports struct {
 	Repos     GitRepositories
 	Remote    GitRemote
 	Hooks     GitHooks
+	Server    GitServer
+	LFSTokens LFSTokens
 	Tokens    UpstreamTokenReader
 	Bundles   WebBundleFiles
 	LFSRemote LFSRemote

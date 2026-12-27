@@ -13,7 +13,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
-	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -100,7 +99,7 @@ func handleSetBundleVisibility(w http.ResponseWriter, r *http.Request) {
 // whoever uses it.
 func sameOrigin(r *http.Request) bool {
 	csrf := http.NewCrossOriginProtection()
-	for _, origin := range config.FromContext(r.Context()).HTTP.CORS.AllowedOrigins {
+	for _, origin := range domain.ServerSettingsFromContext(r.Context()).HTTP.AllowedOrigins {
 		if err := csrf.AddTrustedOrigin(origin); err != nil {
 			log.FromContext(r.Context()).Debug("not trusting a web origin", "origin", origin, "err", err)
 		}

@@ -93,11 +93,11 @@ func TestBaseURL(t *testing.T) {
 		"combine:23232/../evil": public,
 		"":                      public,
 	} {
-		if got := c.BaseURL(host); got != want {
+		if got, _ := (&Config{HTTP: c}).LinkBaseURL(host, false); got != want {
 			t.Errorf("BaseURL(%q) = %q, want %q", host, got, want)
 		}
 	}
-	if got := (HTTPConfig{PublicURL: public}).BaseURL("combine:23232"); got != public {
+	if got, _ := (&Config{HTTP: HTTPConfig{PublicURL: public}}).LinkBaseURL("combine:23232", false); got != public {
 		t.Errorf("without internal URLs: %q", got)
 	}
 }

@@ -3,15 +3,14 @@ package lfs
 import (
 	"context"
 	"io"
-)
 
-// TransferBasic is the name of the Git LFS basic transfer protocol.
-const TransferBasic = "basic"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
+)
 
 // TransferAdapter represents an adapter for downloading/uploading LFS objects
 type TransferAdapter interface {
 	Name() string
-	Download(ctx context.Context, p Pointer, l *Link) (io.ReadCloser, error)
-	Upload(ctx context.Context, p Pointer, r io.Reader, l *Link) error
-	Verify(ctx context.Context, p Pointer, l *Link) error
+	Download(ctx context.Context, p lfs.Pointer, l *lfs.Link) (io.ReadCloser, error)
+	Upload(ctx context.Context, p lfs.Pointer, r io.Reader, l *lfs.Link) error
+	Verify(ctx context.Context, p lfs.Pointer, l *lfs.Link) error
 }

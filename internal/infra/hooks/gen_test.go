@@ -20,7 +20,7 @@ func TestGenerateHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := GenerateHooks(context.TODO(), cfg, "test.git"); err != nil {
+	if err := (Hooks{DataPath: cfg.DataPath}).Install(context.TODO(), "test.git"); err != nil {
 		t.Fatal(err)
 	}
 

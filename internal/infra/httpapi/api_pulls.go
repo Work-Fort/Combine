@@ -17,7 +17,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	gitpkg "github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // RegisterPullRequestRoutes registers the pull request REST API routes.
@@ -568,7 +567,7 @@ func wantsJSONDiff(r *http.Request) bool {
 }
 
 func closeReferencedIssues(ctx context.Context, store domain.Store, repo *domain.Repo, text string, identity *domain.Identity) {
-	nums := gitpkg.ParseClosingKeywords(text)
+	nums := domain.ParseClosingKeywords(text)
 	for _, num := range nums {
 		issue, err := store.GetIssueByNumber(ctx, repo.ID, num)
 		if err != nil || issue.Status == domain.IssueStatusClosed {

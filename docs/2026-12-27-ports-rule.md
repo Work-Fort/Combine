@@ -27,8 +27,16 @@ checks this for all Go code outside tests.
 
 ### Decided cases
 
-- **Shared packages:** `accesslog` (fields of the access log) and `version`
-  (the build's version) are technical, and decide and do nothing for Combine.
+- **Shared packages** are technical, and decide and do nothing for Combine:
+  - `accesslog`: the fields of the access log. The API and the SSH server write
+    the same kind of entry, and logging isn't behind a port.
+  - `version`: the build's version.
+  - `clienttls`: TLS settings and HTTP clients made from certificate files. The
+    adapters for Hive, webhooks, OIDC and Combine's own API need the same ones.
+    The core never sees a connection, so there is nothing for a port to describe.
+  - `certexpiry`: ends a TLS connection when the client's certificate expires.
+    The API's listener and the check of certificates both need it. It belongs to
+    the transport; who a certificate stands for is decided in the core.
 - **`internal/infra` itself** picks SQLite or Postgres for an address, so it
   uses those two adapters.
 - **`sqlite` and `postgres` use `forgecreds`,** the SQL for stored forge
@@ -41,23 +49,9 @@ checks this for all Go code outside tests.
   passed in, and counters live in memory until the `stats` adapter serves them.
 - **The clock and random numbers** aren't behind ports either.
 
-## The list of old cases
+## The check
 
-`internal/domain/port_exceptions_test.go` has every use that existed when the
-rule came in, under the work item that removes it. A line is a file, the
-package it uses, and the names it uses of it, with how often:
-
-```
-internal/infra/gitutil/lfs.go internal/config Config FromContext*2
-```
-
-- A listed import excuses nothing else: another name, one more use of the same
-  name, or another file fails the test.
-- An entry that isn't needed any more fails too, so remove it with the use. If
-  you move or rename a file, change its path.
-- Don't add entries. New code needs a port.
-
-`wi_efee2aba` removes the last entries and then the list.
+There are no exceptions, and no list to add one to. New code needs a port.
 
 The test reads the source without type information. It sees `git.Open`, but not
 a method called on a Git repository that another function returned. Reviews must
@@ -78,4 +72,3 @@ catch those until the core stops returning types of adapters.
 6. **Test the core with a fake,** and the adapter against the real thing. If a
    port has several adapters, share their tests, as `forge/forgetest` and
    `storetest` do.
-7. **Remove the entries** you fixed from the list.

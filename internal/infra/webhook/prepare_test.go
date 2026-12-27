@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 )
 
 // Every event of the core becomes the message that webhooks subscribe to.
@@ -20,7 +21,7 @@ func TestPrepare(t *testing.T) {
 	repo := &domain.Repo{ID: w.RepoID, Name: "combine"}
 	issue, pr := &domain.Issue{Number: 1}, &domain.PullRequest{Number: 2}
 	const zero, sha = "0000000000000000000000000000000000000000", "1111111111111111111111111111111111111111"
-	h := Webhooks{Store: s, Settings: Settings{ReposDir: t.TempDir()}}
+	h := Webhooks{Store: s, Repos: git.NewRepositories(t.TempDir())}
 	for _, c := range []struct {
 		event domain.RepoEvent
 		want  domain.WebhookEventType

@@ -21,10 +21,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/folder"
 	"github.com/Work-Fort/Combine/internal/app/appstate/adapters/httpapi"
 	"github.com/Work-Fort/Combine/internal/app/bundles"
+	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 )

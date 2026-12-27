@@ -5,10 +5,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 
+	"github.com/charmbracelet/keygen"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/Work-Fort/Combine/internal/config"
 )
 
 // SigningMethod is a JSON Web Token signing method. It uses Ed25519 keys to
@@ -31,9 +30,9 @@ func (p Pair) JWK() jose.JSONWebKey {
 	return p.jwk
 }
 
-// NewPair creates a new JSON Web Key pair.
-func NewPair(cfg *config.Config) (Pair, error) {
-	kp, err := config.KeyPair(cfg)
+// NewPair makes a JSON Web Key pair of an SSH key.
+func NewPair(key func() (*keygen.SSHKeyPair, error)) (Pair, error) {
+	kp, err := key()
 	if err != nil {
 		return Pair{}, err
 	}

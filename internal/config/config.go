@@ -1004,6 +1004,9 @@ var ContextKey = struct{ string }{"config"}
 
 // WithContext returns a new context with the configuration attached.
 func WithContext(ctx context.Context, cfg *Config) context.Context {
+	if cfg != nil {
+		ctx = domain.WithServerSettings(ctx, cfg.Server())
+	}
 	return context.WithValue(ctx, ContextKey, cfg)
 }
 
@@ -1134,6 +1137,33 @@ func KeyPair(cfg *Config) (*keygen.SSHKeyPair, error) {
 // AdminKeys returns the parsed SSH public keys from the config.
 func (c *Config) AdminKeys() []ssh.PublicKey {
 	return ParseAdminKeys(c.InitialAdminKeys)
+}
+
+// Server returns what the listeners need of the settings.
+func (c *Config) Server() domain.ServerSettings {
+	s := domain.ServerSettings{
+		HTTP: domain.HTTPSettings{
+			ListenAddr:     c.HTTP.ListenAddr,
+			PublicURL:      c.HTTP.PublicURL,
+			InternalURLs:   c.HTTP.InternalURLs,
+			MTLSPublicURL:  c.MTLS.PublicURL,
+			AllowedHeaders: c.HTTP.CORS.AllowedHeaders,
+			AllowedOrigins: c.HTTP.CORS.AllowedOrigins,
+			AllowedMethods: c.HTTP.CORS.AllowedMethods,
+		},
+		SSH: domain.SSHSettings{
+			ListenAddr:  c.SSH.ListenAddr,
+			PublicURL:   c.SSH.PublicURL,
+			HostKeyPath: c.SSH.KeyPath,
+			MaxTimeout:  c.SSH.MaxTimeout,
+			IdleTimeout: c.SSH.IdleTimeout,
+		},
+		LFS:     domain.LFSSettings{Enabled: c.LFS.Enabled, SSHEnabled: c.LFS.SSHEnabled},
+		Debug:   IsDebug(),
+		Verbose: IsVerbose(),
+	}
+	s.Stats.ListenAddr = c.Stats.ListenAddr
+	return s
 }
 
 // ParseAdminKeys parses authorized keys from either file paths or

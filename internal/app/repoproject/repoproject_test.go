@@ -11,9 +11,10 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/repoproject"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -52,7 +53,7 @@ func TestService(t *testing.T) {
 	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	provider := policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir})
+	provider := policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, Git: git.NewRepositories(dir)})
 	s := repoproject.New(provider, be)
 	reads := func(who, repo string) bool {
 		return provider.Snapshot(ctx).Policy.Allows(policy.CallerOf(robot(who)), "repo:read", repo, "")
@@ -144,7 +145,7 @@ func TestSetProjectUnderMergePolicy(t *testing.T) {
 	}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	s := repoproject.New(policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir}), be)
+	s := repoproject.New(policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, Git: git.NewRepositories(dir)}), be)
 	link := func(who domain.Caller, project string) error {
 		return s.SetProject(domain.WithCaller(context.WithoutCancel(ctx), who), who, "app", project)
 	}
@@ -248,7 +249,7 @@ func TestRefusalsWriteNothing(t *testing.T) {
 			if _, err := be.CreateRepository(ctx, "app", nil, domain.RepoOptions{ProjectID: "prj_1"}); err != nil {
 				t.Fatal(err)
 			}
-			read := &copies{Policies: policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, RepoDir: dir})}
+			read := &copies{Policies: policy.NewProvider(st, nil, policy.Bootstrap{HiveTeams: true, Git: git.NewRepositories(dir)})}
 			s := repoproject.New(read, be)
 
 			err = s.SetProject(ctx, c.caller, "app", c.project)

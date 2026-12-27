@@ -14,7 +14,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // RegisterWebhookRoutes registers the webhook REST API routes on the given router.
@@ -71,7 +70,7 @@ func checkWebhookURL(w http.ResponseWriter, r *http.Request, rawURL string) bool
 	msg := err.Error()
 	// A lookup error names the DNS server, which callers need not know.
 	if dnsErr := (*net.DNSError)(nil); errors.As(err, &dnsErr) {
-		msg = webhook.ErrInvalidURL.Error() + ": cannot resolve hostname " + strconv.Quote(dnsErr.Name)
+		msg = domain.ErrWebhookURL.Error() + ": cannot resolve hostname " + strconv.Quote(dnsErr.Name)
 	}
 	writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 	return false

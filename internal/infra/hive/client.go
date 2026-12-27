@@ -19,7 +19,7 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/infra/clienttls"
 )
 
 const (
@@ -83,7 +83,7 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 // get returns the body at path, or nil if it still has the given ETag. what
 // names it in errors. A 304 that names another ETag is an error.
 func (c *Client) get(ctx context.Context, path, etag, what string) ([]byte, error) {
-	hc, err := auth.NewMTLSHTTPClient(c.cfg.CertFile, c.cfg.KeyFile, c.cfg.CACertFile, requestTimeout)
+	hc, err := clienttls.NewMTLSHTTPClient(c.cfg.CertFile, c.cfg.KeyFile, c.cfg.CACertFile, requestTimeout)
 	if err != nil {
 		return nil, err
 	}
