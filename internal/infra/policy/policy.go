@@ -43,6 +43,9 @@ var KnownCapabilities = map[string]struct{}{
 	CapActForUser:     {},
 
 	CapBundleUploadForOwner: {},
+
+	CapDelegateRepoPreview: {},
+	CapDelegateRepoCreate:  {},
 }
 
 // Capabilities over the authorization policy itself, over agents' API keys and
@@ -145,6 +148,9 @@ type Rule struct {
 	// the index in Grants that they come from.
 	expanded []Rule
 	grant    int
+	// team is the ID of the team that an expanded rule is for, if its capability
+	// is about one.
+	team string
 }
 
 // Parse parses and validates a HuJSON or JSON policy document.
@@ -267,6 +273,10 @@ func (r *Rule) compile(i int, issues *issueList) {
 			return
 		}
 		r.repoGlob = g
+	}
+	if slices.ContainsFunc(r.Capabilities, func(name string) bool { c, _ := capabilityNamed(name); return isDelegation(c) }) {
+		issues.failf("privileged_scoped", at, "combine[%d]: delegate:* permissions need a rule with grants, each with the scope key %q", i, scopeTeam)
+		return
 	}
 	if len(r.Capabilities) == 0 {
 		issues.failf("empty_grants", at+".grants", "combine[%d]: capabilities must not be empty", i)
@@ -507,7 +517,7 @@ func (p *Policy) IsBootstrap(c Caller) bool {
 
 // IsGlobalCapability reports whether capability is one that only rules for
 // every repository can grant: policy:*, agent-key:manage,
-// bundle:act-for-user or bundle:upload-for-owner.
+// bundle:act-for-user, bundle:upload-for-owner or delegate:*.
 func IsGlobalCapability(capability string) bool {
 	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage || explicitOnly(capability)
 }
@@ -515,7 +525,7 @@ func IsGlobalCapability(capability string) bool {
 // explicitOnly reports whether only a rule that names capability grants it: "*"
 // does not, and neither does being a super admin or bootstrap admin.
 func explicitOnly(capability string) bool {
-	return capability == CapActForUser || capability == CapBundleUploadForOwner
+	return capability == CapActForUser || capability == CapBundleUploadForOwner || isDelegation(capability)
 }
 
 // ScopesExceed reports whether a credential with the wanted scopes could use a
@@ -541,6 +551,9 @@ func ScopeAllows(scopes []string, capability string) bool {
 // gives reports whether r lets its principals exercise capability on t.
 func (r *Rule) gives(capability string, t target) bool {
 	if IsGlobalCapability(capability) && (r.Repo != "*" || len(r.Branches) > 0) {
+		return false
+	}
+	if isDelegation(capability) && (r.team == "" || r.team != t.team) {
 		return false
 	}
 	return matchRepo(r, t) && matchBranch(r, t) && ruleGrants(r, capability)

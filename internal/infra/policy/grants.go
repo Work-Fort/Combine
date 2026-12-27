@@ -140,6 +140,7 @@ func (r *Rule) compileGrants(i int, issues *issueList) {
 		path := fmt.Sprintf("rules[%d].grants[%d]", i, j)
 		before := len(*issues)
 		caps := g.check(path, issues)
+		g.checkDelegation(caps, r.Principals, path, issues)
 		if slices.ContainsFunc((*issues)[before:], func(i *policyv1.ValidationIssue) bool { return i.GetSeverity() == severityError }) {
 			continue
 		}
@@ -216,6 +217,8 @@ func (g Grant) expand(capability string, principals []string) (rule Rule, ok boo
 			rule.Repo = bundleTargetPrefix + pattern
 		case scopeBranch:
 			rule.Branches = []string{pattern}
+		case scopeTeam:
+			rule.team = pattern
 		default:
 			return Rule{}, false
 		}

@@ -170,6 +170,12 @@ without user info, query or fragment, or the daemon does not start.
 Only LFS over HTTP uses this setting. Webhooks, `go get` and LFS for SSH remotes
 keep the public URL.
 
+### Client certificates that expire
+
+On the mTLS listener (`--mtls-addr`) a connection ends when the client certificate that
+opened it expires, with every request and stream on it. That includes long clones and
+transfers, so renew certificates early and open new connections with them.
+
 ### Git LFS over mTLS
 
 Requests on the mTLS listener (`--mtls-addr`) get links to the URL in
@@ -856,6 +862,45 @@ members of each team the usual rights on their projects. It is also in
   needs `repo:admin` on the repository and `repo:create` in the team of the new
   project. Super admins may link to the project of any team.
 - `private` has no effect while a policy is active.
+
+### Calls on behalf of someone else
+
+A service such as Flow can call the routes under `/api/v1/provisioning/` for a person
+who isn't signed in to Combine. Its request names the person, the issuer of their
+sign-in and the Hive team (`workfort/common/v1/delegation.proto`). On every call,
+repeated ones included, Combine checks the service's right to do this and then the
+person's own rights. The service's other rights never count for the person.
+
+The right names one service, one operation and one Hive team by its ID:
+
+```jsonc
+{"principals": ["flow"], "grants": [
+  {"permission": "combine:delegate:repo-preview", "scope": {"team": "tm_7"}},
+  {"permission": "combine:delegate:repo-create", "scope": {"team": "tm_7"}}
+]}
+```
+
+- `*`, admin status, patterns, groups, teams, bundles and `bundle:act-for-user` never
+  give it, so each new team needs its own grants.
+- Without an active policy these calls are refused, and so are calls for agents, which
+  this version can't look up in Hive.
+- The person must be in Hive's teams, and the issuer must be exactly the one that
+  their tokens carry. With `--oidc-issuer` alone that is the URL without a slash at
+  the end. With `--oidc-jwks-url` it is the URL as configured.
+- A team or project that Combine doesn't know yet makes it ask Hive once. If it is
+  still unknown, the answer is `503`, not a refusal.
+- The table `delegation_audit` records each call of a service that has the right, with
+  the service and the person. Calls without the right are only in the log.
+
+`POST /api/v1/provisioning/preview` changes nothing. It says whether a name is free,
+who would see the new repository, and what stands in the way (`blocked_reasons`):
+
+- The audience comes from the rules, so administrators and others with access count
+  as well. If a rule lets everyone read, the repository can't be for the team alone.
+  A repository for named members is never possible.
+- The audience has a digest of who has access and how. Unrelated changes to the policy
+  don't change it.
+- Imports, forks and grants for other forges are blocked for now.
 
 ### Saving
 

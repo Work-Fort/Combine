@@ -181,14 +181,16 @@ func TestApply(t *testing.T) {
 			caller  policy.Caller
 			allowed func(capability string) bool
 		}{
-			"signed-in person": {signedIn, func(c string) bool { return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner }},
-			"person's key":     {person, viaKey},
-			"renamed person":   {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, viaKey},
-			"same username":    {policy.Caller{Subject: "other", Username: "localuser", Human: true}, func(string) bool { return false }},
-			"flow":             {policy.Caller{Subject: "flow", Username: "flow"}, func(c string) bool { return slices.Contains(flowCapabilities, c) }},
-			"worker":           {policy.Caller{Subject: "local-worker-wi-1", Username: "local-worker-wi-1"}, func(c string) bool { return slices.Contains(workerCapabilities, c) }},
-			"seeded worker":    {policy.Caller{Subject: "helper", Username: "helper"}, func(c string) bool { return slices.Contains(workerCapabilities, c) }},
-			"stranger":         {policy.Caller{Subject: "x", Username: "x", Human: true}, func(string) bool { return false }},
+			"signed-in person": {signedIn, func(c string) bool {
+				return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner && !strings.HasPrefix(c, "delegate:")
+			}},
+			"person's key":   {person, viaKey},
+			"renamed person": {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, viaKey},
+			"same username":  {policy.Caller{Subject: "other", Username: "localuser", Human: true}, func(string) bool { return false }},
+			"flow":           {policy.Caller{Subject: "flow", Username: "flow"}, func(c string) bool { return slices.Contains(flowCapabilities, c) }},
+			"worker":         {policy.Caller{Subject: "local-worker-wi-1", Username: "local-worker-wi-1"}, func(c string) bool { return slices.Contains(workerCapabilities, c) }},
+			"seeded worker":  {policy.Caller{Subject: "helper", Username: "helper"}, func(c string) bool { return slices.Contains(workerCapabilities, c) }},
+			"stranger":       {policy.Caller{Subject: "x", Username: "x", Human: true}, func(string) bool { return false }},
 		}
 		for name, c := range callers {
 			for capability := range policy.KnownCapabilities {

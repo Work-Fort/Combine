@@ -129,6 +129,7 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 		_, _ = w.Write([]byte(id.CanonicalName()))
 	}))
 	srv.TLS = reloader.TLSConfig()
+	srv.Listener = ExpiringListener(srv.Listener)
 	srv.StartTLS()
 	defer srv.Close()
 
@@ -193,6 +194,7 @@ func TestMTLSReloader_TLS13_MultiRootHotReloadAndIdentity(t *testing.T) {
 		_, _ = w.Write([]byte(id.CanonicalName()))
 	}))
 	srvCN.TLS = reloader.TLSConfig()
+	srvCN.Listener = ExpiringListener(srvCN.Listener)
 	srvCN.StartTLS()
 	defer srvCN.Close()
 
