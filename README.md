@@ -1216,6 +1216,39 @@ An interval of `0` disables polling. See
 [the design](docs/2026-12-15-upstream-events-design.md) for event types and
 guarantees.
 
+## GitHub upstream issues
+
+Read and answer the issues on a repository's GitHub upstream through Combine.
+Combine uses the repository's upstream token, which never leaves the server
+(see [GitHub tokens](#github-tokens)):
+
+```bash
+combine upstream issues list my/repo --state open --limit 50
+combine upstream issues get my/repo 34                      # with its comments
+combine upstream issues comment my/repo 34 --body "Fixed in v1.2.0."
+combine upstream issues close my/repo 34 --reason not_planned --comment "Out of scope"
+combine upstream issues reopen my/repo 34
+```
+
+| Endpoint under `/api/v1/repos/{repo}/upstream` | Needs |
+|------------------------------------------------|-------|
+| `GET /issues?state=open\|closed\|all&limit=<1..100>&cursor=<next_cursor>` | `issue:read` |
+| `GET /issues/{number}` | `issue:read` |
+| `POST /issues/{number}/comments` with `body` | `issue:write` |
+| `POST /issues/{number}/close` with optional `comment`, `reason` (`completed` or `not_planned`) and `on_behalf_of` | `issue:write` |
+| `POST /issues/{number}/reopen` with optional `comment` and `on_behalf_of` | `issue:write` |
+
+- The rights are those for Combine's own issues of the repository. Whoever has
+  them can also use the upstream's issues.
+- The upstream token needs GitHub's *Issues* permission, read or write. Without
+  it the answer is 424 `forge_access_denied`.
+- Pull requests are not issues here: lists leave them out and their numbers
+  give 404. Issues that were transferred to another repository give 404 too.
+- Combine logs who commented, closed or reopened, and `on_behalf_of` or the
+  `X-WorkFort-Actor` header. Neither affects rights or is sent to GitHub.
+- The MCP bridge has the same calls as `combine_upstream_issues_list`, `_get`,
+  `_comment`, `_close` and `_reopen`.
+
 ## Health and metrics
 
 `GET /v1/health` needs no authentication and reports each check on its own,

@@ -22,7 +22,7 @@ func NewUpstreamCmd() *cobra.Command {
 		Short: "Act on a repository's upstream forge (GitHub) through Combine",
 	}
 	opts.bindPersistentFlags(cmd)
-	cmd.AddCommand(newUpstreamPRsCmd(opts))
+	cmd.AddCommand(newUpstreamPRsCmd(opts), newUpstreamIssuesCmd(opts))
 	return cmd
 }
 

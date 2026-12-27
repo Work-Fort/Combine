@@ -16,6 +16,7 @@ import (
 
 // RegisterIssueRoutes registers the issue REST API routes on the given router.
 func RegisterIssueRoutes(r *mux.Router) {
+	registerForgeIssueRoutes(r)
 	r.HandleFunc("/repos/{repo:.+}/issues", handleListIssues).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/issues", handleCreateIssue).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/issues/{number:[0-9]+}", handleGetIssue).Methods("GET")
