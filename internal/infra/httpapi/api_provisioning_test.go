@@ -22,7 +22,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
@@ -101,7 +100,7 @@ func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(d
 	ctx, ha := newPolicyContext(t, cfg, e.st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))
 	cfg.DataPath = dir
 	e.gate = delegation.NewGate(delegation.Config{
-		Policies: policy.ProviderFromContext(ctx), Store: e.st, Issuer: vectorIssuer,
+		Policies: testports.People(policy.ProviderFromContext(ctx), e.st), Store: e.st, Issuer: vectorIssuer,
 		Refresh: func(context.Context) error {
 			e.refreshes++
 			if e.next != nil {
@@ -123,7 +122,7 @@ func startProvisioningEnv(t *testing.T, st domain.Store, dir string, wrap func(d
 		files = wrap(files)
 	}
 	e.service = provisioning.New(provisioning.Config{
-		Gate: e.gate, Store: e.st, Files: files, Hooks: webhook.Rules{}, Forget: backend.FromContext(ctx).Forget,
+		Gate: e.gate, Store: e.st, Files: files, Hooks: webhook.Webhooks{}, Forget: backend.FromContext(ctx).Forget,
 		RefFormat: func(context.Context) (string, error) { return "files", nil },
 	})
 	e.router = NewRouter(provisioning.WithContext(delegation.WithContext(ctx, e.gate), e.service), ha)
@@ -225,7 +224,7 @@ func (e *provisioningEnv) create(user string, req *combinev1.ProvisionRepoReques
 	if refused != nil {
 		return refused
 	}
-	caller := auth.Identity{Subject: user, Username: user, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: user}}
+	caller := domain.Caller{Subject: user, Username: user, AuthMethod: "mtls", Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: user}}
 	_, refused = e.gate.ConfirmAudience(e.t.Context(), caller, delegation.Request{
 		Operation: delegation.CreateRepo, Claim: claim, ProjectID: req.GetProjectId(), Target: req.GetRepo().GetName(),
 	}, req.GetRequestedAudience(), req.GetExpectedAudienceDigest())
@@ -473,7 +472,7 @@ func TestPreviewProvisioning(t *testing.T) {
 		st := openTestStore(t)
 		ctx, ha := newPolicyContext(t, config.DefaultConfig(), st, policy.Bootstrap{HiveTeams: true}, backend.BackendConfig{}, log.New(io.Discard))
 		for name, gate := range map[string]*delegation.Gate{
-			"gate": delegation.NewGate(delegation.Config{Policies: policy.ProviderFromContext(ctx), Store: st, Issuer: vectorIssuer}), "no gate": nil,
+			"gate": delegation.NewGate(delegation.Config{Policies: testports.People(policy.ProviderFromContext(ctx), st), Store: st, Issuer: vectorIssuer}), "no gate": nil,
 		} {
 			e := &provisioningEnv{t: t, st: st, router: NewRouter(delegation.WithContext(ctx, gate), ha)}
 			e.setTeams(hiveTeam("team-a", 9, 2, "prj-1"))

@@ -38,15 +38,15 @@ func startCredentials(ctx context.Context, cfg *config.Config, store domain.Stor
 		},
 		Logger: logger,
 	})
-	checks.Register("credentials", func(context.Context) health.Result {
+	checks.Register("credentials", func(context.Context) domain.HealthResult {
 		problem := s.Problem()
 		switch {
 		case problem == "":
-			return health.Result{Severity: health.SeverityOK}
+			return domain.HealthResult{Severity: domain.HealthOK}
 		case !s.Configured():
-			return health.Result{Severity: health.SeverityOK, Message: problem}
+			return domain.HealthResult{Severity: domain.HealthOK, Message: problem}
 		}
-		return health.Result{Severity: health.SeverityWarning, Message: problem}
+		return domain.HealthResult{Severity: domain.HealthWarning, Message: problem}
 	})
 	runCtx, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})

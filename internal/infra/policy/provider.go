@@ -132,6 +132,8 @@ type Provider struct {
 
 	bundles        *Bundles
 	bundlesChecked time.Time
+
+	lookup Lookup
 }
 
 // NewProvider returns a Provider. file may be nil.

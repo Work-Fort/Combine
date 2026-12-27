@@ -1,19 +1,15 @@
 package webhook
 
-import "time"
+import (
+	"time"
 
-// EventPayload is a webhook event payload.
-type EventPayload interface {
-	// Event returns the event type.
-	Event() Event
-	// RepositoryID returns the repository ID.
-	RepositoryID() int64
-}
+	"github.com/Work-Fort/Combine/internal/domain"
+)
 
 // Common is a common payload.
 type Common struct {
 	// EventType is the event type.
-	EventType Event `json:"event" url:"event"`
+	EventType domain.WebhookEventType `json:"event" url:"event"`
 	// Repository is the repository payload.
 	Repository Repository `json:"repository" url:"repository"`
 	// Sender is the sender payload.
@@ -21,13 +17,13 @@ type Common struct {
 }
 
 // Event returns the event type.
-// Implements EventPayload.
-func (c Common) Event() Event {
+// Implements domain.WebhookMessage.
+func (c Common) Event() domain.WebhookEventType {
 	return c.EventType
 }
 
 // RepositoryID returns the repository ID.
-// Implements EventPayload.
+// Implements domain.WebhookMessage.
 func (c Common) RepositoryID() int64 {
 	return c.Repository.ID
 }

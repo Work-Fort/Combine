@@ -28,14 +28,14 @@ import (
 
 type stubValidator struct {
 	calls int
-	id    auth.Identity
+	id    domain.Caller
 	err   error
 }
 
-func (s *stubValidator) Validate(_ context.Context, _ string) (auth.Identity, error) {
+func (s *stubValidator) Validate(_ context.Context, _ string) (domain.Caller, error) {
 	s.calls++
 	if s.err != nil {
-		return auth.Identity{}, s.err
+		return domain.Caller{}, s.err
 	}
 	return s.id, nil
 }
@@ -53,7 +53,7 @@ func openTestStore(t *testing.T) domain.Store {
 func TestHTTPAuth_OIDCAndErrors(t *testing.T) {
 	st := openTestStore(t)
 	v := &stubValidator{
-		id: auth.Identity{
+		id: domain.Caller{
 			Subject:    "oidc-sub-1",
 			Username:   "alice",
 			Name:       "Alice",
@@ -64,10 +64,10 @@ func TestHTTPAuth_OIDCAndErrors(t *testing.T) {
 	ha := NewHTTPAuth(HTTPAuthOptions{OIDCValidator: v, Store: st})
 
 	var gotDomainID *domain.Identity
-	var gotAuthID auth.Identity
+	var gotAuthID domain.Caller
 	handler := ha.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotDomainID = domain.IdentityFromContext(r.Context())
-		gotAuthID, _ = auth.IdentityFromContext(r.Context())
+		gotAuthID, _ = domain.CallerFromContext(r.Context())
 		w.WriteHeader(http.StatusOK)
 	}))
 
@@ -120,7 +120,7 @@ func TestHTTPAuth_MTLSOnly(t *testing.T) {
 
 	handler := ha.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := domain.IdentityFromContext(r.Context())
-		authID, _ := auth.IdentityFromContext(r.Context())
+		authID, _ := domain.CallerFromContext(r.Context())
 		_, _ = w.Write([]byte(id.Username + "|" + authID.AuthMethod))
 	}))
 
@@ -161,7 +161,7 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 	}, logger)
 
 	v := &stubValidator{
-		id: auth.Identity{
+		id: domain.Caller{
 			Subject:    "oidc-alice",
 			Username:   "alice",
 			Name:       "Alice",

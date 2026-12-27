@@ -18,13 +18,13 @@ import (
 )
 
 // authenticate authenticates the identity from the Git HTTP request.
-func authenticate(r *http.Request) (*domain.Identity, auth.Identity, error) {
+func authenticate(r *http.Request) (*domain.Identity, domain.Caller, error) {
 	identity, authID, err := parseAuthHdr(r)
 	if err != nil || identity == nil {
 		if errors.Is(err, ErrInvalidToken) || errors.Is(err, principal.ErrNameTaken) {
-			return nil, auth.Identity{}, err
+			return nil, domain.Caller{}, err
 		}
-		return nil, auth.Identity{}, domain.ErrUserNotFound
+		return nil, domain.Caller{}, domain.ErrUserNotFound
 	}
 
 	return identity, authID, nil
@@ -33,24 +33,24 @@ func authenticate(r *http.Request) (*domain.Identity, auth.Identity, error) {
 // ErrInvalidHeader is returned when the authorization header is invalid.
 var ErrInvalidHeader = errors.New("invalid authorization header")
 
-func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
+func parseAuthHdr(r *http.Request) (*domain.Identity, domain.Caller, error) {
 	ctx := r.Context()
 	httpAuth := httpAuthFromContext(ctx)
 
 	if httpAuth != nil && httpAuth.opts.MTLSOnly {
 		ident, authID, err := httpAuth.AuthenticateRequest(r)
 		if errors.Is(err, principal.ErrNameTaken) {
-			return nil, auth.Identity{}, err
+			return nil, domain.Caller{}, err
 		}
 		if err != nil {
-			return nil, auth.Identity{}, ErrInvalidToken
+			return nil, domain.Caller{}, ErrInvalidToken
 		}
 		return ident, authID, nil
 	}
 
 	header := r.Header.Get("Authorization")
 	if header == "" {
-		return nil, auth.Identity{}, ErrInvalidHeader
+		return nil, domain.Caller{}, ErrInvalidHeader
 	}
 
 	logger := log.FromContext(ctx).WithPrefix("http.auth")
@@ -60,7 +60,7 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 
 	scheme, cred, ok := strings.Cut(strings.TrimSpace(header), " ")
 	if !ok {
-		return nil, auth.Identity{}, ErrInvalidHeader
+		return nil, domain.Caller{}, ErrInvalidHeader
 	}
 	cred = strings.TrimSpace(cred)
 
@@ -69,17 +69,17 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 		if _, password, basicOK := r.BasicAuth(); basicOK && auth.IsAPIKey(password) && httpAuth != nil {
 			ident, authID, err := httpAuth.AuthenticateAPIKey(ctx, password)
 			if err != nil {
-				return nil, auth.Identity{}, ErrInvalidToken
+				return nil, domain.Caller{}, ErrInvalidToken
 			}
 			return ident, authID, nil
 		}
-		return nil, auth.Identity{}, ErrInvalidHeader
+		return nil, domain.Caller{}, ErrInvalidHeader
 
 	case "bearer":
 		if auth.IsAPIKey(cred) && httpAuth != nil {
 			ident, authID, err := httpAuth.AuthenticateAPIKey(ctx, cred)
 			if err != nil {
-				return nil, auth.Identity{}, ErrInvalidToken
+				return nil, domain.Caller{}, ErrInvalidToken
 			}
 			return ident, authID, nil
 		}
@@ -89,30 +89,30 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 			subParts := strings.SplitN(claims.Subject, "#", 2)
 			if len(subParts) != 2 {
 				logger.Error("invalid jwt subject", "subject", claims.Subject)
-				return nil, auth.Identity{}, ErrInvalidToken
+				return nil, domain.Caller{}, ErrInvalidToken
 			}
 
 			identity, err := be.IdentityByUsername(ctx, subParts[0])
 			if err != nil {
 				logger.Error("failed to get identity", "err", err)
-				return nil, auth.Identity{}, ErrInvalidToken
+				return nil, domain.Caller{}, ErrInvalidToken
 			}
 
 			if identity.ID != subParts[1] {
 				logger.Error("invalid jwt subject: identity ID mismatch", "subject", claims.Subject)
-				return nil, auth.Identity{}, ErrInvalidToken
+				return nil, domain.Caller{}, ErrInvalidToken
 			}
 
 			trust, err := principal.Trust(ctx, domain.StoreFromContext(ctx), identity)
 			if err != nil {
 				logger.Error("failed to check username", "err", err)
-				return nil, auth.Identity{}, ErrInvalidToken
+				return nil, domain.Caller{}, ErrInvalidToken
 			}
 			if claims.NameVouched {
-				trust = auth.NameVouched
+				trust = domain.NameVouched
 			}
 
-			authID := auth.Identity{
+			authID := domain.Caller{
 				Subject:    identity.ID,
 				Username:   identity.Username,
 				Name:       identity.DisplayName,
@@ -130,13 +130,13 @@ func parseAuthHdr(r *http.Request) (*domain.Identity, auth.Identity, error) {
 				return ident, authID, nil
 			}
 			if errors.Is(err, principal.ErrNameTaken) {
-				return nil, auth.Identity{}, err
+				return nil, domain.Caller{}, err
 			}
 		}
-		return nil, auth.Identity{}, ErrInvalidToken
+		return nil, domain.Caller{}, ErrInvalidToken
 
 	default:
-		return nil, auth.Identity{}, ErrInvalidHeader
+		return nil, domain.Caller{}, ErrInvalidHeader
 	}
 }
 

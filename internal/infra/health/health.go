@@ -15,6 +15,8 @@ import (
 	"time"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // Overall statuses.
@@ -24,23 +26,9 @@ const (
 	StatusUnhealthy = "unhealthy"
 )
 
-// Check severities.
-const (
-	SeverityOK      = "ok"
-	SeverityWarning = "warning"
-	SeverityError   = "error"
-)
-
 // StatusCodeDegraded is the HTTP status of a degraded report, as used across
 // WorkFort.
 const StatusCodeDegraded = 218
-
-// Result is the outcome of one check. Report turns it into a CombineHealthCheck.
-type Result struct {
-	Name     string
-	Severity string
-	Message  string
-}
 
 // StatusCode is the HTTP status that goes with the report.
 func StatusCode(r *combinev1.CombineHealth) int {
@@ -55,7 +43,7 @@ func StatusCode(r *combinev1.CombineHealth) int {
 }
 
 // CheckFunc runs one check. The registry fills in the name.
-type CheckFunc func(ctx context.Context) Result
+type CheckFunc func(ctx context.Context) domain.HealthResult
 
 // Registry holds named checks, run on every report.
 type Registry struct {
@@ -105,13 +93,13 @@ func (r *Registry) Report(ctx context.Context, extra ...Check) *combinev1.Combin
 	for _, name := range names {
 		res := fns[name](ctx)
 		switch res.Severity {
-		case SeverityOK:
-		case SeverityWarning:
+		case domain.HealthOK:
+		case domain.HealthWarning:
 			if rep.Status == StatusHealthy {
 				rep.Status = StatusDegraded
 			}
 		default:
-			res.Severity = SeverityError
+			res.Severity = domain.HealthError
 			rep.Status = StatusUnhealthy
 		}
 		rep.Checks = append(rep.Checks, &combinev1.CombineHealthCheck{Name: name, Severity: res.Severity, Message: res.Message})
@@ -175,7 +163,7 @@ func (h *Heartbeat) LastSuccess() time.Time {
 
 // Check reports a warning once no run has succeeded for staleAfter, counted
 // from the last success or, before the first, from when the heartbeat began.
-func (h *Heartbeat) Check(staleAfter time.Duration) Result {
+func (h *Heartbeat) Check(staleAfter time.Duration) domain.HealthResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -186,9 +174,9 @@ func (h *Heartbeat) Check(staleAfter time.Duration) Result {
 	age := now.Sub(ref)
 	if age < staleAfter {
 		if h.success.IsZero() {
-			return Result{Severity: SeverityOK, Message: "waiting for the first successful run"}
+			return domain.HealthResult{Severity: domain.HealthOK, Message: "waiting for the first successful run"}
 		}
-		return Result{Severity: SeverityOK, Message: "last success " + roundAge(now.Sub(h.success)) + " ago"}
+		return domain.HealthResult{Severity: domain.HealthOK, Message: "last success " + roundAge(now.Sub(h.success)) + " ago"}
 	}
 	msg := "no successful run in " + roundAge(age)
 	if h.success.IsZero() {
@@ -197,7 +185,7 @@ func (h *Heartbeat) Check(staleAfter time.Duration) Result {
 	if h.lastErr != "" {
 		msg += ": " + h.lastErr
 	}
-	return Result{Severity: SeverityWarning, Message: msg}
+	return domain.HealthResult{Severity: domain.HealthWarning, Message: msg}
 }
 
 func roundAge(d time.Duration) string {

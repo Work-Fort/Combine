@@ -14,7 +14,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -62,10 +61,10 @@ func settingChangeToProto(c *domain.SettingChange) *combinev1.SettingChange {
 
 // authorizePolicyAdmin requires policy:admin. Like the policy API, it denies
 // when no policy is active.
-func authorizePolicyAdmin(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+func authorizePolicyAdmin(w http.ResponseWriter, r *http.Request) (domain.Caller, bool) {
 	req, ok := authorizeGlobal(w, r, policy.CapPolicyAdmin)
 	if !ok {
-		return auth.Identity{}, false
+		return domain.Caller{}, false
 	}
 	return req.id, true
 }
@@ -82,7 +81,7 @@ func authorizeGlobal(w http.ResponseWriter, r *http.Request, caps ...string) (*p
 // globalRequest is authorizeGlobal without an answer for refused callers.
 func globalRequest(r *http.Request, caps ...string) (*policyRequest, bool) {
 	ctx := r.Context()
-	id, ok := auth.IdentityFromContext(ctx)
+	id, ok := domain.CallerFromContext(ctx)
 	if provider := policy.ProviderFromContext(ctx); ok && provider != nil {
 		provider.Invalidate()
 		req := &policyRequest{provider: provider, snap: provider.Snapshot(ctx), id: id}
@@ -94,11 +93,11 @@ func globalRequest(r *http.Request, caps ...string) (*policyRequest, bool) {
 }
 
 // authorizeSettings is authorizePolicyAdmin with the settings API's error body.
-func authorizeSettings(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+func authorizeSettings(w http.ResponseWriter, r *http.Request) (domain.Caller, bool) {
 	req, ok := globalRequest(r, policy.CapPolicyAdmin)
 	if !ok {
 		refuseSetting(w, r, http.StatusForbidden, settingCodeForbidden, "forbidden")
-		return auth.Identity{}, false
+		return domain.Caller{}, false
 	}
 	return req.id, true
 }

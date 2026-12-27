@@ -75,13 +75,13 @@ func newNames(t *testing.T, st domain.Store) *names {
 }
 
 // person signs in as the holder of a token with these claims.
-func (n *names) person(sub, username string) (auth.Identity, error) {
-	n.v.id = auth.Identity{Subject: sub, Username: username, AuthMethod: "oidc", Type: "user", Principal: domain.Principal{Kind: "user", ID: sub}}
+func (n *names) person(sub, username string) (domain.Caller, error) {
+	n.v.id = domain.Caller{Subject: sub, Username: username, AuthMethod: "oidc", Type: "user", Principal: domain.Principal{Kind: "user", ID: sub}}
 	_, id, err := n.web.AuthenticateBearer(n.ctx, "jwt")
 	return id, err
 }
 
-func (n *names) mustPerson(sub, username string) auth.Identity {
+func (n *names) mustPerson(sub, username string) domain.Caller {
 	n.Helper()
 	id, err := n.person(sub, username)
 	if err != nil {
@@ -97,7 +97,7 @@ func (n *names) refused(sub, username string) {
 	}
 }
 
-func (n *names) mtls(name string) (*domain.Identity, auth.Identity) {
+func (n *names) mtls(name string) (*domain.Identity, domain.Caller) {
 	n.Helper()
 	r := httptest.NewRequestWithContext(n.ctx, http.MethodGet, "/", nil)
 	r.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{Subject: pkix.Name{CommonName: name}}}}}
@@ -110,7 +110,7 @@ func (n *names) mtls(name string) (*domain.Identity, auth.Identity) {
 
 // newKey makes a cbk_ key for a stored identity and returns a function that
 // uses it.
-func (n *names) newKey(identityID string) func() auth.Identity {
+func (n *names) newKey(identityID string) func() domain.Caller {
 	n.Helper()
 	plain, prefix, hash, err := auth.GenerateAPIKey()
 	if err != nil {
@@ -119,7 +119,7 @@ func (n *names) newKey(identityID string) func() auth.Identity {
 	if _, err := n.st.CreateAPIKey(n.ctx, &domain.APIKey{IdentityID: identityID, Name: "k", KeyPrefix: prefix, KeyHash: hash}); err != nil {
 		n.Fatal(err)
 	}
-	return func() auth.Identity {
+	return func() domain.Caller {
 		n.Helper()
 		_, id, err := n.web.AuthenticateBearer(n.ctx, plain)
 		if err != nil {
@@ -130,7 +130,7 @@ func (n *names) newKey(identityID string) func() auth.Identity {
 }
 
 // expect checks which of the policy's repositories id can read.
-func (n *names) expect(who string, id auth.Identity, want ...string) {
+func (n *names) expect(who string, id domain.Caller, want ...string) {
 	n.Helper()
 	pol := policy.ActiveFromContext(n.ctx)
 	var got []string
@@ -278,7 +278,7 @@ func TestNames_Wildcards(t *testing.T) {
 		n.expect("crew", crew, "crew")
 
 		// An agent whose issuer names it.
-		n.v.id = auth.Identity{Subject: "a-1", Username: "local-worker-4", AuthMethod: "oidc", Type: "agent", NameTrust: auth.NameVouched}
+		n.v.id = domain.Caller{Subject: "a-1", Username: "local-worker-4", AuthMethod: "oidc", Type: "agent", NameTrust: domain.NameVouched}
 		ident, id, err := n.web.AuthenticateBearer(n.ctx, "jwt")
 		if err != nil {
 			t.Fatal(err)
@@ -400,7 +400,7 @@ func TestNames_HTTPResponses(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		n := newNames(t, st)
 		n.mustPerson(kazID, "kazw")
-		n.v.id = auth.Identity{Subject: evaID, Username: "kazw", AuthMethod: "oidc", Type: "user"}
+		n.v.id = domain.Caller{Subject: evaID, Username: "kazw", AuthMethod: "oidc", Type: "user"}
 
 		w := httptest.NewRecorder()
 		r := httptest.NewRequestWithContext(n.ctx, http.MethodGet, "/", nil)
@@ -441,10 +441,10 @@ func TestNames_LFSToken(t *testing.T) {
 		ctx := config.WithContext(n.ctx, cfg)
 		ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(cfg.DataPath)}, log.Default()))
 		ctx = domain.WithRepoContext(ctx, repo)
-		token := func(ident *domain.Identity, trust auth.NameTrust) auth.Identity {
+		token := func(ident *domain.Identity, trust domain.NameTrust) domain.Caller {
 			t.Helper()
 			var out bytes.Buffer
-			c := auth.ContextWithIdentity(domain.WithIdentityContext(ctx, ident), auth.Identity{Subject: ident.ID, NameTrust: trust})
+			c := domain.WithCaller(domain.WithIdentityContext(ctx, ident), domain.Caller{Subject: ident.ID, NameTrust: trust})
 			if err := git.LFSAuthenticate(c, git.ServiceCommand{Args: []string{"person", "download"}, Stdout: &out}); err != nil {
 				t.Fatal(err)
 			}
@@ -465,13 +465,13 @@ func TestNames_LFSToken(t *testing.T) {
 
 		n.mustPerson(kazID, "kazw")
 		n.mustPerson(bossID, "boss")
-		n.expect("person", token(n.stored(kazID), auth.NameClaimed), "person")
+		n.expect("person", token(n.stored(kazID), domain.NameClaimed), "person")
 		n.store(evaID, bossID, "user")
-		n.expect("borrowed subject", token(n.stored(evaID), auth.NameClaimed))
+		n.expect("borrowed subject", token(n.stored(evaID), domain.NameClaimed))
 		n.store(evaID, "local-worker-1", "user")
-		n.expect("worker name", token(n.stored(evaID), auth.NameClaimed))
-		n.expect("worker name in a certificate", token(n.stored(evaID), auth.NameVouched), "workers")
+		n.expect("worker name", token(n.stored(evaID), domain.NameClaimed))
+		n.expect("worker name in a certificate", token(n.stored(evaID), domain.NameVouched), "workers")
 		n.mtls("local-worker-2")
-		n.expect("worker", token(n.stored("local-worker-2"), auth.NameVouched), "workers")
+		n.expect("worker", token(n.stored("local-worker-2"), domain.NameVouched), "workers")
 	})
 }

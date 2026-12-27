@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/infra/auth"
+	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -25,7 +25,7 @@ func TestMayDelegate(t *testing.T) {
 	limited.Scopes = []string{"repo:read"}
 	for name, c := range map[string]struct {
 		rule       string
-		who        auth.Identity
+		who        domain.Caller
 		capability string
 		team       string
 		want       bool
@@ -51,7 +51,7 @@ func TestMayDelegate(t *testing.T) {
 
 	admin := mustParse(t, `{"groups": {"super_admin": ["sub-1", "flow"], "admin": ["flow"]}, "combine": [
 		{"repo": "*", "principals": ["group:admin"], "capabilities": ["*"]}]}`).WithTeams(teams)
-	for _, id := range []auth.Identity{mtls("flow"), oidc("sub-1", "x")} {
+	for _, id := range []domain.Caller{mtls("flow"), oidc("sub-1", "x")} {
 		if admin.MayDelegate(policy.CallerOf(id), create, "tm_a") {
 			t.Errorf("%s: admin status let it act for others", id.Subject)
 		}

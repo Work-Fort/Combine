@@ -63,7 +63,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
 		ForgeAdapters:        forgeAdapters(""),
-		Ports:                corePorts(cfg),
+		Ports:                corePorts(ctx, cfg, store),
 		ProjectLeads:         ProjectLeads(cfg, store),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))

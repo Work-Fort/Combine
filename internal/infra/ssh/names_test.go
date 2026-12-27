@@ -14,7 +14,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -117,8 +116,8 @@ func testNames(t *testing.T, dsn string) {
 		if c.cert != "" {
 			sctx.permissions.Extensions["cert-principal"] = c.cert
 		}
-		var id auth.Identity
-		AuthenticationMiddleware(func(s ssh.Session) { id, _ = auth.IdentityFromContext(s.Context()) })(&fakeSession{ctx: sctx, key: key})
+		var id domain.Caller
+		AuthenticationMiddleware(func(s ssh.Session) { id, _ = domain.CallerFromContext(s.Context()) })(&fakeSession{ctx: sctx, key: key})
 
 		var got []string
 		for _, repo := range []string{"person", "subject", "agents", "workers"} {

@@ -190,4 +190,8 @@ type Ports struct {
 	Network   NetworkSystem
 	Resolver  HostResolver
 	LFS       LFSStorages
+	Webhooks  Webhooks
+	Tasks     Tasks
+	// Policies is nil in processes without callers of their own, such as commands.
+	Policies Policies
 }

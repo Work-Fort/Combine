@@ -28,9 +28,9 @@ const (
 	CollaboratorEventRemoved CollaboratorEventAction = "removed"
 )
 
-// NewCollaboratorEvent sends a collaborator event.
-func NewCollaboratorEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, collabIdentityID string, action CollaboratorEventAction) (CollaboratorEvent, error) {
-	event := EventCollaborator
+// newCollaboratorEvent sends a collaborator event.
+func (h Webhooks) newCollaboratorEvent(ctx context.Context, identity *domain.Identity, repo *domain.Repo, collabIdentityID string, action CollaboratorEventAction) (CollaboratorEvent, error) {
+	event := domain.WebhookEventCollaborator
 
 	payload := CollaboratorEvent{
 		Action: action,
@@ -54,25 +54,23 @@ func NewCollaboratorEvent(ctx context.Context, identity *domain.Identity, repo *
 		}
 	}
 
-	datastore := domain.StoreFromContext(ctx)
-
 	// Find repo owner.
 	if repo.IdentityID != nil {
-		owner, err := datastore.GetIdentityByID(ctx, *repo.IdentityID)
+		owner, err := h.Store.GetIdentityByID(ctx, *repo.IdentityID)
 		if err != nil {
 			return CollaboratorEvent{}, err
 		}
 		payload.Repository.Owner.Username = owner.Username
 	}
 
-	payload.Repository.DefaultBranch, _ = getDefaultBranch(ctx, repo)
+	payload.Repository.DefaultBranch, _ = h.getDefaultBranch(repo)
 
-	collab, err := datastore.GetCollabByIdentityAndRepo(ctx, collabIdentityID, repo.Name)
+	collab, err := h.Store.GetCollabByIdentityAndRepo(ctx, collabIdentityID, repo.Name)
 	if err != nil {
 		return CollaboratorEvent{}, err
 	}
 
-	collabIdentity, err := datastore.GetIdentityByID(ctx, collabIdentityID)
+	collabIdentity, err := h.Store.GetIdentityByID(ctx, collabIdentityID)
 	if err != nil {
 		return CollaboratorEvent{}, err
 	}

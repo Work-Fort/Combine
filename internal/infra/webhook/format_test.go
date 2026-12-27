@@ -58,11 +58,11 @@ func newHook(t *testing.T, url, format string) (context.Context, domain.Store, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := s.CreateWebhook(ctx, repo.ID, url, int(ContentTypeJSON), format, true)
+	id, err := s.CreateWebhook(ctx, repo.ID, url, int(domain.WebhookContentTypeJSON), format, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateWebhookEvents(ctx, id, []int{int(EventPush), int(EventBranchTagCreate)}); err != nil {
+	if err := s.CreateWebhookEvents(ctx, id, []int{int(domain.WebhookEventPush), int(domain.WebhookEventBranchTagCreate)}); err != nil {
 		t.Fatal(err)
 	}
 	w, err := s.GetWebhookByID(ctx, repo.ID, id)
@@ -73,7 +73,7 @@ func newHook(t *testing.T, url, format string) (context.Context, domain.Store, *
 }
 
 func pushFor(w *domain.Webhook, message string) PushEvent {
-	e := PushEvent{Common: fxCommon(EventPush), Ref: "refs/heads/master", Before: "a", After: "b"}
+	e := PushEvent{Common: fxCommon(domain.WebhookEventPush), Ref: "refs/heads/master", Before: "a", After: "b"}
 	e.Repository.ID = w.RepoID
 	e.Commits = []Commit{{ID: "b", Message: message, Title: message}}
 	return e
@@ -95,7 +95,7 @@ func TestSendEvent_Formats(t *testing.T) {
 			ctx, s, w := newHook(t, url, format)
 			payload := pushFor(w, "hello")
 			before := time.Now().Unix()
-			if err := SendEvent(ctx, payload); err != nil {
+			if err := fromContext(ctx).Send(ctx, payload); err != nil {
 				t.Fatal(err)
 			}
 			if len(*got) != 1 {
@@ -156,7 +156,7 @@ func TestSendEvent_Formats(t *testing.T) {
 			// after the webhook switched to the other one.
 			for _, now := range []string{domain.WebhookFormatLegacy, domain.WebhookFormatStandard} {
 				w.Format = now
-				res, err := Redeliver(ctx, *w, *ds[0])
+				res, err := fromContext(ctx).Redeliver(ctx, *w, *ds[0])
 				if err != nil || !res.Succeeded() {
 					t.Fatalf("redelivery = %+v, %v", res, err)
 				}
@@ -178,9 +178,9 @@ func TestSendEvent_Formats(t *testing.T) {
 func TestSendWebhook_StandardRefusesForm(t *testing.T) {
 	url, got := newReceiver(t)
 	ctx, _, w := newHook(t, url, domain.WebhookFormatStandard)
-	w.ContentType = int(ContentTypeForm)
-	if err := SendWebhook(ctx, *w, EventPush, pushFor(w, "x")); !errors.Is(err, ErrInvalidFormat) {
-		t.Errorf("err = %v, want ErrInvalidFormat", err)
+	w.ContentType = int(domain.WebhookContentTypeForm)
+	if err := fromContext(ctx).SendWebhook(ctx, *w, domain.WebhookEventPush, pushFor(w, "x")); !errors.Is(err, domain.ErrInvalidWebhookFormat) {
+		t.Errorf("err = %v, want domain.ErrInvalidWebhookFormat", err)
 	}
 	if len(*got) != 0 {
 		t.Errorf("sent %d requests", len(*got))
@@ -190,18 +190,18 @@ func TestSendWebhook_StandardRefusesForm(t *testing.T) {
 func TestValidateFormat(t *testing.T) {
 	for _, tc := range []struct {
 		format string
-		ct     ContentType
+		ct     domain.WebhookContentType
 		ok     bool
 	}{
-		{"legacy", ContentTypeJSON, true},
-		{"legacy", ContentTypeForm, true},
-		{"standard", ContentTypeJSON, true},
-		{"standard", ContentTypeForm, false},
-		{"", ContentTypeJSON, false},
-		{"xml", ContentTypeJSON, false},
+		{"legacy", domain.WebhookContentTypeJSON, true},
+		{"legacy", domain.WebhookContentTypeForm, true},
+		{"standard", domain.WebhookContentTypeJSON, true},
+		{"standard", domain.WebhookContentTypeForm, false},
+		{"", domain.WebhookContentTypeJSON, false},
+		{"xml", domain.WebhookContentTypeJSON, false},
 	} {
-		if err := ValidateFormat(tc.format, tc.ct); (err == nil) != tc.ok {
-			t.Errorf("ValidateFormat(%q, %v) = %v", tc.format, tc.ct, err)
+		if err := domain.ValidateWebhookFormat(tc.format, tc.ct); (err == nil) != tc.ok {
+			t.Errorf("domain.ValidateWebhookFormat(%q, %v) = %v", tc.format, tc.ct, err)
 		}
 	}
 }
@@ -225,9 +225,9 @@ func TestSendEvent_InvalidUTF8(t *testing.T) {
 		}
 		return out
 	}
-	send := func(p EventPayload) []byte {
+	send := func(p domain.WebhookMessage) []byte {
 		t.Helper()
-		if err := SendEvent(ctx, p); err != nil {
+		if err := fromContext(ctx).Send(ctx, p); err != nil {
 			t.Fatal(err)
 		}
 		return []byte((*got)[len(*got)-1].body)
@@ -249,7 +249,7 @@ func TestSendEvent_InvalidUTF8(t *testing.T) {
 	}
 
 	for _, ref := range []string{"refs/heads/caf\xe9", "refs/tags/caf\xe9"} {
-		e := BranchTagEvent{Common: fxCommon(EventBranchTagCreate), Ref: ref, After: "b", Created: true}
+		e := BranchTagEvent{Common: fxCommon(domain.WebhookEventBranchTagCreate), Ref: ref, After: "b", Created: true}
 		e.Repository.ID = w.RepoID
 		var changed combinev1.RefChanged
 		if _, _, err := wire.UnmarshalStandardWebhook(send(e), &changed); err != nil {
@@ -261,7 +261,7 @@ func TestSendEvent_InvalidUTF8(t *testing.T) {
 	}
 
 	// Strings in lists.
-	issue := IssueOpenedEvent{Common: fxCommon(EventIssueOpened), Issue: IssuePayload{Labels: []string{"ok", latin1}}}
+	issue := IssueOpenedEvent{Common: fxCommon(domain.WebhookEventIssueOpened), Issue: IssuePayload{Labels: []string{"ok", latin1}}}
 	raw, err := MarshalStandardWebhook(issue, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -280,17 +280,17 @@ func TestSendEvent_InvalidUTF8(t *testing.T) {
 func TestSendEvent_Inactive(t *testing.T) {
 	url, got := newReceiver(t)
 	ctx, s, active := newHook(t, url, domain.WebhookFormatLegacy)
-	id, err := s.CreateWebhook(ctx, active.RepoID, url+"/paused", int(ContentTypeJSON), domain.WebhookFormatLegacy, false)
+	id, err := s.CreateWebhook(ctx, active.RepoID, url+"/paused", int(domain.WebhookContentTypeJSON), domain.WebhookFormatLegacy, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateWebhookEvents(ctx, id, []int{int(EventPush)}); err != nil {
+	if err := s.CreateWebhookEvents(ctx, id, []int{int(domain.WebhookEventPush)}); err != nil {
 		t.Fatal(err)
 	}
 	// send returns how many deliveries each webhook has after another event.
 	send := func() [2]int {
 		t.Helper()
-		if err := SendEvent(ctx, pushFor(active, "x")); err != nil {
+		if err := fromContext(ctx).Send(ctx, pushFor(active, "x")); err != nil {
 			t.Fatal(err)
 		}
 		var n [2]int
@@ -306,7 +306,7 @@ func TestSendEvent_Inactive(t *testing.T) {
 	if n := send(); n != [2]int{1, 0} || len(*got) != 1 {
 		t.Errorf("deliveries = %v with %d requests, want only the active webhook's", n, len(*got))
 	}
-	if err := s.UpdateWebhookByID(ctx, active.RepoID, id, url+"/paused", int(ContentTypeJSON), domain.WebhookFormatLegacy, true); err != nil {
+	if err := s.UpdateWebhookByID(ctx, active.RepoID, id, url+"/paused", int(domain.WebhookContentTypeJSON), domain.WebhookFormatLegacy, true); err != nil {
 		t.Fatal(err)
 	}
 	if n := send(); n != [2]int{2, 1} || len(*got) != 3 {

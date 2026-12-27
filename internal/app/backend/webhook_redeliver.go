@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 const (
@@ -42,29 +41,25 @@ type BulkRedelivery struct {
 
 // RedeliverWebhookDelivery sends a stored delivery of a webhook again, as a
 // new delivery.
-func (d *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Repo, id int64, delID uuid.UUID, actor RedeliveryActor) (webhook.Redelivery, error) {
+func (d *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Repo, id int64, delID uuid.UUID, actor RedeliveryActor) (domain.Redelivery, error) {
 	wh, err := d.store.GetWebhookByID(ctx, repo.ID, id)
 	if err != nil {
-		return webhook.Redelivery{}, err
+		return domain.Redelivery{}, err
 	}
 	if !wh.Active {
-		return webhook.Redelivery{}, ErrWebhookInactive
+		return domain.Redelivery{}, ErrWebhookInactive
 	}
 	return d.redeliverOne(ctx, repo, wh, delID, actor)
 }
 
-func (d *Backend) redeliverOne(ctx context.Context, repo *domain.Repo, wh *domain.Webhook, delID uuid.UUID, actor RedeliveryActor) (webhook.Redelivery, error) {
+func (d *Backend) redeliverOne(ctx context.Context, repo *domain.Repo, wh *domain.Webhook, delID uuid.UUID, actor RedeliveryActor) (domain.Redelivery, error) {
 	delivery, err := d.store.GetWebhookDeliveryByID(ctx, wh.ID, delID)
 	if err != nil {
-		return webhook.Redelivery{}, err
-	}
-	redeliver := d.redeliver
-	if redeliver == nil {
-		redeliver = webhook.Redeliver
+		return domain.Redelivery{}, err
 	}
 	// A client that hangs up must not keep a sent delivery from being
 	// recorded. The delivery has its own timeout.
-	res, err := redeliver(context.WithoutCancel(ctx), *wh, *delivery)
+	res, err := d.cfg.Ports.Webhooks.Redeliver(context.WithoutCancel(ctx), *wh, *delivery)
 
 	logger := d.logger.With("audit", "webhook_redeliver", "actor", actor.Name, "actor_id", actor.ID,
 		"repo", repo.Name, "webhook_id", wh.ID, "delivery_id", delID, "new_delivery_id", res.ID, "response_status", res.ResponseStatus)

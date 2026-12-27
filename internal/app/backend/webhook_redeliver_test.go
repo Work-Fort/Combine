@@ -14,16 +14,16 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 type redeliverEnv struct {
-	t    *testing.T
-	be   *Backend
-	log  *bytes.Buffer
-	repo *domain.Repo
-	hook int64
+	hooks *fakeWebhooks
+	t     *testing.T
+	be    *Backend
+	log   *bytes.Buffer
+	repo  *domain.Repo
+	hook  int64
 	// sent are the deliveries sent again; status is what the receiver answers.
 	sent   []uuid.UUID
 	status int
@@ -47,9 +47,11 @@ func newRedeliverEnv(t *testing.T) *redeliverEnv {
 	if e.hook, err = st.CreateWebhook(t.Context(), e.repo.ID, "https://example.com", 0, domain.WebhookFormatLegacy, true); err != nil {
 		t.Fatal(err)
 	}
-	e.be.redeliver = func(ctx context.Context, _ domain.Webhook, d domain.WebhookDelivery) (webhook.Redelivery, error) {
+	e.hooks = &fakeWebhooks{Webhooks: e.be.cfg.Ports.Webhooks}
+	e.be.cfg.Ports.Webhooks = e.hooks
+	e.hooks.redeliver = func(ctx context.Context, _ domain.Webhook, d domain.WebhookDelivery) (domain.Redelivery, error) {
 		e.sent = append(e.sent, d.ID)
-		return webhook.Redelivery{ID: e.add(e.status, &d.ID), ResponseStatus: e.status}, ctx.Err()
+		return domain.Redelivery{ID: e.add(e.status, &d.ID), ResponseStatus: e.status}, ctx.Err()
 	}
 	return e
 }
@@ -114,8 +116,8 @@ func TestRedeliverFailed_Cap(t *testing.T) {
 func TestRedeliverFailed_OneAtATime(t *testing.T) {
 	e := newRedeliverEnv(t)
 	e.add(500, nil)
-	inner := e.be.redeliver
-	e.be.redeliver = func(ctx context.Context, w domain.Webhook, d domain.WebhookDelivery) (webhook.Redelivery, error) {
+	inner := e.hooks.redeliver
+	e.hooks.redeliver = func(ctx context.Context, w domain.Webhook, d domain.WebhookDelivery) (domain.Redelivery, error) {
 		if _, err := e.be.RedeliverFailedWebhookDeliveries(ctx, e.repo, e.hook, time.Time{}, RedeliveryActor{}); !errors.Is(err, ErrRedeliveryRunning) {
 			t.Errorf("second call = %v, want ErrRedeliveryRunning", err)
 		}
@@ -132,8 +134,8 @@ func TestRedeliverFailed_ClientGone(t *testing.T) {
 	e.add(500, nil)
 	e.add(500, nil)
 	ctx, cancel := context.WithCancel(t.Context())
-	inner := e.be.redeliver
-	e.be.redeliver = func(ctx context.Context, w domain.Webhook, d domain.WebhookDelivery) (webhook.Redelivery, error) {
+	inner := e.hooks.redeliver
+	e.hooks.redeliver = func(ctx context.Context, w domain.Webhook, d domain.WebhookDelivery) (domain.Redelivery, error) {
 		cancel()
 		return inner(ctx, w, d)
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
@@ -19,12 +18,12 @@ import (
 func user(id string) domain.Principal { return domain.Principal{Kind: domain.PrincipalUser, ID: id} }
 func bot(id string) domain.Principal  { return domain.Principal{Kind: domain.PrincipalAgent, ID: id} }
 
-func person(sub, username string) auth.Identity {
-	return auth.Identity{Subject: sub, Username: username, AuthMethod: auth.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: user(sub)}
+func person(sub, username string) domain.Caller {
+	return domain.Caller{Subject: sub, Username: username, AuthMethod: domain.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: user(sub)}
 }
 
-func service(name string) auth.Identity {
-	return auth.Identity{Subject: name, Username: name, NameTrust: auth.NameVouched, AuthMethod: "mtls", Type: domain.IdentityTypeAgent, Principal: bot(name)}
+func service(name string) domain.Caller {
+	return domain.Caller{Subject: name, Username: name, NameTrust: domain.NameVouched, AuthMethod: "mtls", Type: domain.IdentityTypeAgent, Principal: bot(name)}
 }
 
 func build(project string) domain.AppBuild {
@@ -225,12 +224,12 @@ func TestUser(t *testing.T) {
 		]}`, time.Minute, twoTeams...)
 	a := appaccess.NewAccess(provider, nil, "")
 
-	scoped := func(id auth.Identity, scopes ...string) auth.Identity {
+	scoped := func(id domain.Caller, scopes ...string) domain.Caller {
 		id.AuthMethod, id.Scopes = "apikey", scopes
 		return id
 	}
 	for name, c := range map[string]struct {
-		caller auth.Identity
+		caller domain.Caller
 		named  string
 		want   string // empty if refused
 	}{
@@ -247,7 +246,7 @@ func TestUser(t *testing.T) {
 		"service without it":            {service("flow"), "sub-alice", ""},
 		"service with every capability": {service("ops"), "sub-alice", ""},
 		"bootstrap admin":               {service("root"), "sub-alice", ""},
-		"nobody":                        {auth.Identity{}, "", ""},
+		"nobody":                        {domain.Caller{}, "", ""},
 	} {
 		got, err := a.User(t.Context(), c.caller, c.named)
 		if got.Subject != c.want || errors.Is(err, domain.ErrNoUser) != (c.want == "") {

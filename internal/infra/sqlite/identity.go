@@ -8,7 +8,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
 func scanIdentity(row interface{ Scan(dest ...any) error }) (*domain.Identity, error) {
@@ -78,7 +77,7 @@ func getIdentityByUsername(ctx context.Context, q querier, username string) (*do
 }
 
 func getIdentityByPublicKey(ctx context.Context, q querier, pk ssh.PublicKey) (*domain.Identity, error) {
-	ak := sshutils.MarshalAuthorizedKey(pk)
+	ak := domain.MarshalAuthorizedKey(pk)
 	row := q.QueryRowContext(ctx,
 		`SELECT identities.id, identities.username, identities.display_name, identities.type,
 		        identities.is_admin, identities.created_at, identities.updated_at,
@@ -115,7 +114,7 @@ func setIdentityAdmin(ctx context.Context, q querier, id string, isAdmin bool) e
 }
 
 func addIdentityPublicKey(ctx context.Context, q querier, identityID string, pk ssh.PublicKey, owner domain.Principal) error {
-	ak := sshutils.MarshalAuthorizedKey(pk)
+	ak := domain.MarshalAuthorizedKey(pk)
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO identity_public_keys (identity_id, public_key, principal_kind, principal_id, updated_at) VALUES (?, ?, ?, ?, datetime('now'))`,
 		identityID, ak, owner.Kind, owner.ID)

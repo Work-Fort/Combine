@@ -12,7 +12,6 @@ import (
 	"github.com/tailscale/hujson"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 )
 
 // SuperAdminGroup is the policy group whose human members are super admins.
@@ -66,17 +65,17 @@ type Caller struct {
 }
 
 // CallerOf returns the policy view of an authenticated identity.
-func CallerOf(id auth.Identity) Caller {
+func CallerOf(id domain.Caller) Caller {
 	c := Caller{
 		Subject:     id.Subject,
 		Username:    id.Username,
-		NameVouched: id.NameTrust == auth.NameVouched,
+		NameVouched: id.NameTrust == domain.NameVouched,
 		Groups:      id.Groups,
 		Scopes:      id.Scopes,
 		Principal:   id.Principal,
 		Human:       id.IsHuman(),
 	}
-	if id.NameTrust == auth.NameForeign {
+	if id.NameTrust == domain.NameForeign {
 		c.Username = ""
 	}
 	return c

@@ -288,7 +288,7 @@ func (s *Syncer) describe(ctx context.Context, now time.Time) (state string, sto
 
 // HealthCheck warns once no sync has succeeded for max(5 × interval, 5m). It
 // never reports an error: Hive being down must not make Combine look down.
-func (s *Syncer) HealthCheck(ctx context.Context) health.Result {
+func (s *Syncer) HealthCheck(ctx context.Context) domain.HealthResult {
 	interval := domain.DefaultHiveSyncInterval
 	if settings, err := domain.LoadTeamSyncSettings(ctx, s.store); err == nil {
 		interval = settings.Interval

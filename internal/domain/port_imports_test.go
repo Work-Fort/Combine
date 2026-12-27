@@ -157,7 +157,7 @@ var (
 var coreNames = map[string]names{
 	"bufio": everything, "bytes": everything, "cmp": everything, "context": everything,
 	"crypto/aes": everything, "crypto/cipher": everything,
-	"crypto/rand": everything, "crypto/sha256": everything, "crypto/x509": pureX509,
+	"crypto/rand": everything, "crypto/sha256": everything, "crypto/subtle": everything, "crypto/x509": pureX509,
 	"encoding": everything, "encoding/base64": everything, "encoding/hex": everything,
 	"encoding/json": everything, "encoding/pem": everything,
 	"archive/tar": everything, // reads and writes streams it is given
@@ -171,6 +171,7 @@ var coreNames = map[string]names{
 	"unicode": everything, "unicode/utf8": everything,
 
 	"charm.land/log/v2":                  only("Default Error FromContext Logger"), // logging isn't behind a port
+	"github.com/charmbracelet/x/ansi":    only("Strip"),
 	"github.com/dustin/go-humanize":      everything,
 	"github.com/google/uuid":             everything,
 	"github.com/hashicorp/golang-lru/v2": everything,

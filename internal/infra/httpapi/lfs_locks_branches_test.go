@@ -17,7 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
@@ -52,9 +51,9 @@ func TestLFSLocksFollowBranchLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tokens, ids := map[string]auth.Identity{}, map[string]string{}
+	tokens, ids := map[string]domain.Caller{}, map[string]string{}
 	for _, who := range []string{"limited", "free", "star", "admin"} {
-		tokens[who] = auth.Identity{Subject: who, Username: who, Name: who, AuthMethod: "oidc"}
+		tokens[who] = domain.Caller{Subject: who, Username: who, Name: who, AuthMethod: "oidc"}
 		id, err := st.UpsertIdentity(t.Context(), who, who, who, domain.IdentityTypeUser)
 		if err != nil {
 			t.Fatal(err)

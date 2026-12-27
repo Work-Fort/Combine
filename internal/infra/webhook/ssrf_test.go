@@ -57,7 +57,7 @@ func TestSSRFProtection(t *testing.T) {
 			// Create a test webhook
 			webhook := domain.Webhook{
 				URL:         tt.webhookURL,
-				ContentType: int(ContentTypeJSON),
+				ContentType: int(domain.WebhookContentTypeJSON),
 			}
 
 			// Try to send a webhook
@@ -67,7 +67,7 @@ func TestSSRFProtection(t *testing.T) {
 			// Create a simple payload
 			payload := map[string]string{"test": "data"}
 
-			err := sendWebhookWithContext(ctx, webhook, EventPush, payload)
+			err := sendWebhookWithContext(ctx, webhook, domain.WebhookEventPush, payload)
 
 			if tt.shouldBlock {
 				if err == nil {
@@ -157,7 +157,7 @@ func TestDialContextBlocksPrivateIPs(t *testing.T) {
 }
 
 // sendWebhookWithContext is a test helper that doesn't require database.
-func sendWebhookWithContext(ctx context.Context, w domain.Webhook, _ Event, _ any) error {
+func sendWebhookWithContext(ctx context.Context, w domain.Webhook, _ domain.WebhookEventType, _ any) error {
 	// This is a simplified version for testing that just attempts the HTTP connection
 	req, err := http.NewRequestWithContext(ctx, "POST", w.URL, nil)
 	if err != nil {
@@ -201,13 +201,13 @@ func TestPrivateIPResolution(t *testing.T) {
 	// This test verifies that even if a hostname looks public, if it resolves to a private IP, it's blocked
 	webhook := domain.Webhook{
 		URL:         "http://127.0.0.1:9999/webhook",
-		ContentType: int(ContentTypeJSON),
+		ContentType: int(domain.WebhookContentTypeJSON),
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
-	err := sendWebhookWithContext(ctx, webhook, EventPush, map[string]string{"test": "data"})
+	err := sendWebhookWithContext(ctx, webhook, domain.WebhookEventPush, map[string]string{"test": "data"})
 	if err == nil {
 		t.Error("Expected error when connecting to loopback address")
 		return
@@ -230,7 +230,7 @@ func TestDialChecksResolvedAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = sendWebhookWithContext(t.Context(), domain.Webhook{URL: "http://localhost:" + port}, EventPush, nil)
+	err = sendWebhookWithContext(t.Context(), domain.Webhook{URL: "http://localhost:" + port}, domain.WebhookEventPush, nil)
 	if !errors.Is(err, ErrPrivateIP) {
 		t.Errorf("got error %v, want ErrPrivateIP", err)
 	}

@@ -9,8 +9,6 @@ import (
 	"sync"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // PostReceive is called by the git post-receive hook.
@@ -47,7 +45,7 @@ func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args
 func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
 	pusher := d.cfg.Ports.Hooks.Pusher()
 	if pubkey := pusher.PublicKey; pubkey != "" {
-		pk, _, err := sshutils.ParseAuthorizedKey(pubkey)
+		pk, _, err := domain.ParseAuthorizedKey(pubkey)
 		if err != nil {
 			return nil, fmt.Errorf("parsing public key: %w", err)
 		}
@@ -91,17 +89,17 @@ func (d *Backend) Update(ctx context.Context, _, _ io.Writer, repo string, arg d
 
 	// TODO: run this async
 	if domain.IsZeroHash(arg.OldSha) || domain.IsZeroHash(arg.NewSha) {
-		wh, err := webhook.NewBranchTagEvent(ctx, identity, r, arg.RefName, arg.OldSha, arg.NewSha)
+		wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.RefChanged{Ref: arg.RefName, Before: arg.OldSha, After: arg.NewSha})
 		if err != nil {
 			d.logger.Error("error creating branch_tag webhook", "err", err)
-		} else if err := webhook.SendEvent(ctx, wh); err != nil {
+		} else if err := d.cfg.Ports.Webhooks.Send(ctx, wh); err != nil {
 			d.logger.Error("error sending branch_tag webhook", "err", err)
 		}
 	}
-	wh, err := webhook.NewPushEvent(ctx, identity, r, arg.RefName, arg.OldSha, arg.NewSha)
+	wh, err := d.cfg.Ports.Webhooks.Prepare(ctx, r, identity, domain.RefPushed{Ref: arg.RefName, Before: arg.OldSha, After: arg.NewSha})
 	if err != nil {
 		d.logger.Error("error creating push webhook", "err", err)
-	} else if err := webhook.SendEvent(ctx, wh); err != nil {
+	} else if err := d.cfg.Ports.Webhooks.Send(ctx, wh); err != nil {
 		d.logger.Error("error sending push webhook", "err", err)
 	}
 }

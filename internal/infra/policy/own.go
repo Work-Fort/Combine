@@ -24,7 +24,7 @@ import (
 // CapRepoCreate creates a repository for a Hive project of the caller's own team.
 // It allows nothing on repositories that exist, and nobody holds it for the
 // projects of other teams. See MayCreateFor.
-const CapRepoCreate = "repo:create"
+const CapRepoCreate = domain.CapRepoCreate
 
 // branchNotDefault is the branch pattern for every branch but the default one of
 // the repository. Git allows no "~" in the name of a branch. It matches nothing
