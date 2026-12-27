@@ -267,7 +267,8 @@ func (d *Backend) reconcileContribution(ctx context.Context, repo *domain.Repo, 
 	return nil
 }
 
-// followUpstreamName keeps the address of an upstream that got another name.
+// followUpstreamName keeps the address of an upstream that got another name. The owner
+// never changes here: a person must confirm another one, and then the address follows.
 func (d *Backend) followUpstreamName(ctx context.Context, repo *domain.Repo, c *domain.RepoContribution, now string) {
 	address := d.grants.URL(c.Provider, now)
 	if now == c.UpstreamName && (address == "" || address == repo.UpstreamURL) || !domain.ValidForgeRepository(now) {
@@ -281,6 +282,9 @@ func (d *Backend) followUpstreamName(ctx context.Context, repo *domain.Repo, c *
 		stored, err := tx.GetRepoByID(ctx, repo.ID)
 		if err != nil {
 			return err
+		}
+		if !domain.SameForgeOwner(cur.UpstreamName, now) {
+			return nil
 		}
 		if cur.UpstreamName != now {
 			cur.UpstreamName = now

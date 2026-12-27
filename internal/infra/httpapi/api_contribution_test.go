@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -273,6 +275,14 @@ func (e *contributionEnv) contribution() *combinev1.RepoContribution {
 	return answered[combinev1.RepoContribution](e.importEnv.t, w, 200)
 }
 
+// confirm gives access again, to an upstream with this name now.
+func (e *contributionEnv) confirm(upstream string) {
+	e.importEnv.t.Helper()
+	req := forkRequest(e.src.URL, upstream, "person-one/app")
+	req.IdempotencyKey, req.ProjectId, req.RepoId = "k-again", "prj-1", repoID(e.repo)
+	e.grant = e.stored(e.give(req).GetGrantId())
+}
+
 func (e *contributionEnv) unchanged() {
 	e.importEnv.t.Helper()
 	if e.tip(e.upstreamGit, "main") != e.base || e.tip(e.forkGit, "main") != e.base || e.tip(e.forkGit, "wi-1-change") != "" || e.tip(e.upstreamGit, "wi-1-change") != "" {
@@ -432,6 +442,12 @@ func TestContributionVectors(t *testing.T) {
 		e.forge.PutPR(e.upstream, pr)
 		e.forge.Change(e.upstream, func(r *domain.ForgeRepoInfo) { r.Ref.Owner, r.Ref.Name = "renamed", "orbit" })
 
+		// The person confirms the new owner first.
+		if got := e.poll(); len(got) != 0 || e.local().Status != domain.PullRequestStatusOpen {
+			t.Fatalf("events of an owner that nobody confirmed = %+v", got)
+		}
+		e.confirm("renamed/orbit")
+
 		tokens := len(e.gitTokens)
 		got := e.poll()
 		if len(got) != 1 {
@@ -538,6 +554,82 @@ func TestContributionChanged(t *testing.T) {
 			}
 		})
 	}
+	for name, change := range map[string]func(r *domain.ForgeRepoInfo){
+		"no reads from another owner":       func(r *domain.ForgeRepoInfo) { r.Ref.Owner = "evil" },
+		"no reads from a hidden upstream":   func(r *domain.ForgeRepoInfo) { r.Visibility = domain.ForgePrivate },
+		"no reads from another owner, name": func(r *domain.ForgeRepoInfo) { r.Ref.Owner, r.Ref.Name = "evil", "other" },
+	} {
+		for _, revoked := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: " after the grant ended"}[revoked], func(t *testing.T) {
+				e := newContribution(t)
+				e.remotes["evil/app"], e.remotes["evil/other"] = e.upstreamGit, e.upstreamGit
+				e.open()
+				e.poll()
+				if revoked {
+					answered[combinev1.RevokeForgeGrantResponse](t, e.postAs("person-1", "/forge-grants/"+e.grant.ID+"/revoke", &combinev1.RevokeForgeGrantRequest{IdempotencyKey: "k-end"}), 200)
+				}
+				next := e.commitTo(e.upstreamGit, "main", "refs/heads/main^0", "n")
+				pr := *e.forge.PR(e.upstream, 42)
+				now := time.Now()
+				pr.State, pr.Merged, pr.MergeSHA, pr.MergedAt = domain.ForgePRStateClosed, true, next, &now
+				e.forge.PutPR(e.upstream, pr)
+				e.forge.Change(e.upstream, change)
+
+				runs := len(e.gitTokens)
+				for range 2 {
+					var refused *delegation.Error
+					if _, err := e.be.SyncUpstream(t.Context(), "orbit", backend.SyncOptions{}); !errors.As(err, &refused) || refused.Code != codeConfirm {
+						t.Errorf("sync: %v", err)
+					}
+					if got := e.poll(); len(got) != 0 {
+						t.Errorf("events = %+v", got)
+					}
+				}
+				if len(e.gitTokens) != runs || e.tip(e.path("orbit"), "main") != e.base || e.local().Status != domain.PullRequestStatusOpen {
+					t.Error("something was read")
+				}
+				repo, err := e.st.GetRepoByID(t.Context(), e.repo.ID)
+				if err != nil || repo.UpstreamURL != e.repo.UpstreamURL {
+					t.Errorf("repository = %+v, %v", repo, err)
+				}
+				if c := e.contribution(); c.GetUpstreamName() != "acme/app" || c.GetForkVerified() || c.GetRevision() != 2 {
+					t.Errorf("contribution = %v", c)
+				}
+			})
+		}
+	}
+	t.Run("another owner that the person confirms", func(t *testing.T) {
+		e := newContribution(t)
+		e.remotes["evil/app"] = e.upstreamGit
+		e.forge.Change(e.upstream, func(r *domain.ForgeRepoInfo) { r.Ref.Owner = "evil" })
+		next := e.commitTo(e.upstreamGit, "main", "refs/heads/main^0", "n")
+		if _, err := e.be.SyncUpstream(t.Context(), "orbit", backend.SyncOptions{}); err == nil {
+			t.Fatal("it was synced")
+		}
+		e.confirm("evil/app")
+		if _, err := e.be.SyncUpstream(t.Context(), "orbit", backend.SyncOptions{}); err != nil || e.tip(e.path("orbit"), "main") != next {
+			t.Errorf("sync: %v", err)
+		}
+		e.poll()
+		if c := e.contribution(); c.GetUpstreamName() != "evil/app" || !c.GetForkVerified() {
+			t.Errorf("contribution = %v", c)
+		}
+		if repo, err := e.st.GetRepoByID(t.Context(), e.repo.ID); err != nil || repo.UpstreamURL != e.src.URL+"/evil/app.git" {
+			t.Errorf("repository = %+v, %v", repo, err)
+		}
+	})
+	t.Run("a poll finds the new name", func(t *testing.T) {
+		e := newContribution(t)
+		e.open()
+		e.forge.Change(e.upstream, func(r *domain.ForgeRepoInfo) { r.Ref.Name = "renamed" })
+		e.poll()
+		if c := e.contribution(); c.GetUpstreamName() != "acme/renamed" || !c.GetForkVerified() {
+			t.Errorf("contribution = %v", c)
+		}
+		if repo, err := e.st.GetRepoByID(t.Context(), e.repo.ID); err != nil || repo.UpstreamURL != e.src.URL+"/acme/renamed.git" {
+			t.Errorf("repository = %+v, %v", repo, err)
+		}
+	})
 	t.Run("a renamed upstream", func(t *testing.T) {
 		e := newContribution(t)
 		e.forge.Change(e.upstream, func(r *domain.ForgeRepoInfo) { r.Ref.Name = "renamed" })
@@ -562,9 +654,7 @@ func TestContributionChanged(t *testing.T) {
 			t.Errorf("sync: %v", err)
 		}
 		wantRefusal(t, publish(e), 403, codeConsent)
-		req := forkRequest(e.src.URL, "acme/app", "person-one/app")
-		req.IdempotencyKey, req.ProjectId, req.RepoId = "k-again", "prj-1", repoID(e.repo)
-		e.grant = e.stored(e.give(req).GetGrantId())
+		e.confirm("acme/app")
 		e.publish()
 		// Access to only one of them is not for this repository.
 		plain := newRepoGrant()

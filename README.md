@@ -1153,6 +1153,8 @@ the answer is 200 with an empty `RepoContribution`.
   false, and the person must give access again. A new name is fine.
 - **A public upstream is read without a token,** also after the grant ended. A private one is
   read with the token of the person. Neither needs a webhook or more than read access there.
+- **If the upstream has another owner or visibility,** syncing and events stop too, and its name
+  and address here stay as they are, until the person gives access again.
 - **Events** are those of the pull requests that Combine opened, and their reviews. Issues,
   releases and CI runs of the upstream are left out. GitHub allows few requests without a
   token, so a public upstream is asked every 5 minutes at most, about two pull requests at

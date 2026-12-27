@@ -82,14 +82,22 @@ func (s *Service) lookUpstream(ctx context.Context, forge domain.Forge, g *domai
 		}
 		return nil, err
 	}
-	owner, _, _ := strings.Cut(g.UpstreamName, "/")
-	switch {
-	case up.ID != g.UpstreamRepoID, up.Visibility != g.UpstreamVisibility:
-		return nil, &goneError{reasonUpstreamVisibility}
-	case !strings.EqualFold(up.Ref.Owner, owner):
-		return nil, &goneError{reasonUpstreamMoved}
+	if reason := upstreamChanged(up, g.UpstreamRepoID, g.UpstreamName, g.UpstreamVisibility); reason != "" {
+		return nil, &goneError{reason}
 	}
 	return up, nil
+}
+
+// upstreamChanged returns why up is not the upstream that the person confirmed, or "".
+// Another name with the same owner is fine.
+func upstreamChanged(up *domain.ForgeRepoInfo, id, fullName string, v domain.ForgeVisibility) string {
+	switch {
+	case up.ID != id, up.Visibility != v:
+		return reasonUpstreamVisibility
+	case !domain.SameForgeOwner(name(up.Ref), fullName):
+		return reasonUpstreamMoved
+	}
+	return ""
 }
 
 // verifyFork asks the forge for the upstream of a new grant, whose fork was read
@@ -194,6 +202,26 @@ func unverified(ctx context.Context, reason string) func(domain.Store, *domain.F
 	}
 }
 
+// upstreamUnverified notes that the upstream isn't what was confirmed, which a read
+// without a grant found. If a person confirmed another one since c was read, that stays.
+func (s *Service) upstreamUnverified(ctx context.Context, c *domain.RepoContribution) error {
+	return s.cfg.Store.Transaction(ctx, func(tx domain.Store) error {
+		now, err := tx.GetContribution(ctx, c.RepoID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !now.ForkVerified || now.UpstreamVisibility != c.UpstreamVisibility || !domain.SameForgeOwner(now.UpstreamName, c.UpstreamName) {
+			return nil
+		}
+		now.ForkVerified = false
+		now.Revision++
+		return tx.SaveContribution(ctx, now)
+	})
+}
+
 // ForContribution requires a pending grant for exactly the fork and the upstream in
 // want, that sourceURL is that upstream, and that the branch is there. It asks the
 // forge, and changes nothing.
@@ -234,7 +262,8 @@ func (s *Service) hasBranch(ctx context.Context, g *domain.ForgeGrant, p Pending
 
 // ReadUpstream calls do with the access for reading the upstream of a contribution. A
 // public one needs no grant: Access has neither one nor a token then, and Forge is
-// nil. It is found by its ID, whatever its name is now.
+// nil. It is found by its ID, whatever its name is now. If it has another owner or is
+// not public any more, nothing is read until a person gives access again.
 func (s *Service) ReadUpstream(ctx context.Context, c *domain.RepoContribution, do func(context.Context, *Access) error) error {
 	if s == nil {
 		return domain.ErrGrantNeeded
@@ -252,13 +281,22 @@ func (s *Service) ReadUpstream(ctx context.Context, c *domain.RepoContribution, 
 	}
 	a := &Access{s: s, origin: o.String(), public: func(ctx context.Context) (*domain.ForgeRepoInfo, error) {
 		up, err := forge.GetRepoByID(ctx, strings.ToLower(o.Host), c.UpstreamRepoID)
-		if err != nil {
+		reason := ""
+		switch {
+		case errors.Is(err, domain.ErrForgeRepoNotFound):
+			reason = reasonUpstreamVisibility
+		case err != nil:
+			return nil, err
+		default:
+			reason = upstreamChanged(up, c.UpstreamRepoID, c.UpstreamName, c.UpstreamVisibility)
+		}
+		if reason == "" {
+			return up, nil
+		}
+		if err := s.upstreamUnverified(ctx, c); err != nil {
 			return nil, err
 		}
-		if up.ID != c.UpstreamRepoID || up.Visibility != domain.ForgePublic {
-			return nil, refuse(codeConfirmation, "The upstream is not public any more. A person must give access again.")
-		}
-		return up, nil
+		return nil, refuse(codeConfirmation, reason+" A person must give access again.")
 	}}
 	if s.cfg.Network != nil {
 		if a.network, err = s.cfg.Network(ctx); err != nil {

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -55,4 +56,11 @@ type ContributionStore interface {
 	SaveContributionPR(ctx context.Context, pr *ContributionPR) error
 	// ListContributionPRs returns the open ones, the longest unchecked first.
 	ListContributionPRs(ctx context.Context, repoID int64) ([]*ContributionPR, error)
+}
+
+// SameForgeOwner reports whether two OWNER/REPO names have the same owner.
+func SameForgeOwner(a, b string) bool {
+	x, _, _ := strings.Cut(a, "/")
+	y, _, _ := strings.Cut(b, "/")
+	return x != "" && strings.EqualFold(x, y)
 }
