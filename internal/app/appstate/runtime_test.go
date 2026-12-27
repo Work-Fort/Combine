@@ -1,4 +1,4 @@
-package appstate
+package appstate_test
 
 import (
 	"context"
@@ -21,6 +21,8 @@ import (
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/Work-Fort/Combine/internal/app/appstate"
 )
 
 func sum(s string) string {
@@ -134,7 +136,7 @@ func (e *env) conflict(w *httptest.ResponseRecorder) *combinev1.AppStateConflict
 	e.Helper()
 	var se combinev1.AppStateError
 	if err := wire.Unmarshal(w.Body.Bytes(), &se); err != nil || w.Code != http.StatusConflict ||
-		se.GetCode() != codeStaleRevision || se.GetConflict().GetSnapshotId() == "" {
+		se.GetCode() != appstate.CodeStaleRevision || se.GetConflict().GetSnapshotId() == "" {
 		e.Fatalf("got %d %s (%v), want a conflict", w.Code, w.Body, err)
 	}
 	return se.GetConflict()
@@ -343,7 +345,7 @@ func TestBrokenUpload(t *testing.T) {
 			"cut off":     io.MultiReader(strings.NewReader("bet"), brokenReader{}),
 		} {
 			w := e.runtime("PUT", path+sum("better"), g, body, nil)
-			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), codeHashMismatch) {
+			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), appstate.CodeHashMismatch) {
 				e.Errorf("%s = %d %s", name, w.Code, w.Body)
 			}
 		}
@@ -456,11 +458,11 @@ func TestStaleWrite(t *testing.T) {
 		if c := e.conflict(e.complete(g, one.GetWriteId())); c.GetSnapshotId() != kept || c.GetCurrentRevision() != 2 {
 			e.Errorf("late retry = %v", c)
 		}
-		snap, err := e.m.store.snapshot(e.Context(), e.m.store.db, `s.id = ?`, kept)
+		snap, err := e.store.SnapshotByID(e.Context(), kept)
 		if err != nil {
 			e.Fatal(err)
 		}
-		if p := snap.proto(); !p.GetConflict() || p.GetRevision() != 0 || p.GetBaseRevision() != 1 || p.GetFiles()[0].GetSha256() != sum("from one") {
+		if p := snap.Proto(); !p.GetConflict() || p.GetRevision() != 0 || p.GetBaseRevision() != 1 || p.GetFiles()[0].GetSha256() != sum("from one") {
 			e.Errorf("kept = %v", p)
 		}
 
@@ -562,27 +564,27 @@ func TestSweep(t *testing.T) {
 		if err := os.WriteFile(stale, nil, 0o600); err != nil {
 			e.Fatal(err)
 		}
-		if err := os.Chtimes(stale, time.Time{}, time.Now().Add(-2*writeTTL)); err != nil {
+		if err := os.Chtimes(stale, time.Time{}, time.Now().Add(-2*appstate.WriteTTL)); err != nil {
 			e.Fatal(err)
 		}
 		sweep := func() {
 			e.Helper()
-			if err := e.m.sweep(context.Background()); err != nil {
+			if err := e.m.Sweep(context.Background()); err != nil {
 				e.Fatal(err)
 			}
 		}
 		sweep()
 		e.stored(2)
 
-		now := e.m.now
-		e.m.now = func() time.Time { return now().Add(writeTTL) }
+		now := e.m.Clock()
+		e.m.SetClock(func() time.Time { return now().Add(appstate.WriteTTL) })
 		e.want(e.complete(g, begun.GetWriteId()), http.StatusNotFound, "not_found", nil)
 
 		// Without the folder nothing is forgotten, so the file goes later.
 		if err := os.Rename(e.dir, e.dir+"-away"); err != nil {
 			e.Fatal(err)
 		}
-		if err := e.m.sweep(context.Background()); err != nil {
+		if err := e.m.Sweep(context.Background()); err != nil {
 			e.Fatal(err)
 		}
 		if err := os.Rename(e.dir+"-away", e.dir); err != nil {
@@ -603,7 +605,7 @@ func TestLostFile(t *testing.T) {
 	onStores(t, func(e *env) {
 		g := grantFor("ann", e.create("ann", "prj_1", "app1", buildA, "one"))
 		snap := e.save(g, 0, "k1", "a", "lost")
-		if err := os.Remove(e.m.storage.objectPath("ann", sum("lost"))); err != nil {
+		if err := os.Remove(e.object("ann", sum("lost"))); err != nil {
 			e.Fatal(err)
 		}
 		e.want(e.runtime("GET", "snapshots/"+snap.GetId()+"/files/"+sum("lost"), g, nil, nil), http.StatusInternalServerError, "internal", nil)
@@ -631,7 +633,7 @@ func TestWriteRules(t *testing.T) {
 		for i := range e.limits.SnapshotFiles + 1 {
 			many = append(many, index(fmt.Sprint(i), "")...)
 		}
-		long := strings.Repeat("a", maxPathLength)
+		long := strings.Repeat("a", appstate.MaxPathLength)
 		for name, files := range map[string][]*combinev1.AppStateFile{
 			"empty path": one("", 1), "long path": one(long+"a", 1), "backslash": one(`a\b`, 1), "control": one("a\x1fb", 1),
 			"delete": one("a\x7f", 1), "not NFC": one("A\u0308", 1), "absolute": one("/a", 1), "folder": one("a/", 1),
@@ -639,7 +641,7 @@ func TestWriteRules(t *testing.T) {
 			"no hash": {{Path: "a"}}, "upper-case hash": {{Path: "a", Sha256: strings.ToUpper(buildA)}},
 			"twice": index("a", "x", "b", "y", "a", "z"), "two sizes": append(one("a", 1), one("b", 2)...),
 		} {
-			if w := e.runtime("POST", "writes", nil, beginBody(g, 0, "k", files), nil); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), codeInvalidState) {
+			if w := e.runtime("POST", "writes", nil, beginBody(g, 0, "k", files), nil); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), appstate.CodeInvalidState) {
 				e.Errorf("%s = %d %s", name, w.Code, w.Body)
 			}
 		}
@@ -648,7 +650,7 @@ func TestWriteRules(t *testing.T) {
 			"many files": many, "large file": one("a", e.limits.SnapshotBytes+1), "overflow": append(one("a", 1<<62), one("b", 1<<62)...),
 			"large sum": append(one("a", half), append(one("b", half), index("c", "x")...)...), "large index": one(strings.Repeat("a", maxIndexBody), 1),
 		} {
-			if w := e.runtime("POST", "writes", nil, beginBody(g, 0, "k", files), nil); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), codeTooLarge) {
+			if w := e.runtime("POST", "writes", nil, beginBody(g, 0, "k", files), nil); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), appstate.CodeTooLarge) {
 				e.Errorf("%s = %d %s", name, w.Code, w.Body)
 			}
 		}
