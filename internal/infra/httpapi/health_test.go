@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 
