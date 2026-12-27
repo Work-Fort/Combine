@@ -505,13 +505,16 @@ func handleSyncRepoUpstream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	be := backend.FromContext(ctx)
 	name := mux.Vars(r)["repo"]
-	allowed := authorize(ctx, "repo:admin", name, "")
+	allowed, err := decide(ctx, "repo:admin", name, "")
 	if !allowed {
-		var err error
-		if allowed, err = decide(ctx, "pr:merge", name, ""); err != nil {
-			writeLeadsUnavailable(w, err)
-			return
+		var mergeErr error
+		if allowed, mergeErr = decide(ctx, "pr:merge", name, ""); err == nil {
+			err = mergeErr
 		}
+	}
+	if !allowed && err != nil {
+		writeLeadsUnavailable(w, err)
+		return
 	}
 	if !allowed {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})

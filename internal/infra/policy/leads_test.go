@@ -93,10 +93,12 @@ func TestLeadGrant(t *testing.T) {
 		t.Errorf("asked Hive %d times about callers who can't be Leads", hive.asked-asked)
 	}
 
-	hive.teams = []domain.Team{leading(team("eng"), "prj_1", "lead"), leading(team("ops"), "prj_1", "lead")}
+	hive.teams = []domain.Team{leading(team("eng", agent("lead")), "prj_1", "lead"), leading(team("ops", agent("lead")), "prj_1", "lead")}
 	check("project of two teams", mtls("lead"), "app", "no")
 	hive.teams = []domain.Team{team("eng", agent("lead")), leading(team("ops"), "prj_1")}
 	check("project moved", mtls("lead"), "app", "no")
+	hive.teams = []domain.Team{leading(team("eng", agent("member")), "prj_1", "lead"), team("ops", agent("lead"))}
+	check("listed, but not in the team", mtls("lead"), "app", "no")
 
 	hive.err = domain.ErrProjectLeadsUnavailable
 	check("Hive down", mtls("lead"), "app", "unknown")
@@ -223,5 +225,47 @@ func TestLeadExample(t *testing.T) {
 	}
 	if w := p.WithTeams(teamsAged(time.Minute)).Warnings(); len(w) > 0 {
 		t.Errorf("warnings: %q", w)
+	}
+}
+
+// A right for Leads is for some of the team, not for everyone whom "*" matches.
+func TestLeadGrantInAudience(t *testing.T) {
+	w, hive := newLeadWorld(t, `{"combine": [`+leadRule+`,
+		{"principals": ["*"], "grants": [{"permission": "combine:repo:read", "scope": {"repo": "self"}}]}]}`)
+	eng := leading(team("eng", agent("lead"), agent("member")), "prj_1", "lead")
+	w.teams(time.Minute, eng, team("ops", agent("outsider")))
+	hive.teams = []domain.Team{eng}
+	audience := func(project string) *policy.RepoAudience {
+		return w.policy().Planned("new", "tm_eng", project, nil).Audience(policy.NewPeople(nil, nil), "new", "tm_eng")
+	}
+	a := audience("prj_1")
+	something, files := a.Everyone()
+	others, open := a.Others()
+	if something || files || others != (policy.AudienceCount{People: 1}) || open { // the super admin
+		t.Errorf("everyone = %t, %t, others = %+v, %t", something, files, others, open)
+	}
+	if !a.WholeTeam() || a.Team() != (policy.AudienceCount{Agents: 2}) {
+		t.Errorf("team = %+v", a.Team())
+	}
+	// A new project has no Leads, so what the Lead may do makes the difference.
+	if a.Digest("x") == audience("").Digest("x") {
+		t.Error("the digest doesn't show that a Lead may merge")
+	}
+}
+
+// Leading another project gives nothing on a project that doesn't exist yet.
+func TestLeadGrantForNewProject(t *testing.T) {
+	w, hive := newLeadWorld(t, `{"combine": [{"principals": ["*"], "grants": [{"permission": "combine:repo:create", "scope": {"repo": "self:lead"}}]}]}`)
+	eng := leading(team("eng", agent("lead")), "prj_1", "lead")
+	w.teams(time.Minute, eng, team("ops"))
+	hive.teams = []domain.Team{eng}
+	lead := policy.CallerOf(mtls("lead"))
+	if !w.policy().MayCreateIn(lead, "new", "tm_eng", "prj_1") {
+		t.Error("a Lead can't create a repository for the project")
+	}
+	for _, id := range []string{"tm_eng", "tm_ops"} {
+		if w.policy().MayCreateIn(lead, "new", id, "") {
+			t.Errorf("a Lead creates a repository for a new project of %s", id)
+		}
 	}
 }

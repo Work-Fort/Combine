@@ -72,6 +72,8 @@ func (p *Policy) isLead(c Caller, capability string, t target) answer {
 	switch {
 	case capability == CapRepoCreate && t.project != "":
 		projects = []string{t.project}
+	case capability == CapRepoCreate && t.team != "":
+		return no // the project is new, so it has no Leads yet
 	case capability == CapRepoCreate:
 		projects = p.teams.ProjectsOf(c.Principal)
 	case t.mode == modeAnywhere:

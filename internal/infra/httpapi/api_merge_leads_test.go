@@ -18,7 +18,13 @@ type fakeLeads struct {
 }
 
 func (f *fakeLeads) CurrentProjectLeads(context.Context) (domain.ProjectLeads, error) {
-	return domain.NewProjectLeads([]domain.Team{{Projects: f.projects}}), f.err
+	team := domain.Team{Projects: f.projects}
+	for _, p := range f.projects {
+		for _, id := range p.LeadAgentIDs {
+			team.Members = append(team.Members, domain.TeamMember{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: id}})
+		}
+	}
+	return domain.NewProjectLeads([]domain.Team{team}), f.err
 }
 
 // robot is an agent that may merge only as a Lead of the project of orbit.
@@ -84,6 +90,19 @@ func TestLeadMergeRoutes(t *testing.T) {
 		if resp := e.want(http.StatusForbidden, "robot", "PATCH", "/repos/orbit/upstream", `{"upstream_url":"`+url+`"}`); !strings.Contains(resp, "merge_policy_denied") {
 			t.Errorf("Lead changes the upstream to %q: %s", url, resp)
 		}
+	}
+
+	// The sync needs repo:admin or pr:merge. Not knowing about either isn't a no.
+	for _, capability := range []string{"repo:admin", "pr:merge"} {
+		e.want(http.StatusOK, "root", "PUT", "/policy", `{"combine": [{"repo": "self:lead", "principals": ["*"], "capabilities": ["`+capability+`"]},`+admins+`]}`)
+		hive.err = errors.New("down")
+		if resp := e.want(http.StatusServiceUnavailable, "robot", "POST", "/repos/orbit/sync", ""); !strings.Contains(resp, `"code":"unavailable"`) {
+			t.Errorf("sync with %s while Hive is down = %s", capability, resp)
+		}
+		hive.err = nil
+		leads("other", "robot")
+		e.want(http.StatusForbidden, "robot", "POST", "/repos/orbit/sync", "")
+		leads("robot", "")
 	}
 
 	// As a Lead, robot merges but gets no other right.

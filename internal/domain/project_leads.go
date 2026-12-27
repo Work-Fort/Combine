@@ -31,7 +31,8 @@ type ProjectLeads struct {
 }
 
 // NewProjectLeads returns the Leads in teams. A project that several teams list
-// has no owner, so it has no Leads either.
+// has no owner, so it has no Leads either. An agent that isn't in the team of the
+// project is no Lead, whatever Hive lists.
 func NewProjectLeads(teams []Team) ProjectLeads {
 	l := ProjectLeads{agents: map[string][]string{}}
 	owner := map[string]int{}
@@ -42,10 +43,19 @@ func NewProjectLeads(teams []Team) ProjectLeads {
 				continue
 			}
 			owner[p.ID] = i
-			l.agents[p.ID] = p.LeadAgentIDs
+			for _, id := range p.LeadAgentIDs {
+				if t.hasAgent(id) {
+					l.agents[p.ID] = append(l.agents[p.ID], id)
+				}
+			}
 		}
 	}
 	return l
+}
+
+func (t Team) hasAgent(id string) bool {
+	who := Principal{Kind: PrincipalAgent, ID: id}
+	return slices.ContainsFunc(t.Members, func(m TeamMember) bool { return m.Principal == who })
 }
 
 // Has reports whether who is a Lead of exactly the project with this ID. Only an

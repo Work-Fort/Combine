@@ -123,8 +123,8 @@ func (p *Policy) Audience(people *People, repo, teamID string) *RepoAudience {
 
 	for _, c := range audienceCapabilities {
 		for h := range p.hits(c, target{repo: repo}) {
-			if h.own {
-				continue // for the team alone, which is asked above
+			if h.own || h.lead {
+				continue // for the team alone, or its Leads, which is asked above
 			}
 			// A grant that stopped because the bundles are too old comes back with
 			// them, so it counts.

@@ -22,8 +22,15 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
+// leadTeam has the Leads of its projects as members.
 func leadTeam(slug string, projects ...*hivev1.DirectoryProject) *hivev1.DirectoryTeam {
-	return &hivev1.DirectoryTeam{Id: "id-" + slug, Slug: slug, Projects: projects}
+	team := &hivev1.DirectoryTeam{Id: "id-" + slug, Slug: slug, Projects: projects}
+	for _, p := range projects {
+		for _, id := range p.GetLeadAgentIds() {
+			team.Members = append(team.Members, &hivev1.DirectoryTeamMember{Kind: domain.PrincipalAgent, Principal: id, Username: id})
+		}
+	}
+	return team
 }
 
 func ledBy(id string, agents ...string) *hivev1.DirectoryProject {
@@ -118,6 +125,11 @@ func TestCurrentProjectLeads(t *testing.T) {
 	h.want("in two teams", "lead", "prj_1", notLead)
 	h.serve("e5", leadTeam("a", ledBy("prj_1", "lead"), ledBy("prj_1", "other")))
 	h.want("listed twice in a team", "lead", "prj_1", notLead)
+
+	outside := leadTeam("a", ledBy("prj_1", "lead"))
+	outside.Members = nil
+	h.serve("e5b", outside, leadTeam("b", ledBy("prj_2", "lead")))
+	h.want("listed, but only in another team", "lead", "prj_1", notLead)
 
 	// An older Hive.
 	h.etag, h.body = "e6", `{"etag":"e6","teams":[{"id":"t","slug":"a","members":[{"kind":"agent","principal":"lead","username":"lead","is_lead":true}],"projects":[{"id":"prj_1","name":"p"}]}]}`

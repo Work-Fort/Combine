@@ -125,6 +125,16 @@ func checkUpstreamURLChange(ctx context.Context, repo *domain.Repo) error {
 	return &domain.MergeCeilingError{Reason: "Only a person may change the upstream of this repository, because of its merge policy."}
 }
 
+// checkProjectChange refuses to link a repository to another project, or to none,
+// unless a person does it, if its ceiling limits who may merge. An agent could
+// otherwise choose a project that it leads, and then merge as its Lead.
+func checkProjectChange(ctx context.Context, repo *domain.Repo) error {
+	if repo.MergeCeiling == domain.MergeCeilingUnset || CallerIsPerson(ctx) {
+		return nil
+	}
+	return &domain.MergeCeilingError{Reason: "Only a person may change the project of this repository, because of its merge policy."}
+}
+
 // SetMergeCeiling sets who may merge into a repository, if its revision is still
 // expected. The caller checks the rights. It returns the repository as it is now.
 func (d *Backend) SetMergeCeiling(ctx context.Context, id int64, ceiling domain.MergeCeiling, expected int64) (*domain.Repo, error) {

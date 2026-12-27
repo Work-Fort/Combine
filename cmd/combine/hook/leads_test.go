@@ -21,7 +21,9 @@ import (
 type fakeLeads struct{ err error }
 
 func (f *fakeLeads) CurrentProjectLeads(context.Context) (domain.ProjectLeads, error) {
-	return domain.NewProjectLeads([]domain.Team{{Projects: []domain.TeamProject{
+	return domain.NewProjectLeads([]domain.Team{{Members: []domain.TeamMember{
+		{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "lead"}}, {Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: "sibling"}},
+	}, Projects: []domain.TeamProject{
 		{ID: "prj_1", LeadAgentIDs: []string{"lead"}}, {ID: "prj_2", LeadAgentIDs: []string{"sibling"}},
 	}}}), f.err
 }

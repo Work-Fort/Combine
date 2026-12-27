@@ -16,9 +16,10 @@ It is not the choice of merge *methods* (`allow_squash_merge` and so on), which 
 
 - **It is a ceiling and gives no rights.** The usual rights are checked as well, and nothing passes it: not `pr:merge`, not `repo:admin`, not a super admin, not `allow_trunk_push`.
 - **A person** is somebody signed in directly through OIDC, whom Hive doesn't list as an agent. API keys, SSH keys and client certificates don't prove who holds them, so they never count, even if a person created them. Fields of a request, such as `on_behalf_of`, never count either.
-- **A Lead** is an agent, proven by its certificate or by a key that it created, that Hive lists in `lead_agent_ids` of exactly the repository's project. The project must belong to one team. Without a project only a person counts. The right to merge gives no right to push: a Lead who may push to the main branch has `repo:write` on it from another rule.
+- **A Lead** is an agent, proven by its certificate or by a key that it created, that Hive lists in `lead_agent_ids` of exactly the repository's project. The project must belong to one team, and the agent must be in it. Without a project only a person counts. The right to merge gives no right to push: a Lead who may push to the main branch has `repo:write` on it from another rule.
 - **The main branch** is the default branch in Combine. With an upstream it is also the default branch there, `main`, `master` and everything in `upstream_public_branches`. If the upstream's default branch can't be read, every branch counts.
 - **The sync from the upstream isn't a merge** and goes on. It copies whatever the upstream has, so under every policy but *not set* only a person may set, replace or clear `upstream_url`. A Lead with `repo:admin` can't.
+- **The project decides who the Leads are**, so under every policy but *not set* only a person may link the repository to another project or to none. An agent could otherwise choose a project that it leads.
 
 ## Where it is enforced
 

@@ -22,6 +22,9 @@ func (f *fakeLeads) CurrentProjectLeads(context.Context) (domain.ProjectLeads, e
 	var team domain.Team
 	for id, agents := range f.projects {
 		team.Projects = append(team.Projects, domain.TeamProject{ID: id, LeadAgentIDs: agents})
+		for _, a := range agents {
+			team.Members = append(team.Members, domain.TeamMember{Principal: domain.Principal{Kind: domain.PrincipalAgent, ID: a}})
+		}
 	}
 	return domain.NewProjectLeads([]domain.Team{team}), f.err
 }
@@ -193,5 +196,47 @@ func TestForgePRMerge_LeadCeiling(t *testing.T) {
 	hive.err = nil
 	if err := merge("lead", "pr:merge"); err != nil {
 		t.Errorf("Lead: %v", err)
+	}
+}
+
+// Whoever chooses the project chooses the Leads.
+func TestSetProject_Ceiling(t *testing.T) {
+	f := newForceFixture(t)
+	setProject(t, f.be, forceRepo, "prj_1")
+	stale, err := f.store.GetRepoByName(t.Context(), forceRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(ctx context.Context, project string, refused bool) {
+		t.Helper()
+		before, err := f.store.GetRepoByName(t.Context(), forceRepo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The copy of the caller doesn't have the ceiling.
+		err = f.be.SetProject(ctx, stale, project)
+		want := project
+		if refused {
+			want = before.ProjectID
+		}
+		var ceiling *domain.MergeCeilingError
+		if errors.As(err, &ceiling) != refused || !refused && err != nil {
+			t.Errorf("ceiling %d, link to %q: %v", before.MergeCeiling, project, err)
+		}
+		if after, err := f.store.GetRepoByName(t.Context(), forceRepo); err != nil || after.ProjectID != want {
+			t.Errorf("ceiling %d, project = %+v, %v, want %q", before.MergeCeiling, after, err, want)
+		}
+	}
+	lead, person := asProven(t.Context(), "lead"), asPerson(t.Context())
+	link(lead, "prj_2", false)
+	for _, c := range []domain.MergeCeiling{domain.MergeCeilingLead, domain.MergeCeilingHuman, domain.MergeCeilingUpstream} {
+		setCeiling(t, f.be, forceRepo, c)
+		link(person, "prj_1", false)
+		link(lead, "prj_2", true)
+		link(lead, "", true)
+		link(t.Context(), "prj_2", true)
+		link(lead, "prj_1", false) // no change
+		link(person, "", false)
+		link(lead, "prj_2", true)
 	}
 }
