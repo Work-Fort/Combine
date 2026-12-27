@@ -59,8 +59,8 @@ The order of the checks is: rights, `UPSTREAM_ONLY`, revision of the merge polic
 
 **The review:**
 
-- All routes, `workflow-actions/merge` included, need a recorded approval of exactly this commit by somebody other than the author of the pull request. `expected_head_sha` only names the commit and proves no review, and Flow doesn't yet guarantee one either. So the review must be in Combine or on the forge before Flow asks for the merge.
-- A review in Combine keeps the commit of the source branch at that moment (`pull_request_reviews.head_sha`). For a pull request on the forge, a review there counts from an owner, member or collaborator, and so does one on the pull request in Combine between the same branches.
+- All routes, `workflow-actions/merge` included, need a recorded approval of exactly this commit by somebody other than the author of the pull request. `expected_head_sha` only names the commit and proves no review, and Flow doesn't yet guarantee one either. So the review must be recorded before Flow asks for the merge: on the forge for a pull request there, in Combine for one that is merged here.
+- A review in Combine keeps the commit of the source branch at that moment (`pull_request_reviews.head_sha`). For a pull request on the forge, only its own reviews there count, from an owner, member or collaborator. A review of a pull request in Combine never counts for it, not even between the same branches at the same commit. If the reviews can't be read, nothing merges.
 - The latest review of each person counts. If one asks for changes to this commit, nothing merges, on any of these routes.
 - Reviews from before this version have no commit and don't count. Review again.
 

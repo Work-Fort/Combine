@@ -263,7 +263,7 @@ func (d *Backend) MergeByGrant(ctx context.Context, a *grants.Access, repo *doma
 	}
 	if lead {
 		// That whoever acts names this commit doesn't prove that somebody reviewed it.
-		verdicts, err := d.upstreamVerdicts(ctx, prs, repo, a.Repo.Ref, pr)
+		verdicts, err := upstreamVerdicts(ctx, prs, a.Repo.Ref, pr.Number)
 		if err != nil {
 			return nil, err
 		}

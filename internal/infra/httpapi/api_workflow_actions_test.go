@@ -894,6 +894,7 @@ func (e *workflowEnv) reviewHere(by string, approved bool, commit string) {
 
 // expected_head_sha is no review. With "Lead approves", a merge needs a recorded approval
 // of exactly this commit by somebody other than the author, here and on the forge.
+// For a pull request on the forge, only its own reviews count.
 func TestWorkflowMergeNeedsReview(t *testing.T) {
 	for _, onForge := range []bool{false, true} {
 		name, author := "here", "agent-1"
@@ -925,6 +926,10 @@ func TestWorkflowMergeNeedsReview(t *testing.T) {
 				e.wantNotMerged()
 			}
 			refused("nobody reviewed it")
+			if onForge {
+				e.reviewHere("reviewer", true, e.head)
+				refused("only the pull request in Combine has a review")
+			}
 			review(author, true, e.head)
 			refused("the author approved it")
 			review("reviewer", true, e.first)

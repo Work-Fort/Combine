@@ -1205,6 +1205,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 
 With `MERGE_POLICY_LEAD_APPROVES`, a merge into the main branch also needs an approval of
 exactly this commit by somebody other than the author, and passed checks on the forge.
+For a pull request on the forge, only its own reviews there count, not those in Combine.
 This holds for `workflow-actions/merge` too: its `expected_head_sha` is no review. If
 Combine can't read which checks the forge requires, it refuses the merge. Reviews from
 before this rule don't count, so review again. See

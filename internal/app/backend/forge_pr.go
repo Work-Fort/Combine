@@ -403,7 +403,7 @@ func (d *Backend) MergeForgePullRequest(ctx context.Context, name string, number
 	if _, needed, err := d.leadApproves(ctx, repo.Name, pr.TargetBranch, d.forgeDefaultBranch(fctx, ref)); err != nil {
 		return nil, err
 	} else if needed {
-		verdicts, err := d.upstreamVerdicts(fctx, prs, repo, ref, pr)
+		verdicts, err := upstreamVerdicts(fctx, prs, ref, number)
 		if err != nil {
 			return nil, err
 		}

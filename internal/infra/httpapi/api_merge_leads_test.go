@@ -117,6 +117,18 @@ func TestLeadMergeRoutes(t *testing.T) {
 		e.wantNothingMerged(main)
 	}
 	upstream("nobody reviewed it", "review")
+	on := e.forge.PR(orbitUpstream, 42)
+	if on.HeadRepo != "acme/orbit" {
+		t.Fatalf("pull request 42 is from %q", on.HeadRepo)
+	}
+	here := &domain.PullRequest{RepoID: e.repo.ID, AuthorID: "robot", Title: "t", SourceBranch: on.SourceBranch, TargetBranch: on.TargetBranch, Status: domain.PullRequestStatusOpen}
+	if err := e.st.CreatePullRequest(t.Context(), here); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.CreateReview(t.Context(), &domain.PullRequestReview{PRID: here.ID, AuthorID: "sub-adm", State: domain.ReviewStateApproved, HeadSHA: vectorSHA}); err != nil {
+		t.Fatal(err)
+	}
+	upstream("only a pull request here with the same branches and commit has a review", "review")
 	e.forge.PutPRReview(orbitUpstream, 42, domain.ForgePRReview{Author: "reviewer", State: domain.ForgePRReviewApproved, HeadSHA: vectorSHA, Trusted: true})
 	upstream("a required check is missing", "ci/test")
 	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckFailure}})

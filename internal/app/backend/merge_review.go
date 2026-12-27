@@ -64,9 +64,10 @@ func (d *Backend) localVerdicts(ctx context.Context, pr *domain.PullRequest) ([]
 }
 
 // upstreamVerdicts returns the reviews of a pull request on the forge by people who may
-// write there, and those of the pull requests here between the same branches.
-func (d *Backend) upstreamVerdicts(ctx context.Context, prs domain.ForgePRs, repo *domain.Repo, ref domain.ForgeRepoRef, pr *domain.ForgePR) ([]domain.ReviewVerdict, error) {
-	reviews, err := prs.ListPullRequestReviews(ctx, ref, pr.Number)
+// write there. A review of a pull request here never counts for one on the forge, even
+// between the same branches at the same commit.
+func upstreamVerdicts(ctx context.Context, prs domain.ForgePRs, ref domain.ForgeRepoRef, number int) ([]domain.ReviewVerdict, error) {
+	reviews, err := prs.ListPullRequestReviews(ctx, ref, number)
 	if err != nil {
 		return nil, err
 	}
@@ -75,30 +76,6 @@ func (d *Backend) upstreamVerdicts(ctx context.Context, prs domain.ForgePRs, rep
 		approved := r.State == domain.ForgePRReviewApproved
 		if r.Trusted && (approved || r.State == domain.ForgePRReviewChangesRequested) {
 			out = append(out, domain.ReviewVerdict{By: r.Author, Approved: approved, HeadSHA: r.HeadSHA})
-		}
-	}
-	if !sameRepoPR(pr, ref) {
-		return out, nil
-	}
-	local, err := d.store.ListPullRequests(ctx, repo.ID, domain.PullRequestListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	for _, lp := range local {
-		if lp.SourceBranch != pr.SourceBranch || lp.TargetBranch != pr.TargetBranch {
-			continue
-		}
-		verdicts, err := d.localVerdicts(ctx, lp)
-		if err != nil {
-			return nil, err
-		}
-		for _, v := range verdicts {
-			if v.Approved && v.By == lp.AuthorID {
-				continue
-			}
-			// IDs here and names there are different things.
-			v.By = "combine:" + v.By
-			out = append(out, v)
 		}
 	}
 	return out, nil
