@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,18 +11,10 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
-const (
-	githubHost = "github.com"
+const maxReleaseWorkflowLen = 200
 
-	maxReleaseWorkflowLen = 200
-)
-
-var (
-	// ErrInvalidSetting indicates a rejected server setting value.
-	ErrInvalidSetting = domain.ErrInvalidSetting
-
-	githubNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-)
+// ErrInvalidSetting indicates a rejected server setting value.
+var ErrInvalidSetting = domain.ErrInvalidSetting
 
 // UpstreamEventSettings are the server-wide settings of the event poller.
 type UpstreamEventSettings struct {
@@ -95,42 +85,12 @@ func (d *Backend) UpstreamPollStates(ctx context.Context, repo *domain.Repo) ([]
 	return d.store.ListUpstreamPollStates(ctx, repo.ID)
 }
 
-// githubRepo extracts "owner/name" from a github.com upstream URL.
-func githubRepo(rawURL string) (owner, name string, ok bool) {
-	rawURL = strings.TrimSpace(rawURL)
-	var host, path string
-	if !strings.Contains(rawURL, "://") {
-		userHost, p, found := strings.Cut(rawURL, ":")
-		if !found {
-			return "", "", false
-		}
-		host, path = userHost[strings.LastIndex(userHost, "@")+1:], p
-	} else {
-		u, err := url.Parse(rawURL)
-		if err != nil || u.Scheme == "https" && u.Port() != "" && u.Port() != "443" {
-			return "", "", false
-		}
-		host, path = u.Hostname(), u.Path
-	}
-	if !strings.EqualFold(host, githubHost) {
-		return "", "", false
-	}
-	owner, name, found := strings.Cut(strings.Trim(path, "/"), "/")
-	name = strings.TrimSuffix(name, ".git")
-	for _, s := range []string{owner, name} {
-		if !githubNameRe.MatchString(s) || s == "." || s == ".." {
-			return "", "", false
-		}
-	}
-	return owner, name, found
-}
-
-// sameGitHubRepo reports whether two upstream URLs name the same repository,
+// sameForgeRepo reports whether two upstream URLs name the same repository,
 // so that their events belong in one feed.
-func sameGitHubRepo(a, b string) bool {
-	ao, an, aok := githubRepo(a)
-	bo, bn, bok := githubRepo(b)
-	return aok == bok && strings.EqualFold(ao, bo) && strings.EqualFold(an, bn)
+func sameForgeRepo(a, b string) bool {
+	ar, aok := domain.ForgeRepoFromURL(a)
+	br, bok := domain.ForgeRepoFromURL(b)
+	return aok == bok && ar.Host == br.Host && strings.EqualFold(ar.Owner, br.Owner) && strings.EqualFold(ar.Name, br.Name)
 }
 
 // validateUpstreamEvents checks a repo's event settings as they would be saved.
@@ -142,7 +102,7 @@ func validateUpstreamEvents(repo *domain.Repo) error {
 	if !repo.UpstreamEvents {
 		return nil
 	}
-	if _, _, ok := githubRepo(repo.UpstreamURL); !ok {
+	if _, ok := domain.ForgeRepoFromURL(repo.UpstreamURL); !ok {
 		return fmt.Errorf("%w: upstream_events needs an upstream_url of the form https://github.com/OWNER/REPO", ErrUpstreamValidation)
 	}
 	return nil

@@ -158,7 +158,7 @@ func newNetworkEnv(t *testing.T, apiURL string) *networkEnv {
 	be := New(t.Context(), st, BackendConfig{
 		RepoDir: filepath.Join(dir, "repos"), DataDir: dir, GitRefFormat: git.RefFormatFiles, LocalMode: true,
 		UpstreamAllowedHosts: []string{"github.com", "example.com", "private.example", "10.9.9.9", "localhost"},
-		UpstreamGitHubAPIURL: apiURL,
+		ForgeAdapters:        githubAdapter(apiURL),
 	}, log.NewWithOptions(&logs, log.Options{Level: log.DebugLevel}))
 	return &networkEnv{t: t, be: be, logs: &logs}
 }
@@ -445,13 +445,17 @@ func TestPollerThroughProxy(t *testing.T) {
 	newClient := func(apiURL string) (*networkEnv, func() error) {
 		t.Helper()
 		e := newNetworkEnv(t, apiURL)
-		p, err := e.be.NewUpstreamPoller()
+		if _, err := e.be.NewUpstreamPoller(); err != nil {
+			t.Fatal(err)
+		}
+		// The connections the poller's adapter gets.
+		client, err := github.New(github.Config{BaseURL: apiURL, Transport: e.be.forgeEnv().NewTransport()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return e, func() error {
 			var out map[string]string
-			_, err := p.client.Get(t.Context(), github.Request{Path: "/x"}, &out)
+			_, err := client.Get(t.Context(), github.Request{Path: "/x"}, &out)
 			if err == nil && out["ok"] != "yes" {
 				t.Errorf("response = %v", out)
 			}

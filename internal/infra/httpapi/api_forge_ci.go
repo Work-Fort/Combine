@@ -18,7 +18,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/github"
 )
 
 // registerForgeCIRoutes registers the CI routes of a repository's upstream
@@ -48,7 +47,7 @@ func forgeFailure(r *http.Request, generic string, err error) string {
 // are 424 Failed Dependency and name the permission; a repository without a
 // GitHub upstream is 400.
 func writeForgeCIError(w http.ResponseWriter, r *http.Request, err error) {
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	var rerunLimit *backend.ForgeRerunLimitError
 	status := http.StatusBadGateway
 	switch {

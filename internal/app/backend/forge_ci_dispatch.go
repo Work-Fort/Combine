@@ -62,7 +62,7 @@ func (d *Backend) DispatchForgeWorkflow(ctx context.Context, name string, req Fo
 	if err != nil {
 		return nil, err
 	}
-	ci, err := d.forgeCI()
+	ci, err := d.forgeCI(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +72,7 @@ func (d *Backend) DispatchForgeWorkflow(ctx context.Context, name string, req Fo
 	gitRef := strings.TrimSpace(req.Ref)
 	isBranch := gitRef == ""
 	if gitRef == "" {
-		f, err := d.forge()
+		f, err := d.forge(ref)
 		if err != nil {
 			return nil, err
 		}

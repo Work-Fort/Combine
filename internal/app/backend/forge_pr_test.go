@@ -16,7 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
-var prRef = domain.ForgeRepoRef{Host: githubHost, Owner: "acme", Name: "app"}
+var prRef = domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}
 
 type prEnv struct {
 	be    *Backend

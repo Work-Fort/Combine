@@ -38,9 +38,10 @@ type BackendConfig struct {
 	// ServiceURLs are Combine's own and those of the services it uses, which
 	// the network settings never send through a proxy.
 	ServiceURLs []string
-	// UpstreamGitHubAPIURL overrides https://api.github.com, e.g. in tests.
-	UpstreamGitHubAPIURL string
-	// Forge replaces the GitHub forge adapter, e.g. with a fake in tests.
+	// ForgeAdapters are the forges Combine can talk to, by provider, e.g.
+	// domain.ForgeProviderGitHub. Repositories of any other are refused.
+	ForgeAdapters map[string]domain.ForgeAdapter
+	// Forge replaces the forge of every provider, e.g. with a fake in tests.
 	Forge domain.Forge
 }
 

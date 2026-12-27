@@ -96,8 +96,8 @@ func (e *ForgeRerunLimitError) Error() string {
 func (e *ForgeRerunLimitError) Is(target error) bool { return target == domain.ErrForgeCIRerunLimit }
 
 // forgeCI returns the CI part of the forge adapter.
-func (d *Backend) forgeCI() (domain.ForgeCI, error) {
-	f, err := d.forge()
+func (d *Backend) forgeCI(ref domain.ForgeRepoRef) (domain.ForgeCI, error) {
+	f, err := d.forge(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (d *Backend) ForgeChecks(ctx context.Context, name, sha string, pr int) (*F
 	if err != nil {
 		return nil, err
 	}
-	ci, err := d.forgeCI()
+	ci, err := d.forgeCI(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (d *Backend) ForgeJobLog(ctx context.Context, name string, jobID int64, ful
 	if err != nil {
 		return nil, err
 	}
-	ci, err := d.forgeCI()
+	ci, err := d.forgeCI(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func (d *Backend) RerunForgeFailedJobs(ctx context.Context, name string, runID i
 	if err != nil {
 		return nil, err
 	}
-	ci, err := d.forgeCI()
+	ci, err := d.forgeCI(ref)
 	if err != nil {
 		return nil, err
 	}

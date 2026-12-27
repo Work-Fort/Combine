@@ -97,7 +97,7 @@ func (d *Backend) CreateUpstreamRepository(ctx context.Context, name string, ide
 	if err != nil {
 		return nil, nil, err
 	}
-	canonicalURL := "https://" + githubHost + "/" + owner + "/" + upstreamName + ".git"
+	canonicalURL := "https://" + domain.ForgeHostGitHub + "/" + owner + "/" + upstreamName + ".git"
 	cloneURL := canonicalURL
 	if d.githubWebURL != "" {
 		cloneURL = strings.TrimRight(d.githubWebURL, "/") + "/" + owner + "/" + upstreamName + ".git"
@@ -139,14 +139,14 @@ func (d *Backend) CreateUpstreamRepository(ctx context.Context, name string, ide
 		return nil, nil, err
 	}
 
-	forge, err := d.forge()
+	ref := domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: owner, Name: upstreamName}
+	forge, err := d.forge(ref)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !forge.Capabilities().CreateRepo {
 		return nil, nil, domain.Unsupported(forge.Kind(), "creating repositories")
 	}
-	ref := domain.ForgeRepoRef{Host: githubHost, Owner: owner, Name: upstreamName}
 	if _, err := forge.CreateRepo(ctx, domain.ForgeCreateRepoRequest{
 		Ref: ref, Description: req.Description, Private: req.Private, AutoInit: false,
 	}); err != nil {

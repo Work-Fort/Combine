@@ -18,7 +18,7 @@ import (
 )
 
 // ForgeKind is the kind the GitHub adapter reports.
-const ForgeKind = "github"
+const ForgeKind = domain.ForgeProviderGitHub
 
 const (
 	forgePerPage   = 100

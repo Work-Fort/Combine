@@ -17,7 +17,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
@@ -47,7 +46,7 @@ func authorizeForgeAdmin(ctx context.Context, repo string) bool {
 }
 
 func writeForgeError(w http.ResponseWriter, r *http.Request, err error) {
-	var limited *github.RateLimitError
+	var limited *domain.ForgeRateLimitError
 	status := http.StatusBadGateway
 	switch {
 	case errors.Is(err, domain.ErrRepoNotFound):

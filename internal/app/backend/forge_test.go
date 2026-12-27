@@ -25,7 +25,7 @@ func TestForgeDriftSweep(t *testing.T) {
 	defer st.Close() //nolint:errcheck
 
 	f := fake.New()
-	f.Put(domain.ForgeRepoRef{Host: githubHost, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
+	f.Put(domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{RepoDir: filepath.Join(dp, "repos"), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
 
@@ -79,7 +79,7 @@ func TestSetForgeDesiredSuperAdminOnly(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		ctx := t.Context()
 		f := fake.New()
-		f.Put(domain.ForgeRepoRef{Host: githubHost, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
+		f.Put(domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
 		dp := t.TempDir()
 		be := New(ctx, st, BackendConfig{RepoDir: filepath.Join(dp, "repos"), DataDir: dp, Forge: f, UpstreamAllowPrivate: true}, log.Default())
 		repo := "sa/app-" + uuid.NewString()[:8]

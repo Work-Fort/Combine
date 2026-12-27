@@ -64,6 +64,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 		UpstreamCACert:       cfg.Upstream.CACert,
 		LocalMode:            cfg.LocalMode,
 		ServiceURLs:          cfg.ServiceURLs(),
+		ForgeAdapters:        forgeAdapters(""),
 	}
 	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
 	ctx = backend.WithContext(ctx, be)

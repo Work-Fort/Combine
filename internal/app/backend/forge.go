@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +17,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -30,10 +31,10 @@ var forgeDriftGauge = promauto.NewGaugeVec(prometheus.GaugeOpts{
 	Help:      "Forge settings of a repository that differ from its desired settings, as of the last drift report",
 }, []string{"repo"})
 
-// forgeState holds the forge adapter and the last drift reports.
+// forgeState holds the forges in use, by provider, and the last drift reports.
 type forgeState struct {
 	mu      sync.Mutex
-	forge   domain.Forge
+	forges  map[string]domain.Forge
 	reports map[string]*ForgeDriftReport
 }
 
@@ -67,53 +68,88 @@ type ForgeDiffResult struct {
 	*domain.ForgeDiff
 }
 
-// forge returns the forge adapter, creating the GitHub one on first use.
-func (d *Backend) forge() (domain.Forge, error) {
-	d.forgeState.mu.Lock()
-	defer d.forgeState.mu.Unlock()
-	if d.forgeState.forge != nil {
-		return d.forgeState.forge, nil
+// forgeAdapter returns the adapter for the repository's provider.
+func (d *Backend) forgeAdapter(ref domain.ForgeRepoRef) (domain.ForgeAdapter, error) {
+	a := d.cfg.ForgeAdapters[ref.Provider()]
+	if a == nil {
+		return nil, fmt.Errorf("%w: no forge adapter for %s", ErrUpstreamValidation, ref.Host)
 	}
+	return a, nil
+}
+
+// forge returns the forge of a repository, creating it on first use.
+func (d *Backend) forge(ref domain.ForgeRepoRef) (domain.Forge, error) {
 	if d.cfg.Forge != nil {
-		d.forgeState.forge = d.cfg.Forge
-		return d.forgeState.forge, nil
+		return d.cfg.Forge, nil
 	}
-	cfg := github.Config{BaseURL: d.cfg.UpstreamGitHubAPIURL, RetryReads: true}
-	if cfg.BaseURL == "" {
-		cfg.BaseURL = github.DefaultBaseURL
-	}
-	if err := d.checkGitHubAPIHost(cfg.BaseURL); err != nil {
-		return nil, err
-	}
-	cfg.Transport = &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
-	// Job logs come from other hosts; a transport of their own keeps the
-	// API host's connections alive.
-	cfg.DownloadTransport = &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
-	client, err := github.New(cfg)
+	adapter, err := d.forgeAdapter(ref)
 	if err != nil {
 		return nil, err
 	}
-	apiURL := cfg.BaseURL
-	d.forgeState.forge = github.NewForge(client, func(ctx context.Context, repo domain.ForgeRepoRef) (string, error) {
-		// Canonical form, so ssh upstream URLs find their owner's token too.
-		canonical := "https://" + githubHost + "/" + repo.Owner + "/" + repo.Name
-		net, err := d.network.Snapshot(ctx)
-		if err != nil {
-			d.logger.Error("network settings unavailable", "repo", repo.String(), "err", err)
-			return "", errors.New("network settings are not readable")
-		}
-		if _, _, err := ValidateUpstreamURL(ctx, canonical, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(apiURL)); err != nil {
-			return "", err
-		}
-		token, err := d.readUpstreamToken(ctx, canonical)
-		if err != nil {
-			// The cause names a file path, which belongs in the log only.
-			d.logger.Debug("upstream token unavailable", "repo", repo.String(), "err", err)
-			return "", domain.ErrForgeTokenUnavailable
-		}
-		return token, nil
-	})
-	return d.forgeState.forge, nil
+	d.forgeState.mu.Lock()
+	defer d.forgeState.mu.Unlock()
+	if f := d.forgeState.forges[ref.Provider()]; f != nil {
+		return f, nil
+	}
+	f, err := adapter.NewForge(d.forgeEnv())
+	if err != nil {
+		return nil, err
+	}
+	if d.forgeState.forges == nil {
+		d.forgeState.forges = make(map[string]domain.Forge)
+	}
+	d.forgeState.forges[ref.Provider()] = f
+	return f, nil
+}
+
+// forgeEnv is what forge adapters get from the backend.
+func (d *Backend) forgeEnv() domain.ForgeEnv {
+	return domain.ForgeEnv{
+		NewTransport: func() http.RoundTripper {
+			return &apiTransport{network: d.network, allowPrivate: d.cfg.UpstreamAllowPrivate}
+		},
+		CheckAPI: d.checkForgeAPI,
+		Token:    d.forgeToken,
+	}
+}
+
+// checkForgeAPI ensures tokens only go to an allowlisted host. A forge's own
+// API host is implied by its web host; any other must be listed itself.
+func (d *Backend) checkForgeAPI(api domain.ForgeAPI) error {
+	u, err := url.Parse(api.URL)
+	if err != nil {
+		return fmt.Errorf("%w: invalid %s API URL", ErrUpstreamValidation, api.Forge)
+	}
+	host := strings.ToLower(u.Hostname())
+	if hostInList(host, d.cfg.UpstreamAllowedHosts) {
+		return nil
+	}
+	if host == api.Host && (len(d.cfg.UpstreamAllowedHosts) == 0 || hostInList(api.WebHost, d.cfg.UpstreamAllowedHosts)) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s API host %q is not in allowed_hosts", ErrUpstreamValidation, api.Forge, host)
+}
+
+// forgeToken returns the upstream token for a forge repository's owner.
+func (d *Backend) forgeToken(ctx context.Context, repo domain.ForgeRepoRef, apiURL string) (string, error) {
+	// Canonical form, so ssh upstream URLs find their owner's token too.
+	canonical := "https://" + repo.String()
+	net, err := d.network.Snapshot(ctx)
+	if err != nil {
+		// The cause may name a file path, which belongs in the log only.
+		d.logger.Error("network settings unavailable", "repo", repo.String(), "err", err)
+		return "", errors.New("network settings are not readable")
+	}
+	if _, _, err := ValidateUpstreamURL(ctx, canonical, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(apiURL)); err != nil {
+		return "", err
+	}
+	token, err := d.readUpstreamToken(ctx, canonical)
+	if err != nil {
+		// The cause names a file path, which belongs in the log only.
+		d.logger.Debug("upstream token unavailable", "repo", repo.String(), "err", err)
+		return "", domain.ErrForgeTokenUnavailable
+	}
+	return token, nil
 }
 
 // forgeRepo returns a repository and the forge repository of its upstream.
@@ -125,11 +161,11 @@ func (d *Backend) forgeRepo(ctx context.Context, name string) (*domain.Repo, dom
 	if err != nil {
 		return nil, domain.ForgeRepoRef{}, err
 	}
-	owner, repoName, ok := githubRepo(repo.UpstreamURL)
+	ref, ok := domain.ForgeRepoFromURL(repo.UpstreamURL)
 	if !ok {
 		return repo, domain.ForgeRepoRef{}, fmt.Errorf("%w: repository %q has no GitHub upstream_url", ErrUpstreamValidation, repo.Name)
 	}
-	return repo, domain.ForgeRepoRef{Host: githubHost, Owner: owner, Name: repoName}, nil
+	return repo, ref, nil
 }
 
 // ForgeLive reads a repository's settings from its upstream forge. Branch
@@ -143,7 +179,7 @@ func (d *Backend) ForgeLive(ctx context.Context, name string) (*domain.ForgeStat
 }
 
 func (d *Backend) readForge(ctx context.Context, ref domain.ForgeRepoRef) (*domain.ForgeState, error) {
-	f, err := d.forge()
+	f, err := d.forge(ref)
 	if err != nil {
 		return nil, err
 	}

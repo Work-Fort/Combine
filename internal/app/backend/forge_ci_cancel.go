@@ -33,7 +33,7 @@ func (d *Backend) CancelForgeRun(ctx context.Context, name string, runID int64, 
 	if err != nil {
 		return nil, err
 	}
-	ci, err := d.forgeCI()
+	ci, err := d.forgeCI(ref)
 	if err != nil {
 		return nil, err
 	}

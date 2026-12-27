@@ -453,7 +453,7 @@ func TestUpstreamPoller_ReconcilesMergedPullRequests(t *testing.T) {
 	poll := func(e *pollEnv, x *reconcileEnv, fn func(), want ...string) {
 		t.Helper()
 		e.g.update(fn)
-		if _, err := e.poller.PollRepo(x.ctx, e.repo(), 30); err != nil {
+		if err := e.poller.PollRepo(x.ctx, e.repo(), 30); err != nil {
 			t.Fatalf("poll: %v", err)
 		}
 		e.want(e.unread(), want...)
@@ -517,10 +517,10 @@ func TestUpstreamPoller_BackfillDoesNotReconcile(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	e := newPollEnv(t, st)
 	now := time.Now()
-	pr := &ghPull{Number: 7, MergedAt: &now, Head: ghRef{Ref: "feat", SHA: "abc", Repo: &ghRepo{FullName: fakeRepo}}, Base: ghRef{Ref: "master"}}
+	pr := &domain.ForgeEventPR{Number: 7, MergedAt: &now, SourceBranch: "feat", HeadSHA: "abc", HeadRepo: fakeRepo, TargetBranch: "master"}
 	for _, first := range []bool{true, false} {
-		rp := &repoPoll{p: e.poller, repo: e.repo(), path: "/repos/" + fakeRepo, full: fakeRepo, token: fakeToken, first: first}
-		if err := rp.pullClosed(t.Context(), pr, "7", func(string, int64, string, string, string) {}); err != nil {
+		rp := &repoPoll{p: e.poller, repo: e.repo(), source: domain.ForgeProviderGitHub, full: fakeRepo, forge: e.reader(), first: first}
+		if err := rp.pullClosed(t.Context(), pr, func(string, int64, string, string, string) {}); err != nil {
 			t.Fatal(err)
 		}
 		if want := !first; (len(rp.merged) == 1) != want {

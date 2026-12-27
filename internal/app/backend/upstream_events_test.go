@@ -28,6 +28,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
+	"github.com/Work-Fort/Combine/internal/infra/github"
 )
 
 type obj = map[string]any
@@ -295,7 +296,7 @@ func newPollEnv(t *testing.T, st domain.Store) *pollEnv {
 		RepoDir: filepath.Join(dir, "repos"), DataDir: dir,
 		Settings:             tokenFileSettings(t, st, dir, "work-fort="+token),
 		UpstreamAllowedHosts: []string{"github.com", "127.0.0.1"},
-		UpstreamAllowPrivate: true, UpstreamCACert: ca, UpstreamGitHubAPIURL: g.srv.URL,
+		UpstreamAllowPrivate: true, UpstreamCACert: ca, ForgeAdapters: githubAdapter(g.srv.URL),
 	}, log.New(io.Discard))
 	e := &pollEnv{t: t, g: g, be: be}
 	e.restart()
@@ -312,6 +313,25 @@ func (e *pollEnv) restart() {
 	}
 	p.now = e.g.clock
 	e.poller = p
+}
+
+// githubAdapter is the GitHub adapter with its API at apiURL.
+func githubAdapter(apiURL string) map[string]domain.ForgeAdapter {
+	return map[string]domain.ForgeAdapter{domain.ForgeProviderGitHub: github.Adapter{APIURL: apiURL}}
+}
+
+// reader reads the fake repository like the poller does.
+func (e *pollEnv) reader() domain.ForgeEventReader {
+	e.t.Helper()
+	ref, ok := domain.ForgeRepoFromURL("https://github.com/" + fakeRepo)
+	if !ok {
+		e.t.Fatal("not a forge repository")
+	}
+	r, err := e.poller.events[domain.ForgeProviderGitHub].Open(e.t.Context(), ref)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
 }
 
 func (e *pollEnv) createRepo() {
@@ -336,8 +356,7 @@ func (e *pollEnv) repo() *domain.Repo {
 }
 
 func (e *pollEnv) pollErr() error {
-	_, err := e.poller.PollRepo(e.t.Context(), e.repo(), 30)
-	return err
+	return e.poller.PollRepo(e.t.Context(), e.repo(), 30)
 }
 
 // poll polls once and returns the new events.
@@ -1274,7 +1293,7 @@ func TestUpstreamEvents_RateLimits(t *testing.T) {
 		}
 		for _, tc := range []struct{ remaining, slowdown int }{{4000, 1}, {2000, 2}, {1000, 4}, {400, 10}} {
 			e.step(func() { budget(tc.remaining) })
-			if got := e.poller.client.Slowdown(fakeToken); got != tc.slowdown {
+			if got := e.reader().Slowdown(); got != tc.slowdown {
 				t.Errorf("remaining %d: slowdown %d, want %d", tc.remaining, got, tc.slowdown)
 			}
 		}
@@ -1339,7 +1358,7 @@ func TestUpstreamEvents_TokenStaysOnAllowedHost(t *testing.T) {
 		"http://127.0.0.1:1":      {"127.0.0.1"},
 	} {
 		cfg := e.be.cfg
-		cfg.UpstreamGitHubAPIURL, cfg.UpstreamAllowedHosts = url, allowed
+		cfg.ForgeAdapters, cfg.UpstreamAllowedHosts = githubAdapter(url), allowed
 		_, err := New(t.Context(), st, cfg, log.New(io.Discard)).NewUpstreamPoller()
 		if (err == nil) != (len(allowed) == 0) {
 			t.Errorf("API %s with allowed hosts %v: err = %v", url, allowed, err)
@@ -1383,7 +1402,7 @@ func TestUpstreamEvents_SettingsAndOptIn(t *testing.T) {
 			t.Fatalf("new repo = %+v, %v", plain, err)
 		}
 		e.g.update(nil)
-		if _, err := e.poller.PollRepo(ctx, plain, 30); err != nil || len(e.g.requests) != 0 {
+		if err := e.poller.PollRepo(ctx, plain, 30); err != nil || len(e.g.requests) != 0 {
 			t.Errorf("polled a repo that did not opt in: %v, %v", e.g.requests, err)
 		}
 
@@ -1517,13 +1536,13 @@ func TestGitHubRepoFromURL(t *testing.T) {
 		"https://github.com:8443/a/b":              "",
 		"":                                         "",
 	} {
-		owner, name, ok := githubRepo(url)
+		ref, ok := domain.ForgeRepoFromURL(url)
 		got := ""
 		if ok {
-			got = owner + "/" + name
+			got = ref.Owner + "/" + ref.Name
 		}
 		if got != want {
-			t.Errorf("githubRepo(%q) = %q, want %q", url, got, want)
+			t.Errorf("ForgeRepoFromURL(%q) = %q, want %q", url, got, want)
 		}
 	}
 }
@@ -1562,4 +1581,26 @@ func TestUpstreamEvents_PullRequestTargetBranch(t *testing.T) {
 			p["state"], p["closed_at"], p["merged_at"] = "closed", e.g.ts(0), e.g.ts(0)
 		}, "pull_request.opened #8", "pull_request.merged #8"), "master")
 	})
+}
+
+// A repository whose provider has no adapter is refused, not polled or read
+// through another one.
+func TestUnknownForgeProviderRefused(t *testing.T) {
+	st, err := infra.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	e := newPollEnv(t, st)
+	e.be.cfg.ForgeAdapters = map[string]domain.ForgeAdapter{"other": github.Adapter{APIURL: e.g.srv.URL}}
+	e.restart()
+	if err := e.pollErr(); !errors.Is(err, ErrUpstreamValidation) {
+		t.Errorf("poll = %v, want ErrUpstreamValidation", err)
+	}
+	if _, err := e.be.ForgeLive(t.Context(), "combine"); !errors.Is(err, ErrUpstreamValidation) {
+		t.Errorf("forge = %v, want ErrUpstreamValidation", err)
+	}
+	if len(e.g.requests) != 0 {
+		t.Errorf("requests = %v, want none", e.g.requests)
+	}
 }

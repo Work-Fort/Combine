@@ -219,9 +219,9 @@ func TestForgeErrors(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit"}`))
 		return true
 	}
-	var limited *RateLimitError
+	var limited *domain.ForgeRateLimitError
 	if _, err := f.ListBranchRules(t.Context(), appRef); !errors.As(err, &limited) {
-		t.Errorf("rate limit = %v, want RateLimitError", err)
+		t.Errorf("rate limit = %v, want ForgeRateLimitError", err)
 	}
 
 	for _, fn := range []func() error{
