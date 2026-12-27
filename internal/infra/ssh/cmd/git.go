@@ -21,7 +21,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sshutils"
@@ -301,7 +300,7 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		"COMBINE_PUBLIC_KEY=" + ak,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 	}
-	envs = append(envs, hooks.CallerEnv(backend.CeilingCaller(ctx))...)
+	envs = append(envs, domain.HookCallerEnv(backend.CeilingCaller(ctx))...)
 
 	if identity != nil {
 		envs = append(envs,

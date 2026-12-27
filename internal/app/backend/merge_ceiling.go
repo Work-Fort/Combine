@@ -14,21 +14,23 @@ import (
 )
 
 // CallerIsPerson reports whether the credential in ctx proves that a person is
-// calling: an OIDC sign-in of somebody that Hive doesn't list as an agent. What
-// the request says about its caller never counts.
+// calling, see CeilingCaller.
 func CallerIsPerson(ctx context.Context) bool {
-	id, ok := auth.IdentityFromContext(ctx)
-	return ok && id.IsHuman() && id.Subject != "" && !policy.ActiveFromContext(ctx).HasAgent(id.Subject)
+	return CeilingCaller(ctx).Person
 }
 
 // CeilingCaller returns what the credential in ctx proves to a merge ceiling: that
-// a person is calling, or which agent of Hive. Like CallerIsPerson, it ignores what
-// the request says.
+// a person is calling, or which agent of Hive. A person is an OIDC sign-in of
+// somebody that Hive doesn't list as an agent. What the request says about its
+// caller never counts.
 func CeilingCaller(ctx context.Context) domain.CeilingCaller {
-	if CallerIsPerson(ctx) {
+	id, ok := auth.IdentityFromContext(ctx)
+	switch {
+	case !ok:
+		return domain.CeilingCaller{}
+	case id.IsHuman() && id.Subject != "" && !policy.ActiveFromContext(ctx).HasAgent(id.Subject):
 		return domain.CeilingCaller{Person: true}
-	}
-	if id, ok := auth.IdentityFromContext(ctx); ok && id.Principal.Kind == domain.PrincipalAgent {
+	case id.Principal.Kind == domain.PrincipalAgent:
 		return domain.CeilingCaller{AgentID: id.Principal.ID}
 	}
 	return domain.CeilingCaller{}

@@ -75,8 +75,8 @@ func TestPreReceiveLeadCeiling(t *testing.T) {
 		"sibling, a tag and Hive down": {"", "sibling", "sibling", "app", mixed[:1], true, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(hooks.PersonEnv, c.person)
-			t.Setenv(hooks.AgentEnv, c.agent)
+			t.Setenv(domain.HookPersonEnv, c.person)
+			t.Setenv(domain.HookAgentEnv, c.agent)
 			kind := ""
 			if c.principal != "" {
 				kind = domain.PrincipalAgent

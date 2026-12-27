@@ -26,7 +26,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	gitb "github.com/Work-Fort/Combine/internal/infra/git"
 	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
@@ -431,7 +430,7 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		"COMBINE_REPO_PATH=" + dir,
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 	}...)
-	cmd.Env = append(cmd.Env, hooks.CallerEnv(backend.CeilingCaller(ctx))...)
+	cmd.Env = append(cmd.Env, domain.HookCallerEnv(backend.CeilingCaller(ctx))...)
 	if identity != nil {
 		cmd.Env = append(cmd.Env, []string{
 			"COMBINE_USERNAME=" + identity.Username,

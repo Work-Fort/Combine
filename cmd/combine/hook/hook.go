@@ -261,7 +261,7 @@ func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName s
 // push could get past the policy: start it, rename the repository meanwhile, and
 // the hook would find no policy under the old name.
 func enforceMergeCeiling(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
-	caller := hooks.CallerFromEnv()
+	caller := domain.HookCallerFrom(os.Getenv)
 	for _, opt := range opts {
 		if err := be.CheckPush(ctx, repoName, opt.RefName, caller); err != nil {
 			fmt.Fprintf(stderr, "merge policy: cannot push %s to %s: %v\n", opt.RefName, repoName, err)

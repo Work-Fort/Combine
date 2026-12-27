@@ -133,7 +133,7 @@ cmd/combine/admin/policy.go internal/infra/policy AnySuperAdmin Bootstrap*2 Call
 cmd/combine/admin/token.go internal/infra/auth GenerateAPIKey
 cmd/combine/hook/hook.go internal/config Config FromContext
 cmd/combine/hook/hook.go internal/infra/auth Identity NameTrust
-cmd/combine/hook/hook.go internal/infra/hooks HookArg*6 PersonEnv PostReceiveHook*2 PostUpdateHook PreReceiveHook*2 UpdateHook
+cmd/combine/hook/hook.go internal/infra/hooks HookArg*6 PostReceiveHook*2 PostUpdateHook PreReceiveHook*2 UpdateHook
 cmd/combine/hook/hook.go internal/infra/policy Bootstrap CallerOf LoadFile Policy*2 Resolve
 cmd/combine/hook/hook.go os/exec CommandContext
 cmd/policy/policy.go internal/infra/policy LoadFile RunTestsFile
@@ -213,7 +213,6 @@ internal/infra/httpapi/git.go internal/config FromContext*4
 internal/infra/httpapi/git.go internal/infra/auth ContextWithIdentity IdentityFromContext*2
 internal/infra/httpapi/git.go internal/infra/git UpdateServerInfo
 internal/infra/httpapi/git.go internal/infra/gitutil EnsureDefaultBranch ReceivePackService*7 Service*5 ServiceCommand*2 UploadArchiveService UploadPackService*5 WritePktline
-internal/infra/httpapi/git.go internal/infra/hooks PersonEnv
 internal/infra/httpapi/git.go internal/infra/lfs ErrorResponse*5
 internal/infra/httpapi/git.go internal/infra/policy ActiveFromContext*2
 internal/infra/httpapi/git.go internal/infra/principal ErrNameTaken
@@ -264,7 +263,6 @@ internal/infra/ssh/cmd/cmd.go internal/config FromContext
 internal/infra/ssh/cmd/git.go internal/config FromContext
 internal/infra/ssh/cmd/git.go internal/infra/auth IdentityFromContext
 internal/infra/ssh/cmd/git.go internal/infra/gitutil EnsureDefaultBranch EnsureWithin ErrInvalidRepo*6 ErrInvalidRequest*2 ErrNotAuthed*6 ErrSystemMalfunction*4 LFSAuthenticateService*2 LFSTransferService*3 ReceivePackService*2 Service*2 ServiceCommand UploadArchiveService*3 UploadPackService*2
-internal/infra/ssh/cmd/git.go internal/infra/hooks PersonEnv
 internal/infra/ssh/cmd/git.go internal/infra/lfs OperationDownload*3 OperationUpload*3
 internal/infra/ssh/cmd/git.go internal/infra/policy ActiveFromContext CallerOf*4
 internal/infra/ssh/cmd/git.go internal/infra/sshutils MarshalAuthorizedKey PublicKeyFromContext*2 SessionFromContext
