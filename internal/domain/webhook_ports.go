@@ -2,8 +2,19 @@ package domain
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
+)
+
+// Errors about the address of a webhook that callers may show.
+var (
+	// ErrWebhookURL is returned when the webhook URL is invalid.
+	ErrWebhookURL = errors.New("invalid webhook URL")
+	// ErrWebhookPrivateIP is returned when the webhook URL resolves to a private IP address.
+	ErrWebhookPrivateIP = errors.New("webhook URL cannot resolve to private or internal IP addresses")
+	// ErrWebhookInternalScheme is returned when the webhook URL names an allowed internal host without https.
+	ErrWebhookInternalScheme = errors.New("webhook URL for an internal host must use https")
 )
 
 // Webhooks is the port that sends events about a repository to its webhooks.

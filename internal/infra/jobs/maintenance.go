@@ -12,7 +12,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
 var (
@@ -87,8 +86,8 @@ func (m *gitMaintenance) Func(ctx context.Context) func() {
 			return
 		}
 
-		wq := sync.NewWorkPool(ctx, workers,
-			sync.WithWorkPoolLogger(logger.Errorf),
+		wq := NewWorkPool(ctx, workers,
+			WithWorkPoolLogger(logger.Errorf),
 		)
 
 		for _, repo := range repos {

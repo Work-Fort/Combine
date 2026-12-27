@@ -2,10 +2,11 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,13 +17,10 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
-	git "github.com/Work-Fort/Combine/internal/infra/gitutil"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/sshutils"
 )
 
 var (
@@ -175,7 +173,7 @@ func AccessEntry(ctx context.Context, client net.Addr, args []string) *accesslog
 	e := &accesslog.Entry{Transport: accesslog.SSH, Client: client.String()}
 	if identity := domain.IdentityFromContext(ctx); identity != nil {
 		e.User = identity.Username
-	} else if pk := sshutils.PublicKeyFromContext(ctx); pk != nil {
+	} else if pk := PublicKeyFromContext(ctx); pk != nil {
 		e.Key = gossh.FingerprintSHA256(pk)
 	}
 	if len(args) > 0 {
@@ -190,14 +188,14 @@ func describe(e *accesslog.Entry, command string, args []string) {
 	if len(args) > 1 {
 		direction = args[1]
 	}
-	switch git.Service(command) {
-	case git.UploadPackService:
+	switch domain.GitService(command) {
+	case domain.GitUploadPack:
 		e.Operation = accesslog.Fetch
-	case git.ReceivePackService:
+	case domain.GitReceivePack:
 		e.Operation = accesslog.Push
-	case git.UploadArchiveService:
+	case domain.GitUploadArchive:
 		e.Operation = accesslog.Archive
-	case git.LFSAuthenticateService:
+	case domain.LFSAuthenticate:
 		switch direction {
 		case lfs.OperationDownload:
 			e.Operation = accesslog.AuthenticateDownload
@@ -206,7 +204,7 @@ func describe(e *accesslog.Entry, command string, args []string) {
 		default:
 			e.Operation = accesslog.Authenticate
 		}
-	case git.LFSTransferService:
+	case domain.LFSTransfer:
 		switch direction {
 		case lfs.OperationDownload:
 			e.Operation = accesslog.TransferDownload
@@ -231,7 +229,7 @@ func recordGitRunE(cmd *cobra.Command, args []string) error {
 		describe(entry, cmd.Name(), args)
 	}
 	err := gitRunE(cmd, args)
-	if err != nil && !errors.Is(err, git.ErrNotAuthed) && !errors.Is(err, git.ErrInvalidRepo) && !errors.Is(err, git.ErrInvalidRequest) {
+	if err != nil && !errors.Is(err, ErrNotAuthed) && !errors.Is(err, domain.ErrInvalidRepo) && !errors.Is(err, ErrInvalidRequest) {
 		entry.Fail()
 	}
 	return err
@@ -239,14 +237,13 @@ func recordGitRunE(cmd *cobra.Command, args []string) error {
 
 func gitRunE(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	cfg := config.FromContext(ctx)
 	be := backend.FromContext(ctx)
 	logger := log.FromContext(ctx)
 	start := time.Now()
 
 	// repo should be in the form of "repo.git"
 	name := domain.SanitizeRepo(args[0])
-	pk := sshutils.PublicKeyFromContext(ctx)
+	pk := PublicKeyFromContext(ctx)
 	ak := domain.MarshalAuthorizedKey(pk)
 	identity := domain.IdentityFromContext(ctx)
 	// Check access level: when policy-file is active, evaluate HuJSON policy;
@@ -280,47 +277,20 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	} else {
 		accessLevel = be.AccessLevelForIdentity(ctx, name, nil)
 	}
-	// git bare repositories should end in ".git"
-	repoDir := name + ".git"
-	reposDir := filepath.Join(cfg.DataPath, "repos")
-	if err := git.EnsureWithin(reposDir, repoDir); err != nil {
-		return err
+	// SanitizeRepo keeps names below the repositories; this makes sure.
+	if !filepath.IsLocal(name + ".git") {
+		return domain.ErrInvalidRepo
 	}
 
 	// Set repo in context
 	repo, _ := be.Repository(ctx, name)
 	ctx = domain.WithRepoContext(ctx, repo)
 
-	// Environment variables to pass down to git hooks.
-	envs := []string{
-		"COMBINE_REPO_NAME=" + name,
-		"COMBINE_REPO_PATH=" + filepath.Join(reposDir, repoDir),
-		"COMBINE_PUBLIC_KEY=" + ak,
-		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
-	}
-	envs = append(envs, domain.HookCallerEnv(be.CeilingCaller(ctx))...)
-
-	if identity != nil {
-		envs = append(envs,
-			"COMBINE_USERNAME="+identity.Username,
-		)
-	}
-	if hasAuth {
-		envs = append(envs,
-			"COMBINE_AUTH_SUBJECT="+authID.Subject,
-			"COMBINE_AUTH_NAME_TRUST="+string(authID.NameTrust),
-			"COMBINE_AUTH_GROUPS="+strings.Join(authID.Groups, ","),
-			"COMBINE_AUTH_SCOPES="+strings.Join(authID.Scopes, ","),
-			"COMBINE_AUTH_HUMAN="+strconv.FormatBool(authID.IsHuman()),
-			"COMBINE_AUTH_PRINCIPAL_KIND="+authID.Principal.Kind,
-			"COMBINE_AUTH_PRINCIPAL_ID="+authID.Principal.ID,
-		)
-	}
-
-	envs = append(envs, cfg.Environ()...)
+	// Besides what every Git service gets.
+	envs := []string{"COMBINE_PUBLIC_KEY=" + ak}
 
 	// Add GIT_PROTOCOL from session.
-	if sess := sshutils.SessionFromContext(ctx); sess != nil {
+	if sess := SessionFromContext(ctx); sess != nil {
 		for _, env := range sess.Environ() {
 			if strings.HasPrefix(env, "GIT_PROTOCOL=") {
 				envs = append(envs, env)
@@ -329,42 +299,34 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	repoPath := filepath.Join(reposDir, repoDir)
-	service := git.Service(cmd.Name())
-	stdin := cmd.InOrStdin()
-	stdout := cmd.OutOrStdout()
-	stderr := cmd.ErrOrStderr()
-	scmd := git.ServiceCommand{
-		Stdin:  stdin,
-		Stdout: stdout,
-		Stderr: stderr,
+	service := domain.GitService(cmd.Name())
+	call := domain.GitCall{
+		Stdin:  cmd.InOrStdin(),
+		Stdout: cmd.OutOrStdout(),
+		Stderr: cmd.ErrOrStderr(),
 		Env:    envs,
-		Dir:    repoPath,
 	}
 
 	// Without a policy, a missing repository gets this answer too, so that private
 	// names don't show. A policy already refuses both the same way.
-	errUnreadable := git.ErrInvalidRepo
+	errUnreadable := domain.ErrInvalidRepo
 	if pol != nil {
-		errUnreadable = git.ErrNotAuthed
+		errUnreadable = ErrNotAuthed
 	}
 
 	switch service {
-	case git.ReceivePackService:
+	case domain.GitReceivePack:
 		receivePackCounter.WithLabelValues(name).Inc()
 		defer func() {
 			receivePackSeconds.WithLabelValues(name).Add(time.Since(start).Seconds())
 		}()
 		if accessLevel < domain.ReadWriteAccess {
-			return git.ErrNotAuthed
-		}
-		if repo != nil {
-			scmd.Env = append(scmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
+			return ErrNotAuthed
 		}
 		if repo == nil {
 			if pol != nil {
 				if !hasAuth || !pol.Allows(policy.CallerOf(authID), "repo:admin", name, "") {
-					return git.ErrNotAuthed
+					return ErrNotAuthed
 				}
 			}
 			created, err := be.CreateRepository(ctx, name, identity, domain.RepoOptions{Private: false})
@@ -372,11 +334,11 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 				log.Errorf("failed to create repo: %s", err)
 				return err
 			}
-			scmd.Env = append(scmd.Env, domain.PushRepoIDEnv+"="+strconv.FormatInt(created.ID, 10))
+			ctx = domain.WithRepoContext(ctx, created)
 			createRepoCounter.WithLabelValues(name).Inc()
 		}
 
-		if err := service.Handler(ctx, scmd); err != nil {
+		if err := be.ServeGit(ctx, service, name, call); err != nil {
 			logger.Error("failed to handle git service", "service", service, "err", err, "repo", name)
 			defer func() {
 				if repo == nil {
@@ -384,28 +346,28 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 				}
 			}()
 
-			return git.ErrSystemMalfunction
+			return ErrSystemMalfunction
 		}
 
-		if err := git.EnsureDefaultBranch(ctx, scmd.Dir); err != nil {
+		if err := be.EnsureDefaultBranch(ctx, name); err != nil {
 			logger.Error("failed to ensure default branch", "err", err, "repo", name)
-			return git.ErrSystemMalfunction
+			return ErrSystemMalfunction
 		}
 
 		receivePackCounter.WithLabelValues(name).Inc()
 
 		return nil
-	case git.UploadPackService, git.UploadArchiveService:
+	case domain.GitUploadPack, domain.GitUploadArchive:
 		if accessLevel < domain.ReadOnlyAccess {
 			return errUnreadable
 		}
 
 		if repo == nil {
-			return git.ErrInvalidRepo
+			return domain.ErrInvalidRepo
 		}
 
 		switch service {
-		case git.UploadArchiveService:
+		case domain.GitUploadArchive:
 			uploadArchiveCounter.WithLabelValues(name).Inc()
 			defer func() {
 				uploadArchiveSeconds.WithLabelValues(name).Add(time.Since(start).Seconds())
@@ -417,16 +379,16 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			}()
 		}
 
-		err := service.Handler(ctx, scmd)
-		if errors.Is(err, git.ErrInvalidRepo) {
-			return git.ErrInvalidRepo
+		err := be.ServeGit(ctx, service, name, call)
+		if errors.Is(err, domain.ErrInvalidRepo) {
+			return domain.ErrInvalidRepo
 		} else if err != nil {
 			logger.Error("failed to handle git service", "service", service, "err", err, "repo", name)
-			return git.ErrSystemMalfunction
+			return ErrSystemMalfunction
 		}
 
 		return nil
-	case git.LFSTransferService, git.LFSAuthenticateService:
+	case domain.LFSTransfer, domain.LFSAuthenticate:
 		if accessLevel < domain.ReadOnlyAccess {
 			return errUnreadable
 		}
@@ -435,23 +397,18 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		case lfs.OperationDownload:
 		case lfs.OperationUpload:
 			if accessLevel < domain.ReadWriteAccess {
-				return git.ErrNotAuthed
+				return ErrNotAuthed
 			}
 		default:
-			return git.ErrInvalidRequest
+			return ErrInvalidRequest
 		}
 
 		if repo == nil {
-			return git.ErrInvalidRepo
-		}
-
-		scmd.Args = []string{
-			name,
-			args[1],
+			return domain.ErrInvalidRepo
 		}
 
 		switch service {
-		case git.LFSTransferService:
+		case domain.LFSTransfer:
 			lfsTransferCounter.WithLabelValues(name, operation).Inc()
 			defer func() {
 				lfsTransferSeconds.WithLabelValues(name, operation).Add(time.Since(start).Seconds())
@@ -463,17 +420,32 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 			}()
 		}
 
-		if err := service.Handler(ctx, scmd); err != nil {
+		var err error
+		if service == domain.LFSTransfer {
+			err = LFSTransfer(ctx, call.Stdin, call.Stdout, operation)
+		} else {
+			err = lfsAuthenticate(ctx, call.Stdout)
+		}
+		if err != nil {
 			logger.Error("failed to handle lfs service", "service", service, "err", err, "repo", name)
 			if errors.Is(err, domain.ErrUserNotFound) {
 				// Only users can get an LFS token.
-				return git.ErrNotAuthed
+				return ErrNotAuthed
 			}
-			return git.ErrSystemMalfunction
+			return ErrSystemMalfunction
 		}
 
 		return nil
 	}
 
 	return errors.New("unsupported git service")
+}
+
+// lfsAuthenticate answers with a token for LFS over HTTP.
+func lfsAuthenticate(ctx context.Context, stdout io.Writer) error {
+	resp, err := backend.FromContext(ctx).NewLFSToken(ctx)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(resp)
 }

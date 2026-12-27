@@ -15,7 +15,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // webhookForRedelivery checks the caller's right to manage the webhook in the
@@ -60,7 +59,7 @@ func redeliveryError(err error) string {
 	if err == nil {
 		return ""
 	}
-	for _, known := range []error{webhook.ErrPrivateIP, webhook.ErrInternalScheme} {
+	for _, known := range []error{domain.ErrWebhookPrivateIP, domain.ErrWebhookInternalScheme} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

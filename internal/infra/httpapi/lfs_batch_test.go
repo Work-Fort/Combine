@@ -12,11 +12,13 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 // Files without a row are checked before they are recorded, with their real size.
@@ -52,6 +54,7 @@ func TestLFSBatchDownloadChecksUnrecordedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx := domain.WithRepoContext(domain.WithStoreContext(config.WithContext(t.Context(), cfg), st), repo)
+		ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(cfg.DataPath)}, nil))
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/app.git/info/lfs/objects/batch", bytes.NewReader(body))
 		r.Header.Set("Content-Type", lfs.MediaType)
 		r.Header.Set("Accept", lfs.MediaType)

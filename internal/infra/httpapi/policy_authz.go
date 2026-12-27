@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 // policyRepoName returns the name to check rights on for a repository name of a

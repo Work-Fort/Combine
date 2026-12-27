@@ -15,8 +15,8 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 const savedPolicyDoc = `{
@@ -393,7 +393,7 @@ func TestSharedPolicySave_DelegatedFilePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openTestStore(t)
-	file, err := policy.NewReloader(t.Context(), path, time.Minute)
+	file, err := policy.NewReloader(t.Context(), watchPolicyFile(t, path, time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

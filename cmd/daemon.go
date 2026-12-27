@@ -26,7 +26,12 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/bundlesync"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/health"
+	"github.com/Work-Fort/Combine/internal/app/localseed"
+	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -34,15 +39,13 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/cron"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/hive"
-	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
-	"github.com/Work-Fort/Combine/internal/infra/localseed"
-	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
+	"github.com/Work-Fort/Combine/internal/infra/policyfile"
+	"github.com/Work-Fort/Combine/internal/infra/seedfile"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
+	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
@@ -185,13 +188,17 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if err != nil {
 		return fmt.Errorf("read policy revision: %w", err)
 	}
-	var policyFileReloader *infrapolicy.Reloader
+	var policyFileReloader *policy.Reloader
 	switch {
 	case cfg.PolicyFile != "" && latestPolicy > 0:
 		logger.Warn("--policy-file is deprecated and ignored: the database holds a policy", "revision", latestPolicy)
 	case cfg.PolicyFile != "":
 		logger.Warn("--policy-file is deprecated: import it with `combine policy import`", "path", cfg.PolicyFile)
-		policyFileReloader, err = infrapolicy.NewReloader(ctx, cfg.PolicyFile, 0)
+		file, ferr := policyfile.Watch(cfg.PolicyFile, 0)
+		if ferr != nil {
+			return fmt.Errorf("init policy reloader: %w", ferr)
+		}
+		policyFileReloader, err = policy.NewReloader(ctx, file)
 		if err != nil {
 			return fmt.Errorf("init policy reloader: %w", err)
 		}
@@ -206,14 +213,8 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			logger.Warn("--bootstrap-super-admin has no effect without --oidc-issuer: only an OIDC sign-in proves a caller is a person")
 		}
 	}
-	policyProvider := infrapolicy.NewProvider(store, policyFileReloader, infrapolicy.Bootstrap{
-		Admins:      cfg.BootstrapAdmins,
-		SuperAdmins: cfg.BootstrapSuperAdmins,
-		HiveTeams:   cfg.Hive.URL != "",
-		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
-		Leads:       ProjectLeads(cfg, store),
-	}).WithLookup(peopleLookup(store))
-	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
+	policyProvider := policy.NewProvider(store, policyFileReloader, policyBootstrap(cfg, ProjectLeads(cfg, store))).WithLookup(peopleLookup(store))
+	ctx = policy.WithProviderContext(ctx, policyProvider)
 
 	// Create backend
 	ports := corePorts(ctx, cfg, store)
@@ -258,7 +259,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Sync hooks if requested
 	if syncHooksFlag {
-		if err := initializeHooks(ctx, cfg, be); err != nil {
+		if err := be.InstallHooks(ctx); err != nil {
 			return fmt.Errorf("initialize hooks: %w", err)
 		}
 	}
@@ -270,13 +271,22 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	be.Settings().OnChange(schedules.Apply)
 
 	// Create SSH server
-	sshServer, err := sshsrv.NewSSHServer(ctx)
+	var userCAs domain.SSHUserCAs
+	if cfg.SSH.UserCA != "" {
+		if userCAs, err = sshkeys.NewUserCAs(cfg.SSH.UserCA); err != nil {
+			return fmt.Errorf("create ssh server: load ssh user CA: %w", err)
+		}
+	}
+	sshServer, err := sshsrv.NewSSHServer(ctx, userCAs)
 	if err != nil {
+		return fmt.Errorf("create ssh server: %w", err)
+	}
+	if err := sshkeys.EnsureClientKey(cfg.SSH.ClientKeyPath); err != nil {
 		return fmt.Errorf("create ssh server: %w", err)
 	}
 
 	// OIDC auth (optional — only enabled when oidc-issuer is configured)
-	var oidcValidator infraauth.Validator
+	var oidcValidator domain.TokenValidator
 	var oidcIssuer string
 	if cfg.OIDC.JWKSURL != "" && cfg.OIDC.Issuer == "" {
 		return errors.New("--oidc-jwks-url requires --oidc-issuer, which tokens must match")
@@ -345,7 +355,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger.Error("cannot undo what was left of calls that were cut off", "err", err)
 	}
 	ctx = provisioning.WithContext(ctx, provisioner)
-	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*infrapolicy.Policy, error) {
+	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
 		return policyProvider.Snapshot(ctx).Policy, nil
 	}))
 
@@ -446,7 +456,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if syncer != nil {
 		be.Settings().OnChange(syncer.Wake)
 		healthChecks.Register("hive-sync", syncer.HealthCheck)
-		bundleSyncer := hive.NewBundleSyncer(hiveClient, store, logger.WithPrefix("hive-bundles"))
+		bundleSyncer := bundlesync.New(hiveClient, store, logger.WithPrefix("hive-bundles"))
 		be.Settings().OnChange(bundleSyncer.Wake)
 		healthChecks.Register("hive-bundles", bundleSyncer.HealthCheck)
 		syncCtx, stopSync := context.WithCancel(ctx)
@@ -610,7 +620,7 @@ func setUpLocalMode(ctx context.Context, cfg *config.Config, store domain.Store,
 	if path == "" {
 		path = localseed.DefaultPath
 	}
-	if err := localseed.Apply(ctx, store, path, logger); err != nil {
+	if err := localseed.Apply(ctx, store, seedfile.File(path), logger); err != nil {
 		return err
 	}
 	saved, err := domain.LoadLocalOIDC(ctx, store)
@@ -727,19 +737,6 @@ func isAdminKeyIdentity(identity *domain.Identity) bool {
 	return err == nil && len(sum) == sha256.Size && identity.Username == adminKeyUsername(identity.ID)
 }
 
-func initializeHooks(ctx context.Context, cfg *config.Config, be *backend.Backend) error {
-	repos, err := be.Repositories(ctx)
-	if err != nil {
-		return err
-	}
-	for _, repo := range repos {
-		if err := hooks.GenerateHooks(ctx, cfg, repo.Name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 const updateHookExample = `#!/bin/sh
 #
 # An example hook script to echo information about the push
@@ -785,9 +782,9 @@ exit 0
 `
 
 // peopleLookup connects the rules to the identities in store.
-func peopleLookup(store domain.Store) infrapolicy.Lookup {
-	return infrapolicy.Lookup{
-		People: func(ctx context.Context, p *infrapolicy.Policy, t *infrapolicy.Teams) (*infrapolicy.People, error) {
+func peopleLookup(store domain.Store) policy.Lookup {
+	return policy.Lookup{
+		People: func(ctx context.Context, p *policy.Policy, t *policy.Teams) (*policy.People, error) {
 			return principal.People(ctx, store, p, t)
 		},
 		Person: func(ctx context.Context, id string) (domain.Caller, error) {

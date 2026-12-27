@@ -16,7 +16,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 )
 
 const (
@@ -66,13 +65,13 @@ type Syncer struct {
 	syncing sync.Mutex
 	began   atomic.Uint64
 	lastErr error
-	beat    *health.Heartbeat
+	beat    *domain.Heartbeat
 }
 
 // NewSyncer returns a Syncer.
 func NewSyncer(client *Client, store Store, logger *log.Logger) *Syncer {
 	s := &Syncer{client: client, store: store, logger: logger, now: time.Now, wake: make(chan struct{}, 1)}
-	s.beat = health.NewHeartbeat(func() time.Time { return s.now() })
+	s.beat = domain.NewHeartbeat(func() time.Time { return s.now() })
 	return s
 }
 

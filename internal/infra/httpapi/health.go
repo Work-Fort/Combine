@@ -10,12 +10,13 @@ import (
 	"strings"
 	"time"
 
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/gorilla/mux"
 
+	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/health"
 	"github.com/Work-Fort/Combine/internal/infra/version"
 	webui "github.com/Work-Fort/Combine/web"
 )
@@ -30,6 +31,22 @@ const (
 // dbHealthTimeout bounds the database ping of GET /v1/health.
 const dbHealthTimeout = 5 * time.Second
 
+// statusCodeDegraded is the HTTP status of a degraded report, as used across
+// WorkFort.
+const statusCodeDegraded = 218
+
+// statusCode is the HTTP status that goes with the report.
+func statusCode(r *combinev1.CombineHealth) int {
+	switch r.GetStatus() {
+	case health.StatusHealthy:
+		return http.StatusOK
+	case health.StatusDegraded:
+		return statusCodeDegraded
+	default:
+		return http.StatusServiceUnavailable
+	}
+}
+
 // handleHealth reports each check separately: "db" (an error, so 503, when the
 // database does not answer) and any background checks registered in the
 // context's health registry, such as "upstream-poller" and "hive-sync" (a
@@ -38,7 +55,7 @@ const dbHealthTimeout = 5 * time.Second
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	rep := health.FromContext(r.Context()).Report(r.Context(), health.Check{Name: "db", Fn: checkDatabase})
 	w.Header().Set("Cache-Control", "no-cache")
-	writePlain(w, r, health.StatusCode(rep), rep)
+	writePlain(w, r, statusCode(rep), rep)
 }
 
 func checkDatabase(ctx context.Context) domain.HealthResult {

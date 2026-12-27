@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 )
 
 func TestWebhookAPI_Redeliver(t *testing.T) {

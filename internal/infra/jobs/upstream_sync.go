@@ -9,7 +9,6 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
 func init() {
@@ -44,8 +43,8 @@ func (u *upstreamSync) Func(ctx context.Context) func() {
 			return
 		}
 
-		wq := sync.NewWorkPool(ctx, runtime.GOMAXPROCS(0),
-			sync.WithWorkPoolLogger(logger.Errorf),
+		wq := NewWorkPool(ctx, runtime.GOMAXPROCS(0),
+			WithWorkPoolLogger(logger.Errorf),
 		)
 
 		for _, repo := range repos {

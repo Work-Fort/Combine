@@ -3,27 +3,21 @@ package ssh
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net"
-	"os"
 	"strconv"
-	"strings"
-	"sync"
 	"time"
 
 	"charm.land/log/v2"
 	"charm.land/wish/v2"
 	rm "charm.land/wish/v2/recover"
-	"github.com/charmbracelet/keygen"
 	"github.com/charmbracelet/ssh"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 )
 
 var (
@@ -42,113 +36,28 @@ var (
 	}, []string{"allowed"})
 )
 
-type userCAReloader struct {
-	path    string
-	mu      sync.RWMutex
-	keys    []gossh.PublicKey
-	modTime time.Time
-	size    int64
-}
-
-func newUserCAReloader(path string) (*userCAReloader, error) {
-	r := &userCAReloader{path: path}
-	if err := r.reloadLocked(); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-func (r *userCAReloader) Keys() ([]gossh.PublicKey, error) {
-	st, err := os.Stat(r.path)
-	if err != nil {
-		r.mu.RLock()
-		keys := r.keys
-		r.mu.RUnlock()
-		if len(keys) > 0 {
-			return keys, nil
-		}
-		return nil, err
-	}
-
-	r.mu.RLock()
-	unchanged := len(r.keys) > 0 && st.ModTime().Equal(r.modTime) && st.Size() == r.size
-	keys := r.keys
-	r.mu.RUnlock()
-	if unchanged {
-		return keys, nil
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.reloadLocked(); err != nil {
-		if len(r.keys) > 0 {
-			return r.keys, nil
-		}
-		return nil, err
-	}
-	return r.keys, nil
-}
-
-func (r *userCAReloader) reloadLocked() error {
-	st, err := os.Stat(r.path)
-	if err != nil {
-		return fmt.Errorf("stat ssh user CA %s: %w", r.path, err)
-	}
-	data, err := os.ReadFile(r.path)
-	if err != nil {
-		return fmt.Errorf("read ssh user CA %s: %w", r.path, err)
-	}
-	var keys []gossh.PublicKey
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		pk, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
-		if err != nil {
-			return fmt.Errorf("parse ssh user CA line in %s: %w", r.path, err)
-		}
-		keys = append(keys, pk)
-	}
-	if len(keys) == 0 {
-		return fmt.Errorf("no valid CA keys in %s", r.path)
-	}
-	r.keys = keys
-	r.modTime = st.ModTime()
-	r.size = st.Size()
-	return nil
-}
-
 // SSHServer is a SSH server that implements the git protocol.
 type SSHServer struct { //nolint: revive
 	srv    *ssh.Server
-	cfg    *config.Config
 	be     *backend.Backend
 	ctx    context.Context
 	logger *log.Logger
-	userCA *userCAReloader
+	userCA domain.SSHUserCAs
 }
 
 // NewSSHServer returns a new SSHServer.
-func NewSSHServer(ctx context.Context) (*SSHServer, error) {
-	cfg := config.FromContext(ctx)
+func NewSSHServer(ctx context.Context, userCA domain.SSHUserCAs) (*SSHServer, error) {
+	settings := domain.ServerSettingsFromContext(ctx)
 	logger := log.FromContext(ctx).WithPrefix("ssh")
 	datastore := domain.StoreFromContext(ctx)
 	be := backend.FromContext(ctx)
 
 	var err error
 	s := &SSHServer{
-		cfg:    cfg,
 		ctx:    ctx,
 		be:     be,
 		logger: logger,
-	}
-
-	if cfg.SSH.UserCA != "" {
-		s.userCA, err = newUserCAReloader(cfg.SSH.UserCA)
-		if err != nil {
-			return nil, fmt.Errorf("load ssh user CA: %w", err)
-		}
+		userCA: userCA,
 	}
 
 	mw := []wish.Middleware{
@@ -161,15 +70,15 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 			// Authentication middleware.
 			AuthenticationMiddleware,
 			// Context middleware.
-			ContextMiddleware(cfg, datastore, be, policy.ProviderFromContext(ctx), logger),
+			ContextMiddleware(settings, datastore, be, policy.ProviderFromContext(ctx), logger),
 		),
 	}
 
 	opts := []ssh.Option{
 		ssh.PublicKeyAuth(s.PublicKeyHandler),
 		ssh.KeyboardInteractiveAuth(s.KeyboardInteractiveHandler),
-		wish.WithAddress(cfg.SSH.ListenAddr),
-		wish.WithHostKeyPath(cfg.SSH.KeyPath),
+		wish.WithAddress(settings.SSH.ListenAddr),
+		wish.WithHostKeyPath(settings.SSH.HostKeyPath),
 		wish.WithMiddleware(mw...),
 	}
 
@@ -181,7 +90,7 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 		return nil, err
 	}
 
-	if config.IsDebug() {
+	if settings.Debug {
 		s.srv.ServerConfigCallback = func(_ ssh.Context) *gossh.ServerConfig {
 			return &gossh.ServerConfig{
 				AuthLogCallback: func(conn gossh.ConnMetadata, method string, err error) {
@@ -191,20 +100,12 @@ func NewSSHServer(ctx context.Context) (*SSHServer, error) {
 		}
 	}
 
-	if cfg.SSH.MaxTimeout > 0 {
-		s.srv.MaxTimeout = time.Duration(cfg.SSH.MaxTimeout) * time.Second
+	if settings.SSH.MaxTimeout > 0 {
+		s.srv.MaxTimeout = time.Duration(settings.SSH.MaxTimeout) * time.Second
 	}
 
-	if cfg.SSH.IdleTimeout > 0 {
-		s.srv.IdleTimeout = time.Duration(cfg.SSH.IdleTimeout) * time.Second
-	}
-
-	// Create client ssh key
-	if _, err := os.Stat(cfg.SSH.ClientKeyPath); err != nil && os.IsNotExist(err) {
-		_, err := keygen.New(cfg.SSH.ClientKeyPath, keygen.WithKeyType(keygen.Ed25519), keygen.WithWrite())
-		if err != nil {
-			return nil, fmt.Errorf("client ssh key: %w", err)
-		}
+	if settings.SSH.IdleTimeout > 0 {
+		s.srv.IdleTimeout = time.Duration(settings.SSH.IdleTimeout) * time.Second
 	}
 
 	return s, nil

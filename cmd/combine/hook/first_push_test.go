@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
@@ -67,7 +67,7 @@ func TestPreReceiveFirstPush(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			var out bytes.Buffer
-			first, err := checkPreReceivePolicy(ctx, &config.Config{}, "app", branch, &out)
+			first, err := checkPreReceivePolicy(config.WithContext(ctx, &config.Config{}), "app", branch, &out)
 			if first != c.first || (err == nil) != c.first {
 				t.Errorf("first = %t, %v", first, err)
 			}

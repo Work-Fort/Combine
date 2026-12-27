@@ -10,7 +10,7 @@ import (
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/Work-Fort/Proto/wire"
 
-	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 )
 
 func TestPolicyAPI_BundleAssignments(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +20,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/clienttls"
 )
 
 const (
@@ -96,7 +96,7 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 	}
 	if cfg.JWKSURL == "" {
 		cfg.Issuer = strings.TrimRight(cfg.Issuer, "/")
-	} else if err := CheckHTTPURL(cfg.JWKSURL); err != nil {
+	} else if err := domain.CheckHTTPURL(cfg.JWKSURL); err != nil {
 		return nil, fmt.Errorf("oidc JWKS URL: %w", err)
 	}
 	if cfg.GroupsClaim == "" {
@@ -106,7 +106,7 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 		cfg.RefreshInterval = defaultOIDCRefreshInterval
 	}
 
-	httpClient, err := NewHTTPClient(cfg.CACertPath, 10*time.Second)
+	httpClient, err := clienttls.NewHTTPClient(cfg.CACertPath, 10*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -149,16 +149,6 @@ func NewOIDCProvider(ctx context.Context, cfg OIDCConfig) (*OIDCProvider, error)
 
 	go p.refreshLoop(ctx)
 	return p, nil
-}
-
-// CheckHTTPURL verifies that raw is an absolute http or https URL. Errors don't
-// quote it.
-func CheckHTTPURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("must be an http or https URL")
-	}
-	return nil
 }
 
 // Issuer returns the issuer that the tokens of people carry, exactly. It can differ

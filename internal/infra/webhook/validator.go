@@ -17,11 +17,11 @@ var (
 	// ErrInvalidScheme is returned when the webhook URL scheme is not http or https.
 	ErrInvalidScheme = errors.New("webhook URL must use http or https scheme")
 	// ErrPrivateIP is returned when the webhook URL resolves to a private IP address.
-	ErrPrivateIP = errors.New("webhook URL cannot resolve to private or internal IP addresses")
+	ErrPrivateIP = domain.ErrWebhookPrivateIP
 	// ErrInternalScheme is returned when the webhook URL names an allowed internal host without https.
-	ErrInternalScheme = errors.New("webhook URL for an internal host must use https")
+	ErrInternalScheme = domain.ErrWebhookInternalScheme
 	// ErrInvalidURL is returned when the webhook URL is invalid.
-	ErrInvalidURL = errors.New("invalid webhook URL")
+	ErrInvalidURL = domain.ErrWebhookURL
 )
 
 // CheckURL implements domain.Webhooks. It validates that a URL is safe to use.

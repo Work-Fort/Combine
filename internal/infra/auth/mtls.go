@@ -5,13 +5,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/certexpiry"
 )
 
 // MTLSConfig configures the dedicated agent/service mutual-TLS listener.
@@ -129,7 +127,7 @@ func (r *MTLSReloader) reloadLocked() error {
 
 // TLSConfig returns a TLS 1.3 *tls.Config that enforces verified client
 // certificates against ClientCAFile and refreshes materials dynamically.
-// It only works on an ExpiringListener, so that no connection outlives its certificate.
+// It only works on a certexpiry.Listener, so that no connection outlives its certificate.
 // CurvePreferences and MaxVersion are left at Go's defaults (preserving X25519MLKEM768).
 func (r *MTLSReloader) TLSConfig() *tls.Config {
 	return &tls.Config{
@@ -143,88 +141,8 @@ func (r *MTLSReloader) TLSConfig() *tls.Config {
 				Certificates:     []tls.Certificate{*r.cert},
 				ClientCAs:        r.clientCAs,
 				ClientAuth:       tls.RequireAndVerifyClientCert,
-				VerifyConnection: endWithCertificate(hello.Conn),
+				VerifyConnection: certexpiry.VerifyConnection(hello.Conn),
 			}, nil
 		},
 	}
-}
-
-// ExtractMTLSIdentity extracts an Identity from a verified TLS peer
-// certificate. When sanSuffix is non-empty, it finds a DNS SAN matching
-// <single-label><normalized-suffix>. Otherwise it falls back to Subject.CN.
-func ExtractMTLSIdentity(state *tls.ConnectionState, sanSuffix string) (domain.Caller, error) {
-	if state == nil || len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
-		return domain.Caller{}, errors.New("client certificate required")
-	}
-	leaf := state.VerifiedChains[0][0]
-
-	var name string
-	if sanSuffix != "" {
-		suffix := "." + strings.TrimPrefix(sanSuffix, ".")
-		for _, dns := range leaf.DNSNames {
-			if strings.HasSuffix(dns, suffix) {
-				label := strings.TrimSuffix(dns, suffix)
-				if label != "" && !strings.Contains(label, ".") {
-					name = label
-					break
-				}
-			}
-		}
-		if name == "" {
-			return domain.Caller{}, fmt.Errorf("client certificate missing DNS SAN with suffix %q", suffix)
-		}
-	} else {
-		name = strings.TrimSpace(leaf.Subject.CommonName)
-		if name == "" {
-			return domain.Caller{}, errors.New("client certificate missing subject common name")
-		}
-	}
-
-	return domain.Caller{
-		Subject:    name,
-		Username:   name,
-		Name:       name,
-		AuthMethod: "mtls",
-		Type:       domain.IdentityTypeAgent,
-		Principal:  domain.Principal{Kind: domain.PrincipalAgent, ID: name},
-		NameTrust:  domain.NameVouched,
-	}, nil
-}
-
-// ClientTLSConfig builds a TLS 1.3 client configuration presenting certFile/keyFile
-// and verifying the server against caCertFile (if non-empty).
-func ClientTLSConfig(certFile, keyFile, caCertFile string) (*tls.Config, error) {
-	if certFile == "" || keyFile == "" {
-		return nil, errors.New("client cert and key are required")
-	}
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return nil, fmt.Errorf("load client keypair: %w", err)
-	}
-	pool, err := LoadCertPool(caCertFile)
-	if err != nil {
-		return nil, err
-	}
-	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{cert},
-		RootCAs:      pool,
-	}, nil
-}
-
-// NewMTLSHTTPClient constructs an *http.Client configured with ClientTLSConfig.
-func NewMTLSHTTPClient(certFile, keyFile, caCertFile string, timeout time.Duration) (*http.Client, error) {
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
-	tlsCfg, err := ClientTLSConfig(certFile, keyFile, caCertFile)
-	if err != nil {
-		return nil, err
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = tlsCfg
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: tr,
-	}, nil
 }

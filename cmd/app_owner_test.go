@@ -6,9 +6,9 @@ import (
 
 	"charm.land/log/v2"
 
+	"github.com/Work-Fort/Combine/internal/app/localseed"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/localseed"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 

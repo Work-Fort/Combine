@@ -7,7 +7,7 @@ import (
 
 	"charm.land/log/v2"
 
-	"github.com/Work-Fort/Combine/internal/config"
+	"github.com/Work-Fort/Combine/internal/domain"
 )
 
 // mtlsListenerKey marks requests that arrived on the mTLS listener.
@@ -33,8 +33,8 @@ var mtlsFallbackWarning sync.Once
 // linkBaseURL returns the base URL for links in the response to r. The Host
 // header only selects a configured URL and never becomes part of a link.
 func linkBaseURL(ctx context.Context, r *http.Request) string {
-	cfg := config.FromContext(ctx)
-	base, fallback := cfg.LinkBaseURL(r.Host, viaMTLSListener(r.Context()))
+	settings := domain.ServerSettingsFromContext(ctx)
+	base, fallback := settings.HTTP.LinkBaseURL(r.Host, viaMTLSListener(r.Context()))
 	if fallback {
 		mtlsFallbackWarning.Do(func() {
 			log.FromContext(ctx).WithPrefix("http").Warn(

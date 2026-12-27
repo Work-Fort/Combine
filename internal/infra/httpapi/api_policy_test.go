@@ -12,9 +12,9 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -101,6 +101,7 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 	if beCfg.Ports.Repos == nil {
 		beCfg.Ports = testports.Repos(t.TempDir())
 	}
+	beCfg.Ports.Webhooks = testports.Webhooks(cfg)
 	beCfg.Ports = testports.Fill(beCfg.Ports, cfg.DataPath)
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)

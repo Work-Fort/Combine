@@ -2,14 +2,14 @@ package web
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/principal"
 )
 
 type httpAuthContextKey struct{}
@@ -29,7 +29,7 @@ func httpAuthFromContext(ctx context.Context) *HTTPAuth {
 
 // HTTPAuthOptions configures HTTP and mTLS authentication for a listener.
 type HTTPAuthOptions struct {
-	OIDCValidator auth.Validator
+	OIDCValidator domain.TokenValidator
 	Store         domain.Store
 	MTLSOnly      bool
 	MTLSSANSuffix string
@@ -56,15 +56,26 @@ func (h *HTTPAuth) Close() {
 	}
 }
 
+var errUnauthorized = errors.New("unauthorized")
+
+// certificateCaller returns the caller that the client certificate of a TLS
+// connection proves.
+func certificateCaller(state *tls.ConnectionState, sanSuffix string) (domain.Caller, error) {
+	if state == nil || len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
+		return domain.Caller{}, errors.New("client certificate required")
+	}
+	return domain.CertificateCaller(state.VerifiedChains[0][0], sanSuffix)
+}
+
 var errInternalAuth = errors.New("internal auth error")
 
 // AuthenticateAPIKey validates a plaintext cbk_ API key against the store.
 func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*domain.Identity, domain.Caller, error) {
-	if h == nil || h.opts.Store == nil || !auth.IsAPIKey(plaintext) {
+	if h == nil || h.opts.Store == nil || !domain.IsAPIKey(plaintext) {
 		return nil, domain.Caller{}, ErrInvalidToken
 	}
 
-	sum := auth.HashAPIKey(plaintext)
+	sum := domain.HashAPIKey(plaintext)
 	key, ident, err := h.opts.Store.GetAPIKeyByHash(ctx, sum)
 	if err != nil {
 		if errors.Is(err, domain.ErrAPIKeyNotFound) {
@@ -103,15 +114,15 @@ func (h *HTTPAuth) AuthenticateAPIKey(ctx context.Context, plaintext string) (*d
 func (h *HTTPAuth) AuthenticateBearer(ctx context.Context, token string) (*domain.Identity, domain.Caller, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, domain.Caller{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, errUnauthorized
 	}
 
-	if auth.IsAPIKey(token) {
+	if domain.IsAPIKey(token) {
 		return h.AuthenticateAPIKey(ctx, token)
 	}
 
 	if h == nil || h.opts.OIDCValidator == nil {
-		return nil, domain.Caller{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, errUnauthorized
 	}
 
 	authID, err := h.opts.OIDCValidator.Validate(ctx, token)
@@ -140,14 +151,14 @@ func storeError(err error) error {
 // AuthenticateRequest authenticates an HTTP request according to the listener mode.
 func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, domain.Caller, error) {
 	if h == nil {
-		return nil, domain.Caller{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, errUnauthorized
 	}
 	ctx := r.Context()
 
 	if h.opts.MTLSOnly {
-		authID, err := auth.ExtractMTLSIdentity(r.TLS, h.opts.MTLSSANSuffix)
+		authID, err := certificateCaller(r.TLS, h.opts.MTLSSANSuffix)
 		if err != nil {
-			return nil, domain.Caller{}, auth.ErrUnauthorized
+			return nil, domain.Caller{}, errUnauthorized
 		}
 		if h.opts.Store == nil {
 			return nil, domain.Caller{}, errInternalAuth
@@ -163,7 +174,7 @@ func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, domai
 	scheme, token, ok := strings.Cut(authHeader, " ")
 	token = strings.TrimSpace(token)
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
-		return nil, domain.Caller{}, auth.ErrUnauthorized
+		return nil, domain.Caller{}, errUnauthorized
 	}
 	return h.AuthenticateBearer(ctx, token)
 }

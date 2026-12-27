@@ -45,5 +45,5 @@ All CLI and server configuration uses generic flags, `COMBINE_*` environment var
 - **Retained (verified direct/required usage):**
   - `github.com/charmbracelet/ssh`: required directly by `charm.land/wish/v2` SSH server handlers and middleware signatures.
   - `github.com/charmbracelet/keygen`: generates Ed25519 SSH host/client keypairs in `internal/config` and `internal/infra/ssh`.
-  - `github.com/charmbracelet/git-lfs-transfer`: provides the SSH LFS transfer protocol handler in `internal/infra/gitutil`.
+  - `github.com/charmbracelet/git-lfs-transfer`: provides the SSH LFS transfer protocol handler in `internal/infra/ssh/cmd`.
   - `github.com/charmbracelet/x/ansi`: provides ANSI escape stripping in `internal/infra/utils.Sanitize`.

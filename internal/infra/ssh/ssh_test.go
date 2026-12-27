@@ -20,6 +20,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -114,7 +115,11 @@ func TestSSHServer_PQKEX_P384_And_UserCAHotReload(t *testing.T) {
 	ctx = backend.WithContext(ctx, be)
 	ctx = log.WithContext(ctx, logger)
 
-	srv, err := NewSSHServer(ctx)
+	userCA, err := sshkeys.NewUserCAs(userCAPath)
+	if err != nil {
+		t.Fatalf("NewUserCAs: %v", err)
+	}
+	srv, err := NewSSHServer(ctx, userCA)
 	if err != nil {
 		t.Fatalf("NewSSHServer: %v", err)
 	}

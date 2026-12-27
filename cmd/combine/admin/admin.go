@@ -7,7 +7,6 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/config"
 )
 
 var (
@@ -38,9 +37,8 @@ var (
 		PersistentPostRunE: cmd.CloseStoreContext,
 		RunE: func(c *cobra.Command, _ []string) error {
 			ctx := c.Context()
-			cfg := config.FromContext(ctx)
 			be := backend.FromContext(ctx)
-			if err := cmd.InitializeHooks(ctx, cfg, be); err != nil {
+			if err := be.InstallHooks(ctx); err != nil {
 				return fmt.Errorf("initialize hooks: %w", err)
 			}
 
