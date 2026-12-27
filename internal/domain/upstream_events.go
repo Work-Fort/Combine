@@ -68,6 +68,13 @@ type UpstreamEvent struct {
 	RunID        int64  `json:"run_id"`
 	RunAttempt   int64  `json:"run_attempt"`
 	Tag          string `json:"tag"`
+	// UpstreamRepoID and HeadRepoID are the forge's own IDs of UpstreamRepo and
+	// HeadRepo, which stay when those are renamed. They are empty on events stored
+	// before they were added.
+	UpstreamRepoID string `json:"upstream_repo_id"`
+	HeadRepoID     string `json:"head_repo_id"`
+	// MergeSHA is the commit that a merged pull request became.
+	MergeSHA string `json:"merge_sha"`
 }
 
 // UpstreamEventPage is one page of a repository's feed, oldest event first.

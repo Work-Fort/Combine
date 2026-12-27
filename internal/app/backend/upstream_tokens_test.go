@@ -11,9 +11,9 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 // tokenFileSettings returns settings with files saved as the token files, all in
@@ -29,11 +29,7 @@ func tokenFileSettings(t *testing.T, st domain.Store, dir, files string) *settin
 
 func openTokenStore(t *testing.T) domain.Store {
 	t.Helper()
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	return st
 }
 

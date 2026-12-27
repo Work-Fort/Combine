@@ -115,21 +115,27 @@ type ForgePRListOptions struct {
 	// State is open (default), closed or all.
 	State string
 	// Head and Base, if set, are the exact branches it is between. Head is a branch
-	// of the repository itself, not of a fork.
+	// of HeadRepo.
 	Head, Base string
+	// HeadRepo is the repository of Head, as it is named now. Zero is the repository
+	// itself.
+	HeadRepo ForgeRepoRef
 }
 
-// ForgePRCreateRequest opens a pull request between two branches of a repository.
+// ForgePRCreateRequest opens a pull request into a branch of a repository.
 type ForgePRCreateRequest struct {
 	Title, Body string
 	// Head is the source and Base the target branch.
 	Head, Base string
+	// HeadRepo is the fork that Head is in, as it is named now. Zero is the repository
+	// itself.
+	HeadRepo ForgeRepoRef
 }
 
 // Validate returns an error matching ErrInvalidForgePRRequest if something is
 // missing.
 func (r ForgePRCreateRequest) Validate() error {
-	if strings.TrimSpace(r.Title) == "" || r.Head == "" || r.Base == "" || r.Head == r.Base {
+	if strings.TrimSpace(r.Title) == "" || r.Head == "" || r.Base == "" || r.Head == r.Base && r.HeadRepo == (ForgeRepoRef{}) {
 		return fmt.Errorf("%w: a title and two different branches are required", ErrInvalidForgePRRequest)
 	}
 	return nil

@@ -39,6 +39,19 @@ type Git struct {
 // RunWithToken implements domain.ForgeGit. Git gets the token from RunHelper
 // over a socket that only this call has.
 func (g Git) RunWithToken(ctx context.Context, origin, repository string, token domain.ForgeToken, call domain.ForgeGitCall) (string, error) {
+	if token.Reveal() == "" {
+		return "", errors.New("the git call has no token") // never without one instead
+	}
+	return g.run(ctx, origin, repository, token, call)
+}
+
+// RunPublic implements domain.ForgeGit. If git asks for a credential, RunHelper tells
+// it to stop.
+func (g Git) RunPublic(ctx context.Context, origin, repository string, call domain.ForgeGitCall) (string, error) {
+	return g.run(ctx, origin, repository, domain.ForgeToken{}, call)
+}
+
+func (g Git) run(ctx context.Context, origin, repository string, token domain.ForgeToken, call domain.ForgeGitCall) (string, error) {
 	o, err := url.Parse(origin)
 	if err != nil || o.Scheme != "https" || o.Host == "" || o.User != nil || strings.Trim(o.Path, "/") != "" {
 		return "", errors.New("the origin of the forge must be https://HOST")
@@ -182,7 +195,7 @@ func serveHelper(conn io.ReadWriter, host, path string, token domain.ForgeToken)
 		}
 		// Without an answer git must not look anywhere else.
 		answer := "quit=1\n"
-		if a := attributes(bytes.NewReader(buf[:n])); a["protocol"] == "https" && a["host"] == host && a["path"] == path {
+		if a := attributes(bytes.NewReader(buf[:n])); token.Reveal() != "" && a["protocol"] == "https" && a["host"] == host && a["path"] == path {
 			answer = "username=" + token.User() + "\npassword=" + token.Reveal() + "\n"
 		}
 		if _, err := conn.Write([]byte(answer)); err != nil {

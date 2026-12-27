@@ -24,8 +24,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 // fakeDNS makes this process resolve only the given names.
@@ -149,11 +149,7 @@ func newNetworkEnv(t *testing.T, apiURL string) *networkEnv {
 	}
 	t.Setenv("COMBINE_UPSTREAM_TOKEN", "")
 	fakeDNS(t, map[string]string{"private.example": "10.9.9.9", "github.com": "192.0.2.1"})
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	dir := t.TempDir()
 	var logs bytes.Buffer
 	be := New(t.Context(), st, BackendConfig{

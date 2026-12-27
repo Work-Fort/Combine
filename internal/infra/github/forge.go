@@ -254,6 +254,13 @@ type ghRepoInfo struct {
 		Push bool `json:"push"`
 	} `json:"permissions"`
 	CreatedAt time.Time `json:"created_at"`
+	// Parent is what it was forked from, and Source the origin of the whole network.
+	Parent *ghForkedFrom `json:"parent"`
+	Source *ghForkedFrom `json:"source"`
+}
+
+type ghForkedFrom struct {
+	ID int64 `json:"id"`
 }
 
 // GetRepo implements domain.Forge.
@@ -288,6 +295,14 @@ func (r ghRepoInfo) info(repo domain.ForgeRepoRef) (*domain.ForgeRepoInfo, error
 	out := &domain.ForgeRepoInfo{ID: strconv.FormatInt(r.ID, 10), Ref: repo, Visibility: domain.ForgePublic, DefaultBranch: r.DefaultBranch, CanPush: r.Permissions.Push, CreatedAt: r.CreatedAt}
 	if r.Owner.Login != "" && r.Name != "" {
 		out.Ref.Owner, out.Ref.Name = r.Owner.Login, r.Name
+	}
+	for _, of := range []*ghForkedFrom{r.Parent, r.Source} {
+		if of == nil || of.ID == 0 {
+			continue
+		}
+		if id := strconv.FormatInt(of.ID, 10); !slices.Contains(out.ForkOf, id) {
+			out.ForkOf = append(out.ForkOf, id)
+		}
 	}
 	switch {
 	case r.Visibility == "internal":

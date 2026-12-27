@@ -13,8 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 type redeliverEnv struct {
@@ -31,11 +31,8 @@ type redeliverEnv struct {
 
 func newRedeliverEnv(t *testing.T) *redeliverEnv {
 	t.Helper()
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := teststore.Open(t)
+	var err error
 	e := &redeliverEnv{t: t, log: &bytes.Buffer{}, status: 200}
 	e.be = New(t.Context(), st, BackendConfig{Ports: testports.New(t.TempDir())}, log.New(e.log))
 	if err := st.CreateRepo(t.Context(), &domain.Repo{Name: "hooked"}); err != nil {

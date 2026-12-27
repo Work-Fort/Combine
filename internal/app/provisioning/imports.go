@@ -120,13 +120,29 @@ func checkImport(req *combinev1.StartImportRequest) (string, *delegation.Error) 
 	default:
 		return "", invalid("A source is required.")
 	}
-	if req.GetContribution() != nil {
-		return "", unavailable("This server can't contribute through a fork yet.")
+	if c := req.GetContribution(); c != nil {
+		switch {
+		case domain.MergeCeiling(req.GetMergePolicy()) != domain.MergeCeilingUpstream:
+			return "", refuse(commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_MERGE_POLICY_DENIED,
+				"With contribution only the upstream maintainers merge, so merge_policy must say that.")
+		case req.GetForgeGrantId() == "":
+			return "", refuse(codeConsent, "contribution needs the access of a person to the fork and its upstream.")
+		case !validBranch(c.GetUpstreamBaseRef()):
+			return "", invalid("contribution.upstream_base_ref is not the name of a branch.")
+		}
 	}
 	if _, private := req.GetSource().(*combinev1.StartImportRequest_ImportRef); private {
 		return "", nil
 	}
 	return sourceURL(req.GetPublicUrl())
+}
+
+// validBranch refuses what can't be the name of a branch. Whether it is there, the forge
+// says.
+func validBranch(name string) bool {
+	return name != "" && len(name) <= 255 && !strings.ContainsAny(name, " ~^:?*[\\\x7f") && !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' }) &&
+		!strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "/") && !strings.HasSuffix(name, "/") && !strings.HasPrefix(name, "refs/") &&
+		!strings.Contains(name, "..") && !strings.Contains(name, "//") && !strings.Contains(name, "@{")
 }
 
 // StartImport starts an import and answers at once. RunImports does the work.
@@ -176,6 +192,20 @@ func (s *Service) StartImport(ctx context.Context, caller domain.Caller, req *co
 	return nil, unavailable("Combine can't do this now. Try again.")
 }
 
+// forSource requires that the grant is for the source: with contribution, for that as the
+// upstream and for the fork.
+func (s *Service) forSource(ctx context.Context, p grants.Pending, source string, contribution *combinev1.RepoContribution, i *domain.RepoImport) (*domain.ForgeGrant, *delegation.Error) {
+	if contribution != nil {
+		i.UpstreamBaseRef = contribution.GetUpstreamBaseRef()
+		return s.cfg.Grants.ForContribution(ctx, p, source, contribution)
+	}
+	g, refused := s.cfg.Grants.ForSource(ctx, p, source)
+	if refused == nil && g.Fork() {
+		return nil, refuse(codeConsent, "This access is only for contributing through a fork, which needs contribution.")
+	}
+	return g, refused
+}
+
 // startImport checks everything, reads the refs of the source and stores the import.
 // It returns nil if an equal call was faster.
 func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Request, req *combinev1.StartImportRequest) (*domain.ProvisioningOperation, *delegation.Error) {
@@ -219,7 +249,7 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 		}
 	}
 	if source == "" {
-		return s.startPrivate(ctx, c, op, i, req.GetImportRef(), grant, limits.Running)
+		return s.startPrivate(ctx, c, op, i, req, grant, limits.Running)
 	}
 	found, refused := s.probe(ctx, source)
 	if refused != nil {
@@ -230,7 +260,7 @@ func (s *Service) startImport(ctx context.Context, c *call, ask delegation.Reque
 		i.Provider = ref.Provider()
 	}
 	if grant.Grant != "" {
-		g, refused := s.cfg.Grants.ForSource(ctx, grant, found.URL)
+		g, refused := s.forSource(ctx, grant, found.URL, req.GetContribution(), i)
 		if refused == nil {
 			refused = s.cfg.Grants.Claim(ctx, g)
 		}

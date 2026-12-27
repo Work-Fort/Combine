@@ -54,8 +54,12 @@ type UpstreamPoller struct {
 	store domain.Store
 	// events reads the forges, by provider.
 	events map[string]domain.ForgeEvents
-	logger *log.Logger
-	now    func() time.Time
+	// contributions reads upstreams that people connected through a fork: with the
+	// token of the person in the context, or else without any, never with one of this
+	// server.
+	contributions map[string]domain.ForgeEvents
+	logger        *log.Logger
+	now           func() time.Time
 	// jitter returns a number in [0, 1).
 	jitter func() float64
 	tick   time.Duration
@@ -69,27 +73,39 @@ type UpstreamPoller struct {
 // NewUpstreamPoller connects the forge adapters and returns a poller.
 func (d *Backend) NewUpstreamPoller() (*UpstreamPoller, error) {
 	p := &UpstreamPoller{
-		be:     d,
-		store:  d.store,
-		events: make(map[string]domain.ForgeEvents),
-		logger: d.logger.WithPrefix("upstream-events"),
-		now:    time.Now,
-		jitter: rand.Float64,
-		tick:   pollerTick,
-		wake:   make(chan struct{}, 1),
-		health: newPollHealth(),
+		be:            d,
+		store:         d.store,
+		events:        make(map[string]domain.ForgeEvents),
+		contributions: make(map[string]domain.ForgeEvents),
+		logger:        d.logger.WithPrefix("upstream-events"),
+		now:           time.Now,
+		jitter:        rand.Float64,
+		tick:          pollerTick,
+		wake:          make(chan struct{}, 1),
+		health:        newPollHealth(),
 		sync: func(ctx context.Context, name string) {
 			d.AutoSyncUpstream(ctx, name, AutoSyncRelease)
 		},
 	}
 	env := d.forgeEnv()
 	env.Now = func() time.Time { return p.now() }
+	theirs := env
+	theirs.Token = func(ctx context.Context, _ domain.ForgeRepoRef, _ string) (string, error) {
+		token, err := domain.ForgeTokenFrom(ctx)
+		if errors.Is(err, domain.ErrForgeTokenUnavailable) {
+			return "", nil
+		}
+		return token, err
+	}
 	for provider, adapter := range d.cfg.ForgeAdapters {
 		events, err := adapter.NewEvents(env)
 		if err != nil {
 			return nil, err
 		}
 		p.events[provider] = events
+		if p.contributions[provider], err = adapter.NewEvents(theirs); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
@@ -247,6 +263,9 @@ func (p *UpstreamPoller) pollOnce(ctx context.Context, repo *domain.Repo, retent
 	default:
 		p.logger.Error("failed to poll upstream events", "repo", repo.Name, "err", err)
 	}
+	if rp != nil && rp.notBefore.After(pausedUntil) {
+		pausedUntil = rp.notBefore
+	}
 	return rp.slowdown(), pausedUntil
 }
 
@@ -287,17 +306,19 @@ type pollBatch struct {
 
 // repoPoll is one poll of one repository.
 type repoPoll struct {
-	p       *UpstreamPoller
-	repo    *domain.Repo
-	source  string // the forge's provider
-	full    string // OWNER/NAME
-	forge   domain.ForgeEventReader
-	feed    *domain.UpstreamFeed
-	horizon int64
-	first   bool
-	st      *sourceState
-	batch   *pollBatch
-	tags    map[string][]string // commit -> tags on it, looked up in this poll
+	p      *UpstreamPoller
+	repo   *domain.Repo
+	source string // the forge's provider
+	full   string // OWNER/NAME
+	// upstreamID is the ID of that repository, if it is known.
+	upstreamID string
+	forge      domain.ForgeEventReader
+	feed       *domain.UpstreamFeed
+	horizon    int64
+	first      bool
+	st         *sourceState
+	batch      *pollBatch
+	tags       map[string][]string // commit -> tags on it, looked up in this poll
 	// released means this poll recorded a new, non-backfill release.
 	released bool
 	// merged are the upstream pull requests this poll saw being merged,
@@ -305,6 +326,15 @@ type repoPoll struct {
 	merged []UpstreamMergedPR
 	// failed means a source failed or was skipped after a lasting refusal.
 	failed bool
+
+	// The rest is for a contribution. tracked are the pull requests to look at, looked
+	// how they are after that, and mergedTracked those that were merged. committed is
+	// whether the events are stored, and notBefore when to look again at the earliest.
+	tracked       []*domain.ContributionPR
+	looked        []domain.ContributionPR
+	mergedTracked []trackedMerge
+	committed     bool
+	notBefore     time.Time
 }
 
 // slowdown returns how many times slower than normal to poll next.
@@ -346,6 +376,23 @@ func (p *UpstreamPoller) PollRepo(ctx context.Context, repo *domain.Repo, retent
 
 // pollRepoAndFollowUp is PollRepo, also returning the poll for its outcome.
 func (p *UpstreamPoller) pollRepoAndFollowUp(ctx context.Context, repo *domain.Repo, retentionDays int) (*repoPoll, error) {
+	c, err := p.be.contribution(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		if !repo.UpstreamEvents {
+			return nil, nil
+		}
+		rp, err := p.pollContribution(ctx, repo, c, retentionDays)
+		if rp != nil && ctx.Err() == nil {
+			p.be.followUpstreamName(ctx, repo, c, rp.full)
+			if len(rp.mergedTracked) > 0 && rp.committed && repo.UpstreamSyncMode == domain.UpstreamSyncAuto {
+				p.sync(ctx, repo.Name)
+			}
+		}
+		return rp, err
+	}
 	rp, err := p.pollRepo(ctx, repo, retentionDays)
 	// Before any sync, so local pull requests keep the base branch as it was
 	// before the merge.
@@ -483,6 +530,7 @@ func (rp *repoPoll) pollSource(ctx context.Context, src pollSource, prev *domain
 	if err := rp.p.store.CommitUpstreamPoll(commitCtx, commit); err != nil {
 		return err
 	}
+	rp.committed = rp.committed || src.name == "pull_requests"
 	for _, e := range commit.Events {
 		if e.Seq > 0 && isNewRelease(e) {
 			rp.released = true
@@ -573,6 +621,9 @@ func (rp *repoPoll) done(date int64) {
 func (rp *repoPoll) emit(e domain.UpstreamEvent) {
 	e.Source = rp.source
 	e.UpstreamRepo = rp.full
+	if e.UpstreamRepoID == "" {
+		e.UpstreamRepoID = rp.upstreamID
+	}
 	e.Result = cleanText(e.Result, maxPollNameLen)
 	e.Actor = cleanText(e.Actor, maxPollNameLen)
 	e.AuthorAssociation = cleanText(e.AuthorAssociation, maxPollNameLen)

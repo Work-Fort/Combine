@@ -80,6 +80,7 @@ func evalPeople() *People {
 // TestEvalAgreesWithEnforcement compares eval with Allows, for everyone, every
 // capability and many resources.
 func TestEvalAgreesWithEnforcement(t *testing.T) {
+	t.Parallel()
 	people := evalPeople()
 	base := mustParse(t, evalDoc).WithBootstrap(Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"boot-super"}})
 	names := slices.Sorted(maps.Keys(base.Names()))
@@ -95,87 +96,91 @@ func TestEvalAgreesWithEnforcement(t *testing.T) {
 		"stale":      base.WithTeams(evalTeams(time.Now().Add(-2 * time.Hour))).WithBundles(bundlesAged(time.Hour)),
 		"no bundles": base,
 	} {
-		somewhere := map[string]bool{}
-		allowed := 0
-		for _, repo := range repos {
-			for _, branch := range branches {
-				for _, app := range apps {
-					e := NewEvaluator(p, people, map[string]string{"repo": repo, "branch": branch, "bundle": app}, false)
-					for _, name := range names {
-						for _, d := range e.Everything(name) {
-							capability, _ := SharedPermission(d.GetPermission())
-							// What the checks pass: see sharedScopes.
-							keys := sharedCapabilityOf(capability).scopeKeys
-							r, b := "", ""
-							if slices.Contains(keys, scopeRepo) {
-								r = repo
-							}
-							if slices.Contains(keys, scopeBranch) {
-								b = branch
-							}
-							if slices.Contains(keys, scopeBundle) {
-								r = "bundle:" + app
-							}
-							want := p.Allows(people.Lookup(name), capability, r, b)
-							if d.GetAllowed() != want || want == (d.GetDeniedReason() != "") || want != (len(d.GetSources()) > 0) {
-								t.Errorf("%s: %s %s on %q %q = %v, want %t", label, name, capability, r, b, d, want)
-							}
-							if want {
-								allowed++
-								somewhere[name+" "+capability] = true
-							}
-							for _, s := range d.GetSources() {
-								if explicitOnly(capability) && (s.GetKind() != "rule" || s.GetGrant().GetPermission() != sharedName(capability)) {
-									t.Errorf("%s: %s %s has the source %v", label, name, capability, s)
+		// Slow with the race detector and coverage.
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			somewhere := map[string]bool{}
+			allowed := 0
+			for _, repo := range repos {
+				for _, branch := range branches {
+					for _, app := range apps {
+						e := NewEvaluator(p, people, map[string]string{"repo": repo, "branch": branch, "bundle": app}, false)
+						for _, name := range names {
+							for _, d := range e.Everything(name) {
+								capability, _ := SharedPermission(d.GetPermission())
+								// What the checks pass: see sharedScopes.
+								keys := sharedCapabilityOf(capability).scopeKeys
+								r, b := "", ""
+								if slices.Contains(keys, scopeRepo) {
+									r = repo
+								}
+								if slices.Contains(keys, scopeBranch) {
+									b = branch
+								}
+								if slices.Contains(keys, scopeBundle) {
+									r = "bundle:" + app
+								}
+								want := p.Allows(people.Lookup(name), capability, r, b)
+								if d.GetAllowed() != want || want == (d.GetDeniedReason() != "") || want != (len(d.GetSources()) > 0) {
+									t.Errorf("%s: %s %s on %q %q = %v, want %t", label, name, capability, r, b, d, want)
+								}
+								if want {
+									allowed++
+									somewhere[name+" "+capability] = true
+								}
+								for _, s := range d.GetSources() {
+									if explicitOnly(capability) && (s.GetKind() != "rule" || s.GetGrant().GetPermission() != sharedName(capability)) {
+										t.Errorf("%s: %s %s has the source %v", label, name, capability, s)
+									}
 								}
 							}
 						}
 					}
 				}
 			}
-		}
-		if allowed == 0 {
-			t.Fatal("nothing is allowed")
-		}
-		any := NewEvaluator(p, people, nil, true)
-		for _, name := range names {
-			for _, d := range any.Everything(name) {
-				capability, _ := SharedPermission(d.GetPermission())
-				want := somewhere[name+" "+capability]
-				if name == "pat" && capability == "repo:read" {
-					want = false // two different patterns: the limit in the contract
-				}
-				if d.GetAllowed() != want {
-					t.Errorf("%s: anywhere %s %s = %v, want %t", label, name, capability, d, want)
-				}
+			if allowed == 0 {
+				t.Fatal("nothing is allowed")
 			}
-		}
-
-		// The list has exactly those who are allowed by more than "*".
-		e := NewEvaluator(p, people, map[string]string{"repo": "flow", "branch": "feat/a", "bundle": "prj_1/a"}, false)
-		for _, c := range sharedCapabilities {
-			var got []string
-			for _, d := range e.WhoMay(c.capability, "") {
-				got = append(got, d.GetPrincipal())
-				if strings.HasPrefix(d.GetPrincipal(), "team:") {
-					continue
-				}
-				if again := e.May(d.GetPrincipal(), c.capability); fmt.Sprint(again) != fmt.Sprint(d) {
-					t.Errorf("%s: %s: listed %v, asked %v", label, c.capability, d, again)
-				}
-			}
-			if !slices.IsSorted(got) || len(slices.Compact(slices.Clone(got))) != len(got) {
-				t.Errorf("%s: who may %s = %q", label, c.capability, got)
-			}
+			any := NewEvaluator(p, people, nil, true)
 			for _, name := range names {
-				own := slices.ContainsFunc(e.May(name, c.capability).GetSources(), func(s *policyv1.GrantSource) bool {
-					return name == "*" || s.GetMatchedPrincipal() != "*"
-				})
-				if own != slices.Contains(got, name) {
-					t.Errorf("%s: who may %s = %q; %s is allowed: %t", label, c.capability, got, name, own)
+				for _, d := range any.Everything(name) {
+					capability, _ := SharedPermission(d.GetPermission())
+					want := somewhere[name+" "+capability]
+					if name == "pat" && capability == "repo:read" {
+						want = false // two different patterns: the limit in the contract
+					}
+					if d.GetAllowed() != want {
+						t.Errorf("%s: anywhere %s %s = %v, want %t", label, name, capability, d, want)
+					}
 				}
 			}
-		}
+
+			// The list has exactly those who are allowed by more than "*".
+			e := NewEvaluator(p, people, map[string]string{"repo": "flow", "branch": "feat/a", "bundle": "prj_1/a"}, false)
+			for _, c := range sharedCapabilities {
+				var got []string
+				for _, d := range e.WhoMay(c.capability, "") {
+					got = append(got, d.GetPrincipal())
+					if strings.HasPrefix(d.GetPrincipal(), "team:") {
+						continue
+					}
+					if again := e.May(d.GetPrincipal(), c.capability); fmt.Sprint(again) != fmt.Sprint(d) {
+						t.Errorf("%s: %s: listed %v, asked %v", label, c.capability, d, again)
+					}
+				}
+				if !slices.IsSorted(got) || len(slices.Compact(slices.Clone(got))) != len(got) {
+					t.Errorf("%s: who may %s = %q", label, c.capability, got)
+				}
+				for _, name := range names {
+					own := slices.ContainsFunc(e.May(name, c.capability).GetSources(), func(s *policyv1.GrantSource) bool {
+						return name == "*" || s.GetMatchedPrincipal() != "*"
+					})
+					if own != slices.Contains(got, name) {
+						t.Errorf("%s: who may %s = %q; %s is allowed: %t", label, c.capability, got, name, own)
+					}
+				}
+			}
+		})
 	}
 }
 

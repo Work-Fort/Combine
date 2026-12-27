@@ -14,6 +14,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/credentials"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -638,14 +639,23 @@ func (s *Service) saveImported(ctx context.Context, tx domain.Store, i *domain.R
 		if i.DefaultBranch != "" {
 			branches = []string{i.DefaultBranch}
 		}
+		if i.UpstreamBaseRef != "" && i.UpstreamBaseRef != i.DefaultBranch {
+			branches = append(branches, i.UpstreamBaseRef)
+		}
 		s.track(repo, g, branches, nil, "")
 	}
 	if err := tx.CreateRepo(ctx, repo); err != nil {
 		return err
 	}
 	if i.GrantID != "" {
-		if _, err := s.cfg.Grants.Bind(ctx, tx, pendingGrant(p.ask.Claim, i.GrantID, i.ProjectID, i.ID, true), repo.ID); err != nil {
+		g, err := s.cfg.Grants.Bind(ctx, tx, pendingGrant(p.ask.Claim, i.GrantID, i.ProjectID, i.ID, true), repo.ID)
+		if err != nil {
 			return err
+		}
+		if i.UpstreamBaseRef != "" {
+			if err := tx.SaveContribution(ctx, grants.Contribution(g, repo.ID, i.UpstreamBaseRef)); err != nil {
+				return err
+			}
 		}
 	}
 	now := s.cfg.Imports.Now()

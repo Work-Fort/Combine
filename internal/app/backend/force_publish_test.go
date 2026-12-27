@@ -13,8 +13,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 const forceRepo = "force-test"
@@ -77,11 +77,7 @@ func newForceFixture(t *testing.T) *forceFixture {
 		f.countRequest()
 		return ""
 	})
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	f.store = st
 	dp := t.TempDir()
 	f.be = New(ctx, st, BackendConfig{

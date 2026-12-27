@@ -15,8 +15,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 // reconcileEnv creates local pull requests in one repository of a backend and
@@ -509,11 +509,7 @@ func TestUpstreamPoller_ReconcilesMergedPullRequests(t *testing.T) {
 // Pull requests merged before the first poll are history: the backfill never
 // reconciles them.
 func TestUpstreamPoller_BackfillDoesNotReconcile(t *testing.T) {
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	e := newPollEnv(t, st)
 	now := time.Now()
 	pr := &domain.ForgeEventPR{Number: 7, MergedAt: &now, SourceBranch: "feat", HeadSHA: "abc", HeadRepo: fakeRepo, TargetBranch: "master"}

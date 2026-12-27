@@ -68,10 +68,17 @@ type ForgeGrant struct {
 	New bool
 	// ForgeRepoID never changes once it is set. It is empty until a new repository
 	// was created.
-	ForgeRepoID   string
-	Name          string // OWNER/REPO as it is now
-	Visibility    ForgeVisibility
+	ForgeRepoID string
+	Name        string // OWNER/REPO as it is now
+	Visibility  ForgeVisibility
+	// DefaultBranch is that of the upstream if there is one.
 	DefaultBranch string
+
+	// UpstreamRepoID is set for contributing through a fork: ForgeRepoID is the fork
+	// then, and this the repository that it is a fork of. It never changes.
+	UpstreamRepoID     string
+	UpstreamName       string
+	UpstreamVisibility ForgeVisibility
 
 	// Actions can be taken away, never added.
 	Actions     []ForgeGrantAction
@@ -100,6 +107,18 @@ func (g *ForgeGrant) Live() bool { return g.State == GrantPending || g.State == 
 
 // Allows reports whether the grant has the action.
 func (g *ForgeGrant) Allows(a ForgeGrantAction) bool { return slices.Contains(g.Actions, a) }
+
+// Fork reports whether the grant is for contributing to an upstream through a fork.
+func (g *ForgeGrant) Fork() bool { return g.UpstreamRepoID != "" }
+
+// Target returns the ID of the repository on the forge that an action is about. With a
+// fork only branches go there.
+func (g *ForgeGrant) Target(a ForgeGrantAction) string {
+	if g.Fork() && a != GrantPushBranch {
+		return g.UpstreamRepoID
+	}
+	return g.ForgeRepoID
+}
 
 // Overdue reports whether a pending grant has waited too long. One that is reserved
 // is never overdue.

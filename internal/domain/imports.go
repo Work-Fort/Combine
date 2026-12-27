@@ -108,6 +108,9 @@ type RepoImport struct {
 	Run string
 	// GrantID is the ForgeGrant that the import has reserved, or empty.
 	GrantID string
+	// UpstreamBaseRef is set for contributing through a fork: the branch upstream that
+	// pull requests go into. The rest is in the grant.
+	UpstreamBaseRef string
 
 	State         ImportState
 	Phase         string

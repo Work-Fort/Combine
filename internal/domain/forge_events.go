@@ -25,6 +25,9 @@ type ForgeEventReader interface {
 
 	// ListPullRequests lists pull requests by their last update.
 	ListPullRequests(ctx context.Context, opts ForgeEventListOptions) (ForgeEventList[ForgeEventPR], error)
+	// GetPullRequest reads one pull request, as a list of one or, with a validator,
+	// of none if it has not changed.
+	GetPullRequest(ctx context.Context, number int64, v ForgeValidator) (ForgeEventList[ForgeEventPR], error)
 	// PullRequestMerge returns who merged a pull request, and as which commit.
 	// The commit is empty if the forge does not say.
 	PullRequestMerge(ctx context.Context, number int64) (mergedBy, sha string, err error)
@@ -107,8 +110,8 @@ type ForgeEventIssue struct {
 }
 
 // ForgeEventPR is a pull request. State is ForgePRStateOpen or
-// ForgePRStateClosed. HeadRepo and BaseRepo are OWNER/NAME, or empty if the
-// forge does not say.
+// ForgePRStateClosed. HeadRepo and BaseRepo are OWNER/NAME, and HeadRepoID and
+// BaseRepoID the IDs of ForgeRepoInfo. All are empty if the forge does not say.
 type ForgeEventPR struct {
 	Number            int64
 	Title             string
@@ -119,13 +122,17 @@ type ForgeEventPR struct {
 	SourceBranch      string
 	HeadSHA           string
 	HeadRepo          string
+	HeadRepoID        string
 	TargetBranch      string
 	BaseRepo          string
+	BaseRepoID        string
 	MergeSHA          string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	ClosedAt          *time.Time
-	MergedAt          *time.Time
+	// MergedBy is only set by GetPullRequest.
+	MergedBy  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	ClosedAt  *time.Time
+	MergedAt  *time.Time
 }
 
 // ForgeEventReview is a review of a pull request.
@@ -168,11 +175,14 @@ type ForgeEventRun struct {
 	SHA        string
 	// HeadRepo and Repo are the OWNER/NAME of the commit's repository and of
 	// the one that ran it.
-	HeadRepo  string
-	Repo      string
-	CreatedAt time.Time
-	StartedAt time.Time
-	UpdatedAt time.Time
+	HeadRepo string
+	Repo     string
+	// HeadRepoID and RepoID are their IDs, as in ForgeRepoInfo.
+	HeadRepoID string
+	RepoID     string
+	CreatedAt  time.Time
+	StartedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // ForgeEventRelease is a published release.

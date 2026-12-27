@@ -88,7 +88,7 @@ func TestUpstreamEvents(t *testing.T) {
 	if err := json.Unmarshal([]byte(call(http.MethodGet, "/api/v1/repos/app/upstream/events", nil)), &page); err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Events) != 1 || page.FeedID == "" || page.Events[0]["id"] != "github:issue:5:opened" || page.Events[0]["backfill"] != true || len(page.Events[0]) != 23 {
+	if len(page.Events) != 1 || page.FeedID == "" || page.Events[0]["id"] != "github:issue:5:opened" || page.Events[0]["backfill"] != true || len(page.Events[0]) != 26 {
 		t.Errorf("feed = %+v", page)
 	}
 }

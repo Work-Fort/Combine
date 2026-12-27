@@ -19,9 +19,9 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 // lfsSource serves contents by object ID.
@@ -45,11 +45,7 @@ func (s *lfsSource) Download(_ context.Context, ps []domain.LFSPointer, cb domai
 // pointers, and sources with the right and with wrong contents.
 func newLFSTestRepo(t *testing.T, count int) (be *Backend, repo domain.Repo, strg *storage.LocalStorage, good, bad *lfsSource) {
 	t.Helper()
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	dir := t.TempDir()
 	be = New(t.Context(), st, BackendConfig{
 		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,

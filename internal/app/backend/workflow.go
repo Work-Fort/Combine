@@ -77,10 +77,30 @@ func (d *Backend) CheckPublishTarget(ctx context.Context, name, branch, forgeDef
 		return &domain.MergeCeilingError{Reason: "The main branch only changes by a merge, never by publishing a branch."}
 	}
 	w := branchWrite{change: domain.BranchPublish, branch: branch}
-	if first {
+	fork, err := d.contributionOf(ctx, repo.ID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case fork != nil && first:
+		return &domain.MergeCeilingError{Reason: "The repository contributes through a fork, and a first push never goes there."}
+	case fork != nil:
+		// The branch goes to the fork, and the upstream maintainers don't decide about
+		// that. PublishByGrant makes sure that it is the fork.
+		w.change = domain.BranchPush
+	case first:
 		w.upstreamDefault = func() string { return branch }
 	}
 	return d.checkMergeCeiling(ctx, repo.Name, w, d.CeilingCaller(ctx))
+}
+
+// contributionOf returns the contribution of a repository, or nil without one.
+func (d *Backend) contributionOf(ctx context.Context, repoID int64) (*domain.RepoContribution, error) {
+	c, err := d.store.GetContribution(ctx, repoID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	return c, err
 }
 
 // GrantPush is a commit to publish to a branch on a forge.
@@ -111,6 +131,15 @@ func (d *Backend) PublishedAt(ctx context.Context, a *grants.Access, repo, branc
 // moves a branch forward, from where it looked: a HeadMovedError says that the branch
 // is somewhere else.
 func (d *Backend) PublishByGrant(ctx context.Context, a *grants.Access, p GrantPush, w Write) error {
+	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(p.Repo))
+	if err != nil {
+		return err
+	}
+	if c, err := d.contributionOf(ctx, repo.ID); err != nil {
+		return err
+	} else if c != nil && (a.Upstream == nil || a.Repo.ID != c.ForkRepoID) {
+		return &domain.MergeCeilingError{Reason: "The repository contributes through a fork, and branches only go there."}
+	}
 	heads, err := d.remoteBranches(ctx, a, p.Repo)
 	if err != nil {
 		return err

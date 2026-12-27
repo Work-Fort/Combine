@@ -25,7 +25,8 @@ type Use struct {
 	// grant is for them too.
 	Issuer string
 	Actor  domain.Principal
-	// ForgeRepoID is the repository on the forge, and RepoID the one in Combine.
+	// ForgeRepoID is the repository on the forge that the action is about, as
+	// domain.ForgeGrant.Target says, and RepoID the one in Combine.
 	ForgeRepoID string
 	RepoID      int64
 	// Work is the ID that Enqueue gave, for work that waited.
@@ -37,13 +38,17 @@ type Access struct {
 	Grant *domain.ForgeGrant
 	// Forge acts with the token of the grant, with the context of the function.
 	Forge domain.Forge
-	// Repo is the repository as the forge showed it for this use.
-	Repo domain.ForgeRepoInfo
+	// Repo is the repository as the forge showed it for this use. It is the fork if
+	// the grant is for contributing through one, and Upstream is set then.
+	Repo     domain.ForgeRepoInfo
+	Upstream *domain.ForgeRepoInfo
 
 	s       *Service
 	origin  string
 	token   domain.ForgeToken
 	network func(env []string, rawURL string) ([]string, error)
+	// public reads a public upstream if there is no grant.
+	public func(context.Context) (*domain.ForgeRepoInfo, error)
 }
 
 // Git runs a git command for the repository.
@@ -57,11 +62,24 @@ func (a *Access) Git(ctx context.Context, call domain.ForgeGitCall) (string, err
 // Check asks the forge again whether the repository still is what the grant is for.
 // Do it after anything that took long, before its result counts.
 func (a *Access) Check(ctx context.Context) error {
-	repo, err := a.s.lookAt(ctx, a.Forge, a.Grant)
-	if err == nil {
-		a.Repo = *repo
+	if a.Grant == nil {
+		up, err := a.public(ctx)
+		if err == nil {
+			a.Upstream = up
+		}
+		return err
 	}
-	return err
+	repo, err := a.s.lookAt(ctx, a.Forge, a.Grant)
+	if err != nil {
+		return err
+	}
+	if a.Grant.Fork() {
+		if a.Upstream, err = a.s.lookUpstream(ctx, a.Forge, a.Grant, repo); err != nil {
+			return err
+		}
+	}
+	a.Repo = *repo
+	return nil
 }
 
 // goneError means that the grant must end. It is a refusal for the caller.
@@ -116,7 +134,7 @@ func (s *Service) Enqueue(ctx context.Context, u Use, within func(domain.Store) 
 func (u Use) check(g *domain.ForgeGrant) *delegation.Error {
 	owner := u.Issuer == g.Owner.Issuer && u.Actor == person(g)
 	switch {
-	case g.State != domain.GrantActive || !g.Allows(u.Action) || u.ForgeRepoID == "" || u.ForgeRepoID != g.ForgeRepoID || u.RepoID == 0 || u.RepoID != g.RepoID,
+	case g.State != domain.GrantActive || !g.Allows(u.Action) || u.ForgeRepoID == "" || u.ForgeRepoID != g.Target(u.Action) || u.RepoID == 0 || u.RepoID != g.RepoID,
 		!owner && (g.Eligibility != domain.GrantProjectLeads || u.Issuer != delegation.AgentIssuer || u.Actor.Kind != domain.PrincipalAgent):
 		return notUsable()
 	case u.Revision != g.Revision:
@@ -246,10 +264,10 @@ func (s *Service) use(ctx context.Context, g *domain.ForgeGrant, r credentials.R
 		return err
 	})
 	if gone != nil {
-		if _, err := s.end(ctx, g.ID, domain.GrantInvalidated, gone.reason, nil); err != nil {
+		if _, err := s.end(ctx, g.ID, domain.GrantInvalidated, gone.reason, unverified(ctx, gone.reason)); err != nil {
 			return err
 		}
-		if gone.reason == reasonMoved || gone.reason == reasonVisibility {
+		if slices.Contains(confirmAgain, gone.reason) {
 			return refuse(codeConfirmation, "The repository on the forge is no longer what the person confirmed. They must give access again.")
 		}
 		return notUsable()
@@ -345,7 +363,7 @@ func (s *Service) Sync(ctx context.Context, repoID int64, do func(context.Contex
 	}
 	return s.Do(ctx, Use{
 		Grant: g.ID, Revision: g.Revision, Action: domain.GrantSync, Issuer: g.Owner.Issuer, Actor: person(g),
-		ForgeRepoID: g.ForgeRepoID, RepoID: repoID,
+		ForgeRepoID: g.Target(domain.GrantSync), RepoID: repoID,
 	}, do)
 }
 
@@ -455,14 +473,14 @@ func (s *Service) askForge(ctx context.Context, g *domain.ForgeGrant) {
 	if !due {
 		return
 	}
-	var repo domain.ForgeRepoInfo
+	var seen *Access
 	err := s.with(ctx, g, credentials.Request{Action: string(g.Actions[0]), Look: true, Check: s.recheck(ctx, g.ID, func(now *domain.ForgeGrant) *delegation.Error {
 		if !now.Live() {
 			return notUsable()
 		}
 		return nil
 	})}, func(_ context.Context, a *Access) error {
-		repo = a.Repo
+		seen = a
 		return nil
 	})
 	if err != nil {
@@ -471,15 +489,7 @@ func (s *Service) askForge(ctx context.Context, g *domain.ForgeGrant) {
 		}
 		return
 	}
-	if name(repo.Ref) != g.Name {
-		if _, err := s.change(ctx, g.ID, func(_ domain.Store, now *domain.ForgeGrant) error {
-			now.Name = name(repo.Ref)
-			now.Revision++
-			return nil
-		}); err != nil {
-			log.FromContext(ctx).Warn("cannot save the new name of a repository", "grant", g.ID, "err", err)
-		}
-	}
+	s.renamed(ctx, g, seen)
 }
 
 // Watch checks all grants again and again until ctx ends.

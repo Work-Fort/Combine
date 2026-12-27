@@ -11,6 +11,7 @@ import (
 var (
 	repo    = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "app"}
 	missing = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "missing"}
+	fork    = domain.ForgeRepoRef{Host: "forge.test", Owner: "contributor", Name: "app"}
 	newRepo = domain.ForgeRepoRef{Host: "forge.test", Owner: "acme", Name: "new"}
 )
 
@@ -19,6 +20,9 @@ func harness(opts ...fake.Option) forgetest.Harness {
 		return func(*testing.T) domain.Forge {
 			f := fake.New(append(append([]fake.Option{}, opts...), extra...)...)
 			f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
+			f.SetID(repo, "1")
+			f.Put(fork, forgetest.FixtureSettings(), nil)
+			f.Change(fork, func(r *domain.ForgeRepoInfo) { r.ForkOf = []string{"1"} })
 			return f
 		}
 	}
@@ -27,6 +31,7 @@ func harness(opts ...fake.Option) forgetest.Harness {
 		Restricted: newForge(fake.WithoutBypassVisibility()),
 		Repo:       repo,
 		Missing:    missing,
+		Fork:       fork,
 		Creatable:  newRepo,
 	}
 }
@@ -54,18 +59,34 @@ func TestConformanceMissingField(t *testing.T) {
 }
 
 func TestPRConformance(t *testing.T) {
+	newForge := func() *fake.Forge {
+		f := fake.New()
+		f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
+		f.SetID(repo, "1")
+		for _, pr := range forgetest.FixturePRs(repo) {
+			f.PutPR(repo, pr)
+		}
+		f.PutPRFiles(repo, forgetest.PROpen, forgetest.FixturePRFiles())
+		f.Put(fork, forgetest.FixtureSettings(), nil)
+		f.SetID(fork, "2")
+		f.SetBranchHead(fork, forgetest.ForkBranch, forgetest.PRHeadSHA)
+		return f
+	}
 	forgetest.RunPRs(t, forgetest.PRHarness{
-		New: func(*testing.T) domain.ForgePRs {
-			f := fake.New()
-			f.Put(repo, forgetest.FixtureSettings(), forgetest.FixtureRules())
-			for _, pr := range forgetest.FixturePRs(repo) {
-				f.PutPR(repo, pr)
+		New: func(*testing.T) domain.ForgePRs { return newForge() },
+		NewEvents: func(t *testing.T) (domain.ForgePRs, domain.ForgeEvents) {
+			f := newForge()
+			events, err := fake.Adapter{Forge: f}.NewEvents(domain.ForgeEnv{})
+			if err != nil {
+				t.Fatal(err)
 			}
-			f.PutPRFiles(repo, forgetest.PROpen, forgetest.FixturePRFiles())
-			return f
+			return f, events
 		},
 		Repo:    repo,
 		Missing: missing,
+		Fork:    fork,
+		RepoID:  "1",
+		ForkID:  "2",
 	})
 }
 

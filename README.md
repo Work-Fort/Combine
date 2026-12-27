@@ -1127,6 +1127,42 @@ in with OIDC:
   visibility. It checks every minute, asks GitHub every 15 minutes, and checks everything
   again before each use.
 
+#### Contributing to an upstream through a fork
+
+For a project that others maintain, a repository here can be connected with two on GitHub:
+the **upstream**, where commits, events and pull requests are, and a **fork** of it, where
+branches are published. Both are known by their ID there, never by a name.
+
+1. The person gives access with `target.fork` (`upstream_url` and `fork_url`) in
+   `POST /api/v1/forge-grants`. GitHub must confirm that one is a fork of the other.
+   Merging is not among the actions of such a grant.
+2. The import has the same two in `contribution`, with `upstream_base_ref`, and
+   `MERGE_POLICY_UPSTREAM_ONLY`. The preview takes `contribution` too.
+
+`GET /api/v1/provisioning/repos/{repo_id}/contribution` returns the connection. It needs
+`repo:read` and is not for services that act for somebody. For a repository without one
+the answer is 200 with an empty `RepoContribution`.
+
+- **Publishing** goes to the fork only, never to the main branch and never as a first push.
+  Pull requests go from `<fork owner>:<branch>` to a branch of the upstream that is
+  `upstream_base_ref` or its default branch.
+- **Only the upstream's maintainers merge.** Combine refuses it for everyone, and the merge
+  policy and the upstream of such a repository can't be changed.
+- **Before each write** Combine looks at both again. If the owner or the visibility of one
+  changed, or it is no fork any more, the answer is `CONFIRMATION_REQUIRED`, `fork_verified` is
+  false, and the person must give access again. A new name is fine.
+- **A public upstream is read without a token,** also after the grant ended. A private one is
+  read with the token of the person. Neither needs a webhook or more than read access there.
+- **If the upstream has another owner or visibility,** syncing and events stop too, and its name
+  and address here stay as they are, until the person gives access again.
+- **Events** are those of the pull requests that Combine opened, and their reviews. Issues,
+  releases and CI runs of the upstream are left out. GitHub allows few requests without a
+  token, so a public upstream is asked every 5 minutes at most, about two pull requests at
+  a time.
+- **After a merge upstream**, also a squash or a rebase, Combine syncs and closes the pull
+  request here if the ID of the repository, the number and the head commit match. If the branch
+  here has moved on, it stays open.
+
 #### Actions for a work item
 
 With such a grant, a service publishes and merges for a work item, on behalf of a person

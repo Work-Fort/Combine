@@ -157,6 +157,8 @@ type contractStep struct {
 	Caller  string          `json:"caller"`
 	Route   string          `json:"route"`
 	Request json.RawMessage `json:"request"`
+	// Message is what a step sends that isn't a call.
+	Message json.RawMessage `json:"message"`
 	Expect  struct {
 		HTTPStatus int             `json:"http_status"`
 		Response   json.RawMessage `json:"response"`

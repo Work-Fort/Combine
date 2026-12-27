@@ -35,6 +35,8 @@ type Forge struct {
 	onCreate func(create func()) error
 	// creators are the tokens that created something.
 	creators []string
+	// readers are the tokens that repositories were read with, by their ID.
+	readers map[string][]string
 }
 
 type repoState struct {
@@ -79,7 +81,7 @@ func New(opts ...Option) *Forge {
 			SettingFields:    slices.Clone(domain.ForgeRepoSettingFields),
 			BranchRuleFields: slices.Clone(domain.ForgeBranchRuleFields),
 		},
-		repos: make(map[domain.ForgeRepoRef]*repoState),
+		repos: make(map[domain.ForgeRepoRef]*repoState), readers: map[string][]string{},
 	}
 	for _, o := range opts {
 		o(f)
@@ -104,11 +106,31 @@ func (f *Forge) Change(ref domain.ForgeRepoRef, change func(*domain.ForgeRepoInf
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.repos[ref]
-	id := st.info.ID
+	id, before := st.info.ID, ref.Owner+"/"+ref.Name
 	change(&st.info)
 	st.info.ID = id
+	for _, pr := range f.allPRs() {
+		if pr.HeadRepo == before {
+			pr.HeadRepo = st.info.Ref.Owner + "/" + st.info.Ref.Name
+		}
+	}
 	delete(f.repos, ref)
 	f.repos[st.info.Ref] = st
+}
+
+// SetID gives a repository another ID.
+func (f *Forge) SetID(ref domain.ForgeRepoRef, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.repos[ref].info.ID = id
+}
+
+// Readers returns the token of each time that the repository with an ID was read, which
+// is empty for somebody who isn't signed in.
+func (f *Forge) Readers(id string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.readers[id])
 }
 
 // Remove deletes a repository.
@@ -229,11 +251,21 @@ func (f *Forge) GetRepo(ctx context.Context, ref domain.ForgeRepoRef) (*domain.F
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := f.account(ctx); err != nil {
-		return nil, err
+	token, terr := domain.ForgeTokenFrom(ctx)
+	anonymous := f.accounts != nil && terr != nil
+	if anonymous && st.info.Visibility != domain.ForgePublic {
+		return nil, domain.ErrForgeRepoNotFound
 	}
+	if !anonymous {
+		if _, _, err := f.account(ctx); err != nil {
+			return nil, err
+		}
+	}
+	f.readers[st.info.ID] = append(f.readers[st.info.ID], token)
 	info := new(domain.ForgeRepoInfo)
 	*info = st.info
+	info.CanPush = info.CanPush && !anonymous
+	info.ForkOf = slices.Clone(st.info.ForkOf)
 	info.CanPush = info.CanPush && !f.hideBypass
 	if st.settings.DefaultBranch != nil {
 		info.DefaultBranch = *st.settings.DefaultBranch

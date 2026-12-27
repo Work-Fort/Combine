@@ -124,6 +124,10 @@ func (f *Forge) GetPullRequest(ctx context.Context, repo domain.ForgeRepoRef, nu
 
 // ListPullRequests implements domain.ForgePRs.
 func (f *Forge) ListPullRequests(ctx context.Context, repo domain.ForgeRepoRef, opts domain.ForgePRListOptions) ([]domain.ForgePR, error) {
+	from := opts.HeadRepo
+	if from == (domain.ForgeRepoRef{}) {
+		from = repo
+	}
 	state := opts.State
 	if state == "" {
 		state = domain.ForgePRStateOpen
@@ -136,7 +140,7 @@ func (f *Forge) ListPullRequests(ctx context.Context, repo domain.ForgeRepoRef, 
 		var list []ghPullRequest
 		q := url.Values{"state": {state}, "per_page": {strconv.Itoa(forgePerPage)}, "page": {strconv.Itoa(page)}}
 		if opts.Head != "" {
-			q.Set("head", repo.Owner+":"+opts.Head)
+			q.Set("head", from.Owner+":"+opts.Head)
 		}
 		if opts.Base != "" {
 			q.Set("base", opts.Base)
@@ -147,7 +151,7 @@ func (f *Forge) ListPullRequests(ctx context.Context, repo domain.ForgeRepoRef, 
 		}
 		for i := range list {
 			pr := list[i].domain()
-			if opts.Head != "" && (pr.SourceBranch != opts.Head || !strings.EqualFold(pr.HeadRepo, repo.Owner+"/"+repo.Name)) ||
+			if opts.Head != "" && (pr.SourceBranch != opts.Head || !strings.EqualFold(pr.HeadRepo, from.Owner+"/"+from.Name)) ||
 				opts.Base != "" && pr.TargetBranch != opts.Base {
 				continue
 			}
@@ -171,6 +175,12 @@ func (f *Forge) CreatePullRequest(ctx context.Context, repo domain.ForgeRepoRef,
 	}
 	var pr ghPullRequest
 	body := map[string]string{"title": req.Title, "body": req.Body, "head": req.Head, "base": req.Base}
+	if from := req.HeadRepo; from != (domain.ForgeRepoRef{}) {
+		body["head"] = from.Owner + ":" + req.Head
+		if strings.EqualFold(from.Owner, repo.Owner) {
+			body["head_repo"] = from.Name // GitHub can't tell the two apart by the owner
+		}
+	}
 	if _, err := f.client.Post(ctx, Request{Path: repoPath(repo) + "/pulls", Token: token, Body: body}, &pr); err != nil {
 		return nil, prError(err, permPullRequestsWrite, "a new pull request of "+repo.String())
 	}

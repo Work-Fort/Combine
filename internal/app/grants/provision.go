@@ -90,15 +90,15 @@ func (s *Service) ForNew(ctx context.Context, p Pending, upstream string) (*doma
 }
 
 // look asks the forge about the repository of a grant that isn't bound yet.
-func (s *Service) look(ctx context.Context, g *domain.ForgeGrant, p Pending) (domain.ForgeRepoInfo, *delegation.Error) {
-	var repo domain.ForgeRepoInfo
+func (s *Service) look(ctx context.Context, g *domain.ForgeGrant, p Pending) (*Access, *delegation.Error) {
+	var seen *Access
 	err := s.with(ctx, g, credentials.Request{Action: string(g.Actions[0]), Look: true, Check: s.recheck(ctx, g.ID, func(now *domain.ForgeGrant) *delegation.Error {
 		return p.check(now, s.cfg.Now())
 	})}, func(_ context.Context, a *Access) error {
-		repo = a.Repo
+		seen = a
 		return nil
 	})
-	return repo, refusal(ctx, "ask a forge", err)
+	return seen, refusal(ctx, "ask a forge", err)
 }
 
 // ForSource requires a pending grant for the repository at sourceURL, which exists.
@@ -112,11 +112,11 @@ func (s *Service) ForSource(ctx context.Context, p Pending, sourceURL string) (*
 	if !ok || g.New || t.Provider != g.Provider {
 		return nil, notUsable()
 	}
-	repo, refused := s.look(ctx, g, p)
+	a, refused := s.look(ctx, g, p)
 	if refused != nil {
 		return nil, refused
 	}
-	if !strings.EqualFold(name(repo.Ref), t.Name()) {
+	if !strings.EqualFold(name(a.Base().Ref), t.Name()) {
 		return nil, notUsable()
 	}
 	return g, nil
@@ -194,8 +194,13 @@ func (s *Service) Bind(ctx context.Context, tx domain.Store, p Pending, repoID i
 	return g, tx.SaveForgeGrant(ctx, g)
 }
 
-// Track makes a new repository in Combine follow the one of g, if g allows that.
+// Track makes a new repository in Combine follow the one of g, if g allows that. With
+// a fork it always follows the upstream, and gets the events of its pull requests.
 func (s *Service) Track(repo *domain.Repo, g *domain.ForgeGrant) {
+	if g.Fork() {
+		repo.UpstreamURL, repo.UpstreamByGrant, repo.UpstreamEvents = s.URL(g.Provider, g.UpstreamName), true, true
+		return
+	}
 	if !g.Allows(domain.GrantSync) {
 		return
 	}
@@ -394,16 +399,16 @@ func (s *Service) Preview(ctx context.Context, p Pending, source string) (*domai
 	if source == "" {
 		return g, false, consent("This access is for a repository that exists, so it can't create one.")
 	}
-	repo, refused := s.look(ctx, g, p)
+	a, refused := s.look(ctx, g, p)
 	if refused == nil {
-		if t, ok := s.ParseURL(source); !ok || !strings.EqualFold(t.Name(), name(repo.Ref)) {
+		if t, ok := s.ParseURL(source); !ok || !strings.EqualFold(t.Name(), name(a.Base().Ref)) {
 			refused = consent("This access is for another repository than the source.")
 		}
 	}
 	if now, err := s.cfg.Store.LockForgeGrant(ctx, p.Grant); err == nil {
 		g = now
 	}
-	return g, refused == nil && repo.CanPush, refused
+	return g, refused == nil && a.Repo.CanPush, refused
 }
 
 // RepoGone ends the grants of a repository in Combine that was removed.

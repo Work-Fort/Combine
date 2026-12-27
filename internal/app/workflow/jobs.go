@@ -233,6 +233,23 @@ func prsOf(a *grants.Access) (domain.ForgePRs, error) {
 	return prs, nil
 }
 
+// headRepo returns the fork that the branches are in, or nothing if there is none.
+func headRepo(a *grants.Access) domain.ForgeRepoRef {
+	if a.Upstream == nil {
+		return domain.ForgeRepoRef{}
+	}
+	return a.Repo.Ref
+}
+
+// contribution returns the contribution of the repository, or nil without one.
+func (c *common) contribution(ctx context.Context, s *Service) (*domain.RepoContribution, error) {
+	out, err := s.cfg.Store.GetContribution(ctx, c.repoID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	return out, err
+}
+
 func (c *common) ref(pr *domain.ForgePR) *combinev1.UpstreamPullRequestRef {
 	return &combinev1.UpstreamPullRequestRef{
 		Provider: c.target.GetProvider(), UpstreamRepoId: c.target.GetRepoId(), PrNumber: int64(pr.Number), Url: pr.URL,
@@ -252,6 +269,13 @@ func (p *publish) operation() delegation.Operation {
 
 func (p *publish) check(ctx context.Context, s *Service, repo *domain.Repo) error {
 	first := p.req.GetCreateDefaultBranch()
+	c, err := p.contribution(ctx, s)
+	if err != nil {
+		return err
+	}
+	if c != nil && (first || p.target.GetRepoId() == c.UpstreamRepoID) {
+		return &domain.MergeCeilingError{Reason: "The repository contributes through a fork: only branches of the fork are written, and never its main branch."}
+	}
 	if err := s.cfg.Backend.CheckPublishTarget(ctx, repo.Name, p.target.GetBaseRef(), p.forgeDefault(ctx, s), first); err != nil {
 		return err
 	}
@@ -297,10 +321,33 @@ func (p *publish) find(ctx context.Context, t *attempt, a *grants.Access) (proto
 type openPR struct {
 	common
 	req *combinev1.CreateUpstreamPullRequestRequest
+	// opened is the pull request, for after.
+	opened *domain.ForgePR
 }
 
 func (p *openPR) operation() delegation.Operation {
 	return delegation.OpenPullRequest(p.target.GetBaseRef())
+}
+
+// done returns the answer about pr.
+func (p *openPR) done(pr *domain.ForgePR) proto.Message {
+	p.opened = pr
+	return p.ref(pr)
+}
+
+// after makes the pull request one that Combine follows upstream.
+func (p *openPR) after(ctx context.Context, t *attempt) error {
+	if p.opened == nil {
+		return nil
+	}
+	c, err := p.contribution(ctx, t.s)
+	if c == nil || err != nil {
+		return err
+	}
+	return t.s.cfg.Store.TrackContributionPR(ctx, &domain.ContributionPR{
+		RepoID: c.RepoID, Number: int64(p.opened.Number), HeadBranch: p.req.GetHeadBranch(), HeadSHA: p.target.GetExpectedHeadSha(),
+		BaseRef: p.target.GetBaseRef(), Open: true,
+	})
 }
 
 func (p *openPR) check(ctx context.Context, s *Service, _ *domain.Repo) error {
@@ -311,7 +358,7 @@ func (p *openPR) check(ctx context.Context, s *Service, _ *domain.Repo) error {
 	if p.req.GetHeadRepoId() != g.ForgeRepoID {
 		return consent("The access is not for the repository of the head branch.")
 	}
-	if p.req.GetHeadBranch() == p.target.GetBaseRef() {
+	if !g.Fork() && p.req.GetHeadBranch() == p.target.GetBaseRef() {
 		return invalid("The head and the base are the same branch.")
 	}
 	return nil
@@ -322,6 +369,15 @@ func (p *openPR) do(ctx context.Context, t *attempt, a *grants.Access) (proto.Me
 	if err != nil {
 		return nil, err
 	}
+	if a.Upstream != nil {
+		c, err := p.contribution(ctx, t.s)
+		if err != nil {
+			return nil, err
+		}
+		if base := p.target.GetBaseRef(); c == nil || base != c.UpstreamBaseRef && base != a.Upstream.DefaultBranch {
+			return nil, consent("The access is not for pull requests into this branch of the upstream.")
+		}
+	}
 	want := p.target.GetExpectedHeadSha()
 	head, err := prs.BranchHead(ctx, a.Repo.Ref, p.req.GetHeadBranch())
 	if err != nil && !errors.Is(err, domain.ErrForgeNotFound) {
@@ -330,7 +386,7 @@ func (p *openPR) do(ctx context.Context, t *attempt, a *grants.Access) (proto.Me
 	if head != want {
 		return nil, &domain.HeadMovedError{Expected: want, Actual: head}
 	}
-	open, err := prs.ListPullRequests(ctx, a.Repo.Ref, domain.ForgePRListOptions{Head: p.req.GetHeadBranch(), Base: p.target.GetBaseRef()})
+	open, err := prs.ListPullRequests(ctx, a.Base().Ref, domain.ForgePRListOptions{Head: p.req.GetHeadBranch(), Base: p.target.GetBaseRef(), HeadRepo: headRepo(a)})
 	if err != nil {
 		return nil, err
 	}
@@ -341,12 +397,12 @@ func (p *openPR) do(ctx context.Context, t *attempt, a *grants.Access) (proto.Me
 	if err := w.Sent(""); err != nil {
 		return nil, err
 	}
-	pr, err := prs.CreatePullRequest(ctx, a.Repo.Ref, domain.ForgePRCreateRequest{
-		Title: p.req.GetContent().GetTitle(), Body: p.req.GetContent().GetBody(), Head: p.req.GetHeadBranch(), Base: p.target.GetBaseRef(),
+	pr, err := prs.CreatePullRequest(ctx, a.Base().Ref, domain.ForgePRCreateRequest{
+		Title: p.req.GetContent().GetTitle(), Body: p.req.GetContent().GetBody(), Head: p.req.GetHeadBranch(), Base: p.target.GetBaseRef(), HeadRepo: headRepo(a),
 	})
 	switch {
 	case err == nil:
-		return p.ref(pr), nil
+		return p.done(pr), nil
 	case backend.WriteRefused(err):
 		w.Refused()
 		return nil, err
@@ -369,8 +425,8 @@ func (p *openPR) find(ctx context.Context, t *attempt, a *grants.Access) (proto.
 	if err != nil {
 		return nil, err
 	}
-	list, err := prs.ListPullRequests(ctx, a.Repo.Ref, domain.ForgePRListOptions{
-		State: domain.ForgePRStateAll, Head: p.req.GetHeadBranch(), Base: p.target.GetBaseRef(),
+	list, err := prs.ListPullRequests(ctx, a.Base().Ref, domain.ForgePRListOptions{
+		State: domain.ForgePRStateAll, Head: p.req.GetHeadBranch(), Base: p.target.GetBaseRef(), HeadRepo: headRepo(a),
 	})
 	if err != nil {
 		return nil, err
@@ -378,7 +434,7 @@ func (p *openPR) find(ctx context.Context, t *attempt, a *grants.Access) (proto.
 	for i := range list {
 		// The clocks of the two may differ a little.
 		if strings.EqualFold(list[i].Author, account.Login) && !list[i].CreatedAt.Before(t.a.SentAt.Add(-time.Minute)) {
-			return p.ref(&list[i]), nil
+			return p.done(&list[i]), nil
 		}
 	}
 	return nil, nil
@@ -405,7 +461,7 @@ func (p *updatePR) read(ctx context.Context, a *grants.Access) (domain.ForgePRs,
 	if err != nil {
 		return nil, nil, false, err
 	}
-	pr, err := prs.GetPullRequest(ctx, a.Repo.Ref, int(p.target.GetPrNumber()))
+	pr, err := prs.GetPullRequest(ctx, a.Base().Ref, int(p.target.GetPrNumber()))
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -441,7 +497,7 @@ func (p *updatePR) do(ctx context.Context, t *attempt, a *grants.Access) (proto.
 		return nil, err
 	}
 	title, body := p.req.GetContent().GetTitle(), p.req.GetContent().GetBody()
-	now, err := prs.UpdatePullRequest(ctx, a.Repo.Ref, pr.Number, domain.ForgePRUpdate{Title: &title, Body: &body})
+	now, err := prs.UpdatePullRequest(ctx, a.Base().Ref, pr.Number, domain.ForgePRUpdate{Title: &title, Body: &body})
 	switch {
 	case err == nil:
 		return p.ref(now), nil

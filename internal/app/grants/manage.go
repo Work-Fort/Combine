@@ -136,7 +136,7 @@ func (s *Service) Create(ctx context.Context, caller domain.Caller, req *combine
 		return &resp, refused
 	}
 
-	target, refused := s.requested(req, g)
+	target, upstream, refused := s.requested(req, g)
 	if refused != nil {
 		return nil, refused
 	}
@@ -144,14 +144,23 @@ func (s *Service) Create(ctx context.Context, caller domain.Caller, req *combine
 		return nil, refused
 	}
 	token := domain.NewForgeToken("", req.GetToken())
-	if refused := s.verify(ctx, g, target, token); refused != nil {
+	if refused := s.verify(ctx, g, target, upstream, token); refused != nil {
 		return nil, refused
+	}
+
+	if g.RepoID != 0 {
+		if err := matches(ctx, s.cfg.Store, g, false); err != nil {
+			return nil, refusal(ctx, "read a contribution", err)
+		}
 	}
 
 	g.CreatedAt = s.cfg.Now().Truncate(time.Millisecond) // as it is stored
 	g.PendingUntil = g.CreatedAt.Add(domain.GrantPendingTime)
 	n := credentials.New{
 		Owner: owner, Provider: g.Provider, Purpose: domain.CredentialGrant, Token: token.Reveal(), Repositories: []string{g.Scope}, Until: g.PendingUntil,
+	}
+	if g.Fork() {
+		n.Repositories = append(n.Repositories, g.UpstreamName)
 	}
 	for _, a := range g.Actions {
 		n.Actions = append(n.Actions, string(a))
@@ -164,6 +173,9 @@ func (s *Service) Create(ctx context.Context, caller domain.Caller, req *combine
 		g.Credential = c.ID
 		if g.RepoID != 0 {
 			if err := stillThere(ctx, tx, g); err != nil {
+				return err
+			}
+			if err := matches(ctx, tx, g, true); err != nil {
 				return err
 			}
 		}
@@ -210,11 +222,21 @@ func (s *Service) bindAtOnce(ctx context.Context, req *combinev1.CreateForgeGran
 	return refusal(ctx, "read a repository", stillThere(ctx, s.cfg.Store, g))
 }
 
-// requested reads what the person asks for into g, without asking the forge.
-func (s *Service) requested(req *combinev1.CreateForgeGrantRequest, g *domain.ForgeGrant) (Target, *delegation.Error) {
+// requested reads what the person asks for into g, without asking the forge. The second
+// target is the upstream if the first one is a fork.
+func (s *Service) requested(req *combinev1.CreateForgeGrantRequest, g *domain.ForgeGrant) (Target, *Target, *delegation.Error) {
+	target, upstream, refused := s.requestedTarget(req, g)
+	if refused != nil {
+		return Target{}, nil, refused
+	}
+	g.Provider, g.Scope, g.Name = target.Provider, target.Name(), target.Name()
+	return target, upstream, nil
+}
+
+func (s *Service) requestedTarget(req *combinev1.CreateForgeGrantRequest, g *domain.ForgeGrant) (Target, *Target, *delegation.Error) {
 	var none Target
 	if t := req.GetToken(); t == "" || len(t) > maxToken || strings.ContainsFunc(t, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
-		return none, invalid("token is missing or not valid.")
+		return none, nil, invalid("token is missing or not valid.")
 	}
 	switch req.GetUserEligibility() {
 	case combinev1.ForgeGrantEligibility_FORGE_GRANT_ELIGIBILITY_OWNER_ONLY:
@@ -222,7 +244,7 @@ func (s *Service) requested(req *combinev1.CreateForgeGrantRequest, g *domain.Fo
 	case combinev1.ForgeGrantEligibility_FORGE_GRANT_ELIGIBILITY_PROJECT_LEADS:
 		g.Eligibility = domain.GrantProjectLeads
 	default:
-		return none, invalid("user_eligibility must say who may use the access.")
+		return none, nil, invalid("user_eligibility must say who may use the access.")
 	}
 	for _, p := range req.GetAllowedActions() {
 		a := domain.ForgeGrantAction("")
@@ -232,29 +254,30 @@ func (s *Service) requested(req *combinev1.CreateForgeGrantRequest, g *domain.Fo
 			}
 		}
 		if a == "" || g.Allows(a) {
-			return none, invalid("allowed_actions has an unknown action, or one twice.")
+			return none, nil, invalid("allowed_actions has an unknown action, or one twice.")
 		}
 		g.Actions = append(g.Actions, a)
 	}
 	if len(g.Actions) == 0 {
-		return none, invalid("allowed_actions is required.")
+		return none, nil, invalid("allowed_actions is required.")
 	}
 
 	var target Target
+	var upstream *Target
 	ok := false
 	switch t := req.GetTarget().(type) {
 	case *combinev1.CreateForgeGrantRequest_RepositoryUrl:
 		if target, ok = s.ParseURL(t.RepositoryUrl); !ok {
-			return none, invalid("repository_url must be the HTTPS address, without credentials, of a repository on a forge that is configured here.")
+			return none, nil, invalid("repository_url must be the HTTPS address, without credentials, of a repository on a forge that is configured here.")
 		}
 	case *combinev1.CreateForgeGrantRequest_NewRepository:
 		g.New = true
 		u, clean := cleanURL(t.NewRepository.GetForgeUrl())
 		if !clean || strings.Trim(u.Path, "/") != "" {
-			return none, invalid("new_repository.forge_url must be the HTTPS origin of a forge that is configured here.")
+			return none, nil, invalid("new_repository.forge_url must be the HTTPS origin of a forge that is configured here.")
 		}
 		if target, ok = s.target(s.provider(u), t.NewRepository.GetNamespace()+"/"+t.NewRepository.GetName()); !ok {
-			return none, invalid("new_repository must name a repository on a forge that is configured here.")
+			return none, nil, invalid("new_repository must name a repository on a forge that is configured here.")
 		}
 		for v, p := range visibilities {
 			if p == t.NewRepository.GetVisibility() {
@@ -262,22 +285,28 @@ func (s *Service) requested(req *combinev1.CreateForgeGrantRequest, g *domain.Fo
 			}
 		}
 		if g.Visibility == "" {
-			return none, invalid("new_repository.visibility is required.")
+			return none, nil, invalid("new_repository.visibility is required.")
 		}
 	case *combinev1.CreateForgeGrantRequest_Fork:
-		return none, refuse(codeUnavailable, "This server can't contribute through a fork yet.")
+		up, known := s.ParseURL(t.Fork.GetUpstreamUrl())
+		if target, ok = s.ParseURL(t.Fork.GetForkUrl()); !ok || !known || up.Provider != target.Provider {
+			return none, nil, invalid("fork needs the HTTPS addresses, without credentials, of two repositories on the same forge, which is configured here.")
+		}
+		if g.Allows(domain.GrantMerge) {
+			return none, nil, invalid("Merging is not for a fork: the upstream maintainers decide.")
+		}
+		upstream = &up
 	default:
-		return none, invalid("A target is required.")
+		return none, nil, invalid("A target is required.")
 	}
 	if g.New != g.Allows(domain.GrantCreateRepository) {
-		return none, invalid("Creating a repository is allowed only and always with new_repository.")
+		return none, nil, invalid("Creating a repository is allowed only and always with new_repository.")
 	}
-	g.Provider, g.Scope, g.Name = target.Provider, target.Name(), target.Name()
-	return target, nil
+	return target, upstream, nil
 }
 
 // verify asks the forge, with the token only, for the account and the repository.
-func (s *Service) verify(ctx context.Context, g *domain.ForgeGrant, target Target, token domain.ForgeToken) *delegation.Error {
+func (s *Service) verify(ctx context.Context, g *domain.ForgeGrant, target Target, upstream *Target, token domain.ForgeToken) *delegation.Error {
 	forge, err := s.cfg.Forge(target.Provider)
 	if err != nil {
 		return failed(ctx, "use a forge", err)
@@ -306,6 +335,9 @@ func (s *Service) verify(ctx context.Context, g *domain.ForgeGrant, target Targe
 		return consent("The account of this token may not push to the repository.")
 	}
 	g.ForgeRepoID, g.Name, g.Scope, g.Visibility, g.DefaultBranch = repo.ID, full, full, repo.Visibility, repo.DefaultBranch
+	if upstream != nil {
+		return s.verifyFork(ctx, g, *upstream, forge, repo)
+	}
 	return nil
 }
 

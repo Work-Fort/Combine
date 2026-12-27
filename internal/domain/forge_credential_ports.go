@@ -103,13 +103,16 @@ type ForgeGitCall struct {
 	Network func(env []string, rawURL string) ([]string, error)
 }
 
-// ForgeGit runs git with a person's token.
+// ForgeGit runs git for a repository on a forge.
 type ForgeGit interface {
 	// RunWithToken runs one command for exactly this OWNER/REPO at origin. The
 	// token is in no argument, environment, file or URL, goes to no other place,
 	// and is redacted from the output and the error. Nothing of the command runs
 	// any more when it returns.
 	RunWithToken(ctx context.Context, origin, repository string, token ForgeToken, call ForgeGitCall) (string, error)
+	// RunPublic is the same without any credential, for a public repository. It fails
+	// if the forge asks for one.
+	RunPublic(ctx context.Context, origin, repository string, call ForgeGitCall) (string, error)
 }
 
 const redactedToken = "[redacted]"

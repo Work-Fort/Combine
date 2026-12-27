@@ -124,6 +124,7 @@ func login(u *ghUser) string {
 }
 
 type ghRepoName struct {
+	ID       int64  `json:"id"`
 	FullName string `json:"full_name"`
 }
 
@@ -132,6 +133,13 @@ func fullName(r *ghRepoName) string {
 		return ""
 	}
 	return r.FullName
+}
+
+func idOf(r *ghRepoName) string {
+	if r == nil || r.ID == 0 {
+		return ""
+	}
+	return strconv.FormatInt(r.ID, 10)
 }
 
 type ghEventIssue struct {
@@ -209,8 +217,8 @@ func (pr *ghEventPull) toDomain() domain.ForgeEventPR {
 	return domain.ForgeEventPR{
 		Number: pr.Number, Title: pr.Title, State: pr.State, URL: pr.HTMLURL,
 		Author: login(pr.User), AuthorAssociation: pr.AuthorAssociation,
-		SourceBranch: pr.Head.Ref, HeadSHA: pr.Head.SHA, HeadRepo: fullName(pr.Head.Repo),
-		TargetBranch: pr.Base.Ref, BaseRepo: fullName(pr.Base.Repo), MergeSHA: pr.MergeCommitSHA,
+		SourceBranch: pr.Head.Ref, HeadSHA: pr.Head.SHA, HeadRepo: fullName(pr.Head.Repo), HeadRepoID: idOf(pr.Head.Repo),
+		TargetBranch: pr.Base.Ref, BaseRepo: fullName(pr.Base.Repo), BaseRepoID: idOf(pr.Base.Repo), MergeSHA: pr.MergeCommitSHA, MergedBy: login(pr.MergedBy),
 		CreatedAt: pr.CreatedAt, UpdatedAt: pr.UpdatedAt, ClosedAt: pr.ClosedAt, MergedAt: pr.MergedAt,
 	}
 }
@@ -220,6 +228,16 @@ func (pr *ghEventPull) toDomain() domain.ForgeEventPR {
 func (r *eventReader) ListPullRequests(ctx context.Context, opts domain.ForgeEventListOptions) (domain.ForgeEventList[domain.ForgeEventPR], error) {
 	older := func(pr *ghEventPull) bool { return pr.UpdatedAt.Unix() < opts.Since.Unix() }
 	return listEvents(ctx, r, "/pulls", updatedFirst(opts), opts, decodeArray[ghEventPull], older, (*ghEventPull).toDomain)
+}
+
+// GetPullRequest implements domain.ForgeEventReader.
+func (r *eventReader) GetPullRequest(ctx context.Context, number int64, v domain.ForgeValidator) (domain.ForgeEventList[domain.ForgeEventPR], error) {
+	one := func(raw json.RawMessage) ([]ghEventPull, error) {
+		pr := make([]ghEventPull, 1)
+		return pr, json.Unmarshal(raw, &pr[0])
+	}
+	opts := domain.ForgeEventListOptions{MaxPages: 1, Validator: v}
+	return listEvents(ctx, r, "/pulls/"+strconv.FormatInt(number, 10), url.Values{}, opts, one, nil, (*ghEventPull).toDomain)
 }
 
 // PullRequestMerge implements domain.ForgeEventReader.
@@ -304,6 +322,7 @@ func (r *ghEventRun) toDomain() domain.ForgeEventRun {
 		Finished: finished, Conclusion: r.Conclusion,
 		URL: r.HTMLURL, Actor: login(r.TriggeringActor), Branch: r.HeadBranch, SHA: r.HeadSHA,
 		HeadRepo: fullName(r.HeadRepository), Repo: fullName(r.Repository),
+		HeadRepoID: idOf(r.HeadRepository), RepoID: idOf(r.Repository),
 		CreatedAt: r.CreatedAt, StartedAt: r.RunStartedAt, UpdatedAt: r.UpdatedAt,
 	}
 	if run.Title == "" {

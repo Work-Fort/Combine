@@ -519,6 +519,18 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 		return nil, err
 	}
 
+	contributes, err := d.contribution(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	if contributes != nil {
+		switch {
+		case req.UpstreamURL != nil && strings.TrimSpace(*req.UpstreamURL) != repo.UpstreamURL:
+			return nil, fmt.Errorf("%w, so its upstream can't change", ErrContribution)
+		case req.AllowTrunkPush != nil && *req.AllowTrunkPush, req.AllowTrunkForcePush != nil && *req.AllowTrunkForcePush:
+			return nil, fmt.Errorf("%w, so its main branch only follows that", ErrContribution)
+		}
+	}
 	oldURL := repo.UpstreamURL
 	if req.UpstreamURL != nil {
 		trimmed := strings.TrimSpace(*req.UpstreamURL)
@@ -565,7 +577,7 @@ func (d *Backend) UpdateRepoUpstream(ctx context.Context, name string, req Updat
 		repo.UpstreamAllowTrunkForcePush = *req.AllowTrunkForcePush
 	}
 	if req.UpstreamEvents != nil {
-		if repo.UpstreamByGrant && *req.UpstreamEvents {
+		if repo.UpstreamByGrant && contributes == nil && *req.UpstreamEvents {
 			return nil, grantNeeded()
 		}
 		repo.UpstreamEvents = *req.UpstreamEvents

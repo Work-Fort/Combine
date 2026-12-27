@@ -12,17 +12,13 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 func TestForgeDriftSweep(t *testing.T) {
 	ctx := t.Context()
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close() //nolint:errcheck
+	st := teststore.Open(t)
 
 	f := fake.New()
 	f.Put(domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())

@@ -13,8 +13,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
-	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
+	"github.com/Work-Fort/Combine/tests/teststore"
 )
 
 var prRef = domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}
@@ -31,11 +31,7 @@ type prEnv struct {
 func newPREnv(t *testing.T, edit func(*domain.Repo)) *prEnv {
 	t.Helper()
 	ctx := t.Context()
-	st, err := sqlite.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := teststore.Open(t)
 	f := fake.New()
 	f.Put(prRef, forgetest.FixtureSettings(), forgetest.FixtureRules())
 	for _, pr := range forgetest.FixturePRs(prRef) {
