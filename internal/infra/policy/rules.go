@@ -14,6 +14,8 @@ type Lookup struct {
 	People func(ctx context.Context, p *Policy, t *Teams) (*People, error)
 	// Person returns a person as if they were signed in.
 	Person func(ctx context.Context, id string) (domain.Caller, error)
+	// In returns the same for what a transaction sees.
+	In func(tx domain.Store) Lookup
 }
 
 var errNoLookup = errors.New("people can't be looked up here")
@@ -36,6 +38,17 @@ func (p *Provider) Current(ctx context.Context) domain.Rules {
 func (p *Provider) Latest(ctx context.Context) domain.Rules {
 	p.Invalidate()
 	return p.Current(ctx)
+}
+
+// In implements domain.Policies.
+func (p *Provider) In(tx domain.Store) domain.Policies {
+	b := p.bootstrap
+	b.Leads = nil // needs another connection
+	in := &Provider{store: tx, file: p.file, bootstrap: b}
+	if p.lookup.In != nil {
+		in.lookup = p.lookup.In(tx)
+	}
+	return in
 }
 
 // Rules returns s as the core sees it. It can't look people up.

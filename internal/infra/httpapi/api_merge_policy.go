@@ -23,6 +23,9 @@ const maxMergePolicyBody = 64 << 10
 var provisioningStatus = map[commonv1.ProvisioningErrorCode]int{
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_IDEMPOTENCY_CONFLICT:  http.StatusConflict,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_RESOURCE_NAME_TAKEN:   http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_OPERATION_IN_PROGRESS: http.StatusConflict,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_SOURCE_NOT_PUBLIC:     http.StatusUnprocessableEntity,
+	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_IMPORT_REF_INVALID:    http.StatusUnprocessableEntity,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_OUTCOME_UNKNOWN:       http.StatusConflict,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_RESOURCE_CHANGED:      http.StatusConflict,
 	commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_RESOURCE_IN_USE:       http.StatusConflict,

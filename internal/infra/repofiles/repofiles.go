@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	stagingDir = ".provisioning"
+	stagingDir = domain.StagingName
 	retiredDir = "retired.git"
+	// sealedDir has the complete content of an import.
+	sealedDir = "import.git"
 	// markerFile is in the directory of the repository and holds the ID of the
 	// operation that made it.
 	markerFile = "provisioning-operation"
@@ -30,21 +32,22 @@ const (
 
 // Git is what Files needs of Git, for the bare repository at path.
 type Git struct {
-	Init    func(ctx context.Context, path, refFormat string) error
-	HasRefs func(ctx context.Context, path string) (bool, error)
+	Init      func(ctx context.Context, path, refFormat string) error
+	HasRefs   func(ctx context.Context, path string) (bool, error)
+	HasBranch func(ctx context.Context, path, branch string) (bool, error)
 	// SetHead makes branch the default branch. It must work in a pre-receive hook.
 	SetHead func(ctx context.Context, path, branch string) error
 	// WriteHooks writes the hooks of the repository with this name in dataDir.
 	WriteHooks func(ctx context.Context, dataDir, name string) error
 }
 
-// Files implements domain.RepoFiles.
+// Files implements domain.RepoFiles and domain.ImportFiles.
 type Files struct {
 	dataDir string
 	git     Git
 }
 
-var _ domain.RepoFiles = Files{}
+var _ domain.ImportFiles = Files{}
 
 // New returns the repositories in the directory "repos" of dataDir.
 func New(dataDir string, git Git) Files { return Files{dataDir: dataDir, git: git} }
@@ -93,7 +96,12 @@ func (f Files) Stage(ctx context.Context, operationID, description, refFormat st
 
 // Publish implements domain.RepoFiles.
 func (f Files) Publish(staged domain.StagedRepo, name string) error {
-	return move(string(staged), f.repo(name))
+	if err := move(string(staged), f.repo(name)); err != nil {
+		return err
+	}
+	// Only if it is empty: another call may still work there.
+	_ = os.Remove(filepath.Dir(string(staged)))
+	return nil
 }
 
 // move renames a directory. It never replaces anything.
@@ -204,4 +212,48 @@ func (f Files) HasRefs(ctx context.Context, name string) (bool, error) {
 // SetDefaultBranch implements domain.RepoFiles.
 func (f Files) SetDefaultBranch(ctx context.Context, name, branch string) error {
 	return f.git.SetHead(ctx, f.repo(name), branch)
+}
+
+// Seal implements domain.ImportFiles.
+func (f Files) Seal(operationID string, staged domain.StagedRepo) error {
+	dir, err := f.operation(operationID)
+	if err != nil {
+		return err
+	}
+	return move(string(staged), filepath.Join(dir, sealedDir))
+}
+
+// Sealed implements domain.ImportFiles.
+func (f Files) Sealed(operationID string) (domain.StagedRepo, bool, error) {
+	dir, err := f.operation(operationID)
+	if err != nil {
+		return "", false, err
+	}
+	path := filepath.Join(dir, sealedDir)
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	} else if err != nil {
+		return "", false, err
+	}
+	return domain.StagedRepo(path), true, nil
+}
+
+// Unpublish implements domain.ImportFiles.
+func (f Files) Unpublish(operationID, name string) error {
+	dir, err := f.operation(operationID)
+	if err != nil {
+		return err
+	}
+	return move(f.repo(name), filepath.Join(dir, sealedDir))
+}
+
+// SetStagedBranch implements domain.ImportFiles.
+func (f Files) SetStagedBranch(ctx context.Context, staged domain.StagedRepo, branch string) error {
+	if branch == "" {
+		return nil
+	}
+	if ok, err := f.git.HasBranch(ctx, string(staged), branch); err != nil || !ok {
+		return err
+	}
+	return f.git.SetHead(ctx, string(staged), branch)
 }

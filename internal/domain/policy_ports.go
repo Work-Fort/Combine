@@ -26,6 +26,9 @@ type Policies interface {
 	// Latest is Current, but it never answers from memory if it can read the
 	// database. Decisions that must not use rights of a moment ago take it.
 	Latest(ctx context.Context) Rules
+	// In returns the port to what tx, a transaction, sees. It asks nobody else, so
+	// nobody counts as a Lead there.
+	In(tx Store) Policies
 }
 
 // Rules is one copy of the rules and teams. Without a policy, it allows nothing.

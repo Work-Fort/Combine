@@ -212,14 +212,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		HiveTeams:   cfg.Hive.URL != "",
 		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
 		Leads:       ProjectLeads(cfg, store),
-	}).WithLookup(infrapolicy.Lookup{
-		People: func(ctx context.Context, p *infrapolicy.Policy, t *infrapolicy.Teams) (*infrapolicy.People, error) {
-			return principal.People(ctx, store, p, t)
-		},
-		Person: func(ctx context.Context, id string) (domain.Caller, error) {
-			return principal.Person(ctx, store, id)
-		},
-	})
+	}).WithLookup(peopleLookup(store))
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
 	// Create backend
@@ -340,8 +333,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)
+	files := repoFiles(cfg)
 	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: repoFiles(cfg), Hooks: webhooks(cfg, store), Forget: be.Forget,
+		Gate: gate, Store: store, Files: files, Imports: imports(files, be), Hooks: webhooks(cfg, store), Forget: be.Forget,
 		RefFormat: func(ctx context.Context) (string, error) {
 			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
 		},
@@ -477,6 +471,19 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	defer func() {
 		stopBundles()
 		<-bundlesDone
+	}()
+
+	// Imports in the background, also those that the last stop cut off.
+	importsCtx, stopImports := context.WithCancel(ctx)
+	importsDone := make(chan struct{})
+	go func() {
+		defer close(importsDone)
+		provisioner.RunImports(importsCtx)
+	}()
+	// Runs before the store closes.
+	defer func() {
+		stopImports()
+		<-importsDone
 	}()
 
 	// Changes through the API apply at once; this catches those made by other
@@ -776,3 +783,16 @@ echo "New SHA1: $newrev"
 
 exit 0
 `
+
+// peopleLookup connects the rules to the identities in store.
+func peopleLookup(store domain.Store) infrapolicy.Lookup {
+	return infrapolicy.Lookup{
+		People: func(ctx context.Context, p *infrapolicy.Policy, t *infrapolicy.Teams) (*infrapolicy.People, error) {
+			return principal.People(ctx, store, p, t)
+		},
+		Person: func(ctx context.Context, id string) (domain.Caller, error) {
+			return principal.Person(ctx, store, id)
+		},
+		In: peopleLookup,
+	}
+}

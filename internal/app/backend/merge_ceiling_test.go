@@ -53,6 +53,7 @@ var uncheckedWriters = map[string]string{
 	"internal/app/backend/upstream.go:initTrackedRepo":  "sets HEAD of a repository that is being created",
 	"internal/app/backend/mirror.go:UpdateMirror":       "the sync of a mirror",
 	"internal/infra/gitutil/git.go:EnsureDefaultBranch": "sets HEAD when no default branch exists, after a push that was checked",
+	"internal/infra/publicgit/publicgit.go:Fetch":       "fills a repository of an import that nobody can reach yet",
 	"internal/app/provisioning/pushes.go:Begin":         "sets HEAD of an empty repository, in the hook that checked the push just before",
 }
 

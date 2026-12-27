@@ -257,6 +257,8 @@ type Forge interface {
 	// Kind names the forge, e.g. "github".
 	Kind() string
 	Capabilities() ForgeCapabilities
+	// GetRepo returns ErrForgeRepoNotFound for an unknown repository.
+	GetRepo(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoInfo, error)
 	// GetRepoSettings returns ErrForgeRepoNotFound for an unknown repository.
 	GetRepoSettings(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoSettings, error)
 	// ListBranchRules returns the rules in force, sorted by name. It returns
@@ -269,6 +271,26 @@ type Forge interface {
 	// CreateRepo creates a repository. It returns ErrForgeRepoExists when
 	// the name is taken. There is deliberately no way to delete one.
 	CreateRepo(ctx context.Context, req ForgeCreateRepoRequest) (*ForgeCreatedRepo, error)
+}
+
+// ForgeVisibility says who can see a repository on its forge.
+type ForgeVisibility string
+
+// The visibilities. Internal is everyone in the organization or enterprise.
+const (
+	ForgePublic   ForgeVisibility = "public"
+	ForgeInternal ForgeVisibility = "internal"
+	ForgePrivate  ForgeVisibility = "private"
+)
+
+// ForgeRepoInfo identifies a repository on its forge.
+type ForgeRepoInfo struct {
+	// ID never changes. It is the forge's own, and only to be compared.
+	ID string
+	// Ref has the current name.
+	Ref           ForgeRepoRef
+	Visibility    ForgeVisibility
+	DefaultBranch string
 }
 
 // ForgeCreateRepoRequest describes a repository to create on a forge.

@@ -14,6 +14,10 @@ func CleanRepoName(name string) string {
 	return strings.TrimSuffix(name, ".git")[1:]
 }
 
+// StagingName is the directory between the repositories that has content nobody may
+// reach yet. No repository can have this name.
+const StagingName = ".provisioning"
+
 // ValidateRepoName returns an *InvalidRepoNameError if the name is invalid.
 func ValidateRepoName(name string) error {
 	if name == "" {
@@ -28,6 +32,9 @@ func ValidateRepoName(name string) error {
 	for part := range strings.SplitSeq(name, "/") {
 		if strings.HasSuffix(strings.ToLower(part), ".git") {
 			return &InvalidRepoNameError{Reason: "no part of a repo name can end in .git"}
+		}
+		if strings.EqualFold(part, StagingName) {
+			return &InvalidRepoNameError{Reason: "no part of a repo name can be " + StagingName}
 		}
 	}
 	return nil

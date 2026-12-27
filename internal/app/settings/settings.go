@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +149,20 @@ func (s *Service) Usable(ctx context.Context, key string) (string, error) {
 		return fallback.Value, nil
 	}
 	return set.Value, nil
+}
+
+// ImportLimits returns the limits for imports in the background.
+func (s *Service) ImportLimits(ctx context.Context) (domain.ImportLimits, error) {
+	var out domain.ImportLimits
+	var errs [6]error
+	var v string
+	v, errs[0] = s.Usable(ctx, domain.SettingImportMaxSize)
+	out.Bytes, errs[1] = domain.ParseWebBundleBudget(v)
+	v, errs[2] = s.Usable(ctx, domain.SettingImportMaxDuration)
+	out.Duration, errs[3] = time.ParseDuration(v)
+	v, errs[4] = s.Usable(ctx, domain.SettingImportMaxConcurrent)
+	out.Running, errs[5] = strconv.Atoi(v)
+	return out, errors.Join(errs[:]...)
 }
 
 // List returns every managed setting.
