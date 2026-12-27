@@ -65,7 +65,8 @@ func (d *Backend) CheckSource(ctx context.Context, name, source, commit string) 
 // CheckPublishTarget returns a MergeCeilingError if a branch of the repository on the
 // forge may not be written for a work item: never the default branch or one that syncs
 // with it, unless first says that it is the first push there. The first push is one to
-// the main branch for the merge ceiling.
+// the main branch for the merge ceiling. forgeDefault is empty as long as nobody asked
+// the forge for its default branch: PublishByGrant checks again with the answer.
 func (d *Backend) CheckPublishTarget(ctx context.Context, name, branch, forgeDefault string, first bool) error {
 	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
 	if err != nil {
@@ -75,14 +76,11 @@ func (d *Backend) CheckPublishTarget(ctx context.Context, name, branch, forgeDef
 	if main && !first {
 		return &domain.MergeCeilingError{Reason: "The main branch only changes by a merge, never by publishing a branch."}
 	}
-	return d.checkMergeCeiling(ctx, repo.Name, branchWrite{
-		change: domain.BranchPublish, branch: branch, upstreamDefault: func() string {
-			if first {
-				return branch
-			}
-			return forgeDefault
-		},
-	}, d.CeilingCaller(ctx))
+	w := branchWrite{change: domain.BranchPublish, branch: branch}
+	if first {
+		w.upstreamDefault = func() string { return branch }
+	}
+	return d.checkMergeCeiling(ctx, repo.Name, w, d.CeilingCaller(ctx))
 }
 
 // GrantPush is a commit to publish to a branch on a forge.
@@ -130,14 +128,10 @@ func (d *Backend) PublishByGrant(ctx context.Context, a *grants.Access, p GrantP
 	case p.Expected != "" && at != p.Expected:
 		return moved
 	}
-	if err := d.checkMergeCeiling(ctx, p.Repo, branchWrite{
-		change: domain.BranchPublish, branch: p.Branch, upstreamDefault: func() string {
-			if p.First {
-				return p.Branch
-			}
-			return a.Repo.DefaultBranch
-		},
-	}, d.CeilingCaller(ctx)); err != nil {
+	if !p.First && a.Repo.DefaultBranch == "" {
+		return &domain.MergeCeilingError{Reason: "The forge doesn't say which branch is its default branch."}
+	}
+	if err := d.CheckPublishTarget(ctx, p.Repo, p.Branch, a.Repo.DefaultBranch, p.First); err != nil {
 		return err
 	}
 	if at != "" {
@@ -375,20 +369,16 @@ func (d *Backend) MergeHere(ctx context.Context, repo *domain.Repo, in WorkflowM
 		message += "\n\n" + in.Message
 	}
 	method, merr := mergeMethod(repo, in.Method)
+	if merr != nil {
+		method = in.Method // it may have been allowed when it was merged
+	}
 
-	switch pr.Status {
-	case domain.PullRequestStatusMerged:
+	if pr.Status == domain.PullRequestStatusMerged {
 		if !sameSHA(pr.HeadSHA, in.HeadSHA) {
 			return nil, &domain.HeadMovedError{Expected: in.HeadSHA, Actual: pr.HeadSHA}
 		}
 		sha, err := d.findMerge(ctx, r, pr, pr.BaseSHA, message)
 		return &WorkflowMerged{SHA: sha, Already: true}, err
-	case domain.PullRequestStatusOpen:
-	default:
-		return nil, fmt.Errorf("%w: it is %s", domain.ErrForgePRNotMergeable, pr.Status)
-	}
-	if merr != nil {
-		return nil, merr
 	}
 	finish := func(sha, base string) (*WorkflowMerged, error) {
 		now := time.Now()
@@ -415,6 +405,12 @@ func (d *Backend) MergeHere(ctx context.Context, repo *domain.Repo, in WorkflowM
 			return finish(sha, base)
 		}
 		w.Refused() // Git works here: nothing is still on its way
+	}
+	if pr.Status != domain.PullRequestStatusOpen {
+		return nil, fmt.Errorf("%w: it is %s", domain.ErrForgePRNotMergeable, pr.Status)
+	}
+	if merr != nil {
+		return nil, merr
 	}
 	head, err := r.ResolveCommit(ctx, "refs/heads/"+pr.SourceBranch)
 	if err != nil && !errors.Is(err, domain.ErrRevisionNotExist) {

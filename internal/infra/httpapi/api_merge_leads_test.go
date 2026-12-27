@@ -109,8 +109,60 @@ func TestLeadMergeRoutes(t *testing.T) {
 	e.want(http.StatusOK, "root", "PUT", "/policy", `{"combine": [`+merger+`,`+admins+`]}`)
 	e.want(http.StatusForbidden, "robot", "POST", "/repos/orbit/upstream/publish", `{"branch":"main"}`)
 	e.want(http.StatusForbidden, "robot", "PATCH", "/repos/orbit", `{"description":"x"}`)
+	upstream := func(when, contains string) {
+		t.Helper()
+		if resp := e.want(http.StatusForbidden, "robot", "POST", "/repos/orbit/upstream/prs/42/merge", routes["/repos/orbit/upstream/prs/42/merge"]); !strings.Contains(resp, `"code":"merge_policy_denied"`) || !strings.Contains(resp, contains) {
+			t.Errorf("%s: %s", when, resp)
+		}
+		e.wantNothingMerged(main)
+	}
+	upstream("nobody reviewed it", "review")
+	e.forge.PutPRReview(orbitUpstream, 42, domain.ForgePRReview{Author: "reviewer", State: domain.ForgePRReviewApproved, HeadSHA: vectorSHA, Trusted: true})
+	upstream("a required check is missing", "ci/test")
+	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckFailure}})
+	upstream("a required check failed", "ci/test")
+	e.forge.PutChecks(orbitUpstream, vectorSHA, []domain.ForgeCheck{{Name: "ci/test", State: domain.ForgeCheckSuccess}})
 	e.want(http.StatusOK, "robot", "POST", "/repos/orbit/upstream/prs/42/merge", routes["/repos/orbit/upstream/prs/42/merge"])
 	if got := e.forge.PRMerges(orbitUpstream, 42); len(got) != 1 {
 		t.Errorf("merges on the forge: %+v", got)
 	}
+}
+
+// A Lead merges a pull request here only with an approval of the commit that is merged.
+func TestLeadMergeNeedsReview(t *testing.T) {
+	e := newMergePolicyEnv(t, true, &fakeLeads{projects: []domain.TeamProject{{ID: "prj_1", LeadAgentIDs: []string{"robot"}}}})
+	e.want(http.StatusOK, "root", "PUT", "/policy", `{"combine": [{"repo": "orbit", "principals": ["robot", "adm"], "capabilities": ["*"]}]}`)
+	repo, err := e.st.GetRepoByID(t.Context(), e.repo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.UpstreamURL = ""
+	if err := e.st.UpdateRepo(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetRepoProject(t.Context(), repo.ID, "prj_1"); err != nil {
+		t.Fatal(err)
+	}
+	e.set(commonv1.MergePolicy_MERGE_POLICY_LEAD_APPROVES)
+	pr, err := e.st.GetPullRequestByNumber(t.Context(), repo.ID, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const merge, reviews = "/repos/orbit/pulls/7/merge", "/repos/orbit/pulls/7/reviews"
+	refused := func(when string) {
+		t.Helper()
+		if resp := e.want(http.StatusForbidden, "robot", "POST", merge, `{"merge_method":"merge"}`); !strings.Contains(resp, `"code":"merge_policy_denied"`) {
+			t.Errorf("%s: %s", when, resp)
+		}
+	}
+	refused("nobody reviewed it")
+	e.want(http.StatusCreated, "adm", "POST", reviews, `{"state":"approved","body":"ok"}`)
+	tree := e.git(e.path, "rev-parse", pr.SourceBranch+"^{tree}")
+	next := e.git(e.path, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit-tree", tree, "-p", pr.SourceBranch, "-m", "more")
+	e.git(e.path, "update-ref", "refs/heads/"+pr.SourceBranch, next)
+	refused("the review is of an older commit")
+	e.want(http.StatusCreated, "adm", "POST", reviews, `{"state":"changes_requested","body":"no"}`)
+	refused("the review asks for changes")
+	e.want(http.StatusCreated, "adm", "POST", reviews, `{"state":"approved","body":"ok"}`)
+	e.want(http.StatusOK, "robot", "POST", merge, `{"merge_method":"merge"}`)
 }

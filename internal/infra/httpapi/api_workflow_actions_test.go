@@ -80,7 +80,11 @@ func newWorkflowEnv(t *testing.T, empty bool, eligibility combinev1.ForgeGrantEl
 	answered[combinev1.ProvisionRepoResponse](t, e.provision(e.upstreamRequest(id)), 201)
 	e.grant = e.stored(id)
 	var err error
-	if e.repo, err = e.st.GetRepoByID(t.Context(), e.grant.RepoID); err != nil {
+	if e.repo, err = e.st.GetRepoByID(t.Context(), e.grant.RepoID); err == nil {
+		e.repo.AllowSquashMerge, e.repo.AllowMergeCommit, e.repo.AllowRebaseMerge = true, true, true
+		err = e.st.UpdateRepo(t.Context(), e.repo)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -101,8 +105,9 @@ func newWorkflowEnv(t *testing.T, empty bool, eligibility combinev1.ForgeGrantEl
 	e.head = commit("wi-1-change", e.first, "c")
 	if !empty {
 		e.push(e.base, "main")
+		e.forge.Change(forgeOrbit, func(r *domain.ForgeRepoInfo) { r.DefaultBranch = "main" })
 	}
-	if err := e.st.EnsureIdentity(t.Context(), &domain.Identity{ID: "agent-1", Username: "agent-1", Type: domain.IdentityTypeAgent}); err != nil {
+	if _, err := e.st.UpsertIdentity(t.Context(), "agent-1", "agent-1", "agent-1", "agent"); err != nil {
 		t.Fatal(err)
 	}
 	pr := &domain.PullRequest{RepoID: e.repo.ID, AuthorID: "agent-1", Title: "Fix", SourceBranch: "wi-1-change", TargetBranch: "main", Status: domain.PullRequestStatusOpen}
@@ -144,6 +149,15 @@ func (e *workflowEnv) other(branch, from string) string {
 	gitsource.Git(e.t, "commit refs/heads/"+branch+"\ncommitter T <t@example.test> 1700000009 +0000\ndata 5\nother\nfrom "+from+"\nM 100644 inline z\ndata 2\nz\n\n",
 		"--git-dir", e.here(), "fast-import", "--quiet", "--force")
 	return e.at(e.here(), branch)
+}
+
+// onlyHere makes orbit a repository without an upstream, for merges here.
+func (e *workflowEnv) onlyHere() {
+	e.t.Helper()
+	e.repo.UpstreamURL = ""
+	if err := e.st.UpdateRepo(e.t.Context(), e.repo); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *workflowEnv) ceiling(c domain.MergeCeiling) int64 {
@@ -320,7 +334,11 @@ func TestWorkflowActionVectors(t *testing.T) {
 		}
 		done := make(chan *httptest.ResponseRecorder, 2)
 		go func() { done <- e.act("publish-branch", first) }()
-		<-ready
+		select {
+		case <-ready:
+		case w := <-done:
+			t.Fatalf("the first one ended: %d %s", w.Code, w.Body)
+		}
 		go func() { done <- e.act("publish-branch", e.publishRequest()) }()
 		for {
 			open, err := e.st.ListOpenWorkflowActions(t.Context())
@@ -417,7 +435,7 @@ func TestWorkflowActionVectors(t *testing.T) {
 			t.Fatal(refused)
 		}
 		// Another server goes on with it.
-		next := e.start(t.Context(), e.provisioningEnv, e.grantWorld)
+		next := e.start(e.routerCtx, e.provisioningEnv, e.grantWorld)
 		if err := next.Recover(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -511,6 +529,7 @@ func TestWorkflowActionVectors(t *testing.T) {
 	})
 	t.Run("merge-human-only-direct", func(t *testing.T) {
 		e := leadsWorkflow(t)
+		e.onlyHere()
 		e.ceiling(domain.MergeCeilingLead)
 		e.ceiling(domain.MergeCeilingHuman)
 		s := e.vector("merge-human-only-direct")[0]
@@ -522,8 +541,10 @@ func TestWorkflowActionVectors(t *testing.T) {
 		if err != nil || pr.Status != domain.PullRequestStatusMerged || pr.HeadSHA != e.head || pr.BaseSHA != e.base {
 			t.Errorf("pull request = %+v, %v", pr, err)
 		}
-		if a := e.audits()[0]; a.ActorSubject != "person-1" || a.ActorKind != domain.PrincipalUser || a.Operation != domain.CapDelegateWorkflowMerge {
-			t.Errorf("audit = %+v", a)
+		if !slices.ContainsFunc(e.audits(), func(a *domain.DelegationAudit) bool {
+			return a.ActorSubject == "person-1" && a.ActorKind == domain.PrincipalUser && a.Operation == domain.CapDelegateWorkflowMerge && a.Result == domain.DelegationAllowed
+		}) {
+			t.Error("no audit of the merge as person-1")
 		}
 	})
 	t.Run("merge-policy-is-no-grant", func(t *testing.T) {
@@ -535,6 +556,7 @@ func TestWorkflowActionVectors(t *testing.T) {
 	})
 	t.Run("merge-retry-changed-head", func(t *testing.T) {
 		e := leadsWorkflow(t)
+		e.onlyHere()
 		e.ceiling(domain.MergeCeilingLead)
 		e.ceiling(domain.MergeCeilingHuman)
 		s := e.vector("merge-retry-changed-head")[1]
@@ -552,7 +574,7 @@ func TestWorkflowActionVectors(t *testing.T) {
 		}
 		other := e.other("wi-1-change", e.head)
 		s.Expect.Response = json.RawMessage(strings.ReplaceAll(string(s.Expect.Response), strings.Repeat("2", 40), other))
-		e.router = NewRouter(workflow.WithContext(e.routerCtx, e.start(t.Context(), e.provisioningEnv, e.grantWorld)), e.routerAuth)
+		e.router = NewRouter(workflow.WithContext(e.routerCtx, e.start(e.routerCtx, e.provisioningEnv, e.grantWorld)), e.routerAuth)
 		e.step(s)
 		e.wantNotMerged()
 	})
@@ -628,6 +650,28 @@ func TestWorkflowPublish(t *testing.T) {
 		other.SourceBranch = "main"
 		wantRefusal(t, e.act("publish-branch", other), 409, codeConflict)
 	})
+	t.Run("only a person may merge", func(t *testing.T) {
+		e := leadsWorkflow(t)
+		e.ceiling(domain.MergeCeilingHuman)
+		answered[combinev1.PublishForkBranchResponse](t, e.act("publish-branch", e.publishRequest()), 200)
+		// Nobody publishes to the default branch of the forge, whatever its name is.
+		e.push(e.base, "trunk")
+		e.forge.Change(forgeOrbit, func(r *domain.ForgeRepoInfo) { r.DefaultBranch = "trunk" })
+		person := e.mergeRequest(false, 1).GetContext()
+		for _, by := range []*commonv1.WorkflowActionContext{e.publishRequest().GetContext(), person} {
+			req := e.publishRequest()
+			req.IdempotencyKey, req.Context.Target.BaseRef = "k-"+by.ActorSubject, "trunk"
+			req.Context.ActorIssuer, req.Context.ActorSubject, req.Context.ActorKind = by.ActorIssuer, by.ActorSubject, by.ActorKind
+			wantRefusal(t, e.act("publish-branch", req), 403, codePolicy)
+		}
+		e.wantRemote("trunk", e.base)
+	})
+	t.Run("the upstream decides", func(t *testing.T) {
+		e := leadsWorkflow(t)
+		e.ceiling(domain.MergeCeilingUpstream)
+		wantRefusal(t, e.act("publish-branch", e.publishRequest()), 403, codePolicy)
+		e.wantRemote("wi-1-change", "")
+	})
 	t.Run("exactly the reviewed commit, and only forward", func(t *testing.T) {
 		e := leadsWorkflow(t)
 		req := e.publishRequest()
@@ -694,7 +738,7 @@ func TestWorkflowPullRequests(t *testing.T) {
 	opened := answered[combinev1.CreateUpstreamPullRequestResponse](t, e.act("upstream-pull-requests", e.prRequest()), 200).GetPullRequest()
 	second := e.prRequest()
 	second.IdempotencyKey = "k-second"
-	wantRefusal(t, e.act("upstream-pull-requests", second), 409, codeTaken)
+	wantRefusal(t, e.act("upstream-pull-requests", second), 409, codeNameTaken)
 
 	update := &combinev1.UpdateUpstreamPullRequestRequest{
 		Context: e.prRequest().GetContext(), IdempotencyKey: "k-up", RepoId: repoID(e.repo), PublishGrantId: e.grant.ID, ExpectedGrantRevision: e.grant.Revision,
@@ -702,7 +746,7 @@ func TestWorkflowPullRequests(t *testing.T) {
 	}
 	wantRefusal(t, e.act("upstream-pull-requests/update", update), 400, codeInvalid)
 	update.Content = e.prRequest().GetContent()
-	update.Context.Target.PrNumber = opened.GetPrNumber()
+	update.Context.Target.PrNumber = proto.Int64(opened.GetPrNumber())
 	if err := e.forgeText(opened.GetPrNumber(), "Edited", "by somebody"); err != nil {
 		t.Fatal(err)
 	}
@@ -712,7 +756,7 @@ func TestWorkflowPullRequests(t *testing.T) {
 	}
 	// Not the pull request of somebody else.
 	e.forge.PutPR(forgeOrbit, domain.ForgePR{Number: 90, State: "open", Author: "stranger", SourceBranch: "x", TargetBranch: "main", HeadSHA: e.head, HeadRepo: "acme/orbit"})
-	update.IdempotencyKey, update.Context.Target.PrNumber = "k-up-2", 90
+	update.IdempotencyKey, update.Context.Target.PrNumber = "k-up-2", proto.Int64(90)
 	wantRefusal(t, e.act("upstream-pull-requests/update", update), 403, codeConsent)
 }
 
@@ -754,14 +798,14 @@ func TestWorkflowForgeMerge(t *testing.T) {
 		e.forgePR()
 		for _, state := range []string{"", domain.ForgeCheckPending, domain.ForgeCheckFailure} {
 			if state != "" {
-				e.forge.PutChecks(forgeOrbit, e.head, domain.ForgeCheck{Name: "test", State: state})
+				e.forge.PutChecks(forgeOrbit, e.head, []domain.ForgeCheck{{Name: "test", State: state}})
 			}
 			wantRefusal(t, e.act("merge", req), 403, codePolicy)
 		}
 		if merges(e) != 0 {
 			t.Error("it was merged")
 		}
-		e.forge.PutChecks(forgeOrbit, e.head, domain.ForgeCheck{Name: "test", State: domain.ForgeCheckSuccess})
+		e.forge.PutChecks(forgeOrbit, e.head, []domain.ForgeCheck{{Name: "test", State: domain.ForgeCheckSuccess}})
 		// The refusal could go away, so the same key works.
 		answered[combinev1.WorkflowMergeResponse](t, e.act("merge", req), 200)
 	})
@@ -803,6 +847,7 @@ func TestWorkflowMergeAfterCrash(t *testing.T) {
 	for _, method := range []domain.MergeMethod{domain.MergeMethodMerge, domain.MergeMethodSquash, domain.MergeMethodRebase} {
 		t.Run(string(method), func(t *testing.T) {
 			e := leadsWorkflow(t)
+			e.onlyHere()
 			req := e.mergeRequest(false, e.ceiling(domain.MergeCeilingLead))
 			req.MergeMethod = string(method)
 			e.stop()
@@ -823,7 +868,7 @@ func TestWorkflowMergeAfterCrash(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.router = NewRouter(workflow.WithContext(e.routerCtx, e.start(t.Context(), e.provisioningEnv, e.grantWorld)), e.routerAuth)
+			e.router = NewRouter(workflow.WithContext(e.routerCtx, e.start(e.routerCtx, e.provisioningEnv, e.grantWorld)), e.routerAuth)
 			got := answered[combinev1.WorkflowMergeResponse](t, e.act("merge", req), 200)
 			if got.GetMergeSha() != merged.MergeCommit || e.at(e.here(), "main") != merged.MergeCommit {
 				t.Errorf("merge = %s, main %s, want %s once", got.GetMergeSha(), e.at(e.here(), "main"), merged.MergeCommit)
