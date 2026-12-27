@@ -113,12 +113,10 @@ internal/app/appstate/store.go modernc.org/sqlite import
 internal/app/appstate/transfer.go os Open Remove*3
 internal/app/appstate/transfer.go path/filepath WalkDir
 internal/app/appstate/transfer.go syscall LOCK_EX
-internal/app/bundles/read.go net/http DetectContentType
 internal/app/network/network.go golang.org/x/net/http/httpproxy FromEnvironment
 internal/app/network/snapshot.go crypto/tls Config*2 VersionTLS12
 internal/app/network/snapshot.go crypto/x509 SystemCertPool
 internal/app/network/snapshot.go net/http Client*2 DefaultTransport Request Transport
-internal/domain/forge_ci.go net/http StatusText
 `,
 	// the API, SSH, jobs, commands and other adapters that use an adapter directly
 	"wi_efee2aba": `
