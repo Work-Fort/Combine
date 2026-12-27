@@ -6,18 +6,6 @@ package domain_test
 // list; a new use needs a port. An entry that isn't needed any more fails the
 // test.
 var portExceptions = map[string]string{
-	// Git, LFS and file access in the core
-	"wi_fada69e7": `
-internal/app/backend/forge.go net/http RoundTripper
-internal/app/backend/repo.go internal/infra/lfs NewClient NewEndpoint
-internal/app/backend/upstream.go net DefaultResolver
-internal/app/backend/upstream_transport.go net Conn*2 Dialer*2
-internal/app/backend/upstream_transport.go net/http ProxyURL Request Response Transport*3
-internal/app/backend/upstream_transport.go syscall RawConn
-internal/app/network/network.go os Getenv*2 ReadFile
-internal/app/network/snapshot.go os Chtimes CreateTemp Getenv*2 MkdirAll ReadDir*2 ReadFile*3 Remove*2 Rename
-internal/domain/forge_provider.go net/http RoundTripper
-`,
 	// policy, sign-in, webhooks, tasks, health and settings in the core
 	"wi_a66d21de": `
 internal/app/appaccess/access.go internal/infra/auth Identity*2
@@ -81,10 +69,6 @@ internal/app/appstate/transfer.go os Open Remove*3
 internal/app/appstate/transfer.go path/filepath WalkDir
 internal/app/appstate/transfer.go syscall LOCK_EX
 internal/app/bundles/read.go net/http DetectContentType
-internal/app/network/network.go golang.org/x/net/http/httpproxy FromEnvironment
-internal/app/network/snapshot.go crypto/tls Config*2 VersionTLS12
-internal/app/network/snapshot.go crypto/x509 SystemCertPool
-internal/app/network/snapshot.go net/http Client*2 DefaultTransport Request Transport
 internal/domain/forge_ci.go net/http StatusText
 `,
 	// the API, SSH, jobs, commands and other adapters that use an adapter directly
@@ -201,7 +185,6 @@ internal/infra/httpapi/policy_authz.go internal/infra/utils SanitizeRepo*2
 internal/infra/httpapi/server.go internal/config FromContext
 internal/infra/jobs/maintenance.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jobs/mirror.go internal/config FromContext
-internal/infra/jobs/mirror.go internal/infra/lfs NewClient NewEndpoint
 internal/infra/jobs/mirror.go internal/infra/sync NewWorkPool WithWorkPoolLogger
 internal/infra/jobs/schedules.go internal/infra/cron Scheduler*2
 internal/infra/jobs/upstream_sync.go internal/infra/sync NewWorkPool WithWorkPoolLogger

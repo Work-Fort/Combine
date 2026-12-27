@@ -31,7 +31,7 @@ func TestLFSBasicUploadChecksContent(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
-		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
+		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	repo, err := be.CreateRepository(t.Context(), "app", nil, domain.RepoOptions{})
 	if err != nil {

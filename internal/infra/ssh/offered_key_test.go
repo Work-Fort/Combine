@@ -36,7 +36,7 @@ func TestOfferedKeyIsNotAnIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	be := backend.New(ctx, store, backend.BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.Default())
+	be := backend.New(ctx, store, backend.BackendConfig{Ports: testports.New(dir)}, log.Default())
 
 	// key writes a key pair, the private half only if own is set.
 	key := func(name string, own bool) string {

@@ -70,8 +70,7 @@ func TestHTTPPolicyAuthz_And_HotReload(t *testing.T) {
 
 	logger := log.Default()
 	be := backend.New(ctx, st, backend.BackendConfig{
-		Ports:   testports.New(dp),
-		DataDir: dp,
+		Ports: testports.New(dp),
 	}, logger)
 
 	validator := &mapTokenValidator{

@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -66,9 +65,12 @@ type ForgeAdapter interface {
 
 // ForgeEnv is what Combine gives an adapter to reach its forge.
 type ForgeEnv struct {
-	// NewTransport returns a transport with connections of its own that
-	// follows the network settings and refuses private addresses.
-	NewTransport func() http.RoundTripper
+	// Network returns the network settings for a request. Take them anew for
+	// each one, since they can change at any time.
+	Network func(ctx context.Context) (UpstreamNetwork, error)
+	// AllowPrivate allows connections to private addresses. Without it the
+	// adapter must refuse them when it connects, not only before.
+	AllowPrivate bool
 	// CheckAPI refuses an API that tokens must not be sent to.
 	CheckAPI func(api ForgeAPI) error
 	// Token returns the token for a repository's owner, which is empty for

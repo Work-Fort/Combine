@@ -17,7 +17,6 @@ import (
 
 // BackendConfig holds the configuration for the backend.
 type BackendConfig struct {
-	DataDir   string
 	AdminKeys []ssh.PublicKey
 	// GitRefFormat is the default for new and imported repositories, used only
 	// if Settings is nil.
@@ -100,7 +99,7 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 		network: network.New(store, network.Config{
 			Managed:     cfg.LocalMode,
 			CACertFile:  cfg.UpstreamCACert,
-			DataDir:     cfg.DataDir,
+			System:      cfg.Ports.Network,
 			ServiceURLs: cfg.ServiceURLs,
 		}, logger),
 		bundles:   bundles.New(store, cfg.Settings, cfg.Ports.Bundles, logger.WithPrefix("bundles")),

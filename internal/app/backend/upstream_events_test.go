@@ -30,6 +30,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/github"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -295,7 +296,7 @@ func newPollEnv(t *testing.T, st domain.Store) *pollEnv {
 		t.Fatal(err)
 	}
 	be := New(t.Context(), st, BackendConfig{
-		Ports: testports.New(dir), DataDir: dir,
+		Ports:                testports.New(dir),
 		Settings:             tokenFileSettings(t, st, dir, "work-fort="+token),
 		UpstreamAllowedHosts: []string{"github.com", "127.0.0.1"},
 		UpstreamAllowPrivate: true, UpstreamCACert: ca, ForgeAdapters: githubAdapter(g.srv.URL),
@@ -319,7 +320,7 @@ func (e *pollEnv) restart() {
 
 // githubAdapter is the GitHub adapter with its API at apiURL.
 func githubAdapter(apiURL string) map[string]domain.ForgeAdapter {
-	return map[string]domain.ForgeAdapter{domain.ForgeProviderGitHub: github.Adapter{APIURL: apiURL}}
+	return map[string]domain.ForgeAdapter{domain.ForgeProviderGitHub: github.Adapter{APIURL: apiURL, NewTransport: outbound.NewTransport}}
 }
 
 // reader reads the fake repository like the poller does.
@@ -1504,7 +1505,7 @@ func TestUpstreamPoller_Wake(t *testing.T) {
 func TestRefFormatSetting(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		dir := t.TempDir()
-		be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.New(io.Discard))
+		be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))
 		for _, format := range []string{"files", "reftable"} {
 			if err := be.Settings().Set(t.Context(), domain.SettingActor{Name: "test"}, map[string]string{domain.SettingGitRefFormat: format}); err != nil {
 				t.Fatal(err)
@@ -1594,7 +1595,7 @@ func TestUnknownForgeProviderRefused(t *testing.T) {
 	}
 	defer st.Close()
 	e := newPollEnv(t, st)
-	e.be.cfg.ForgeAdapters = map[string]domain.ForgeAdapter{"other": github.Adapter{APIURL: e.g.srv.URL}}
+	e.be.cfg.ForgeAdapters = map[string]domain.ForgeAdapter{"other": github.Adapter{APIURL: e.g.srv.URL, NewTransport: outbound.NewTransport}}
 	e.restart()
 	if err := e.pollErr(); !errors.Is(err, ErrUpstreamValidation) {
 		t.Errorf("poll = %v, want ErrUpstreamValidation", err)

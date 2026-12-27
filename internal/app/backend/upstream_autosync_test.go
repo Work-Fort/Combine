@@ -151,7 +151,6 @@ func newAutoSyncEnv(t *testing.T, mode string) *autoSyncEnv {
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
 		Ports:                testports.New(dp),
-		DataDir:              dp,
 		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,

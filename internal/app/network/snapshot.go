@@ -1,30 +1,21 @@
 package network
 
 import (
-	"bytes"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
-)
 
-// staleCAFile is when a certificate file that is no longer current can be
-// deleted. Git operations that still use it are long finished by then.
-const staleCAFile = 7 * 24 * time.Hour
+	"github.com/Work-Fort/Combine/internal/domain"
+)
 
 var errProxy = errors.New("the configured proxy is not a valid URL")
 
-// Snapshot is the network settings at one moment.
+// Snapshot is the network settings at one moment, a domain.UpstreamNetwork.
 type Snapshot struct {
 	// saved means the settings come from the database, not the environment.
 	saved    bool
@@ -33,12 +24,17 @@ type Snapshot struct {
 	secrets  []string
 	caFile   string
 	caBundle string
-	dataDir  string
+	system   domain.NetworkSystem
 	key      [sha256.Size]byte
 }
 
+var _ domain.UpstreamNetwork = (*Snapshot)(nil)
+
 // Key is equal for snapshots with the same settings.
 func (s *Snapshot) Key() [sha256.Size]byte { return s.key }
+
+// ExtraCAs implements domain.UpstreamNetwork.
+func (s *Snapshot) ExtraCAs() (file, settings string) { return s.caFile, s.caBundle }
 
 // ProxyURL returns the proxy for a request to u, or nil to connect directly.
 func (s *Snapshot) ProxyURL(u *url.URL) (*url.URL, error) {
@@ -97,123 +93,13 @@ func (s *Snapshot) GitEnv(env []string, rawURL string) ([]string, error) {
 		}
 	}
 	if s.caFile != "" || s.caBundle != "" {
-		file, err := s.writeCAFile()
+		file, err := s.system.WriteCAFile(s.caFile, s.caBundle)
 		if err != nil {
 			return nil, fmt.Errorf("write upstream certificates: %w", err)
 		}
 		env = append(env, "GIT_SSL_CAINFO="+file, "GIT_PROXY_SSL_CAINFO="+file)
 	}
 	return env, nil
-}
-
-// writeCAFile returns a file with the system's certificates and the extra ones.
-// It is named after its content and never changes, so a running git keeps what
-// it started with.
-func (s *Snapshot) writeCAFile() (string, error) {
-	data := bytes.Join([][]byte{systemRoots(), []byte(s.caFile), []byte(s.caBundle)}, []byte("\n"))
-	dir := caDir(s.dataDir)
-	file := filepath.Join(dir, fmt.Sprintf("%x.pem", sha256.Sum256(data)))
-	now := time.Now()
-	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, data) {
-		return file, os.Chtimes(file, now, now)
-	}
-
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(dir, "tmp-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Close()); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp.Name(), file); err != nil {
-		return "", err
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, e := range entries {
-		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > staleCAFile {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
-	return file, nil
-}
-
-// systemRoots returns the system's certificates in PEM, from where crypto/x509
-// looks for them too.
-func systemRoots() []byte {
-	files := []string{
-		"/etc/ssl/certs/ca-certificates.crt",                // Debian, Alpine, Arch
-		"/etc/pki/tls/certs/ca-bundle.crt",                  // Fedora
-		"/etc/ssl/ca-bundle.pem",                            // openSUSE
-		"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // RHEL
-		"/etc/ssl/cert.pem",                                 // Alpine, macOS
-	}
-	if f := os.Getenv("SSL_CERT_FILE"); f != "" {
-		files = []string{f}
-	}
-	for _, f := range files {
-		if data, err := os.ReadFile(f); err == nil {
-			return data
-		}
-	}
-
-	dirs := []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
-	if d := os.Getenv("SSL_CERT_DIR"); d != "" {
-		dirs = filepath.SplitList(d)
-	}
-	var all []byte
-	for _, d := range dirs {
-		entries, err := os.ReadDir(d)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if data, err := os.ReadFile(filepath.Join(d, e.Name())); err == nil {
-				all = append(append(all, data...), '\n')
-			}
-		}
-	}
-	return all
-}
-
-// TLSConfig returns a client configuration that trusts the system's certificates
-// and the extra ones.
-func (s *Snapshot) TLSConfig() (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if s.caFile == "" && s.caBundle == "" {
-		return cfg, nil
-	}
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		pool = x509.NewCertPool()
-	}
-	if s.caFile != "" && !pool.AppendCertsFromPEM([]byte(s.caFile)) {
-		return nil, errors.New("the file given by --upstream-ca-cert holds no certificates")
-	}
-	pool.AppendCertsFromPEM([]byte(s.caBundle))
-	cfg.RootCAs = pool
-	return cfg, nil
-}
-
-// HTTPClient returns a client for requests to any upstream. Call its
-// CloseIdleConnections when done.
-func (s *Snapshot) HTTPClient() (*http.Client, error) {
-	cfg, err := s.TLSConfig()
-	if err != nil {
-		return nil, err
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = cfg
-	tr.Proxy = func(r *http.Request) (*url.URL, error) { return s.ProxyURL(r.URL) }
-	return &http.Client{Transport: tr}, nil
 }
 
 var urlUserinfo = regexp.MustCompile(`://[^/\s'"]*@`)

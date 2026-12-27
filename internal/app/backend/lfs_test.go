@@ -52,7 +52,7 @@ func newLFSTestRepo(t *testing.T, count int) (be *Backend, repo domain.Repo, str
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be = New(t.Context(), st, BackendConfig{
-		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
+		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	r, err := be.CreateRepository(t.Context(), "app", nil, domain.RepoOptions{})
 	if err != nil {

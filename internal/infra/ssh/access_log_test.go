@@ -45,7 +45,7 @@ func TestAccessLogSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	be := backend.New(ctx, store, backend.BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.Default())
+	be := backend.New(ctx, store, backend.BackendConfig{Ports: testports.New(dir)}, log.Default())
 	ada, err := store.UpsertIdentity(ctx, "id-ada", "ada", "Ada", domain.IdentityTypeUser)
 	if err != nil {
 		t.Fatal(err)

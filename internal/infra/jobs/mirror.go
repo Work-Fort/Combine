@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"runtime"
 
 	"charm.land/log/v2"
@@ -9,7 +10,6 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/sync"
 )
 
@@ -70,27 +70,10 @@ func (m mirrorPull) Func(ctx context.Context) func() {
 							return
 						}
 
-						ep, err := lfs.NewEndpoint(lfsEndpoint)
-						if err != nil {
-							logger.Error("error creating LFS endpoint", "repo", name, "err", err)
-							return
-						}
-
-						httpClient, err := net.HTTPClient()
-						if err != nil {
-							logger.Error("error creating LFS client", "repo", name, "err", err)
-							return
-						}
-						defer httpClient.CloseIdleConnections()
-						client := lfs.NewClient(ep, httpClient)
-						if client == nil {
+						if err := b.FetchLFSObjects(ctx, net, name, lfsEndpoint); errors.Is(err, domain.ErrLFSEndpointUnsupported) {
 							logger.Errorf("failed to create lfs client: unsupported endpoint %s", lfsEndpoint)
-							return
-						}
-
-						if err := b.StoreRepoMissingLFSObjects(ctx, name, client); err != nil {
+						} else if err != nil {
 							logger.Error("failed to store missing lfs objects", "err", err, "repo", name)
-							return
 						}
 					}
 				})

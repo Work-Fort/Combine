@@ -157,8 +157,7 @@ func TestHTTPAuth_TokenRoutesAndGitHTTP(t *testing.T) {
 	cfg.DataPath = t.TempDir()
 	logger := log.Default()
 	be := backend.New(context.Background(), st, backend.BackendConfig{
-		Ports:   testports.WithRepos(cfg.DataPath, cfg.DataPath+"/repos"),
-		DataDir: cfg.DataPath,
+		Ports: testports.WithRepos(cfg.DataPath, cfg.DataPath+"/repos"),
 	}, logger)
 
 	v := &stubValidator{

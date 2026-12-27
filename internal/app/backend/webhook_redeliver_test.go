@@ -37,7 +37,7 @@ func newRedeliverEnv(t *testing.T) *redeliverEnv {
 	}
 	t.Cleanup(func() { st.Close() })
 	e := &redeliverEnv{t: t, log: &bytes.Buffer{}, status: 200}
-	e.be = New(t.Context(), st, BackendConfig{DataDir: t.TempDir(), Ports: testports.New(t.TempDir())}, log.New(e.log))
+	e.be = New(t.Context(), st, BackendConfig{Ports: testports.New(t.TempDir())}, log.New(e.log))
 	if err := st.CreateRepo(t.Context(), &domain.Repo{Name: "hooked"}); err != nil {
 		t.Fatal(err)
 	}

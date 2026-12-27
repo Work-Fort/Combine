@@ -43,7 +43,7 @@ func newPREnv(t *testing.T, edit func(*domain.Repo)) *prEnv {
 	var logs bytes.Buffer
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
-		Ports: testports.New(dp), DataDir: dp, Forge: f, UpstreamAllowPrivate: true,
+		Ports: testports.New(dp), Forge: f, UpstreamAllowPrivate: true,
 		// Auto syncs fail fast instead of reaching GitHub.
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 	}, log.New(&logs))

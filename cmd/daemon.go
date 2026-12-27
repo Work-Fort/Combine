@@ -179,7 +179,6 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 
 	// Create backend
 	beCfg := backend.BackendConfig{
-		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
 		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
 		Access:               cfg.Access,

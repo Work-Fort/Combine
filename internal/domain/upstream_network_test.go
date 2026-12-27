@@ -1,11 +1,11 @@
-package backend
+package domain
 
 import (
 	"net/netip"
 	"testing"
 )
 
-func TestIsBlockedIP(t *testing.T) {
+func TestIsBlockedUpstreamIP(t *testing.T) {
 	for addr, want := range map[string]bool{
 		"140.82.112.3":         false,
 		"2606:4700:4700::1111": false,
@@ -17,7 +17,7 @@ func TestIsBlockedIP(t *testing.T) {
 		"2002:a09:909::1":      true, // 6to4 of 10.9.9.9
 		"::7f00:1":             true, // IPv4-compatible 127.0.0.1
 	} {
-		if got := isBlockedIP(netip.MustParseAddr(addr)); got != want {
+		if got := IsBlockedUpstreamIP(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("%s: blocked = %v, want %v", addr, got, want)
 		}
 	}

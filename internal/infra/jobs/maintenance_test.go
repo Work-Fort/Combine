@@ -213,7 +213,6 @@ func TestGitMaintenance_OverlapGuard(t *testing.T) {
 	ctx = log.WithContext(ctx, log.Default())
 	be := backend.New(ctx, st, backend.BackendConfig{
 		Ports:        testports.New(dp),
-		DataDir:      dp,
 		GitRefFormat: domain.RefFormatReftable,
 	}, log.Default())
 	ctx = backend.WithContext(ctx, be)

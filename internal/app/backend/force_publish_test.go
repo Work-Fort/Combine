@@ -86,7 +86,6 @@ func newForceFixture(t *testing.T) *forceFixture {
 	dp := t.TempDir()
 	f.be = New(ctx, st, BackendConfig{
 		Ports:                testports.New(dp),
-		DataDir:              dp,
 		GitRefFormat:         domain.RefFormatReftable,
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,

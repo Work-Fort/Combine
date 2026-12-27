@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
-	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/task"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
@@ -156,24 +155,9 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 			return err
 		}
 
-		ep, err := lfs.NewEndpoint(endpoint)
-		if err != nil {
-			d.logger.Error("failed to create lfs endpoint", "err", err, "name", name)
-			return err
-		}
-
-		httpClient, err := net.HTTPClient()
-		if err != nil {
-			return err
-		}
-		defer httpClient.CloseIdleConnections()
-		client := lfs.NewClient(ep, httpClient)
-		if client == nil {
+		if err := d.FetchLFSObjects(ctx, net, name, endpoint); errors.Is(err, domain.ErrLFSEndpointUnsupported) {
 			d.logger.Warn("failed to create lfs client: unsupported endpoint", "endpoint", endpoint)
-			return nil
-		}
-
-		if err := d.StoreRepoMissingLFSObjects(ctx, name, client); err != nil {
+		} else if err != nil {
 			d.logger.Error("failed to store missing lfs objects", "err", err, "name", name)
 			return err
 		}

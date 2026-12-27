@@ -29,7 +29,7 @@ func TestService(t *testing.T) {
 	}
 	defer st.Close()
 	dir := t.TempDir()
-	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(t.TempDir(), dir), DataDir: t.TempDir()}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(t.TempDir(), dir)}, log.New(io.Discard))
 	pol, err := policy.Parse([]byte(`{"combine": [
 		{"principals": ["*"], "grants": [{"permission": "combine:repo:read", "scope": {"repo": "self"}}, {"permission": "combine:repo:create", "scope": {"repo": "self"}}]},
 		{"repo": "*", "principals": ["lead"], "capabilities": ["repo:admin"]}]}`))

@@ -59,7 +59,7 @@ func testNames(t *testing.T, dsn string) {
 		}
 	}
 	ctx := domain.WithStoreContext(t.Context(), st)
-	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{DataDir: t.TempDir(), Ports: testports.New(t.TempDir())}, log.Default()))
+	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(t.TempDir())}, log.Default()))
 
 	pol, err := policy.Parse([]byte(`{"combine":[
 		{"repo":"person","principals":["kazw"],"capabilities":["repo:read"]},

@@ -29,7 +29,7 @@ func TestGitCommandsForProjectTeam(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataPath = t.TempDir()
 	repoDir := cfg.DataPath + "/repos"
-	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(cfg.DataPath, repoDir), DataDir: cfg.DataPath}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.WithRepos(cfg.DataPath, repoDir)}, log.New(io.Discard))
 	pol, err := policy.Parse([]byte(`{"combine": [{"principals": ["*"], "grants": [
 		{"permission": "combine:repo:read", "scope": {"repo": "self"}},
 		{"permission": "combine:repo:write", "scope": {"repo": "self", "branch": "!~DEFAULT_BRANCH"}},

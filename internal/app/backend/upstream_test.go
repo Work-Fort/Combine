@@ -20,6 +20,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/git"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -67,18 +68,18 @@ func TestValidateUpstreamURL_SSRFAndHostPin(t *testing.T) {
 
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := ValidateUpstreamURL(ctx, tc.url, tc.allowedHosts, tc.allowPrivate, false); !errors.Is(err, ErrUpstreamValidation) {
+			if _, _, err := ValidateUpstreamURL(ctx, outbound.Resolver{}, tc.url, tc.allowedHosts, tc.allowPrivate, false); !errors.Is(err, ErrUpstreamValidation) {
 				t.Fatalf("expected ErrUpstreamValidation for %s (%s), got %v", tc.name, tc.url, err)
 			}
 		})
 	}
 
 	// Explicit allowPrivate=true permits pinned loopback test server; SSH SCP-style host pinning works cleanly.
-	host, scheme, err := ValidateUpstreamURL(ctx, "https://127.0.0.1:8443/org/repo.git", []string{"127.0.0.1"}, true, false)
+	host, scheme, err := ValidateUpstreamURL(ctx, outbound.Resolver{}, "https://127.0.0.1:8443/org/repo.git", []string{"127.0.0.1"}, true, false)
 	if err != nil || host != "127.0.0.1" || scheme != "https" {
 		t.Fatalf("expected pinned loopback with allowPrivate=true, got host=%q scheme=%q err=%v", host, scheme, err)
 	}
-	host, scheme, err = ValidateUpstreamURL(ctx, "git@github.com:org/repo.git", []string{"github.com"}, true, false)
+	host, scheme, err = ValidateUpstreamURL(ctx, outbound.Resolver{}, "git@github.com:org/repo.git", []string{"github.com"}, true, false)
 	if err != nil || host != "github.com" || scheme != "ssh" {
 		t.Fatalf("expected SCP SSH github.com, got host=%q scheme=%q err=%v", host, scheme, err)
 	}
@@ -225,7 +226,6 @@ func TestSelectiveUpstreamImportSyncAndPublish(t *testing.T) {
 	dp := t.TempDir()
 	be := New(ctx, st, BackendConfig{
 		Ports:                testports.New(dp),
-		DataDir:              dp,
 		Settings:             tokenFileSettings(t, st, filepath.Dir(tokenFile), tokenFile),
 		UpstreamAllowedHosts: []string{"127.0.0.1"},
 		UpstreamAllowPrivate: true,

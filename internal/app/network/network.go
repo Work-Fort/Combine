@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,8 +41,8 @@ type Config struct {
 	Managed bool
 	// CACertFile is an optional PEM file to trust, whether or not Managed.
 	CACertFile string
-	// DataDir is where certificate files for git are kept.
-	DataDir string
+	// System is the environment and the certificate files.
+	System domain.NetworkSystem
 	// ServiceURLs are Combine's own and those of the services it uses. Their
 	// hosts are never reached through a saved proxy.
 	ServiceURLs []string
@@ -184,7 +182,7 @@ func Redact(proxy string) (string, bool) {
 // Snapshot returns the settings as they are now. An operation takes one when it
 // starts and uses it until it ends.
 func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
-	snap := &Snapshot{dataDir: s.cfg.DataDir}
+	snap := &Snapshot{system: s.cfg.System}
 	var n *domain.NetworkSettings
 	if s.cfg.Managed {
 		var err error
@@ -199,28 +197,17 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 		proxies = httpproxy.Config{HTTPProxy: n.HTTPProxy, HTTPSProxy: n.HTTPSProxy, NoProxy: strings.Join(strings.Fields(n.NoProxy), ",")}
 		snap.direct = s.direct
 	} else {
-		proxies = *httpproxy.FromEnvironment()
-		// Not a Go convention, but git honors it.
-		all := os.Getenv("all_proxy")
-		if all == "" {
-			all = os.Getenv("ALL_PROXY")
-		}
-		if proxies.HTTPProxy == "" {
-			proxies.HTTPProxy = all
-		}
-		if proxies.HTTPSProxy == "" {
-			proxies.HTTPSProxy = all
-		}
+		proxies = s.cfg.System.EnvironmentProxies()
 	}
 	snap.proxy = proxies.ProxyFunc()
 	snap.secrets = secretsOf(proxies.HTTPProxy, proxies.HTTPSProxy)
 
 	if s.cfg.CACertFile != "" {
-		data, err := os.ReadFile(s.cfg.CACertFile)
+		data, err := s.cfg.System.ReadCACert(s.cfg.CACertFile)
 		if err != nil {
 			return nil, fmt.Errorf("read upstream CA cert: %w", err)
 		}
-		snap.caFile = string(data)
+		snap.caFile = data
 	}
 	snap.key = sha256.Sum256(fmt.Appendf(nil, "%t%q%q%q%q%q", snap.saved,
 		proxies.HTTPProxy, proxies.HTTPSProxy, proxies.NoProxy, snap.caBundle, snap.caFile))
@@ -248,6 +235,3 @@ func validCerts(data string) []string {
 func canonicalHost(u *url.URL) string {
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
-
-// caDir is where WriteCAFile keeps its files.
-func caDir(dataDir string) string { return filepath.Join(dataDir, "upstream-ca") }

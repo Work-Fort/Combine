@@ -43,7 +43,7 @@ func TestPreReceiveMergeCeilingRepoGone(t *testing.T) {
 			}
 			ctx = domain.WithIdentityContext(ctx, owner)
 			var logs bytes.Buffer
-			be := backend.New(ctx, st, backend.BackendConfig{DataDir: dir, Ports: testports.New(dir)}, log.New(&logs))
+			be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(dir)}, log.New(&logs))
 			repo, err := be.CreateRepository(ctx, "app", owner, domain.RepoOptions{})
 			if err != nil {
 				t.Fatal(err)

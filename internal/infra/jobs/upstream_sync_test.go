@@ -28,7 +28,7 @@ func TestUpstreamSyncSweepsAutoRepos(t *testing.T) {
 	ctx := log.WithContext(config.WithContext(t.Context(), config.DefaultConfig()), logger)
 	dir := t.TempDir()
 	be := backend.New(ctx, st, backend.BackendConfig{
-		Ports: testports.New(dir), DataDir: dir,
+		Ports:                testports.New(dir),
 		UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true,
 	}, logger)
 	ctx = backend.WithContext(ctx, be)

@@ -106,8 +106,7 @@ func TestSSHServer_PQKEX_P384_And_UserCAHotReload(t *testing.T) {
 
 	logger := log.Default()
 	be := backend.New(ctx, store, backend.BackendConfig{
-		Ports:   testports.New(dp),
-		DataDir: dp,
+		Ports: testports.New(dp),
 	}, logger)
 
 	ctx = config.WithContext(ctx, cfg)

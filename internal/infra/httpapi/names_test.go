@@ -439,7 +439,7 @@ func TestNames_LFSToken(t *testing.T) {
 		}
 		repo := &domain.Repo{Name: "person"}
 		ctx := config.WithContext(n.ctx, cfg)
-		ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{DataDir: cfg.DataPath, Ports: testports.New(cfg.DataPath)}, log.Default()))
+		ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(cfg.DataPath)}, log.Default()))
 		ctx = domain.WithRepoContext(ctx, repo)
 		token := func(ident *domain.Identity, trust auth.NameTrust) auth.Identity {
 			t.Helper()

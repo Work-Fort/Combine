@@ -52,7 +52,6 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	ctx = domain.WithStoreContext(ctx, store)
 
 	beCfg := backend.BackendConfig{
-		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
 		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
 		Access:               cfg.Access,

@@ -96,7 +96,6 @@ func newPolicyContext(t *testing.T, cfg *config.Config, st domain.Store, bootstr
 		beCfg.Ports = testports.Repos(t.TempDir())
 	}
 	beCfg.Ports = testports.Fill(beCfg.Ports, cfg.DataPath)
-	beCfg.DataDir = cfg.DataPath
 	ctx = backend.WithContext(ctx, backend.New(ctx, st, beCfg, logger))
 	ctx = domain.WithStoreContext(ctx, st)
 	ctx = log.WithContext(ctx, logger)

@@ -23,6 +23,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/github"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -156,7 +157,7 @@ func newNetworkEnv(t *testing.T, apiURL string) *networkEnv {
 	dir := t.TempDir()
 	var logs bytes.Buffer
 	be := New(t.Context(), st, BackendConfig{
-		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles, LocalMode: true,
+		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles, LocalMode: true,
 		UpstreamAllowedHosts: []string{"github.com", "example.com", "private.example", "10.9.9.9", "localhost"},
 		ForgeAdapters:        githubAdapter(apiURL),
 	}, log.NewWithOptions(&logs, log.Options{Level: log.DebugLevel}))
@@ -333,7 +334,7 @@ func TestMirrorThroughProxy(t *testing.T) {
 	}
 
 	// LFS objects of mirrors come the same way.
-	client, err := snap.HTTPClient()
+	client, err := outbound.HTTPClient(snap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +446,7 @@ func TestPollerThroughProxy(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The connections the poller's adapter gets.
-		client, err := github.New(github.Config{BaseURL: apiURL, Transport: e.be.forgeEnv().NewTransport()})
+		client, err := github.New(github.Config{BaseURL: apiURL, Transport: outbound.NewTransport(e.be.forgeEnv())})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/netip"
 	"net/url"
 	"sort"
 	"strings"
@@ -24,13 +22,11 @@ import (
 
 var (
 	// ErrUpstreamValidation indicates invalid upstream sync configuration, SSRF denial, or wildcard rejection.
-	ErrUpstreamValidation = errors.New("invalid upstream configuration")
+	ErrUpstreamValidation = domain.ErrUpstreamValidation
 	// ErrUpstreamConflict indicates a branch divergence or conflicting tag during inbound sync.
 	ErrUpstreamConflict = errors.New("upstream sync conflict")
 	// ErrTrunkProtected indicates an attempt to push/merge to a protected trunk branch.
 	ErrTrunkProtected = errors.New("target branch is protected by upstream sync")
-
-	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 
 	upstreamSyncRunsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "combine",
@@ -210,7 +206,7 @@ func validateAllowlists(branches, tags []string) error {
 // ValidateUpstreamURL parses rawURL, enforces scheme (https or ssh/git@), pins host
 // to allowedHosts, and rejects loopback/link-local/RFC1918/ULA/CGNAT IPs unless allowPrivate is true.
 // If proxied, the host need not resolve here, since the proxy looks it up.
-func ValidateUpstreamURL(ctx context.Context, rawURL string, allowedHosts []string, allowPrivate, proxied bool) (host, scheme string, err error) {
+func ValidateUpstreamURL(ctx context.Context, resolver domain.HostResolver, rawURL string, allowedHosts []string, allowPrivate, proxied bool) (host, scheme string, err error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return "", "", fmt.Errorf("%w: upstream_url is required", ErrUpstreamValidation)
@@ -255,7 +251,7 @@ func ValidateUpstreamURL(ctx context.Context, rawURL string, allowedHosts []stri
 	}
 
 	if !allowPrivate {
-		if err := checkPublicHost(ctx, host, proxied); err != nil {
+		if err := domain.CheckPublicHost(ctx, resolver, host, proxied); err != nil {
 			return "", "", err
 		}
 	}
@@ -270,57 +266,6 @@ func hostInList(host string, allowed []string) bool {
 		}
 	}
 	return false
-}
-
-// checkPublicHost refuses hosts that are or resolve to a private address. If
-// proxied, it accepts hosts that do not resolve.
-func checkPublicHost(ctx context.Context, host string, proxied bool) error {
-	if addr, err := netip.ParseAddr(host); err == nil {
-		if isBlockedIP(addr) {
-			return fmt.Errorf("%w: upstream IP %s is blocked (private/loopback/link-local/CGNAT)", ErrUpstreamValidation, addr)
-		}
-		return nil
-	}
-	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
-		return fmt.Errorf("%w: upstream host %q is blocked", ErrUpstreamValidation, host)
-	}
-
-	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
-	if proxied && (err != nil || len(addrs) == 0) {
-		return ctx.Err()
-	}
-	if err != nil {
-		return fmt.Errorf("%w: resolve upstream host %q: %w", ErrUpstreamValidation, host, err)
-	}
-	if len(addrs) == 0 {
-		return fmt.Errorf("%w: upstream host %q resolved to no addresses", ErrUpstreamValidation, host)
-	}
-	for _, ia := range addrs {
-		addr, ok := netip.AddrFromSlice(ia.IP)
-		if !ok {
-			continue
-		}
-		addr = addr.Unmap()
-		if isBlockedIP(addr) {
-			return fmt.Errorf("%w: upstream host %q resolves to blocked address %s", ErrUpstreamValidation, host, addr)
-		}
-	}
-	return nil
-}
-
-func isBlockedIP(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	return addr.IsLoopback() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsUnspecified() ||
-		cgnatPrefix.Contains(addr) ||
-		// IPv6 addresses that stand for an internal IPv4 address
-		addr.Is6() && domain.IsInternalIP(addr.AsSlice())
 }
 
 func (d *Backend) repoSyncLock(name string) *sync.Mutex {
@@ -379,7 +324,7 @@ func (d *Backend) connectUpstream(ctx context.Context, rawURL string) (*upstream
 	if err != nil {
 		return nil, err
 	}
-	host, scheme, err := ValidateUpstreamURL(ctx, rawURL, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(rawURL))
+	host, scheme, err := ValidateUpstreamURL(ctx, d.cfg.Ports.Resolver, rawURL, d.cfg.UpstreamAllowedHosts, d.cfg.UpstreamAllowPrivate, net.Proxied(rawURL))
 	if err != nil {
 		return nil, err
 	}

@@ -130,7 +130,7 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 	if err := st.SetMergeCeiling(ctx, domain.MergeCeilingChange{RepoID: app.ID, Ceiling: domain.MergeCeilingHuman, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	be := backend.New(ctx, st, backend.BackendConfig{DataDir: cfg.DataPath, Ports: testports.New(cfg.DataPath)}, log.New(io.Discard))
+	be := backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(cfg.DataPath)}, log.New(io.Discard))
 	t.Setenv(hooks.PersonEnv, "false")
 	for ref, want := range map[string]bool{feat: true, "refs/heads/main": false} {
 		if !push("bot", "org/app", ref) {

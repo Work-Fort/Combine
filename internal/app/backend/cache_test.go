@@ -37,7 +37,7 @@ func TestSetPrivateIsNotUndoneByTheCache(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	st := &pausedStore{Store: db}
 	dir := t.TempDir()
-	be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir), DataDir: dir}, log.New(io.Discard))
+	be := New(t.Context(), st, BackendConfig{Ports: testports.New(dir)}, log.New(io.Discard))
 	ctx := config.WithContext(domain.WithStoreContext(t.Context(), st), config.DefaultConfig())
 	owner, err := st.UpsertIdentity(ctx, "id-owner", "owner", "Owner", domain.IdentityTypeUser)
 	if err != nil {

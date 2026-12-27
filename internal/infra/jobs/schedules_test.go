@@ -34,7 +34,7 @@ func TestSchedulesFollowSettings(t *testing.T) {
 		domain.SettingWebBundleCleanupSchedule: {Value: "disabled", Source: domain.SettingFromFlag},
 	}, logger)
 	dir := t.TempDir()
-	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(dir), DataDir: dir, Settings: svc}, logger))
+	ctx = backend.WithContext(ctx, backend.New(ctx, st, backend.BackendConfig{Ports: testports.New(dir), Settings: svc}, logger))
 
 	sched := cron.NewScheduler(ctx)
 	s := NewSchedules(ctx, sched)

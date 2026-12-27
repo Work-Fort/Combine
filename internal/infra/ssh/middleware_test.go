@@ -33,8 +33,7 @@ func TestAuthenticationBypass(t *testing.T) {
 	ctx = domain.WithStoreContext(ctx, store)
 	logger := log.Default()
 	beCfg := backend.BackendConfig{
-		Ports:   testports.New(dp),
-		DataDir: dp,
+		Ports: testports.New(dp),
 	}
 	be := backend.New(ctx, store, beCfg, logger)
 	ctx = backend.WithContext(ctx, be)

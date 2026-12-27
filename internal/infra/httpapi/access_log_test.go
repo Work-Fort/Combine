@@ -32,7 +32,7 @@ func TestAccessLogHTTP(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	dir := t.TempDir()
 	be := backend.New(t.Context(), st, backend.BackendConfig{
-		Ports: testports.New(dir), DataDir: dir, GitRefFormat: domain.RefFormatFiles,
+		Ports: testports.New(dir), GitRefFormat: domain.RefFormatFiles,
 	}, log.New(io.Discard))
 	ada, err := st.UpsertIdentity(t.Context(), "id-ada", "ada", "Ada", domain.IdentityTypeUser)
 	if err != nil {

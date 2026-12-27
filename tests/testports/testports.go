@@ -9,6 +9,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/bundlefiles"
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/lfs"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
@@ -38,6 +40,15 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 	}
 	if p.Bundles == nil {
 		p.Bundles = bundlefiles.Dir(filepath.Join(dataDir, "bundles"))
+	}
+	if p.LFSRemote == nil {
+		p.LFSRemote = lfs.Remote{HTTPClient: outbound.HTTPClient}
+	}
+	if p.Network == nil {
+		p.Network = outbound.System{CADir: filepath.Join(dataDir, "upstream-ca")}
+	}
+	if p.Resolver == nil {
+		p.Resolver = outbound.Resolver{}
 	}
 	if p.Tokens == nil {
 		p.Tokens = tokenfile.Reader{}

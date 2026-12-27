@@ -16,6 +16,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
 )
 
@@ -36,7 +37,7 @@ func newService(t *testing.T, cfg Config) (*Service, *bytes.Buffer) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	var logs bytes.Buffer
-	cfg.DataDir = t.TempDir()
+	cfg.System = outbound.System{CADir: t.TempDir()}
 	return New(st, cfg, log.New(&logs)), &logs
 }
 
@@ -245,7 +246,7 @@ func TestGitEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := filepath.Join(filepath.Dir(first), "stale.pem")
-	past := time.Now().Add(-2 * staleCAFile)
+	past := time.Now().Add(-2 * outbound.StaleCAFile)
 	if err := errors.Join(os.WriteFile(stale, nil, 0o600), os.Chtimes(stale, past, past)); err != nil {
 		t.Fatal(err)
 	}
