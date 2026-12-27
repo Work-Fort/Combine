@@ -93,6 +93,7 @@ func init() {
 		NewDaemonCmd(),
 		NewServeCmd(), // alias for daemon, for backward compat with E2E tests
 		NewAppStateCmd(),
+		NewCredentialHelperCmd(),
 	)
 	// admin and hook commands are added in main.go
 
