@@ -212,7 +212,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		HiveTeams:   cfg.Hive.URL != "",
 		RepoDir:     filepath.Join(cfg.DataPath, "repos"),
 		Leads:       ProjectLeads(cfg, store),
-	}).WithLookup(principal.Lookup(store))
+	}).WithLookup(peopleLookup(store))
 	ctx = infrapolicy.WithProviderContext(ctx, policyProvider)
 
 	// Create backend
@@ -783,3 +783,16 @@ echo "New SHA1: $newrev"
 
 exit 0
 `
+
+// peopleLookup connects the rules to the identities in store.
+func peopleLookup(store domain.Store) infrapolicy.Lookup {
+	return infrapolicy.Lookup{
+		People: func(ctx context.Context, p *infrapolicy.Policy, t *infrapolicy.Teams) (*infrapolicy.People, error) {
+			return principal.People(ctx, store, p, t)
+		},
+		Person: func(ctx context.Context, id string) (domain.Caller, error) {
+			return principal.Person(ctx, store, id)
+		},
+		In: peopleLookup,
+	}
+}
