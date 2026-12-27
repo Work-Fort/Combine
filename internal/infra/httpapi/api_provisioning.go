@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/Work-Fort/Combine/internal/app/delegation"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
@@ -25,10 +27,75 @@ const maxProvisioningBody = 256 << 10
 // delegation.Gate first.
 func RegisterProvisioningRoutes(r *mux.Router) {
 	r.HandleFunc("/provisioning/preview", handlePreviewProvisioning).Methods("POST")
+	r.HandleFunc("/provisioning/repos", handleProvisionRepo).Methods("POST")
+	r.HandleFunc("/provisioning/webhooks", handleProvisionWebhook).Methods("POST")
+	r.HandleFunc("/provisioning/repos/{repo_id}/conditional-delete", handleConditionalDeleteRepo).Methods("POST")
+	r.HandleFunc("/provisioning/webhooks/{webhook_id}/conditional-delete", handleConditionalDeleteWebhook).Methods("POST")
 }
 
 func writeDelegationError(w http.ResponseWriter, r *http.Request, err *delegation.Error) {
-	writeProvisioningError(w, r, err.Code, err.Message)
+	writeProto(w, r, provisioningStatus[err.Code], &commonv1.ProvisioningError{Code: err.Code, Message: err.Message, OperationId: err.OperationID})
+}
+
+// writeProvisioned answers with resp, or with the refusal.
+func writeProvisioned(w http.ResponseWriter, r *http.Request, status int, resp proto.Message, refused *delegation.Error) {
+	if refused != nil {
+		writeDelegationError(w, r, refused)
+		return
+	}
+	writeProto(w, r, status, resp)
+}
+
+func handleProvisionRepo(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.ProvisionRepoRequest
+	if !readDelegatedBody(w, r, &req) {
+		return
+	}
+	if req.GetRepo() == nil {
+		req.Repo = &combinev1.CreateRepoRequest{}
+	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	resp, refused := provisioning.FromContext(r.Context()).CreateRepo(r.Context(), caller, &req, repoToProto)
+	writeProvisioned(w, r, http.StatusCreated, resp, refused)
+}
+
+func handleProvisionWebhook(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.ProvisionRepoWebhookRequest
+	if !readDelegatedBody(w, r, &req) {
+		return
+	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	resp, refused := provisioning.FromContext(r.Context()).CreateWebhook(r.Context(), caller, &req, webhookToProto)
+	writeProvisioned(w, r, http.StatusCreated, resp, refused)
+}
+
+// samePathID requires that the path and the body name the same resource.
+func samePathID(w http.ResponseWriter, r *http.Request, variable, id string) bool {
+	if mux.Vars(r)[variable] == id {
+		return true
+	}
+	writeProvisioningError(w, r, commonv1.ProvisioningErrorCode_PROVISIONING_ERROR_CODE_INVALID_CONTEXT, "The path and the body name different resources.")
+	return false
+}
+
+func handleConditionalDeleteRepo(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.ConditionalDeleteRepoRequest
+	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "repo_id", req.GetRepoId()) {
+		return
+	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	resp, refused := provisioning.FromContext(r.Context()).DeleteRepo(r.Context(), caller, &req)
+	writeProvisioned(w, r, http.StatusOK, resp, refused)
+}
+
+func handleConditionalDeleteWebhook(w http.ResponseWriter, r *http.Request) {
+	var req combinev1.ConditionalDeleteRepoWebhookRequest
+	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "webhook_id", strconv.FormatInt(req.GetWebhookId(), 10)) {
+		return
+	}
+	caller, _ := auth.IdentityFromContext(r.Context())
+	resp, refused := provisioning.FromContext(r.Context()).DeleteWebhook(r.Context(), caller, &req)
+	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
 
 // readDelegatedBody decodes the body into m, which has a context. It refuses a
@@ -111,6 +178,9 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 	}
 	if ceiling := domain.MergeCeiling(req.GetMergePolicy()); !ceiling.Known() || req.GetMergePolicy() == commonv1.MergePolicy_MERGE_POLICY_UNSPECIFIED {
 		block("merge_policy_required", "merge_policy", "Choose who may merge into the main branch.")
+	} else if ceiling == domain.MergeCeilingUpstream && req.GetSource() == nil && req.GetContribution() == nil {
+		// Every branch of an empty repository could become the main one.
+		block("first_push_blocked", "merge_policy", "With this merge policy nobody can make the first push into an empty repository.")
 	}
 
 	// These come with later versions. Until then nothing about them is looked up.

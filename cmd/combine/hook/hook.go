@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"charm.land/log/v2"
@@ -17,11 +18,13 @@ import (
 
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 )
 
 var (
@@ -103,7 +106,8 @@ var (
 
 			switch cmdName {
 			case hooks.PreReceiveHook:
-				if err := enforcePreReceivePolicy(ctx, cfg, repoName, opts, stderr); err != nil {
+				first, err := checkPreReceivePolicy(ctx, cfg, repoName, opts, stderr)
+				if err != nil {
 					return err
 				}
 				if err := enforceTrunkProtection(ctx, hks, repoName, opts, stderr); err != nil {
@@ -112,8 +116,17 @@ var (
 				if err := enforceMergeCeiling(ctx, hks, repoName, opts, stderr); err != nil {
 					return err
 				}
+				// Last, because a push that is refused is not a use.
+				if err := beginPush(ctx, cfg, repoName, opts, first, stderr); err != nil {
+					return err
+				}
 				hks.PreReceive(ctx, stdout, stderr, repoName, opts)
 			case hooks.PostReceiveHook:
+				if id := pushedRepoID(); id != 0 {
+					if err := domain.StoreFromContext(ctx).FinishFirstPush(ctx, id); err != nil {
+						logger.Error("cannot record that the repository was started", "err", err)
+					}
+				}
 				hks.PostReceive(ctx, stdout, stderr, repoName, opts)
 			}
 		case hooks.UpdateHook:
@@ -186,7 +199,46 @@ func runCommand(ctx context.Context, in io.Reader, out, err io.Writer, name stri
 	return cmd.Run()
 }
 
-func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []hooks.HookArg, stderr io.Writer) error {
+func pushes(ctx context.Context, cfg *config.Config) *provisioning.Pushes {
+	return provisioning.NewPushes(domain.StoreFromContext(ctx), repofiles.New(cfg.DataPath), cfg.OIDC.TokenIssuer())
+}
+
+// pushedRepoID returns the ID of the repository that the server started the push
+// for, or 0 if it didn't say.
+func pushedRepoID() int64 {
+	id, _ := strconv.ParseInt(os.Getenv(hooks.RepoIDEnv), 10, 64)
+	return id
+}
+
+// beginPush records the push as a use of the repository, in the same step that
+// makes sure that no cleanup removed it. If the push is only allowed as the first
+// one, that right is used up here.
+func beginPush(ctx context.Context, cfg *config.Config, repoName string, opts []hooks.HookArg, first bool, stderr io.Writer) error {
+	id := pushedRepoID()
+	if id == 0 {
+		repo, err := domain.StoreFromContext(ctx).GetRepoByName(ctx, repoName)
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot push to %s: the repository is gone\n", repoName)
+			return err
+		}
+		id = repo.ID
+	}
+	err := pushes(ctx, cfg).Begin(ctx, id, repoName, opts, first)
+	switch {
+	case errors.Is(err, domain.ErrRepoNotFound):
+		fmt.Fprintf(stderr, "cannot push to %s: the repository is gone\n", repoName)
+	case errors.Is(err, domain.ErrFirstPush):
+		fmt.Fprintf(stderr, "policy denied: cannot push to %s: %v\n", repoName, err)
+	case err != nil:
+		fmt.Fprintf(stderr, "cannot push to %s now, try again\n", repoName)
+	}
+	return err
+}
+
+// checkPreReceivePolicy refuses the push if the policy doesn't allow all of it.
+// first is set if it is allowed only as the first push of a new repository by the
+// person that it was created for: then beginPush must agree.
+func checkPreReceivePolicy(ctx context.Context, cfg *config.Config, repoName string, opts []hooks.HookArg, stderr io.Writer) (first bool, err error) {
 	var file func() (*policy.Policy, error)
 	if cfg.PolicyFile != "" {
 		file = func() (*policy.Policy, error) { return policy.LoadFile(cfg.PolicyFile) }
@@ -194,11 +246,11 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 	snap, err := policy.Resolve(ctx, domain.StoreFromContext(ctx), file, policy.Bootstrap{Admins: cfg.BootstrapAdmins, SuperAdmins: cfg.BootstrapSuperAdmins, HiveTeams: cfg.Hive.URL != "", RepoDir: filepath.Join(cfg.DataPath, "repos")})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy load error: %v\n", err)
-		return err
+		return false, err
 	}
 	pol := snap.Policy
 	if pol == nil {
-		return nil
+		return false, nil
 	}
 	username := os.Getenv("COMBINE_USERNAME")
 	caller := policy.CallerOf(auth.Identity{
@@ -216,15 +268,18 @@ func enforcePreReceivePolicy(ctx context.Context, cfg *config.Config, repoName s
 
 	for _, opt := range opts {
 		if !pol.AllowsRef(caller, repoName, opt.RefName) {
+			if id := pushedRepoID(); id != 0 && provisioning.IsFirstPush(opts) && pushes(ctx, cfg).MayStart(ctx, pol, caller, id) {
+				return true, nil
+			}
 			reason := ""
 			if !strings.HasPrefix(opt.RefName, "refs/heads/") && pol.Allows(caller, "repo:write", repoName, "") {
 				reason = ": the rules that give repo:write are limited to branches and do not cover tags or other refs"
 			}
 			fmt.Fprintf(stderr, "policy denied: %q cannot push %s to %s%s\n", username, opt.RefName, repoName, reason)
-			return fmt.Errorf("policy denied push to %s", opt.RefName)
+			return false, fmt.Errorf("policy denied push to %s", opt.RefName)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func enforceTrunkProtection(ctx context.Context, be *backend.Backend, repoName string, opts []hooks.HookArg, stderr io.Writer) error {

@@ -54,7 +54,8 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 var protectingCapabilities = []string{
 	"*", CapPolicyAdmin, CapPolicyOnboard, CapAgentKeyManage, CapActForUser, CapBundleUploadForOwner,
 	CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote,
-	CapDelegateRepoPreview, CapDelegateRepoCreate,
+	CapDelegateRepoPreview, CapDelegateRepoCreate, CapDelegateWebhookCreate,
+	CapDelegateRepoConditionalDelete, CapDelegateWebhookConditionalDelete,
 }
 
 // adminCapabilities make their holders admins, whose ordinary groups, teams and

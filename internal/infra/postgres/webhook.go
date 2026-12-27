@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/provsql"
 )
 
 func scanWebhook(row interface{ Scan(dest ...any) error }) (*domain.Webhook, error) {
@@ -117,6 +118,9 @@ func listWebhooksByRepoIDWhereEvent(ctx context.Context, q querier, repoID int64
 }
 
 func createWebhook(ctx context.Context, q querier, repoID int64, url string, contentType int, format string, active bool) (int64, error) {
+	if err := provsql.MarkRepoUsed(ctx, q, repoID); err != nil {
+		return 0, err
+	}
 	var id int64
 	err := q.QueryRowContext(ctx,
 		`INSERT INTO webhooks (repo_id, url, content_type, format, active, updated_at)
@@ -133,18 +137,24 @@ func createWebhook(ctx context.Context, q querier, repoID int64, url string, con
 
 func updateWebhookByID(ctx context.Context, q querier, repoID, id int64, url string, contentType int, format string, active bool) error {
 	_, err := q.ExecContext(ctx,
-		`UPDATE webhooks SET url = $1, content_type = $2, format = $3, active = $4, updated_at = NOW()
+		`UPDATE webhooks SET url = $1, content_type = $2, format = $3, active = $4, updated_at = NOW(), revision = revision + 1
 		 WHERE repo_id = $5 AND id = $6`,
 		url, contentType, format, active, repoID, id)
 	return err
 }
 
 func deleteWebhookByID(ctx context.Context, q querier, id int64) error {
+	if _, err := q.ExecContext(ctx, `UPDATE repos SET used = TRUE WHERE id = (SELECT repo_id FROM webhooks WHERE id = $1) AND NOT used`, id); err != nil {
+		return err
+	}
 	_, err := q.ExecContext(ctx, `DELETE FROM webhooks WHERE id = $1`, id)
 	return err
 }
 
 func deleteWebhookForRepoByID(ctx context.Context, q querier, repoID, id int64) error {
+	if err := provsql.MarkRepoUsed(ctx, q, repoID); err != nil {
+		return err
+	}
 	_, err := q.ExecContext(ctx, `DELETE FROM webhooks WHERE repo_id = $1 AND id = $2`, repoID, id)
 	return err
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/provsql"
 )
 
 const prColumns = `id, number, repo_id, author_id, title, body, source_branch, target_branch, status, merge_method, merged_by, assignee_id, created_at, updated_at, merged_at, closed_at, base_sha, head_sha`
@@ -61,6 +62,9 @@ func scanPullRequests(rows *sql.Rows) ([]*domain.PullRequest, error) {
 }
 
 func createPullRequest(ctx context.Context, q querier, pr *domain.PullRequest) error {
+	if err := provsql.MarkRepoUsed(ctx, q, pr.RepoID); err != nil {
+		return err
+	}
 	num, err := nextNumber(ctx, q, pr.RepoID)
 	if err != nil {
 		return err

@@ -15,6 +15,10 @@ import (
 const (
 	CapDelegateRepoPreview = delegatePrefix + "repo-preview"
 	CapDelegateRepoCreate  = delegatePrefix + "repo-create"
+	// Creating a repository implies none of these.
+	CapDelegateWebhookCreate            = delegatePrefix + "webhook-create"
+	CapDelegateRepoConditionalDelete    = delegatePrefix + "repo-conditional-delete"
+	CapDelegateWebhookConditionalDelete = delegatePrefix + "webhook-conditional-delete"
 
 	delegatePrefix = "delegate:"
 )

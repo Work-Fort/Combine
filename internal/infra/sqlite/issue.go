@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/provsql"
 )
 
 const issueColumns = `id, number, repo_id, author_id, title, body, status, resolution, assignee_id, created_at, updated_at, closed_at`
@@ -61,6 +62,9 @@ func getIssueLabels(ctx context.Context, q querier, issueID int64) ([]string, er
 }
 
 func createIssue(ctx context.Context, q querier, issue *domain.Issue) error {
+	if err := provsql.MarkRepoUsed(ctx, q, issue.RepoID); err != nil {
+		return err
+	}
 	num, err := nextNumber(ctx, q, issue.RepoID)
 	if err != nil {
 		return err

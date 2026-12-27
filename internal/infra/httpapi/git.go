@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
+	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
@@ -30,6 +31,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
 	"github.com/Work-Fort/Combine/internal/infra/principal"
+	"github.com/Work-Fort/Combine/internal/infra/repofiles"
 	"github.com/Work-Fort/Combine/internal/infra/utils"
 )
 
@@ -217,6 +219,15 @@ func accessLevelFor(ctx context.Context, repoName string, identity *domain.Ident
 	return level
 }
 
+// mayStart reports whether the caller may make the first push into repo, which a
+// service created for them.
+func mayStart(ctx context.Context, repo *domain.Repo) bool {
+	cfg, store := config.FromContext(ctx), domain.StoreFromContext(ctx)
+	id, ok := auth.IdentityFromContext(ctx)
+	return ok && repo != nil && store != nil &&
+		provisioning.NewPushes(store, repofiles.New(cfg.DataPath), cfg.OIDC.TokenIssuer()).MayStart(ctx, policy.ActiveFromContext(ctx), policy.CallerOf(id), repo.ID)
+}
+
 // withAccess handles auth.
 func withAccess(next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +290,13 @@ func withAccess(next http.Handler) http.HandlerFunc {
 
 		switch {
 		case service == git.ReceivePackService:
+			if accessLevel < domain.ReadWriteAccess && mayStart(ctx, repo) {
+				// The hook checks that it is only this one push.
+				accessLevel = domain.ReadWriteAccess
+				ctx = domain.WithAccessLevelContext(ctx, accessLevel)
+				r = r.WithContext(ctx)
+				unreadable = false
+			}
 			if accessLevel < domain.ReadWriteAccess {
 				askCredentials(w, r)
 				renderUnauthorized(w, r)
@@ -432,6 +450,9 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		"COMBINE_LOG_PATH=" + filepath.Join(cfg.DataPath, "log", "hooks.log"),
 		hooks.PersonEnv + "=" + strconv.FormatBool(backend.CallerIsPerson(ctx)),
 	}...)
+	if repo := domain.RepoFromContext(ctx); repo != nil {
+		cmd.Env = append(cmd.Env, hooks.RepoIDEnv+"="+strconv.FormatInt(repo.ID, 10))
+	}
 	if identity != nil {
 		cmd.Env = append(cmd.Env, []string{
 			"COMBINE_USERNAME=" + identity.Username,
