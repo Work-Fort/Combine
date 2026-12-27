@@ -259,6 +259,9 @@ type Forge interface {
 	Capabilities() ForgeCapabilities
 	// GetRepo returns ErrForgeRepoNotFound for an unknown repository.
 	GetRepo(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoInfo, error)
+	// GetAccount returns the account that the token for repo belongs to. It
+	// returns ErrForgeAccessDenied if there is no token, or none of an account.
+	GetAccount(ctx context.Context, repo ForgeRepoRef) (*ForgeAccount, error)
 	// GetRepoSettings returns ErrForgeRepoNotFound for an unknown repository.
 	GetRepoSettings(ctx context.Context, repo ForgeRepoRef) (*ForgeRepoSettings, error)
 	// ListBranchRules returns the rules in force, sorted by name. It returns
@@ -291,6 +294,16 @@ type ForgeRepoInfo struct {
 	Ref           ForgeRepoRef
 	Visibility    ForgeVisibility
 	DefaultBranch string
+	// CanPush says that the token's account could push to it now.
+	CanPush bool
+}
+
+// ForgeAccount is an account on a forge.
+type ForgeAccount struct {
+	// ID never changes. It is the forge's own, and only to be compared.
+	ID string
+	// Login is the current name.
+	Login string
 }
 
 // ForgeCreateRepoRequest describes a repository to create on a forge.

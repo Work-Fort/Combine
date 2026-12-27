@@ -12,6 +12,7 @@ import (
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/google/uuid"
 
+	"github.com/Work-Fort/Combine/internal/app/credentials"
 	"github.com/Work-Fort/Combine/internal/app/delegation"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -359,7 +360,11 @@ func (s *Service) fetch(ctx context.Context, i *domain.RepoImport, received *ato
 	}
 	fetching, cancel := context.WithTimeoutCause(ctx, left, errTime)
 	defer cancel()
-	err = im.Source.Fetch(fetching, im.Access, i.SourceURL, staged, limits.Bytes, received.Store)
+	if i.ImportRef != "" {
+		err = s.fetchPrivate(fetching, i, staged, limits.Bytes, received.Store)
+	} else {
+		err = im.Source.Fetch(fetching, im.Access, i.SourceURL, staged, limits.Bytes, received.Store)
+	}
 	if err == nil {
 		err = im.Files.SetStagedBranch(ctx, staged, i.DefaultBranch)
 	}
@@ -375,6 +380,11 @@ func (s *Service) fetch(ctx context.Context, i *domain.RepoImport, received *ato
 		return tooLong
 	case errors.Is(err, domain.ErrSourceTooLarge):
 		return refuse(codeLimit, "The source is larger than this server allows.")
+	case i.ImportRef != "" && asRefusal(err) != nil, errors.Is(err, credentials.ErrOff):
+		return unavailable("This server can't use the access of the person now.") // tried again
+	case i.ImportRef != "" && (errors.Is(err, credentials.ErrUnusable) || errors.Is(err, errSourceChanged) || errors.Is(err, domain.ErrSourceNotPublic) || forgeDenied(err)):
+		log.FromContext(ctx).Info("a private source can't be read any more", "operation", i.ID, "err", err)
+		return s.endUnavailable(ctx, i.ID, "The source can't be read with this access any more. A new import needs a new reference.")
 	case errors.Is(err, domain.ErrSourceNotPublic):
 		log.FromContext(ctx).Info("a source can't be imported", "operation", i.ID, "err", err)
 		return refuse(codeNotPublic, msgNotPublic)
@@ -442,6 +452,12 @@ func (s *Service) end(ctx context.Context, id string, to domain.ImportState, why
 // has the import or if anything fails.
 func (s *Service) dispose(ctx context.Context, id string) {
 	ctx = context.WithoutCancel(ctx)
+	if i, err := s.cfg.Store.LockImport(ctx, id); err == nil && i.Final() && i.DisposedAt.IsZero() {
+		// Also while a worker has it.
+		if err := s.dropToken(ctx, i); err != nil {
+			log.FromContext(ctx).Warn("deleting the token of an import is not confirmed yet", "operation", id, "err", err)
+		}
+	}
 	disposable := func(tx domain.Store) (*domain.RepoImport, error) {
 		i, err := tx.LockImport(ctx, id)
 		if err != nil || !i.Final() || i.State == domain.ImportPublished || !i.DisposedAt.IsZero() || i.Leased(s.cfg.Imports.Now()) {

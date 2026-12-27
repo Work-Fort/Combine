@@ -20,4 +20,5 @@ func TestProvisioning(t *testing.T) {
 	defer s.Close()
 	storetest.Provisioning(t, s)
 	storetest.Imports(t, s)
+	storetest.ImportSources(t, s)
 }

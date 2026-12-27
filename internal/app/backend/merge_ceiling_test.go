@@ -57,7 +57,7 @@ var uncheckedWriters = map[string]string{
 	"internal/infra/httpapi/git.go:serviceRpc":               "after a push that was checked",
 	"internal/infra/ssh/cmd/git.go:gitRunE":                  "after a push that was checked",
 	"internal/app/provisioning/pushes.go:Begin":              "sets HEAD of an empty repository, in the hook that checked the push just before",
-	"internal/infra/publicgit/publicgit.go:Fetch":            "fills a repository of an import that nobody can reach yet",
+	"internal/infra/publicgit/publicgit.go:FetchWith":        "fills a repository of an import that nobody can reach yet",
 }
 
 // Whatever changes a branch asks the merge ceiling. This fails when a new route

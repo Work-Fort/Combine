@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
@@ -25,6 +27,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/infra/github"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/publicgit"
 	"github.com/Work-Fort/Combine/tests/gitsource"
@@ -60,14 +63,21 @@ type importOptions struct {
 	source func(domain.PublicSource) domain.PublicSource
 	limits *domain.ImportLimits
 	later  time.Duration
+	// private is for sources with a token, and logs gets what the server logs.
+	private *privateForge
+	logs    io.Writer
 }
 
 // startImports starts a server that imports, on what is in st and dir.
 func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *importEnv {
 	t.Helper()
 	e := &importEnv{src: o.src, key: "k-import"}
+	var adapters map[string]domain.ForgeAdapter
 	e.later.Store(int64(o.later))
-	bc := backend.BackendConfig{UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true, UpstreamCACert: o.src.CAFile}
+	if o.private != nil {
+		adapters = map[string]domain.ForgeAdapter{"github": github.Adapter{APIURL: o.private.api.URL, NewTransport: outbound.NewTransport}}
+	}
+	bc := backend.BackendConfig{UpstreamAllowedHosts: []string{"127.0.0.1"}, UpstreamAllowPrivate: true, UpstreamCACert: o.src.CAFile, ForgeAdapters: adapters}
 	e.provisioningEnv = startProvisioningServer(t, st, dir, nil, bc, func(be *backend.Backend, files domain.ImportFiles) *provisioning.Imports {
 		im := &provisioning.Imports{
 			Files: files, Source: publicgit.Source{NewTransport: outbound.NewTransport}, Access: be.PublicSourceAccess(),
@@ -80,12 +90,15 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 		if o.source != nil {
 			im.Source = o.source(im.Source)
 		}
+		if o.private != nil {
+			im.Private = o.private.connect(t, st, dir, be, o.logs)
+		}
 		if o.limits != nil {
 			im.Limits = func(context.Context) (domain.ImportLimits, error) { return *o.limits, nil }
 		}
 		return im
-	})
-	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	}, logWriters(o.logs)...)
+	ctx, cancel := context.WithCancel(log.WithContext(context.WithoutCancel(t.Context()), e.logger))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -94,6 +107,13 @@ func startImports(t *testing.T, st domain.Store, dir string, o importOptions) *i
 	e.stop = func() { cancel(); <-done }
 	t.Cleanup(e.stop)
 	return e
+}
+
+func logWriters(w io.Writer) []io.Writer {
+	if w == nil {
+		return nil
+	}
+	return []io.Writer{w}
 }
 
 // opening is held while a store opens, because the migrations have global state.
@@ -506,7 +526,7 @@ func TestImport(t *testing.T) {
 			status int
 			code   commonv1.ProvisioningErrorCode
 		}{
-			"import_ref":       {func(r *req) { r.Source = &combinev1.StartImportRequest_ImportRef{ImportRef: "imp-1"} }, 422, codeImportRef},
+			"private is off":   {func(r *req) { r.Source = &combinev1.StartImportRequest_ImportRef{ImportRef: "imp-1"} }, 503, codeUnavailable},
 			"contribution":     {func(r *req) { r.Contribution = &combinev1.RepoContribution{} }, 503, codeUnavailable},
 			"grant":            {func(r *req) { r.ForgeGrantId = "g" }, 503, codeUnavailable},
 			"no source":        {func(r *req) { r.Source = nil }, 400, codeInvalid},

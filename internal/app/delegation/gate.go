@@ -149,6 +149,40 @@ func (g *Gate) Authorize(ctx context.Context, caller domain.Caller, req Request)
 	return grant, nil
 }
 
+// PersonID names the caller as the contexts of calls for them do. It is empty if the
+// caller isn't a person that this server can know.
+func (g *Gate) PersonID(caller domain.Caller) domain.CredentialOwner {
+	if g == nil || g.cfg.Issuer == "" || g.cfg.Issuer == AgentIssuer || !caller.IsHuman() ||
+		caller.Principal.Kind != domain.PrincipalUser || caller.Principal.ID == "" {
+		return domain.CredentialOwner{}
+	}
+	return domain.CredentialOwner{Issuer: g.cfg.Issuer, Subject: caller.Principal.ID}
+}
+
+// PersonForTeam decides about a call that a person makes directly, to prepare the
+// repository name of a team. It needs a member of the team, or somebody who may
+// create it there. The call that creates it is checked by Authorize.
+func (g *Gate) PersonForTeam(ctx context.Context, caller domain.Caller, teamID, name string) (domain.CredentialOwner, *Error) {
+	owner := g.PersonID(caller)
+	if owner == (domain.CredentialOwner{}) || g.cfg.Policies == nil {
+		return owner, denied("only a person can do this, signed in directly")
+	}
+	rules := g.cfg.Policies.Latest(ctx)
+	if !rules.HasTeam(teamID) {
+		var err error
+		if rules, err = g.refresh(ctx); err != nil {
+			log.FromContext(ctx).Warn("cannot refresh the teams from Hive", "err", err)
+		}
+		if !rules.HasTeam(teamID) {
+			return owner, unavailable("Combine doesn't know this team yet. Try again.", "team missing in the directory")
+		}
+	}
+	if !rules.HasMember(teamID, caller.Principal) && !rules.MayCreateIn(caller, name, teamID, "") {
+		return owner, denied("the person has nothing to do with this team")
+	}
+	return owner, nil
+}
+
 func mayDelegate(rules domain.Rules, caller domain.Caller, req Request) bool {
 	return rules.MayDelegate(caller, req.Operation.Permission, req.Claim.TeamID)
 }

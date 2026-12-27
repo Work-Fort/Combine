@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -124,6 +125,24 @@ func (s *Service) Problem() string {
 	s.problemMu.Lock()
 	defer s.problemMu.Unlock()
 	return s.problem
+}
+
+// Ready returns nil, or an error that wraps ErrOff and is safe to show.
+func (s *Service) Ready() error {
+	s.problemMu.Lock()
+	defer s.problemMu.Unlock()
+	return s.offErr
+}
+
+// ProviderAt returns the provider with this origin, and the origin as configured.
+func (s *Service) ProviderAt(origin string) (provider, configured string, ok bool) {
+	same := func(o string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimRight(o, "/")), ":443") }
+	for name, p := range s.opts.Providers {
+		if p.Origin != "" && same(p.Origin) == same(origin) {
+			return name, strings.TrimRight(p.Origin, "/"), true
+		}
+	}
+	return "", "", false
 }
 
 func (s *Service) note(err error) {
