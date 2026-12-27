@@ -184,5 +184,6 @@ type Ports struct {
 	Repos  GitRepositories
 	Remote GitRemote
 	Hooks  GitHooks
+	Tokens UpstreamTokenReader
 	LFS    LFSStorages
 }

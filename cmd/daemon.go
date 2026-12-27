@@ -42,6 +42,7 @@ import (
 	infrapolicy "github.com/Work-Fort/Combine/internal/infra/policy"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -180,7 +181,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	beCfg := backend.BackendConfig{
 		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,

@@ -11,7 +11,6 @@ var portExceptions = map[string]string{
 internal/app/backend/forge.go net/http RoundTripper
 internal/app/backend/repo.go internal/infra/lfs NewClient NewEndpoint
 internal/app/backend/upstream.go net DefaultResolver
-internal/app/backend/upstream.go os Getenv ReadFile
 internal/app/backend/upstream_transport.go net Conn*2 Dialer*2
 internal/app/backend/upstream_transport.go net/http ProxyURL Request Response Transport*3
 internal/app/backend/upstream_transport.go syscall RawConn
@@ -22,8 +21,6 @@ internal/app/bundles/read.go os File Open
 internal/app/network/network.go os Getenv*2 ReadFile
 internal/app/network/snapshot.go os Chtimes CreateTemp Getenv*2 MkdirAll ReadDir*2 ReadFile*3 Remove*2 Rename
 internal/domain/forge_provider.go net/http RoundTripper
-internal/domain/upstream_tokens.go os Lstat
-internal/domain/upstream_tokens.go path/filepath EvalSymlinks
 `,
 	// policy, sign-in, webhooks, tasks, health and settings in the core
 	"wi_a66d21de": `

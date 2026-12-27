@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -30,9 +31,9 @@ func TestCreateRepoWithUpstreamAPI(t *testing.T) {
 	if err := st.SetSetting(t.Context(), domain.SettingUpstreamTokenFiles, "acme="+tokenFile); err != nil {
 		t.Fatal(err)
 	}
-	tokens := settings.New(st, nil, log.Default()).WithUpstreamTokenDir(filepath.Dir(tokenFile))
+	tokens := settings.New(st, nil, log.Default()).WithUpstreamTokenDir(filepath.Dir(tokenFile), tokenfile.Reader{})
 	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Settings: tokens}, log.Default())
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir()), Settings: tokens}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) {
 		t.Helper()
 		got, resp := call(user, method, path, body)

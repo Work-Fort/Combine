@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -354,17 +353,17 @@ func (d *Backend) readUpstreamToken(ctx context.Context, rawURL string) (string,
 		return "", err
 	}
 	if p != "" {
-		data, err := os.ReadFile(p)
+		data, err := d.cfg.Ports.Tokens.ReadToken(p)
 		if err != nil {
 			return "", fmt.Errorf("read upstream token file %s: %w", p, err)
 		}
-		tok := strings.TrimSpace(string(data))
+		tok := strings.TrimSpace(data)
 		if tok == "" {
 			return "", fmt.Errorf("upstream token file %s is empty", p)
 		}
 		return tok, nil
 	}
-	return strings.TrimSpace(os.Getenv("COMBINE_UPSTREAM_TOKEN")), nil
+	return strings.TrimSpace(d.cfg.Ports.Tokens.FallbackToken()), nil
 }
 
 // upstreamConn is how one operation reaches its upstream. It keeps the network

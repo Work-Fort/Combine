@@ -13,6 +13,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/forge/fake"
 	"github.com/Work-Fort/Combine/internal/infra/forge/forgetest"
 	"github.com/Work-Fort/Combine/internal/infra/policy"
+	"github.com/Work-Fort/Combine/tests/testports"
 )
 
 func TestForgeAPI(t *testing.T) {
@@ -22,7 +23,7 @@ func TestForgeAPI(t *testing.T) {
 	// boss is a super admin; adm is a person in the admin group, not listed
 	// in super_admin.
 	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"sub-boss"}},
-		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true}, log.Default())
+		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir())}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) string {
 		t.Helper()
 		got, resp := call(user, method, path, body)

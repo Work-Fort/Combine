@@ -16,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 // ChainedInitBackendContext chains the root command's PersistentPreRunE
@@ -53,7 +54,7 @@ func InitBackendContext(cmd *cobra.Command, _ []string) error {
 	beCfg := backend.BackendConfig{
 		DataDir:              cfg.DataPath,
 		AdminKeys:            cfg.AdminKeys(),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir),
+		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
 		Access:               cfg.Access,
 		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
 		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,

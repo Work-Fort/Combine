@@ -12,6 +12,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/sqlite"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -19,7 +20,7 @@ import (
 // dir.
 func tokenFileSettings(t *testing.T, st domain.Store, dir, files string) *settings.Service {
 	t.Helper()
-	s := settings.New(st, nil, log.New(io.Discard)).WithUpstreamTokenDir(dir)
+	s := settings.New(st, nil, log.New(io.Discard)).WithUpstreamTokenDir(dir, tokenfile.Reader{})
 	if err := s.Set(t.Context(), domain.SettingActor{Name: "kazw"}, map[string]string{domain.SettingUpstreamTokenFiles: files}); err != nil {
 		t.Fatal(err)
 	}

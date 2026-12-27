@@ -8,6 +8,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 // corePorts creates the adapters that the core works with.
@@ -21,7 +22,8 @@ func corePorts(cfg *config.Config) domain.Ports {
 			SSHKeyPath:        cfg.SSH.ClientKeyPath,
 			SSHKnownHostsPath: filepath.Join(cfg.DataPath, "ssh", "known_hosts"),
 		},
-		Hooks: hooks.Hooks{DataPath: cfg.DataPath},
-		LFS:   storage.LFS{Dir: filepath.Join(cfg.DataPath, "lfs")},
+		Hooks:  hooks.Hooks{DataPath: cfg.DataPath},
+		Tokens: tokenfile.Reader{},
+		LFS:    storage.LFS{Dir: filepath.Join(cfg.DataPath, "lfs")},
 	}
 }

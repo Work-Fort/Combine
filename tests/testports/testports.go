@@ -9,6 +9,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hooks"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
+	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 )
 
 // New returns ports that keep everything below dataDir.
@@ -33,6 +34,9 @@ func Fill(p domain.Ports, dataDir string) domain.Ports {
 	}
 	if p.LFS == nil {
 		p.LFS = storage.LFS{Dir: filepath.Join(dataDir, "lfs")}
+	}
+	if p.Tokens == nil {
+		p.Tokens = tokenfile.Reader{}
 	}
 	return p
 }
