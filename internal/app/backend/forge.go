@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 const (
@@ -155,7 +156,7 @@ func (d *Backend) forgeToken(ctx context.Context, repo domain.ForgeRepoRef, apiU
 
 // forgeRepo returns a repository and the forge repository of its upstream.
 func (d *Backend) forgeRepo(ctx context.Context, name string) (*domain.Repo, domain.ForgeRepoRef, error) {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(name))
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, domain.ForgeRepoRef{}, domain.ErrRepoNotFound
 	}
@@ -217,7 +218,7 @@ func forgeDesiredFromRevision(repo string, rev *domain.ForgeDesiredRevision) (*F
 
 // ForgeDesired returns the desired forge settings in force, or ErrNotFound.
 func (d *Backend) ForgeDesired(ctx context.Context, name string) (*ForgeDesired, error) {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(name))
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, domain.ErrRepoNotFound
 	}
@@ -233,7 +234,7 @@ func (d *Backend) ForgeDesired(ctx context.Context, name string) (*ForgeDesired,
 
 // ForgeHistory returns every revision of the desired settings, newest first.
 func (d *Backend) ForgeHistory(ctx context.Context, name string) ([]*ForgeDesired, error) {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(name))
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, domain.ErrRepoNotFound
 	}

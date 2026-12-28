@@ -2,11 +2,8 @@ package domain
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"time"
-
-	"github.com/dustin/go-humanize"
 )
 
 // SettingWebBundleBudget is the space that all web bundles together may use,
@@ -32,16 +29,6 @@ const (
 	// that the newest build can still be promoted.
 	MaxWebBundleKeepUnpromoted = 10000
 )
-
-// ParseWebBundleBudget returns the bytes of a budget such as 100GiB, or of a
-// plain number of bytes. 0 refuses every upload that needs space.
-func ParseWebBundleBudget(v string) (int64, error) {
-	n, err := humanize.ParseBytes(v)
-	if err != nil || n > 1<<60 {
-		return 0, fmt.Errorf("must be a size from 0 to 1EiB, such as 100GiB")
-	}
-	return int64(n), nil
-}
 
 // FormatWebBundleBudget returns a budget in the largest unit that keeps it exact.
 func FormatWebBundleBudget(n int64) string {

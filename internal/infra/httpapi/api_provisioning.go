@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 const (
@@ -190,8 +191,8 @@ func handlePreviewProvisioning(w http.ResponseWriter, r *http.Request) {
 		writeDelegationError(w, r, refused)
 		return
 	}
-	name := domain.SanitizeRepo(req.GetName())
-	validName := domain.ValidateRepo(name) == nil && domain.SanitizeRepo(name) == name
+	name := sanitize.Repo(req.GetName())
+	validName := domain.ValidateRepo(name) == nil && sanitize.Repo(name) == name
 
 	gate := delegation.FromContext(ctx)
 	caller := delegatingCaller(r)

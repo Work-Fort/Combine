@@ -3,8 +3,6 @@ package backend
 import (
 	"context"
 
-	"github.com/google/uuid"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -197,7 +195,7 @@ func (b *Backend) ListWebhookDeliveries(ctx context.Context, id int64) ([]domain
 }
 
 // WebhookDelivery returns a webhook delivery.
-func (b *Backend) WebhookDelivery(ctx context.Context, webhookID int64, id uuid.UUID) (domain.Delivery, error) {
+func (b *Backend) WebhookDelivery(ctx context.Context, webhookID int64, id string) (domain.Delivery, error) {
 	d, err := b.store.GetWebhookDeliveryByID(ctx, webhookID, id)
 	if err != nil {
 		return domain.Delivery{}, err

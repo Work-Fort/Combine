@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"charm.land/log/v2"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/app/grants"
@@ -16,7 +15,7 @@ import (
 
 // BackendConfig holds the configuration for the backend.
 type BackendConfig struct {
-	AdminKeys []ssh.PublicKey
+	AdminKeys []domain.AuthorizedKey
 	// GitRefFormat is the default for new and imported repositories, used only
 	// if Settings is nil.
 	GitRefFormat string

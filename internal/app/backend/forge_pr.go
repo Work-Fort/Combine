@@ -10,6 +10,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // AutoSyncMerge is the trigger of the automatic upstream sync that follows a
@@ -348,7 +349,7 @@ func (d *Backend) CloseForgePullRequest(ctx context.Context, name string, number
 // refuseContributionMerge returns why a repository that contributes through a fork can't
 // merge upstream, without asking the forge, and nil for other repositories.
 func (d *Backend) refuseContributionMerge(ctx context.Context, name string, authorize ForgePRAuthorizer) error {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(name))
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil // forgePRContext says so
 	}

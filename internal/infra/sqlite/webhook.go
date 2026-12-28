@@ -48,20 +48,23 @@ func scanWebhookEvent(row interface{ Scan(dest ...any) error }) (*domain.Webhook
 func scanWebhookDelivery(row interface{ Scan(dest ...any) error }) (*domain.WebhookDelivery, error) {
 	var d domain.WebhookDelivery
 	var reqErr sql.NullString
+	var id uuid.UUID
 	var from uuid.NullUUID
 	if err := row.Scan(
-		&d.ID, &d.WebhookID, &d.Event, &d.RequestURL, &d.RequestMethod,
+		&id, &d.WebhookID, &d.Event, &d.RequestURL, &d.RequestMethod,
 		&reqErr, &d.RequestHeaders, &d.RequestBody,
 		&d.ResponseStatus, &d.ResponseHeaders, &d.ResponseBody,
 		&d.CreatedAt, &from,
 	); err != nil {
 		return nil, err
 	}
+	d.ID = id.String()
 	if reqErr.Valid {
 		d.RequestError = reqErr.String
 	}
 	if from.Valid {
-		d.RedeliveredFrom = &from.UUID
+		s := from.UUID.String()
+		d.RedeliveredFrom = &s
 	}
 	return &d, nil
 }
@@ -218,10 +221,10 @@ func deleteWebhookEventsByID(ctx context.Context, q querier, ids []int64) error 
 
 // --- Webhook Deliveries ---
 
-func getWebhookDeliveryByID(ctx context.Context, q querier, webhookID int64, id uuid.UUID) (*domain.WebhookDelivery, error) {
+func getWebhookDeliveryByID(ctx context.Context, q querier, webhookID int64, id string) (*domain.WebhookDelivery, error) {
 	row := q.QueryRowContext(ctx,
 		`SELECT `+webhookDeliveryColumns+` FROM webhook_deliveries WHERE webhook_id = ? AND id = ?`,
-		webhookID, id.String())
+		webhookID, id)
 	d, err := scanWebhookDelivery(row)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("%w: webhook delivery %s", domain.ErrNotFound, id)
@@ -284,33 +287,31 @@ func listFailedWebhookDeliveries(ctx context.Context, q querier, webhookID int64
 	var failed []domain.FailedWebhookDelivery
 	for rows.Next() {
 		var f domain.FailedWebhookDelivery
-		if err := rows.Scan(&f.ID, &f.Redelivered); err != nil {
+		var id uuid.UUID
+		if err := rows.Scan(&id, &f.Redelivered); err != nil {
 			return nil, err
 		}
+		f.ID = id.String()
 		failed = append(failed, f)
 	}
 	return failed, rows.Err()
 }
 
-func createWebhookDelivery(ctx context.Context, q querier, id uuid.UUID, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *uuid.UUID) error {
+func createWebhookDelivery(ctx context.Context, q querier, id string, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *string) error {
 	var reqErr string
 	if requestError != nil {
 		reqErr = requestError.Error()
 	}
-	var from uuid.NullUUID
-	if redeliveredFrom != nil {
-		from = uuid.NullUUID{UUID: *redeliveredFrom, Valid: true}
-	}
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO webhook_deliveries (id, webhook_id, event, request_url, request_method, request_error, request_headers, request_body, response_status, response_headers, response_body, redelivered_from)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id.String(), webhookID, event, url, method, reqErr, requestHeaders, requestBody, responseStatus, responseHeaders, responseBody, from)
+		id, webhookID, event, url, method, reqErr, requestHeaders, requestBody, responseStatus, responseHeaders, responseBody, redeliveredFrom)
 	return err
 }
 
-func deleteWebhookDeliveryByID(ctx context.Context, q querier, webhookID int64, id uuid.UUID) error {
+func deleteWebhookDeliveryByID(ctx context.Context, q querier, webhookID int64, id string) error {
 	_, err := q.ExecContext(ctx,
-		`DELETE FROM webhook_deliveries WHERE webhook_id = ? AND id = ?`, webhookID, id.String())
+		`DELETE FROM webhook_deliveries WHERE webhook_id = ? AND id = ?`, webhookID, id)
 	return err
 }
 
@@ -360,7 +361,7 @@ func (s *Store) DeleteWebhookEventsByID(ctx context.Context, ids []int64) error 
 	return deleteWebhookEventsByID(ctx, s.q(), ids)
 }
 
-func (s *Store) GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) (*domain.WebhookDelivery, error) {
+func (s *Store) GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id string) (*domain.WebhookDelivery, error) {
 	return getWebhookDeliveryByID(ctx, s.q(), webhookID, id)
 }
 
@@ -376,11 +377,11 @@ func (s *Store) ListFailedWebhookDeliveries(ctx context.Context, webhookID int64
 	return listFailedWebhookDeliveries(ctx, s.q(), webhookID, since)
 }
 
-func (s *Store) CreateWebhookDelivery(ctx context.Context, id uuid.UUID, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *uuid.UUID) error {
+func (s *Store) CreateWebhookDelivery(ctx context.Context, id string, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *string) error {
 	return createWebhookDelivery(ctx, s.q(), id, webhookID, event, url, method, requestError, requestHeaders, requestBody, responseStatus, responseHeaders, responseBody, redeliveredFrom)
 }
 
-func (s *Store) DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) error {
+func (s *Store) DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id string) error {
 	return deleteWebhookDeliveryByID(ctx, s.q(), webhookID, id)
 }
 
@@ -430,7 +431,7 @@ func (ts *txStore) DeleteWebhookEventsByID(ctx context.Context, ids []int64) err
 	return deleteWebhookEventsByID(ctx, ts.q(), ids)
 }
 
-func (ts *txStore) GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) (*domain.WebhookDelivery, error) {
+func (ts *txStore) GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id string) (*domain.WebhookDelivery, error) {
 	return getWebhookDeliveryByID(ctx, ts.q(), webhookID, id)
 }
 
@@ -446,10 +447,10 @@ func (ts *txStore) ListFailedWebhookDeliveries(ctx context.Context, webhookID in
 	return listFailedWebhookDeliveries(ctx, ts.q(), webhookID, since)
 }
 
-func (ts *txStore) CreateWebhookDelivery(ctx context.Context, id uuid.UUID, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *uuid.UUID) error {
+func (ts *txStore) CreateWebhookDelivery(ctx context.Context, id string, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *string) error {
 	return createWebhookDelivery(ctx, ts.q(), id, webhookID, event, url, method, requestError, requestHeaders, requestBody, responseStatus, responseHeaders, responseBody, redeliveredFrom)
 }
 
-func (ts *txStore) DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) error {
+func (ts *txStore) DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id string) error {
 	return deleteWebhookDeliveryByID(ctx, ts.q(), webhookID, id)
 }

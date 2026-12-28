@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 func TestTeamDirectory(t *testing.T) {
@@ -125,10 +126,10 @@ func testCredentialPrincipals(t *testing.T, st domain.Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.AddIdentityPublicKey(ctx, "sub-team-test", pk, p); err != nil {
+		if err := st.AddIdentityPublicKey(ctx, "sub-team-test", sshkey.From(pk), p); err != nil {
 			t.Fatal(err)
 		}
-		if ident, err := st.GetIdentityByPublicKey(ctx, pk); err != nil || ident.ID != "sub-team-test" || ident.KeyPrincipal != p {
+		if ident, err := st.GetIdentityByPublicKey(ctx, sshkey.From(pk)); err != nil || ident.ID != "sub-team-test" || ident.KeyPrincipal != p {
 			t.Errorf("ssh key identity = %+v, %v, want principal %+v", ident, err, p)
 		}
 	}

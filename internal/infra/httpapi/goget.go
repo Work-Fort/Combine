@@ -13,6 +13,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 var goGetCounter = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -81,7 +82,7 @@ func GoGetHandler(w http.ResponseWriter, r *http.Request) {
 			PublicURL  string
 			ImportRoot string
 		}{
-			Repo:       domain.SanitizeRepo(repo),
+			Repo:       sanitize.Repo(repo),
 			PublicURL:  settings.HTTP.PublicURL,
 			ImportRoot: importRoot.Host,
 		}); err != nil {

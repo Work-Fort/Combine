@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
 	"github.com/Work-Fort/Combine/internal/infra/ssh/cmd"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 // ErrPermissionDenied is returned when a user is not allowed connect.
@@ -71,7 +72,7 @@ func AuthenticationMiddleware(sh ssh.Handler) ssh.Handler {
 			var err error
 			if name := perms.Extensions["cert-principal"]; name != "" {
 				identity, trust, err = principal.Certificate(ctx, store, name)
-			} else if identity, _ = be.IdentityByPublicKey(ctx, pk); identity != nil {
+			} else if identity, _ = be.IdentityByPublicKey(ctx, sshkey.From(pk)); identity != nil {
 				trust, err = principal.Trust(ctx, store, identity)
 			}
 			if err != nil {
@@ -193,7 +194,7 @@ func LoggingMiddleware(sh ssh.Handler) ssh.Handler {
 		ctx := s.Context()
 		logger := log.FromContext(ctx).WithPrefix("ssh")
 		ct := time.Now()
-		hpk := domain.MarshalAuthorizedKey(s.PublicKey())
+		hpk := string(sshkey.From(s.PublicKey()))
 		ptyReq, _, isPty := s.Pty()
 		addr := s.RemoteAddr().String()
 		identity := domain.IdentityFromContext(ctx)

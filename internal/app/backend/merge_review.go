@@ -7,13 +7,14 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // leadApproves reports whether a merge into target needs a review and passed checks,
 // because the merge policy leaves the main branch to the Leads. upstreamDefault is the
 // default branch of the upstream if the merge happens there.
 func (d *Backend) leadApproves(ctx context.Context, name, target, upstreamDefault string) (*domain.Repo, bool, error) {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(name))
 	if err != nil {
 		return nil, false, err
 	}

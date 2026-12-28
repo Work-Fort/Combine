@@ -15,6 +15,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -84,7 +85,7 @@ func testNames(t *testing.T, dsn string) {
 	identity("sub-borrower", "sub-kazw", "user")
 	identity("flow", "flow", "agent")
 	for owner, signer := range signers {
-		if err := st.AddIdentityPublicKey(ctx, owner, signer.PublicKey(), domain.Principal{}); err != nil {
+		if err := st.AddIdentityPublicKey(ctx, owner, sshkey.From(signer.PublicKey()), domain.Principal{}); err != nil {
 			t.Fatal(err)
 		}
 	}

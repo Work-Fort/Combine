@@ -21,7 +21,6 @@ import (
 	"charm.land/log/v2"
 	"github.com/charmbracelet/ssh"
 	"github.com/spf13/cobra"
-	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/Work-Fort/Combine/internal/app/appaccess"
@@ -50,6 +49,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 // settingsWatchInterval is how often the daemon looks for settings changed by
@@ -703,7 +703,10 @@ func warnStaticSettings(ctx context.Context, cfg *config.Config, s *settings.Ser
 func seedAdminKeyIdentities(ctx context.Context, cfg *config.Config, store domain.Store, logger *log.Logger) error {
 	listed := make(map[string]bool)
 	for _, pk := range cfg.AdminKeys() {
-		fp := gossh.FingerprintSHA256(pk)
+		fp, err := sshkey.Fingerprint(pk)
+		if err != nil {
+			return fmt.Errorf("fingerprint of an admin key: %w", err)
+		}
 		// Strip "SHA256:" prefix to get a valid identifier segment
 		id := strings.TrimPrefix(fp, "SHA256:")
 		listed[id] = true

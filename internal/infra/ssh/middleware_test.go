@@ -15,6 +15,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -58,23 +59,23 @@ func TestAuthenticationBypass(t *testing.T) {
 	adminIdentity, err := store.UpsertIdentity(ctx, "uuid-admin", "testadmin", "Test Admin", "user")
 	is.NoErr(err)
 	is.NoErr(store.SetIdentityAdmin(ctx, adminIdentity.ID, true))
-	is.NoErr(store.AddIdentityPublicKey(ctx, adminIdentity.ID, adminPubKey, domain.Principal{}))
+	is.NoErr(store.AddIdentityPublicKey(ctx, adminIdentity.ID, sshkey.From(adminPubKey), domain.Principal{}))
 
 	attackerIdentity, err := store.UpsertIdentity(ctx, "uuid-attacker", "testattacker", "Test Attacker", "user")
 	is.NoErr(err)
-	is.NoErr(store.AddIdentityPublicKey(ctx, attackerIdentity.ID, attackerPubKey, domain.Principal{}))
+	is.NoErr(store.AddIdentityPublicKey(ctx, attackerIdentity.ID, sshkey.From(attackerPubKey), domain.Principal{}))
 
 	// Test: Verify that looking up identity by key gives correct identity
 	t.Run("identity_lookup_by_key", func(t *testing.T) {
 		is := is.New(t)
 
 		// Looking up admin key should return admin identity
-		identity, err := be.IdentityByPublicKey(ctx, adminPubKey)
+		identity, err := be.IdentityByPublicKey(ctx, sshkey.From(adminPubKey))
 		is.NoErr(err)
 		is.Equal(identity.Username, "testadmin")
 
 		// Looking up attacker key should return attacker identity
-		identity, err = be.IdentityByPublicKey(ctx, attackerPubKey)
+		identity, err = be.IdentityByPublicKey(ctx, sshkey.From(attackerPubKey))
 		is.NoErr(err)
 		is.Equal(identity.Username, "testattacker")
 	})
@@ -96,7 +97,7 @@ func TestAuthenticationBypass(t *testing.T) {
 
 		mockCtx.permissions.Extensions["pubkey-fp"] = gossh.FingerprintSHA256(attackerPubKey)
 
-		authenticatedIdentity, err := be.IdentityByPublicKey(mockCtx, attackerPubKey)
+		authenticatedIdentity, err := be.IdentityByPublicKey(mockCtx, sshkey.From(attackerPubKey))
 		is.NoErr(err)
 
 		// EXPECTED: Identity should be "attacker", NOT "admin"

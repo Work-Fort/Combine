@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 // PostReceive is called by the git post-receive hook.
@@ -45,7 +46,7 @@ func (d *Backend) reconcilePushedBranches(ctx context.Context, repo string, args
 func (d *Backend) hookIdentity(ctx context.Context) (*domain.Identity, error) {
 	pusher := d.cfg.Ports.Hooks.Pusher()
 	if pubkey := pusher.PublicKey; pubkey != "" {
-		pk, _, err := domain.ParseAuthorizedKey(pubkey)
+		pk, _, err := sshkey.Parse(pubkey)
 		if err != nil {
 			return nil, fmt.Errorf("parsing public key: %w", err)
 		}

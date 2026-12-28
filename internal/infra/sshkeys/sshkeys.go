@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/keygen"
-	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 // EnsureClientKey makes the key that Combine uses as an SSH client, if there is
@@ -35,7 +35,7 @@ var _ domain.SSHUserCAs = (*UserCAs)(nil)
 type UserCAs struct {
 	path    string
 	mu      sync.RWMutex
-	keys    []gossh.PublicKey
+	keys    []domain.AuthorizedKey
 	modTime time.Time
 	size    int64
 }
@@ -51,7 +51,7 @@ func NewUserCAs(path string) (*UserCAs, error) {
 
 // Keys implements domain.SSHUserCAs. If the file can't be read any more, the last
 // good keys stay in use.
-func (r *UserCAs) Keys() ([]gossh.PublicKey, error) {
+func (r *UserCAs) Keys() ([]domain.AuthorizedKey, error) {
 	st, err := os.Stat(r.path)
 	if err != nil {
 		r.mu.RLock()
@@ -91,13 +91,13 @@ func (r *UserCAs) reloadLocked() error {
 	if err != nil {
 		return fmt.Errorf("read ssh user CA %s: %w", r.path, err)
 	}
-	var keys []gossh.PublicKey
+	var keys []domain.AuthorizedKey
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		pk, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
+		pk, _, err := sshkey.Parse(line)
 		if err != nil {
 			return fmt.Errorf("parse ssh user CA line in %s: %w", r.path, err)
 		}

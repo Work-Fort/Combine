@@ -9,6 +9,7 @@ import (
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 func newMigrateRefsCmd() *cobra.Command {
@@ -47,7 +48,7 @@ func newMigrateRefsCmd() *cobra.Command {
 					names = append(names, r.Name)
 				}
 			} else {
-				names = []string{domain.SanitizeRepo(repoName)}
+				names = []string{sanitize.Repo(repoName)}
 			}
 
 			var failed int

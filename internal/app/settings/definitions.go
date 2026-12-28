@@ -238,12 +238,12 @@ func parseRefFormat(v string) (string, error) {
 }
 
 func parseWebBundleBudget(v string) (string, error) {
-	n, err := domain.ParseWebBundleBudget(v)
+	n, err := ParseWebBundleBudget(v)
 	return domain.FormatWebBundleBudget(n), err
 }
 
 func parseImportMaxSize(v string) (string, error) {
-	n, err := domain.ParseWebBundleBudget(v)
+	n, err := ParseWebBundleBudget(v)
 	if err != nil || n < 1 {
 		return "", errors.New("must be a size above 0, such as 5GiB")
 	}
@@ -251,7 +251,7 @@ func parseImportMaxSize(v string) (string, error) {
 }
 
 func parseAppStateSnapshotSize(v string) (string, error) {
-	n, err := domain.ParseWebBundleBudget(v)
+	n, err := ParseWebBundleBudget(v)
 	if err != nil || n < 1 || n > domain.MaxAppStateSnapshotSize {
 		return "", errors.New("must be a size from 1 to 1GiB, such as 32MiB")
 	}

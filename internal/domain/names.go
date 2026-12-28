@@ -3,17 +3,7 @@ package domain
 import (
 	"fmt"
 	"unicode"
-
-	"github.com/charmbracelet/x/ansi"
 )
-
-// SanitizeRepo returns a sanitized version of the given repository name.
-func SanitizeRepo(repo string) string { return CleanRepoName(Sanitize(repo)) }
-
-// Sanitize strips ANSI escape codes from the given string.
-func Sanitize(s string) string {
-	return ansi.Strip(s)
-}
 
 // ValidateUsername returns an error if any of the given usernames are invalid.
 func ValidateUsername(username string) error {

@@ -5,11 +5,12 @@ import (
 	"errors"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // AddCollaborator adds a collaborator to a repository.
 func (d *Backend) AddCollaborator(ctx context.Context, repo, identityID string, level domain.AccessLevel) error {
-	repo = domain.SanitizeRepo(repo)
+	repo = sanitize.Repo(repo)
 	r, err := d.Repository(ctx, repo)
 	if err != nil {
 		return err
@@ -33,7 +34,7 @@ func (d *Backend) AddCollaborator(ctx context.Context, repo, identityID string, 
 
 // Collaborators returns a list of collaborator identities for a repository.
 func (d *Backend) Collaborators(ctx context.Context, repo string) ([]*domain.Identity, error) {
-	repo = domain.SanitizeRepo(repo)
+	repo = sanitize.Repo(repo)
 	return d.store.ListCollabsByRepoAsIdentities(ctx, repo)
 }
 
@@ -43,7 +44,7 @@ func (d *Backend) IsCollaborator(ctx context.Context, repo, identityID string) (
 		return -1, false, nil
 	}
 
-	repo = domain.SanitizeRepo(repo)
+	repo = sanitize.Repo(repo)
 	m, err := d.store.GetCollabByIdentityAndRepo(ctx, identityID, repo)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrCollaboratorNotFound) {
@@ -57,7 +58,7 @@ func (d *Backend) IsCollaborator(ctx context.Context, repo, identityID string) (
 
 // RemoveCollaborator removes a collaborator from a repository.
 func (d *Backend) RemoveCollaborator(ctx context.Context, repo, identityID string) error {
-	repo = domain.SanitizeRepo(repo)
+	repo = sanitize.Repo(repo)
 	r, err := d.Repository(ctx, repo)
 	if err != nil {
 		return err

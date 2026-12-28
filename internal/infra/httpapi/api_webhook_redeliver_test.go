@@ -37,9 +37,9 @@ func TestWebhookAPI_Redeliver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func() uuid.UUID {
+	add := func() string {
 		t.Helper()
-		id := uuid.New()
+		id := uuid.NewString()
 		if err := st.CreateWebhookDelivery(t.Context(), id, hook, 1, "u", "POST", nil, "", "{}", 502, "", "", nil); err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +64,7 @@ func TestWebhookAPI_Redeliver(t *testing.T) {
 	}
 
 	got := expect(200, "root", one)
-	if got["redelivered_from"] != first.String() || got["delivery_id"] == first.String() || got["success"] != false ||
+	if got["redelivered_from"] != first || got["delivery_id"] == first || got["success"] != false ||
 		got["response_status"] != 0.0 || got["error"] != "webhook URL cannot resolve to private or internal IP addresses" {
 		t.Errorf("redelivery = %v", got)
 	}

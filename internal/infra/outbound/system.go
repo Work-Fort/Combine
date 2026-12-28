@@ -27,8 +27,8 @@ type System struct {
 var _ domain.NetworkSystem = System{}
 
 // EnvironmentProxies implements domain.NetworkSystem.
-func (System) EnvironmentProxies() httpproxy.Config {
-	proxies := *httpproxy.FromEnvironment()
+func (System) EnvironmentProxies() domain.ProxySettings {
+	proxies := domain.ProxySettings(*httpproxy.FromEnvironment())
 	// Not a Go convention, but git honors it.
 	all := os.Getenv("all_proxy")
 	if all == "" {

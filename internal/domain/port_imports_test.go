@@ -26,7 +26,8 @@ type layer int
 
 const (
 	unknownLayer layer = iota
-	domainLayer        // types, rules and port interfaces
+	domainLayer        // types, rules and port interfaces, on the standard library only
+	pureLayer          // helpers without I/O that need a library, on top of the domain
 	appLayer           // the application, on top of the domain
 	drivingLayer       // adapters that call the application: API, SSH, jobs
 	drivenLayer        // adapters that implement ports, and the settings file
@@ -66,6 +67,8 @@ func layerOf(pkg string) layer {
 	switch {
 	case within(pkg, "internal/domain"):
 		return domainLayer
+	case within(pkg, "internal/pure"):
+		return pureLayer
 	case slices.Contains(drivingAdapters, pkg):
 		return drivingLayer
 	case within(pkg, appStateAdapters):
@@ -92,14 +95,14 @@ func mayImport(from, to string) bool {
 		return true
 	}
 	switch l {
-	case domainLayer:
+	case domainLayer, pureLayer:
 		return false
 	case appLayer:
-		return layerOf(to) == appLayer
+		return layerOf(to) == appLayer || layerOf(to) == pureLayer
 	case wiringLayer:
 		return true
 	}
-	if slices.Contains(sharedPackages, to) {
+	if slices.Contains(sharedPackages, to) || layerOf(to) == pureLayer {
 		return true
 	}
 	switch l {
@@ -146,13 +149,13 @@ var (
 	pureFilepath = except("Abs EvalSymlinks Glob Walk WalkDir")
 	pureFS       = except("Glob ReadDir ReadFile ReadLink Lstat Stat Sub WalkDir")
 	pureNet      = only("AddrError ErrClosed Error IP IPMask IPNet IPv4 IPv6len IPv4len JoinHostPort ParseCIDR ParseError ParseIP SplitHostPort")
-	pureSSH      = only("FingerprintLegacyMD5 FingerprintSHA256 MarshalAuthorizedKey ParseAuthorizedKey ParsePublicKey PublicKey")
+	pureSSH      = only("FingerprintSHA256 MarshalAuthorizedKey ParseAuthorizedKey PublicKey")
 	pureX509     = except("SystemCertPool")
 	pureFmt      = except("Print Printf Println Scan Scanf Scanln")
 )
 
-// coreNames says what the domain and the application may use of the standard
-// library and of other modules. A package that isn't here is refused: decide
+// coreNames says what the application may use of the standard library and of
+// other modules. The domain may use only the standard library of it. A package that isn't here is refused: decide
 // whether it does I/O before adding it. net/http and os are missing on
 // purpose, also for a status constant or an error value.
 var coreNames = map[string]names{
@@ -172,7 +175,6 @@ var coreNames = map[string]names{
 	"unicode": everything, "unicode/utf8": everything,
 
 	"charm.land/log/v2":                  only("Default Error FromContext Logger"), // logging isn't behind a port
-	"github.com/charmbracelet/x/ansi":    only("Strip"),
 	"github.com/dustin/go-humanize":      everything,
 	"github.com/google/uuid":             everything,
 	"github.com/hashicorp/golang-lru/v2": everything,
@@ -181,7 +183,6 @@ var coreNames = map[string]names{
 	"github.com/prometheus/client_golang/prometheus/promauto": everything,
 	"github.com/robfig/cron/v3":                               only("ParseStandard Schedule"),
 	"golang.org/x/crypto/bcrypt":                              everything,
-	"golang.org/x/crypto/ssh":                                 pureSSH,
 	"golang.org/x/net/http/httpproxy":                         only("Config"),
 	"golang.org/x/text/cases":                                 everything,
 	"golang.org/x/text/unicode/norm":                          everything,
@@ -192,6 +193,20 @@ var coreNames = map[string]names{
 	"github.com/Work-Fort/Proto/gen/go/workfort/common/v1":    everything,
 	"github.com/Work-Fort/Proto/gen/go/workfort/policy/v1":    everything,
 	"github.com/tailscale/hujson":                             everything, // a parser
+}
+
+// pureNames are the libraries that only the helpers in internal/pure may use,
+// besides coreNames.
+var pureNames = map[string]names{
+	"github.com/charmbracelet/x/ansi": only("Strip"),
+	"golang.org/x/crypto/ssh":         pureSSH,
+}
+
+// inStandardLibrary reports whether a package comes with Go. Any other import
+// path starts with a host name, which has a dot.
+func inStandardLibrary(pkg string) bool {
+	first, _, _ := strings.Cut(pkg, "/")
+	return !strings.Contains(first, ".")
 }
 
 // adapterNames are the packages with I/O that the API, SSH, jobs and commands
@@ -226,7 +241,15 @@ var commandNames = map[string]names{
 // Combine.
 func mayUse(l layer, pkg, name string) bool {
 	switch l {
-	case domainLayer, appLayer:
+	case domainLayer:
+		n, ok := coreNames[pkg]
+		return ok && inStandardLibrary(pkg) && n.has(name)
+	case pureLayer:
+		if n, ok := pureNames[pkg]; ok {
+			return n.has(name)
+		}
+		fallthrough
+	case appLayer:
 		n, ok := coreNames[pkg]
 		return ok && n.has(name)
 	case drivingLayer, commandLayer, wiringLayer:
@@ -407,6 +430,7 @@ var a, b, c = github.New, github.New, exec.Command
 `
 	for pkg, want := range map[string][]string{
 		"internal/domain":        {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/pure/sshkey":   {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
 		"internal/app/backend":   {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
 		"internal/infra/httpapi": {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
 		"internal/infra/jobs":    {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
@@ -453,6 +477,29 @@ func TestLayerRules(t *testing.T) {
 		{"internal/domain/x.go", "path/filepath", "Join", true},
 		{"internal/domain/x.go", "path/filepath", "WalkDir", false},
 		{"internal/domain/x.go", "example.com/unknown", "Do", false},
+		// The domain uses no other module, also not one that the application may.
+		{"internal/domain/x.go", "github.com/google/uuid", "UUID", false},
+		{"internal/domain/x.go", "github.com/dustin/go-humanize", "ParseBytes", false},
+		{"internal/domain/x.go", "github.com/charmbracelet/x/ansi", "Strip", false},
+		{"internal/domain/x.go", "golang.org/x/crypto/ssh", "PublicKey", false},
+		{"internal/domain/x.go", "golang.org/x/net/http/httpproxy", "Config", false},
+		{"internal/domain/x.go", "github.com/Work-Fort/Proto/wire", "Marshal", false},
+		{"internal/domain/x.go", "charm.land/log/v2", "Logger", false},
+		{"internal/domain/x.go", own + "pure/sshkey", "Parse", false},
+		{"internal/domain/glob/x.go", "github.com/google/uuid", "UUID", false},
+		{"internal/domain/glob/x.go", "strings", "Cut", true},
+		{"internal/pure/sshkey/x.go", own + "domain", "AuthorizedKey", true},
+		{"internal/pure/sshkey/x.go", own + "app/backend", "New", false},
+		{"internal/pure/sshkey/x.go", own + "infra/accesslog", "Set", false},
+		{"internal/pure/sshkey/x.go", "golang.org/x/crypto/ssh", "ParseAuthorizedKey", true},
+		{"internal/pure/sshkey/x.go", "golang.org/x/crypto/ssh", "Dial", false},
+		{"internal/pure/sshkey/x.go", "os", "ReadFile", false},
+		{"internal/app/settings/x.go", own + "pure/sshkey", "Parse", true},
+		{"internal/app/settings/x.go", "github.com/google/uuid", "New", true},
+		{"internal/app/settings/x.go", "golang.org/x/crypto/ssh", "PublicKey", false},
+		{"internal/infra/httpapi/x.go", own + "pure/sshkey", "Parse", true},
+		{"internal/infra/git/x.go", own + "pure/sanitize", "Repo", true},
+		{"internal/app/appstate/adapters/other/x.go", own + "pure/sanitize", "Repo", false},
 		{"internal/app/settings/x.go", own + "app/bundles", "New", true},
 		{"internal/app/settings/x.go", own + "infra/accesslog", "Set", false},
 		{"internal/app/settings/x.go", "os", "ErrNotExist", false},

@@ -1,9 +1,9 @@
 package ssh
 
 import (
-	"bytes"
 	"context"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,6 +18,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 var (
@@ -190,17 +191,8 @@ func (s *SSHServer) PublicKeyHandler(ctx ssh.Context, pk ssh.PublicKey) (allowed
 	return allowed
 }
 
-func isTrustedCAKey(caKeys []gossh.PublicKey, candidate gossh.PublicKey) bool {
-	if candidate == nil {
-		return false
-	}
-	candBytes := candidate.Marshal()
-	for _, ca := range caKeys {
-		if bytes.Equal(candBytes, ca.Marshal()) {
-			return true
-		}
-	}
-	return false
+func isTrustedCAKey(caKeys []domain.AuthorizedKey, candidate gossh.PublicKey) bool {
+	return slices.ContainsFunc(caKeys, sshkey.From(candidate).Equal)
 }
 
 // KeyboardInteractiveHandler handles keyboard interactive authentication.

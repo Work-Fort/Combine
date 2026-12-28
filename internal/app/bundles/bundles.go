@@ -621,7 +621,7 @@ func (s *Service) Budget(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return domain.ParseWebBundleBudget(v)
+	return settings.ParseWebBundleBudget(v)
 }
 
 // Usage returns the bytes stored plus those that uploads reserve.

@@ -102,9 +102,9 @@ func redeliveries(t *testing.T, s domain.Store, repoID int64) {
 		return id
 	}
 	hook, other := newHook("redeliver"), newHook("other")
-	add := func(hook int64, status int, reqErr error, from *uuid.UUID) uuid.UUID {
+	add := func(hook int64, status int, reqErr error, from *string) string {
 		t.Helper()
-		id := uuid.New()
+		id := uuid.NewString()
 		if err := s.CreateWebhookDelivery(ctx, id, hook, 1, "https://example.com", "POST", reqErr, "h", "b", status, "", "", from); err != nil {
 			t.Fatal(err)
 		}

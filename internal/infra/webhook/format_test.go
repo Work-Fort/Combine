@@ -144,7 +144,7 @@ func TestSendEvent_Formats(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(ds) != 1 || ds[0].RequestBody != r.body || ds[0].ID.String() != delivery || ds[0].ResponseStatus != 200 {
+			if len(ds) != 1 || ds[0].RequestBody != r.body || ds[0].ID != delivery || ds[0].ResponseStatus != 200 {
 				t.Fatalf("stored deliveries = %+v", ds)
 			}
 			if format == domain.WebhookFormatStandard && !strings.Contains(ds[0].RequestHeaders, "Webhook-Id: "+delivery) &&
@@ -161,7 +161,7 @@ func TestSendEvent_Formats(t *testing.T) {
 					t.Fatalf("redelivery = %+v, %v", res, err)
 				}
 				again := (*got)[len(*got)-1]
-				if id := again.header.Get("X-SoftServe-Delivery"); id == delivery || id != res.ID.String() {
+				if id := again.header.Get("X-SoftServe-Delivery"); id == delivery || id != res.ID {
 					t.Errorf("redelivery ID = %q, result %s, first %s", id, res.ID, delivery)
 				}
 				if again.body != r.body {

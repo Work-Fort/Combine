@@ -9,6 +9,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // This file has the writes for work items (package workflow). Who acts is the caller in
@@ -68,7 +69,7 @@ func (d *Backend) CheckSource(ctx context.Context, name, source, commit string) 
 // the main branch for the merge ceiling. forgeDefault is empty as long as nobody asked
 // the forge for its default branch: PublishByGrant checks again with the answer.
 func (d *Backend) CheckPublishTarget(ctx context.Context, name, branch, forgeDefault string, first bool) error {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(name))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(name))
 	if err != nil {
 		return err
 	}
@@ -131,7 +132,7 @@ func (d *Backend) PublishedAt(ctx context.Context, a *grants.Access, repo, branc
 // moves a branch forward, from where it looked: a HeadMovedError says that the branch
 // is somewhere else.
 func (d *Backend) PublishByGrant(ctx context.Context, a *grants.Access, p GrantPush, w Write) error {
-	repo, err := d.store.GetRepoByName(ctx, domain.SanitizeRepo(p.Repo))
+	repo, err := d.store.GetRepoByName(ctx, sanitize.Repo(p.Repo))
 	if err != nil {
 		return err
 	}

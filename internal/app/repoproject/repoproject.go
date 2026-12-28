@@ -12,6 +12,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 var (
@@ -86,11 +87,11 @@ func (s *Service) SetProject(ctx context.Context, caller domain.Caller, name, pr
 
 // cleanName returns the name that both the policy and the backend act on.
 func cleanName(name string) (string, error) {
-	clean := domain.SanitizeRepo(name)
+	clean := sanitize.Repo(name)
 	if err := domain.ValidateRepo(clean); err != nil {
 		return "", err
 	}
-	if domain.SanitizeRepo(clean) != clean {
+	if sanitize.Repo(clean) != clean {
 		return "", &domain.InvalidRepoNameError{Reason: "repo name is ambiguous"}
 	}
 	return clean, nil

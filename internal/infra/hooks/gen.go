@@ -12,6 +12,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // The names of git server-side hooks.
@@ -52,7 +53,7 @@ func (Hooks) Pusher() domain.Pusher {
 // GenerateHooksWithPaths generates git server-side hooks using explicit paths
 // instead of a config object.
 func GenerateHooksWithPaths(_ context.Context, dataPath, repo string) error {
-	repo = domain.SanitizeRepo(repo) + ".git"
+	repo = sanitize.Repo(repo) + ".git"
 	hooksPath := filepath.Join(dataPath, "repos", repo, "hooks")
 	if err := os.MkdirAll(hooksPath, os.ModePerm); err != nil {
 		return err

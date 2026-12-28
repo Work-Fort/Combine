@@ -8,8 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"golang.org/x/net/http/httpproxy"
 )
 
 // ErrUpstreamValidation indicates invalid upstream sync configuration, SSRF denial, or wildcard rejection.
@@ -31,11 +29,24 @@ type UpstreamNetwork interface {
 	Key() [32]byte
 }
 
+// ProxySettings says which proxies to use, in the form of the usual environment
+// variables.
+type ProxySettings struct {
+	// HTTPProxy and HTTPSProxy are the proxies for requests to http and https
+	// URLs. Empty means none.
+	HTTPProxy, HTTPSProxy string
+	// NoProxy lists the hosts to connect to directly, separated by commas.
+	NoProxy string
+	// CGI is set if the process handles a CGI request. HTTPProxy is then
+	// refused, because the client may have set it.
+	CGI bool
+}
+
 // NetworkSystem is the port for what the server's system says about the network,
 // and for the certificates that Git reads.
 type NetworkSystem interface {
 	// EnvironmentProxies returns the proxies that the environment names.
-	EnvironmentProxies() httpproxy.Config
+	EnvironmentProxies() ProxySettings
 	// ReadCACert returns the content of a certificate file.
 	ReadCACert(path string) (string, error)
 	// WriteCAFile returns the path of a file with the system's certificates and

@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/clienttls"
 	"github.com/Work-Fort/Combine/internal/infra/version"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // Settings are what webhooks need from the settings of the server.
@@ -226,7 +227,7 @@ type request struct {
 	standard    bool // a Standard Webhooks body
 	at          time.Time
 	// redeliveredFrom is the delivery sent again, if any.
-	redeliveredFrom *uuid.UUID
+	redeliveredFrom *string
 }
 
 // send posts r to w and records the delivery, also if it fails.
@@ -275,8 +276,8 @@ func (h Webhooks) send(ctx context.Context, w domain.Webhook, event domain.Webho
 		}
 	}
 
-	err = h.Store.CreateWebhookDelivery(ctx, id, w.ID, int(event), w.URL, http.MethodPost, reqErr, reqHeaders, string(r.body), resStatus, resHeaders, resBody, r.redeliveredFrom)
-	return domain.Redelivery{ID: id, ResponseStatus: resStatus, RequestError: reqErr}, err
+	err = h.Store.CreateWebhookDelivery(ctx, id.String(), w.ID, int(event), w.URL, http.MethodPost, reqErr, reqHeaders, string(r.body), resStatus, resHeaders, resBody, r.redeliveredFrom)
+	return domain.Redelivery{ID: id.String(), ResponseStatus: resStatus, RequestError: reqErr}, err
 }
 
 // Send implements domain.Webhooks.
@@ -296,7 +297,7 @@ func (h Webhooks) Send(ctx context.Context, payload domain.WebhookMessage) error
 }
 
 func repoURL(publicURL, repo string) string {
-	return fmt.Sprintf("%s/%s.git", publicURL, domain.SanitizeRepo(repo))
+	return fmt.Sprintf("%s/%s.git", publicURL, sanitize.Repo(repo))
 }
 
 func (h Webhooks) getDefaultBranch(repo *domain.Repo) (string, error) {

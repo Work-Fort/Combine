@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // CreateRepository creates a new repository.
 func (d *Backend) CreateRepository(ctx context.Context, name string, identity *domain.Identity, opts domain.RepoOptions) (*domain.Repo, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	if err := domain.ValidateRepo(name); err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 // ImportRepository imports a repository from remote.
 // XXX: This a expensive operation and should be run in a goroutine.
 func (d *Backend) ImportRepository(_ context.Context, name string, identity *domain.Identity, remote string, opts domain.RepoOptions) (*domain.Repo, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	if err := domain.ValidateRepo(name); err != nil {
 		return nil, err
 	}
@@ -172,7 +173,7 @@ func (d *Backend) ImportRepository(_ context.Context, name string, identity *dom
 
 // DeleteRepository deletes a repository.
 func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 
 	identity := domain.IdentityFromContext(ctx)
 	r, err := d.Repository(ctx, name)
@@ -253,12 +254,12 @@ func (d *Backend) DeleteIdentityRepositories(ctx context.Context, identityID str
 
 // RenameRepository renames a repository.
 func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string) error {
-	oldName = domain.SanitizeRepo(oldName)
+	oldName = sanitize.Repo(oldName)
 	if err := domain.ValidateRepo(oldName); err != nil {
 		return err
 	}
 
-	newName = domain.SanitizeRepo(newName)
+	newName = sanitize.Repo(newName)
 	if err := domain.ValidateRepo(newName); err != nil {
 		return err
 	}
@@ -324,7 +325,7 @@ func (d *Backend) Repositories(ctx context.Context) ([]*domain.Repo, error) {
 
 // Repository returns a repository by name.
 func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 
 	if r, ok := d.cache.Get(name); ok && r != nil {
 		return r, nil
@@ -357,12 +358,12 @@ func (d *Backend) Repository(ctx context.Context, name string) (*domain.Repo, er
 
 // OpenRepo opens the git repository for the given repo name.
 func (d *Backend) OpenRepo(name string) (domain.GitRepository, error) {
-	return d.cfg.Ports.Repos.Open(domain.SanitizeRepo(name))
+	return d.cfg.Ports.Repos.Open(sanitize.Repo(name))
 }
 
 // Description returns the description of a repository.
 func (d *Backend) Description(ctx context.Context, name string) (string, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return "", err
@@ -372,7 +373,7 @@ func (d *Backend) Description(ctx context.Context, name string) (string, error) 
 
 // IsMirror returns true if the repository is a mirror.
 func (d *Backend) IsMirror(ctx context.Context, name string) (bool, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return false, err
@@ -382,7 +383,7 @@ func (d *Backend) IsMirror(ctx context.Context, name string) (bool, error) {
 
 // IsPrivate returns true if the repository is private.
 func (d *Backend) IsPrivate(ctx context.Context, name string) (bool, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return false, err
@@ -392,7 +393,7 @@ func (d *Backend) IsPrivate(ctx context.Context, name string) (bool, error) {
 
 // IsHidden returns true if the repository is hidden.
 func (d *Backend) IsHidden(ctx context.Context, name string) (bool, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return false, err
@@ -402,7 +403,7 @@ func (d *Backend) IsHidden(ctx context.Context, name string) (bool, error) {
 
 // ProjectName returns the project name of a repository.
 func (d *Backend) ProjectName(ctx context.Context, name string) (string, error) {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	repo, err := d.store.GetRepoByName(ctx, name)
 	if err != nil {
 		return "", err
@@ -412,7 +413,7 @@ func (d *Backend) ProjectName(ctx context.Context, name string) (string, error) 
 
 // SetHidden sets the hidden flag of a repository.
 func (d *Backend) SetHidden(ctx context.Context, name string, hidden bool) error {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -427,8 +428,8 @@ func (d *Backend) SetHidden(ctx context.Context, name string, hidden bool) error
 
 // SetDescription sets the description of a repository.
 func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
-	name = domain.SanitizeRepo(name)
-	desc = domain.Sanitize(desc)
+	name = sanitize.Repo(name)
+	desc = sanitize.Text(desc)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -448,7 +449,7 @@ func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
 
 // SetPrivate sets the private flag of a repository.
 func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) error {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 
 	if err := d.store.Transaction(ctx, func(tx domain.Store) error {
 		repo, err := tx.GetRepoByName(ctx, name)
@@ -484,8 +485,8 @@ func (d *Backend) SetPrivate(ctx context.Context, name string, private bool) err
 
 // SetProjectName sets the project name of a repository.
 func (d *Backend) SetProjectName(ctx context.Context, repoName, name string) error {
-	repoName = domain.SanitizeRepo(repoName)
-	name = domain.Sanitize(name)
+	repoName = sanitize.Repo(repoName)
+	name = sanitize.Text(name)
 	defer d.cache.Delete(repoName)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -563,7 +564,7 @@ func (u MergePolicyUpdate) IsZero() bool {
 
 // SetMergePolicy updates which pull request merge methods a repository allows.
 func (d *Backend) SetMergePolicy(ctx context.Context, name string, upd MergePolicyUpdate) error {
-	name = domain.SanitizeRepo(name)
+	name = sanitize.Repo(name)
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
