@@ -49,7 +49,7 @@ test('colours unified, split and expanded lines from the page’s own origin', a
   });
 
   const health = diffFor(page, HEALTH);
-  await expect(health).toHaveAttribute('language', 'go');
+  await expect(health).toHaveJSProperty('language', 'go');
   const keyword = health.locator('void-diff-line .void-tok-keyword', { hasText: 'func' }).first();
   await expect(keyword).toBeVisible();
   // The colour is the theme's.
@@ -87,7 +87,7 @@ test('colours renamed files in the language of their new path', async ({ page })
     ['Dockerfile', 'dockerfile', 'FROM'],
   ]) {
     const diff = diffFor(page, path);
-    await expect(diff).toHaveAttribute('language', language);
+    await expect(diff).toHaveJSProperty('language', language);
     await expect(diff.locator('void-diff-title')).toContainText(`→ ${path}`);
     for (const kind of ['del', 'add']) {
       await expect(diff.locator(`void-diff-line[kind="${kind}"] [class^="void-tok-"]`, { hasText: word }).first()).toBeVisible();

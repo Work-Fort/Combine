@@ -548,7 +548,8 @@ function FileDiff(props: FileDiffProps) {
     <void-diff
       data-path={props.file.path}
       layout={props.layout}
-      language={languageFor(props.file.path)}
+      // A property, so it also counts where Scope loaded a @voidable/ui without it.
+      prop:language={languageFor(props.file.path)}
       line-numbers
       wrap={props.wrap}
       collapsible
