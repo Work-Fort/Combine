@@ -81,7 +81,7 @@ func handleRedeliverWebhookDelivery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	res, err := backend.FromContext(ctx).RedeliverWebhookDelivery(ctx, repo, id, delID, redeliveryActor(ctx))
+	res, err := backend.FromContext(ctx).RedeliverWebhookDelivery(ctx, repo, id, delID.String(), redeliveryActor(ctx))
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "delivery not found"})
@@ -92,7 +92,7 @@ func handleRedeliverWebhookDelivery(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to redeliver"})
 	default:
 		writePlain(w, r, http.StatusOK, &combinev1.RedeliverWebhookResponse{
-			DeliveryId:      res.ID.String(),
+			DeliveryId:      res.ID,
 			RedeliveredFrom: delID.String(),
 			Success:         res.Succeeded(),
 			ResponseStatus:  int32(res.ResponseStatus),

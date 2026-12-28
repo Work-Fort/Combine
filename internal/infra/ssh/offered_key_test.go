@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -65,7 +66,7 @@ func TestOfferedKeyIsNotAnIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.AddIdentityPublicKey(ctx, id.ID, sshPub, domain.Principal{}); err != nil {
+		if err := store.AddIdentityPublicKey(ctx, id.ID, sshkey.From(sshPub), domain.Principal{}); err != nil {
 			t.Fatal(err)
 		}
 		return file

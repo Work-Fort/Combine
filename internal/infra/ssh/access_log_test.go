@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -62,7 +63,7 @@ func TestAccessLogSSH(t *testing.T) {
 		return s
 	}
 	adaKey, strangerKey := signer(), signer()
-	if err := store.AddIdentityPublicKey(ctx, ada.ID, adaKey.PublicKey(), domain.Principal{}); err != nil {
+	if err := store.AddIdentityPublicKey(ctx, ada.ID, sshkey.From(adaKey.PublicKey()), domain.Principal{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := be.CreateRepository(ctx, "secret", ada, domain.RepoOptions{Private: true}); err != nil {

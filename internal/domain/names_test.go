@@ -31,6 +31,10 @@ func TestValidateRepo(t *testing.T) {
 			"app.git",
 			"app.git/refs/heads/x",
 			"app.GIT/x",
+			"with\x1b[31mcolor",
+			"with\u009b31mcolor",
+			"with\x07bell",
+			"with\nnewline",
 		} {
 			t.Run(repo, func(t *testing.T) {
 				var invalid *InvalidRepoNameError
@@ -40,24 +44,4 @@ func TestValidateRepo(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestSanitizeRepo(t *testing.T) {
-	cases := []struct {
-		in, out string
-	}{
-		{"lower", "lower"},
-		{"Upper", "Upper"},
-		{"with/slash", "with/slash"},
-		{"with.dot", "with.dot"},
-		{"/with_forward_slash", "with_forward_slash"},
-		{"withgitsuffix.git", "withgitsuffix"},
-	}
-	for _, c := range cases {
-		t.Run(c.in, func(t *testing.T) {
-			if got := SanitizeRepo(c.in); got != c.out {
-				t.Errorf("expected %q, got %q", c.out, got)
-			}
-		})
-	}
 }

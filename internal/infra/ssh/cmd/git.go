@@ -21,6 +21,8 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 var (
@@ -217,7 +219,7 @@ func describe(e *accesslog.Entry, command string, args []string) {
 		return
 	}
 	if len(args) > 0 {
-		e.Repo = domain.SanitizeRepo(args[0])
+		e.Repo = sanitize.Repo(args[0])
 	}
 }
 
@@ -242,9 +244,9 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 	start := time.Now()
 
 	// repo should be in the form of "repo.git"
-	name := domain.SanitizeRepo(args[0])
-	pk := PublicKeyFromContext(ctx)
-	ak := domain.MarshalAuthorizedKey(pk)
+	name := sanitize.Repo(args[0])
+	pk := sshkey.From(PublicKeyFromContext(ctx))
+	ak := string(pk)
 	identity := domain.IdentityFromContext(ctx)
 	// Check access level: when policy-file is active, evaluate HuJSON policy;
 	// otherwise use identity/public-key DB + admin key checks.
@@ -267,12 +269,12 @@ func gitRunE(cmd *cobra.Command, args []string) error {
 		}
 	} else if identity != nil {
 		accessLevel = be.AccessLevelForIdentity(ctx, name, identity)
-		if pk != nil {
+		if pk != "" {
 			if pkAccess := be.AccessLevelByPublicKey(ctx, name, pk); pkAccess > accessLevel {
 				accessLevel = pkAccess
 			}
 		}
-	} else if pk != nil {
+	} else if pk != "" {
 		accessLevel = be.AccessLevelByPublicKey(ctx, name, pk)
 	} else {
 		accessLevel = be.AccessLevelForIdentity(ctx, name, nil)

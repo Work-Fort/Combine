@@ -13,9 +13,9 @@ import (
 	"github.com/charmbracelet/keygen"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 // EnvPrefix is the environment variable prefix for Combine configuration.
@@ -676,8 +676,7 @@ func FromViper() (*Config, error) {
 	rawKeys := getAdminKeysFromViper()
 	pks := make([]string, 0)
 	for _, key := range ParseAdminKeys(rawKeys) {
-		ak := domain.MarshalAuthorizedKey(key)
-		pks = append(pks, ak)
+		pks = append(pks, string(key))
 	}
 
 	oidcIssuer := strings.TrimSpace(viper.GetString("oidc.issuer"))
@@ -1135,7 +1134,7 @@ func KeyPair(cfg *Config) (*keygen.SSHKeyPair, error) {
 }
 
 // AdminKeys returns the parsed SSH public keys from the config.
-func (c *Config) AdminKeys() []ssh.PublicKey {
+func (c *Config) AdminKeys() []domain.AuthorizedKey {
 	return ParseAdminKeys(c.InitialAdminKeys)
 }
 
@@ -1168,14 +1167,14 @@ func (c *Config) Server() domain.ServerSettings {
 
 // ParseAdminKeys parses authorized keys from either file paths or
 // authorized_keys formatted strings.
-func ParseAdminKeys(aks []string) []ssh.PublicKey {
+func ParseAdminKeys(aks []string) []domain.AuthorizedKey {
 	exist := make(map[string]struct{})
-	pks := make([]ssh.PublicKey, 0)
+	pks := make([]domain.AuthorizedKey, 0)
 	for _, key := range aks {
 		if bts, err := os.ReadFile(key); err == nil {
 			key = strings.TrimSpace(string(bts))
 		}
-		if pk, _, err := domain.ParseAuthorizedKey(key); err == nil {
+		if pk, _, err := sshkey.Parse(key); err == nil {
 			if _, ok := exist[key]; !ok {
 				pks = append(pks, pk)
 				exist[key] = struct{}{}

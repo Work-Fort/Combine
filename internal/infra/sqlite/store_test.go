@@ -11,6 +11,7 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/infra/storetest"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 func mustOpen(t *testing.T) *Store {
@@ -225,7 +226,7 @@ func TestIdentityStore(t *testing.T) {
 		t.Fatalf("NewPublicKey: %v", err)
 	}
 
-	if err := s.AddIdentityPublicKey(ctx, "uuid-1", sshPub, domain.Principal{}); err != nil {
+	if err := s.AddIdentityPublicKey(ctx, "uuid-1", sshkey.From(sshPub), domain.Principal{}); err != nil {
 		t.Fatalf("AddIdentityPublicKey: %v", err)
 	}
 	keys, err := s.ListIdentityPublicKeys(ctx, "uuid-1")
@@ -237,7 +238,7 @@ func TestIdentityStore(t *testing.T) {
 	}
 
 	// Get by public key
-	got, err = s.GetIdentityByPublicKey(ctx, sshPub)
+	got, err = s.GetIdentityByPublicKey(ctx, sshkey.From(sshPub))
 	if err != nil {
 		t.Fatalf("GetIdentityByPublicKey: %v", err)
 	}

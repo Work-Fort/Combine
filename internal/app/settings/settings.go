@@ -157,7 +157,7 @@ func (s *Service) ImportLimits(ctx context.Context) (domain.ImportLimits, error)
 	var errs [6]error
 	var v string
 	v, errs[0] = s.Usable(ctx, domain.SettingImportMaxSize)
-	out.Bytes, errs[1] = domain.ParseWebBundleBudget(v)
+	out.Bytes, errs[1] = ParseWebBundleBudget(v)
 	v, errs[2] = s.Usable(ctx, domain.SettingImportMaxDuration)
 	out.Duration, errs[3] = time.ParseDuration(v)
 	v, errs[4] = s.Usable(ctx, domain.SettingImportMaxConcurrent)

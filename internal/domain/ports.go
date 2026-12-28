@@ -4,10 +4,6 @@ import (
 	"context"
 	"io"
 	"time"
-
-	"golang.org/x/crypto/ssh"
-
-	"github.com/google/uuid"
 )
 
 // RepoStore is the port for repository persistence.
@@ -85,14 +81,15 @@ type WebhookStore interface {
 	CreateWebhookEvents(ctx context.Context, webhookID int64, events []int) error
 	DeleteWebhookEventsByID(ctx context.Context, ids []int64) error
 
-	GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) (*WebhookDelivery, error)
+	// The IDs of deliveries are UUIDs in their canonical form.
+	GetWebhookDeliveryByID(ctx context.Context, webhookID int64, id string) (*WebhookDelivery, error)
 	GetWebhookDeliveriesByWebhookID(ctx context.Context, webhookID int64) ([]*WebhookDelivery, error)
 	ListWebhookDeliveriesByWebhookID(ctx context.Context, webhookID int64) ([]*WebhookDelivery, error)
 	// ListFailedWebhookDeliveries lists the failed deliveries of a webhook
 	// recorded at or after since, oldest first.
 	ListFailedWebhookDeliveries(ctx context.Context, webhookID int64, since time.Time) ([]FailedWebhookDelivery, error)
-	CreateWebhookDelivery(ctx context.Context, id uuid.UUID, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *uuid.UUID) error
-	DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id uuid.UUID) error
+	CreateWebhookDelivery(ctx context.Context, id string, webhookID int64, event int, url, method string, requestError error, requestHeaders, requestBody string, responseStatus int, responseHeaders, responseBody string, redeliveredFrom *string) error
+	DeleteWebhookDeliveryByID(ctx context.Context, webhookID int64, id string) error
 }
 
 // IdentityStore persists identity records.
@@ -101,12 +98,12 @@ type IdentityStore interface {
 	GetIdentityByID(ctx context.Context, id string) (*Identity, error)
 	GetIdentityByUsername(ctx context.Context, username string) (*Identity, error)
 	// GetIdentityByPublicKey also sets KeyPrincipal.
-	GetIdentityByPublicKey(ctx context.Context, pk ssh.PublicKey) (*Identity, error)
+	GetIdentityByPublicKey(ctx context.Context, pk AuthorizedKey) (*Identity, error)
 	ListIdentities(ctx context.Context) ([]*Identity, error)
 	SetIdentityAdmin(ctx context.Context, id string, isAdmin bool) error
 	// AddIdentityPublicKey stores owner as the verified principal that added
 	// the key; it may be zero.
-	AddIdentityPublicKey(ctx context.Context, identityID string, pk ssh.PublicKey, owner Principal) error
+	AddIdentityPublicKey(ctx context.Context, identityID string, pk AuthorizedKey, owner Principal) error
 	RemoveIdentityPublicKey(ctx context.Context, identityID string, keyID int64) error
 	ListIdentityPublicKeys(ctx context.Context, identityID string) ([]*PublicKey, error)
 }

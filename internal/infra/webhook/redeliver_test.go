@@ -53,7 +53,7 @@ func TestRedeliver_AddressRules(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
 	defer srv.Close()
 	ctx, s, w := newHook(t, srv.URL, domain.WebhookFormatLegacy)
-	d := domain.WebhookDelivery{ID: uuid.New(), Event: int(domain.WebhookEventPush), RequestBody: "{}"}
+	d := domain.WebhookDelivery{ID: uuid.NewString(), Event: int(domain.WebhookEventPush), RequestBody: "{}"}
 	res, err := fromContext(ctx).Redeliver(ctx, *w, d)
 	if err != nil {
 		t.Fatal(err)

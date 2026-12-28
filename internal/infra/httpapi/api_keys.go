@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 )
 
 // RegisterKeyRoutes registers the SSH key management REST API routes.
@@ -64,7 +65,7 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pk, _, err := domain.ParseAuthorizedKey(req.Key)
+	pk, _, err := sshkey.Parse(req.Key)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid SSH public key"})
 		return
@@ -80,9 +81,8 @@ func handleAddKey(w http.ResponseWriter, r *http.Request) {
 	// Return the newly added key. List and find it by matching the key string.
 	keys, err := store.ListIdentityPublicKeys(ctx, identity.ID)
 	if err == nil {
-		ak := domain.MarshalAuthorizedKey(pk)
 		for _, k := range keys {
-			if k.PublicKey == ak {
+			if k.PublicKey == string(pk) {
 				writePlain(w, r, http.StatusCreated, sshKeyToProto(k))
 				return
 			}

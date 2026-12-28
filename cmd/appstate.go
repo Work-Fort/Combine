@@ -97,7 +97,7 @@ func appStateLimits(set *settings.Service) func(context.Context) (appstate.Limit
 			if err != nil {
 				return l, err
 			}
-			if *into, err = domain.ParseWebBundleBudget(v); err != nil {
+			if *into, err = settings.ParseWebBundleBudget(v); err != nil {
 				return l, fmt.Errorf("setting %s: %w", key, err)
 			}
 		}

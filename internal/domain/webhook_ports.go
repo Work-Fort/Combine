@@ -3,8 +3,6 @@ package domain
 import (
 	"context"
 	"errors"
-
-	"github.com/google/uuid"
 )
 
 // Errors about the address of a webhook that callers may show.
@@ -123,7 +121,7 @@ type Delivery struct {
 // Redelivery is the outcome of sending a stored delivery again.
 type Redelivery struct {
 	// ID is the ID of the new delivery.
-	ID uuid.UUID
+	ID string
 	// ResponseStatus is 0 without an answer.
 	ResponseStatus int
 	// RequestError says why there was no complete answer.

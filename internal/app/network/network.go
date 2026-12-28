@@ -190,16 +190,17 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 			return nil, err
 		}
 	}
-	var proxies httpproxy.Config
+	var proxies domain.ProxySettings
 	if n != nil {
 		snap.saved = true
 		snap.caBundle = strings.Join(validCerts(n.CABundle), "")
-		proxies = httpproxy.Config{HTTPProxy: n.HTTPProxy, HTTPSProxy: n.HTTPSProxy, NoProxy: strings.Join(strings.Fields(n.NoProxy), ",")}
+		proxies = domain.ProxySettings{HTTPProxy: n.HTTPProxy, HTTPSProxy: n.HTTPSProxy, NoProxy: strings.Join(strings.Fields(n.NoProxy), ",")}
 		snap.direct = s.direct
 	} else {
 		proxies = s.cfg.System.EnvironmentProxies()
 	}
-	snap.proxy = proxies.ProxyFunc()
+	config := httpproxy.Config(proxies)
+	snap.proxy = config.ProxyFunc()
 	snap.secrets = secretsOf(proxies.HTTPProxy, proxies.HTTPSProxy)
 
 	if s.cfg.CACertFile != "" {

@@ -4,8 +4,6 @@ import (
 	"encoding"
 	"errors"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // AccessLevel is the level of access allowed to a repo.
@@ -441,7 +439,8 @@ type WebhookEvent struct {
 
 // WebhookDelivery is a webhook delivery.
 type WebhookDelivery struct {
-	ID              uuid.UUID
+	// ID is a UUID in its canonical form.
+	ID              string
 	WebhookID       int64
 	Event           int
 	RequestURL      string
@@ -454,12 +453,12 @@ type WebhookDelivery struct {
 	ResponseBody    string
 	CreatedAt       time.Time
 	// RedeliveredFrom is the delivery that this one sent again, if any.
-	RedeliveredFrom *uuid.UUID
+	RedeliveredFrom *string
 }
 
 // FailedWebhookDelivery is a delivery that got no 2xx answer.
 type FailedWebhookDelivery struct {
-	ID uuid.UUID
+	ID string
 	// Redelivered reports whether it was sent again, whatever came of that.
 	Redelivered bool
 }

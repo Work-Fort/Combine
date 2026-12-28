@@ -1,33 +1,16 @@
 package domain
 
-import (
-	"bytes"
-	"crypto/subtle"
+import "crypto/subtle"
 
-	"golang.org/x/crypto/ssh"
-)
+// AuthorizedKey is an SSH public key as in an authorized_keys file: its type and
+// its base64 content, without a comment or newline. This is also how it is
+// stored. Empty means no key. Make one with internal/pure/sshkey, which checks it.
+type AuthorizedKey string
 
-// ParseAuthorizedKey parses an authorized key string into a public key and its
-// comment.
-func ParseAuthorizedKey(ak string) (ssh.PublicKey, string, error) {
-	pk, c, _, _, err := ssh.ParseAuthorizedKey([]byte(ak))
-	return pk, c, err
-}
-
-// MarshalAuthorizedKey is the inverse of ParseAuthorizedKey, without a trailing
-// newline. It returns an empty string if pk is nil.
-func MarshalAuthorizedKey(pk ssh.PublicKey) string {
-	if pk == nil {
-		return ""
-	}
-	return string(bytes.TrimSuffix(ssh.MarshalAuthorizedKey(pk), []byte("\n")))
-}
-
-// PublicKeysEqual reports whether two public keys are equal. A nil key equals
-// none.
-func PublicKeysEqual(a, b ssh.PublicKey) bool {
-	if a == nil || b == nil {
+// Equal reports whether two public keys are equal. No key equals none.
+func (k AuthorizedKey) Equal(other AuthorizedKey) bool {
+	if k == "" || other == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare(a.Marshal(), b.Marshal()) == 1
+	return subtle.ConstantTimeCompare([]byte(k), []byte(other)) == 1
 }

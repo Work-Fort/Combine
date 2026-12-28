@@ -1,4 +1,4 @@
-package domain
+package sshkey
 
 import (
 	"testing"
@@ -20,7 +20,7 @@ func generateKeys(tb testing.TB) (*keygen.SSHKeyPair, *keygen.SSHKeyPair) {
 	return goodKey1, goodKey2
 }
 
-func TestParseAuthorizedKey(t *testing.T) {
+func TestParse(t *testing.T) {
 	goodKey1, goodKey2 := generateKeys(t)
 	cases := []struct {
 		in   string
@@ -44,17 +44,17 @@ func TestParseAuthorizedKey(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		_, _, err := ParseAuthorizedKey(c.in)
+		_, _, err := Parse(c.in)
 		if c.good && err != nil {
-			t.Errorf("ParseAuthorizedKey(%q) returned error: %v", c.in, err)
+			t.Errorf("Parse(%q) returned error: %v", c.in, err)
 		}
 		if !c.good && err == nil {
-			t.Errorf("ParseAuthorizedKey(%q) did not return error", c.in)
+			t.Errorf("Parse(%q) did not return error", c.in)
 		}
 	}
 }
 
-func TestMarshalAuthorizedKey(t *testing.T) {
+func TestFrom(t *testing.T) {
 	goodKey1, goodKey2 := generateKeys(t)
 	cases := []struct {
 		in       ssh.PublicKey
@@ -74,9 +74,9 @@ func TestMarshalAuthorizedKey(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		out := MarshalAuthorizedKey(c.in)
+		out := string(From(c.in))
 		if out != c.expected {
-			t.Errorf("MarshalAuthorizedKey(%v) returned %q, expected %q", c.in, out, c.expected)
+			t.Errorf("From(%v) returned %q, expected %q", c.in, out, c.expected)
 		}
 	}
 }
@@ -116,9 +116,9 @@ func TestKeysEqual(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		out := PublicKeysEqual(c.in1, c.in2)
+		out := From(c.in1).Equal(From(c.in2))
 		if out != c.expected {
-			t.Errorf("PublicKeysEqual(%v, %v) returned %v, expected %v", c.in1, c.in2, out, c.expected)
+			t.Errorf("Equal(%v, %v) returned %v, expected %v", c.in1, c.in2, out, c.expected)
 		}
 	}
 }

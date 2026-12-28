@@ -5,8 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -41,7 +39,7 @@ type BulkRedelivery struct {
 
 // RedeliverWebhookDelivery sends a stored delivery of a webhook again, as a
 // new delivery.
-func (d *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Repo, id int64, delID uuid.UUID, actor RedeliveryActor) (domain.Redelivery, error) {
+func (d *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Repo, id int64, delID string, actor RedeliveryActor) (domain.Redelivery, error) {
 	wh, err := d.store.GetWebhookByID(ctx, repo.ID, id)
 	if err != nil {
 		return domain.Redelivery{}, err
@@ -52,7 +50,7 @@ func (d *Backend) RedeliverWebhookDelivery(ctx context.Context, repo *domain.Rep
 	return d.redeliverOne(ctx, repo, wh, delID, actor)
 }
 
-func (d *Backend) redeliverOne(ctx context.Context, repo *domain.Repo, wh *domain.Webhook, delID uuid.UUID, actor RedeliveryActor) (domain.Redelivery, error) {
+func (d *Backend) redeliverOne(ctx context.Context, repo *domain.Repo, wh *domain.Webhook, delID string, actor RedeliveryActor) (domain.Redelivery, error) {
 	delivery, err := d.store.GetWebhookDeliveryByID(ctx, wh.ID, delID)
 	if err != nil {
 		return domain.Redelivery{}, err
@@ -93,7 +91,7 @@ func (d *Backend) RedeliverFailedWebhookDeliveries(ctx context.Context, repo *do
 	if err != nil {
 		return res, err
 	}
-	var todo []uuid.UUID
+	var todo []string
 	for _, f := range failed {
 		if f.Redelivered {
 			res.Skipped++

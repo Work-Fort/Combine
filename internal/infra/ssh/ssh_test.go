@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
+	"github.com/Work-Fort/Combine/internal/pure/sshkey"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
 
@@ -145,7 +146,7 @@ func TestSSHServer_PQKEX_P384_And_UserCAHotReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertIdentity: %v", err)
 	}
-	if err := store.AddIdentityPublicKey(ctx, userIdent.ID, p384UserSigner.PublicKey(), domain.Principal{}); err != nil {
+	if err := store.AddIdentityPublicKey(ctx, userIdent.ID, sshkey.From(p384UserSigner.PublicKey()), domain.Principal{}); err != nil {
 		t.Fatalf("AddIdentityPublicKey: %v", err)
 	}
 

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -16,9 +14,9 @@ func (d *Backend) AccessLevel(ctx context.Context, repo, username string) domain
 }
 
 // AccessLevelByPublicKey returns the access level of a public key for a repository.
-func (d *Backend) AccessLevelByPublicKey(ctx context.Context, repo string, pk ssh.PublicKey) domain.AccessLevel {
+func (d *Backend) AccessLevelByPublicKey(ctx context.Context, repo string, pk domain.AuthorizedKey) domain.AccessLevel {
 	for _, k := range d.cfg.AdminKeys {
-		if domain.PublicKeysEqual(pk, k) {
+		if pk.Equal(k) {
 			return domain.AdminAccess
 		}
 	}
@@ -99,13 +97,13 @@ func (d *Backend) IdentityByUsername(ctx context.Context, username string) (*dom
 }
 
 // IdentityByPublicKey finds an identity by public key.
-func (d *Backend) IdentityByPublicKey(ctx context.Context, pk ssh.PublicKey) (*domain.Identity, error) {
+func (d *Backend) IdentityByPublicKey(ctx context.Context, pk domain.AuthorizedKey) (*domain.Identity, error) {
 	identity, err := d.store.GetIdentityByPublicKey(ctx, pk)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, domain.ErrUserNotFound
 		}
-		d.logger.Error("error finding identity", "pk", domain.MarshalAuthorizedKey(pk), "error", err)
+		d.logger.Error("error finding identity", "pk", string(pk), "error", err)
 		return nil, err
 	}
 	return identity, nil

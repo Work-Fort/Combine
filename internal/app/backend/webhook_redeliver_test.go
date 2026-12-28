@@ -25,7 +25,7 @@ type redeliverEnv struct {
 	repo  *domain.Repo
 	hook  int64
 	// sent are the deliveries sent again; status is what the receiver answers.
-	sent   []uuid.UUID
+	sent   []string
 	status int
 }
 
@@ -53,9 +53,9 @@ func newRedeliverEnv(t *testing.T) *redeliverEnv {
 	return e
 }
 
-func (e *redeliverEnv) add(status int, from *uuid.UUID) uuid.UUID {
+func (e *redeliverEnv) add(status int, from *string) string {
 	e.t.Helper()
-	id := uuid.New()
+	id := uuid.NewString()
 	if err := e.be.store.CreateWebhookDelivery(e.t.Context(), id, e.hook, 1, "u", "POST", nil, "", "secret-body", status, "", "", from); err != nil {
 		e.t.Fatal(err)
 	}
@@ -80,8 +80,8 @@ func TestRedeliverFailed(t *testing.T) {
 	// The receiver is still broken: each is sent once, oldest first.
 	e.status = 503
 	e.bulk(BulkRedelivery{Failed: 2})
-	if !slices.Equal(e.sent, []uuid.UUID{a, b}) {
-		t.Errorf("sent %v, want %v", e.sent, []uuid.UUID{a, b})
+	if !slices.Equal(e.sent, []string{a, b}) {
+		t.Errorf("sent %v, want %v", e.sent, []string{a, b})
 	}
 	// Then only the failed redeliveries are left to send.
 	e.status = 200
@@ -91,7 +91,7 @@ func TestRedeliverFailed(t *testing.T) {
 	}
 	e.bulk(BulkRedelivery{Skipped: 4})
 
-	for _, want := range []string{"audit=webhook_redeliver ", "audit=webhook_redeliver_failed", "actor=ops", "repo=hooked", a.String()} {
+	for _, want := range []string{"audit=webhook_redeliver ", "audit=webhook_redeliver_failed", "actor=ops", "repo=hooked", a} {
 		if !strings.Contains(e.log.String(), want) {
 			t.Errorf("log has no %q:\n%s", want, e.log)
 		}

@@ -26,6 +26,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/internal/domain/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/accesslog"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // GitRoute is a route for git services.
@@ -89,7 +90,7 @@ func withParams(next http.Handler) http.Handler {
 			vars["service"] = domain.GitReceivePack.String()
 		}
 
-		repo = domain.SanitizeRepo(repo)
+		repo = sanitize.Repo(repo)
 		vars["repo"] = repo
 
 		// Add repo suffix (.git)
