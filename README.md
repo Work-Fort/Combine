@@ -40,6 +40,10 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_LOCAL_MODE` | Local WorkFort mode (`true` or `false`) | `false` |
 | `COMBINE_SEED_FILE` | Seed file for local mode | `/seed/seed.json` |
 | `COMBINE_ANON_ACCESS` | Access without an account (`no-access`, `read-only`, `read-write` or `admin-access`) | database value, or `read-only` |
+| `COMBINE_NEXUS_AUTHORITIES` | Trusted Nexus instances as `NAME=URL`, comma-separated (see [Build receipts](#build-receipts-and-container-images)) | |
+| `COMBINE_NEXUS_CERT`, `COMBINE_NEXUS_KEY`, `COMBINE_NEXUS_CA_CERT` | Client certificate and key for Nexus, and an optional CA bundle | |
+| `COMBINE_FACTORY_INSTANCES` | Factory registries as `FACTORY_ID=URL`, comma-separated | |
+| `COMBINE_FACTORY_CA_CERT` | Optional CA bundle for Factory | |
 | `COMBINE_STATS_ENABLED` | Serve Prometheus metrics (see [Health and metrics](#health-and-metrics)) | `true` |
 | `COMBINE_STATS_LISTEN_ADDR` | Metrics listen address (`stats.listen_addr`); localhost only by default | `localhost:23233` |
 
@@ -577,6 +581,52 @@ metadata names as `cover`, with an `ETag`. The cover must be a PNG, JPEG or WebP
 image of at most 5 MiB by its content, and its `media_type` in the file index
 must match. Everything else is `404 not_found`: no access, a caller that is not
 a person, an unknown build, no cover or one of another type.
+
+## Build receipts and container images
+
+A build receipt says which container image a build of a repository published, from
+which commit and with which workflow. Combine writes one only after comparing its own
+record of the build with Nexus, which ran it, and Factory, which holds the image. The
+messages and all rules are in `workfort/combine/v1/build_receipt.proto`.
+
+```yaml
+nexus:
+  authorities: ["nexus.example.com=https://nexus.example.com:9600"]
+  cert: /path/to/combine.crt
+  key: /path/to/combine.key
+  ca_cert: /path/to/internal-ca.pem
+factory:
+  instances: ["fac_1=https://factory.example.com"]
+  ca_cert: /path/to/internal-ca.pem
+```
+
+- The name of a Nexus is its lasting identity: its certificate must have this DNS name,
+  whatever host the URL has. Never give the name to another Nexus.
+- The ID of a Factory is its `factory_id`. Combine connects only to the configured
+  URLs, never to an address from a request, job or image.
+- Combine has no access of its own to Factory. It passes on the OIDC token of the caller,
+  so Factory must accept Combine's audience. Callers with an API key or a client
+  certificate see no receipts or images.
+
+| Route, below `/api/v1/repos/{repo}` | Answer |
+|-------|--------|
+| `POST /build-receipts/verify` | `BuildReceipt`: `201`, or `200` if there was one |
+| `GET /build-receipts?commit_sha=&page_size=&page_token=` | `ListBuildReceiptsResponse` |
+| `GET /build-receipts/{receipt_id}` | `BuildReceipt` |
+| `GET /image-repositories` | Factory's `ListImageRepositoriesResponse`: where builds of the repository publish |
+| `GET /image-repositories/{factory_id}/{image_repo_id}/images?page_size=&page_token=` | Factory's `ListImagesResponse` |
+
+- All need `repo:read` in Combine and `registry:read` in Factory. Without the latter,
+  the answer is the same as if there were nothing.
+- Verifying also needs `build_receipt:verify`, which must be named: `"*"` includes it only
+  in rules for every repository and branch.
+- If a configured Factory can't be asked, the answer is `503`, never a part of a list.
+- What the uploader wrote into an image (labels, annotations, import source) is in
+  `client_metadata`. It never counts for a receipt.
+
+**Nothing in Combine starts Nexus builds yet.** Whatever does so must call `RecordDispatch`
+in `internal/app/receipts` when it starts one. Until then there are no records, so verifying
+answers `BUILD_NOT_FOUND` and the lists are empty.
 
 ## App state
 

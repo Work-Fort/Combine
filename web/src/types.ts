@@ -244,3 +244,75 @@ export interface ForgeJobLog {
   excerpt: string[] | null;
   truncated: boolean;
 }
+
+/** A repository of container images in a Factory registry. */
+export interface ImageRepository {
+  factory_id: string;
+  image_repo_id: string;
+  namespace_id: string;
+  name: string;
+  full_name: string;
+}
+
+export interface ImageRepositoryList {
+  repositories: ImageRepository[];
+}
+
+export interface ImageTag {
+  name: string;
+  pull_ref: string;
+  /** It can't be moved or deleted. */
+  protected: boolean;
+}
+
+export interface ImagePlatform {
+  digest: string;
+  os: string;
+  architecture: string;
+  variant: string;
+  size_bytes: number;
+}
+
+/** What the client that pushed an image wrote about it. Nobody checked it. */
+export interface UntrustedClientMetadata {
+  annotations: Record<string, string>;
+  labels: Record<string, string>;
+  import_source_ref?: string;
+  import_source_digest?: string;
+}
+
+export interface ContainerImage {
+  factory_id: string;
+  image_repo_id: string;
+  namespace_id: string;
+  digest: string;
+  media_type: string;
+  size_bytes: number;
+  pushed_at?: string;
+  pushed_by: string;
+  pull_ref: string;
+  tags: ImageTag[];
+  platforms: ImagePlatform[];
+  client_metadata?: UntrustedClientMetadata;
+}
+
+export interface ContainerImagePage {
+  images: ContainerImage[];
+  next_page_token: string;
+}
+
+/** What Combine verified about the build that published an image. */
+export interface BuildReceipt {
+  receipt_id: string;
+  commit_sha: string;
+  build_job_id: string;
+  attempt: number;
+  workflow_ref: string;
+  workflow_revision: string;
+  builder_identity: string;
+  factory_id: string;
+  image_repo_id: string;
+  namespace_id: string;
+  digest: string;
+  verified_at?: string;
+}

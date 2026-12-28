@@ -6,6 +6,7 @@ import { firstLine } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { Branch, CommitList, ForgePRList, PullRequest, Repo, Tag } from '../types';
+import { ContainerImages } from './container-images';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, Time } from './common';
 import { SyncBadge, UpstreamLink } from './home';
 
@@ -286,6 +287,8 @@ export function RepoOverview(props: { repo: string }) {
                 </Show>
               </void-section>
             </div>
+
+            <ContainerImages repo={props.repo} />
 
             <void-section>
               <void-section-head>

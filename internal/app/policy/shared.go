@@ -49,6 +49,7 @@ var sharedCapabilities = []sharedCapability{
 	{"repo:admin", "Repositories", "Administer repositories", "Create, change, rename and delete repositories, and manage how they sync with their upstream.", false, byRepo},
 	{CapRepoCreate, "Repositories", "Create repositories for a project", "Create a repository for a Hive project of one's own team. It gives no rights on repositories that exist, and none for the projects of other teams.", false, byRepo},
 	{CapRepoForgeAdmin, "Repositories", "Manage forge settings", "Change a repository's settings on its upstream forge (GitHub), and create repositories there.", true, byRepo},
+	{CapBuildReceiptVerify, "Repositories", "Verify container builds", "Have Combine check a build of a repository and write a receipt for its container image. It also takes the right to read the repository, and to read the image in Factory.", true, byRepo},
 
 	{"pr:read", "Pull requests", "Read pull requests", "See pull requests with their changes, comments and reviews.", false, byRepo},
 	{"pr:write", "Pull requests", "Write pull requests", "Open, edit and review pull requests. A branch limits only reviewing and closing pull requests on the upstream forge, by their target branch.", false, byRepoBranch},

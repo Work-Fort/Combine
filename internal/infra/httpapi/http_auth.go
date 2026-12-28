@@ -182,18 +182,26 @@ func (h *HTTPAuth) AuthenticateRequest(r *http.Request) (*domain.Identity, domai
 // Middleware returns an http.Handler middleware that authenticates requests and
 // attaches both domain.Caller and domain.Identity to the request context.
 func (h *HTTPAuth) Middleware(next http.Handler) http.Handler {
+	return h.middleware(next, func(w http.ResponseWriter, _ *http.Request, status int, message string) {
+		writeJSON(w, status, map[string]string{"error": message})
+	})
+}
+
+// middleware is Middleware for routes that answer in their own way, with refuse, if the
+// caller can't be signed in.
+func (h *HTTPAuth) middleware(next http.Handler, refuse func(w http.ResponseWriter, r *http.Request, status int, message string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ident, authID, err := h.AuthenticateRequest(r)
 		if err != nil {
 			if errors.Is(err, errInternalAuth) {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+				refuse(w, r, http.StatusInternalServerError, "internal error")
 				return
 			}
 			if errors.Is(err, principal.ErrNameTaken) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+				refuse(w, r, http.StatusForbidden, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			refuse(w, r, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 

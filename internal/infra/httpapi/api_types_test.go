@@ -65,6 +65,7 @@ var typedBodies = map[string]proto.Message{
 	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/merge":              &combinev1.MergePullRequestRequest{},
 	"POST /api/v1/repos/{repo:.+}/pulls/{number:[0-9]+}/reviews":            &combinev1.SubmitPullRequestReviewRequest{},
 	"POST /api/v1/repos/{repo:.+}/webhooks":                                 &combinev1.CreateRepoWebhookRequest{},
+	"POST /api/v1/repos/{repo:.+}/build-receipts/verify":                    &combinev1.VerifyBuildReceiptRequest{},
 	"PATCH /api/v1/repos/{repo:.+}/webhooks/{id:[0-9]+}":                    &combinev1.UpdateRepoWebhookRequest{},
 	"PUT /api/v1/repos/{repo:.+}/forge/desired":                             &combinev1.SetForgeDesiredRequest{},
 	"POST /api/v1/repos/{repo:.+}/ci/workflows/{workflow:[^/]+}/dispatch":   &combinev1.DispatchCiWorkflowRequest{},
