@@ -21,6 +21,7 @@ The daemon re-reads the `settings` table every few seconds, so changes need no r
 
 `GET /api/v1/repos/{repo}/upstream/events?after=<seq>&limit=<1..500>`, permission `repo:read`.
 
+- The answer is `workfort.combine.v1.UpstreamEventPage` as ProtoJSON. `seq`, `run_id`, `next_after`, `oldest_seq` and `latest_seq` are JSON strings; `number` and `run_attempt` are JSON numbers. Fields that are empty, `0` or `false` are left out, also `events` on an empty page.
 - `seq` is per repository, strictly increasing and without gaps. Every writer first updates the feed's row, which holds a lock until commit, so a reader never sees N+1 before N.
 - `(repo, id)` is unique. Overlapping polls, retries and restarts do not create duplicates.
 - Events, object state and cursors are committed in one transaction per source.

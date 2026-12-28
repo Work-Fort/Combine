@@ -1,9 +1,12 @@
 package web
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
+
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestUpstreamEventsAPI(t *testing.T) {
@@ -29,13 +32,13 @@ func TestUpstreamEventsAPI(t *testing.T) {
 		expect(400, "bot", "GET", "/repos/org/app/upstream/events?"+q, "")
 	}
 
-	var page map[string]any
-	if err := json.Unmarshal([]byte(expect(200, "bot", "GET", "/repos/org/app/upstream/events?after=7", "")), &page); err != nil {
-		t.Fatal(err)
-	}
-	events, ok := page["events"].([]any)
-	if !ok || len(events) != 0 || page["feed_id"] != "" || page["next_after"] != 7.0 || page["latest_seq"] != 0.0 || page["oldest_seq"] != 0.0 || page["has_more"] != false {
-		t.Errorf("empty feed = %v", page)
+	// ProtoJSON leaves out empty fields, also the list of events.
+	for query, want := range map[string]*combinev1.UpstreamEventPage{"": {}, "?after=7": {NextAfter: 7}} {
+		var page combinev1.UpstreamEventPage
+		resp := expect(200, "bot", "GET", "/repos/org/app/upstream/events"+query, "")
+		if err := wire.Unmarshal([]byte(resp), &page); err != nil || !proto.Equal(&page, want) {
+			t.Errorf("empty feed%s = %s, %v", query, resp, err)
+		}
 	}
 
 	if resp := expect(200, "bot", "GET", "/repos/org/app/upstream", ""); !strings.Contains(resp, `"upstream_events":false`) || !strings.Contains(resp, `"release_workflow":"Release"`) {
