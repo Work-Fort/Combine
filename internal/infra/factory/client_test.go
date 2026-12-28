@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,8 @@ import (
 )
 
 // fake is a Factory with fixed answers by path. Anything else is a 404.
+// A canceled request can still be in ServeHTTP when the client has returned,
+// so once it is started, tests use its fields only through the methods.
 type fake struct {
 	mu      sync.Mutex
 	answers map[string]string
@@ -43,6 +46,31 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}
 	_, _ = io.WriteString(w, body)
+}
+
+func (f *fake) setAnswer(path, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers[path] = body
+}
+
+// setStatus sets the status of a path; 0 is the default again.
+func (f *fake) setStatus(path string, status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status[path] = status
+}
+
+func (f *fake) requests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
+}
+
+func (f *fake) forgetRequests() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = nil
 }
 
 func repository(factory, namespace, id string) string {
@@ -95,36 +123,38 @@ func TestReadable(t *testing.T) {
 		t.Errorf("readable = %v, %v; want %v", got, err, want)
 	}
 
-	one.asked, two.asked = nil, nil
-	if got, err := c.Readable(t.Context(), domain.RegistryCredential{}, all); err != nil || got != nil || one.asked != nil || two.asked != nil {
-		t.Errorf("without a token = %v, %v; asked %v %v", got, err, one.asked, two.asked)
+	one.forgetRequests()
+	two.forgetRequests()
+	if got, err := c.Readable(t.Context(), domain.RegistryCredential{}, all); err != nil || got != nil || one.requests() != nil || two.requests() != nil {
+		t.Errorf("without a token = %v, %v; asked %v %v", got, err, one.requests(), two.requests())
 	}
 	if got, err := c.Readable(t.Context(), domain.NewRegistryCredential("eve"), all); err != nil || got != nil {
 		t.Errorf("unknown caller = %v, %v", got, err)
 	}
 
 	// The IDs of a repository that was created again don't fit the record.
-	one.answers["/repositories/i1"] = repository("f1", "n9", "i1")
+	one.setAnswer("/repositories/i1", repository("f1", "n9", "i1"))
 	if got, err := c.Readable(t.Context(), ann, all[:1]); err == nil {
 		t.Errorf("another repository = %v", got)
 	}
-	one.answers["/repositories/i1"] = repository("f1", "n1", "i1")
+	one.setAnswer("/repositories/i1", repository("f1", "n1", "i1"))
 
 	// Any Factory that can't be asked fails the call, also without a target there.
 	for path, status := range map[string]int{"/namespaces": 503, "/repositories/i1": 500} {
-		one.status[path] = status
+		one.setStatus(path, status)
 		if got, err := c.Readable(t.Context(), ann, all); err == nil {
 			t.Errorf("%s down = %v", path, got)
 		}
-		delete(one.status, path)
+		one.setStatus(path, 0)
 	}
-	two.status["/namespaces"] = 503
+	two.setStatus("/namespaces", 503)
 	for _, targets := range [][]domain.ImageTarget{nil, all[:1]} {
 		if got, err := c.Readable(t.Context(), ann, targets); err == nil {
 			t.Errorf("the other Factory down = %v", got)
 		}
 	}
-	two.status, two.answers["/namespaces"] = nil, `{"factory_id":"f9"}`
+	two.setStatus("/namespaces", 0)
+	two.setAnswer("/namespaces", `{"factory_id":"f9"}`)
 	if got, err := c.Readable(t.Context(), ann, all); err == nil {
 		t.Errorf("another Factory at the address = %v", got)
 	}
@@ -161,15 +191,17 @@ func TestImages(t *testing.T) {
 	if p, err := c.Images(t.Context(), ann, to("f1", "n2", "i1"), 20, ""); err == nil {
 		t.Errorf("images of another repository = %+v", p)
 	}
-	f.status["/repositories/i1/images"], f.answers["/repositories/i1/images"] = 400, `{"field":"page_token"}`
+	f.setStatus("/repositories/i1/images", 400)
+	f.setAnswer("/repositories/i1/images", `{"field":"page_token"}`)
 	if _, err := c.Images(t.Context(), ann, target, 20, "x"); !errors.Is(err, domain.ErrPageToken) {
 		t.Errorf("wrong token = %v", err)
 	}
 
 	// A redirect is an error, and the token goes nowhere else.
-	f.status["/repositories/i1/images"], f.asked = 302, nil
-	if _, err := c.Images(t.Context(), ann, target, 20, ""); err == nil || len(f.asked) != 1 {
-		t.Errorf("redirect = %v, asked %v", err, f.asked)
+	f.setStatus("/repositories/i1/images", 302)
+	f.forgetRequests()
+	if _, err := c.Images(t.Context(), ann, target, 20, ""); err == nil || len(f.requests()) != 1 {
+		t.Errorf("redirect = %v, asked %v", err, f.requests())
 	}
 }
 
