@@ -411,3 +411,33 @@ void-diff-empty {
   gap: 0.5rem;
   inline-size: 100%;
 }
+
+/* Tags and platforms of a container image, and what its uploader wrote. */
+.cmb-image-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--void-space-1, 0.25rem) var(--void-space-4, 1rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmb-claims {
+  margin: 0;
+}
+
+.cmb-claims > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-claims :is(dt, dd) {
+  margin: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cmb-claims dt {
+  color: var(--void-color-text-muted);
+}

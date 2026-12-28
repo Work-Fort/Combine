@@ -130,9 +130,14 @@ type Caller struct {
 // that one stays. The same record again is fine.
 func (s *Service) RecordDispatch(ctx context.Context, d domain.BuildDispatch) error {
 	for _, f := range []struct{ name, value string }{
-		{"nexus_authority", d.NexusAuthority}, {"build_job_id", d.BuildJobID}, {"output_key", d.OutputKey},
-		{"workflow_ref", d.WorkflowRef}, {"builder_identity", d.BuilderIdentity},
-		{"factory_id", d.Target.FactoryID}, {"namespace_id", d.Target.NamespaceID}, {"image_repo_id", d.Target.ImageRepoID},
+		{"nexus_authority", d.NexusAuthority},
+		{"build_job_id", d.BuildJobID},
+		{"output_key", d.OutputKey},
+		{"workflow_ref", d.WorkflowRef},
+		{"builder_identity", d.BuilderIdentity},
+		{"factory_id", d.Target.FactoryID},
+		{"namespace_id", d.Target.NamespaceID},
+		{"image_repo_id", d.Target.ImageRepoID},
 	} {
 		if f.value == "" {
 			return fmt.Errorf("build record without %s", f.name)

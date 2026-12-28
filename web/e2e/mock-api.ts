@@ -399,6 +399,59 @@ function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
+const IMAGE_IDS = { factory_id: 'fac_1', namespace_id: 'ns_1', image_repo_id: 'img_1' };
+export const BUILT_DIGEST = `sha256:${'a1'.repeat(32)}`;
+export const PUSHED_DIGEST = `sha256:${'b2'.repeat(32)}`;
+const IMAGE_NAME = 'registry.example.test/workfort/combine';
+
+/** The images of combine, in wire form: one that a verified build published, and one that somebody pushed. */
+function containerImages() {
+  const tag = (name: string, more = {}) => ({ name, pull_ref: `${IMAGE_NAME}:${name}`, ...more });
+  return [
+    {
+      ...IMAGE_IDS,
+      digest: BUILT_DIGEST,
+      media_type: 'application/vnd.oci.image.index.v1+json',
+      size_bytes: '84213760',
+      pushed_at: ago(2),
+      pushed_by: 'nexus',
+      pull_ref: `${IMAGE_NAME}@${BUILT_DIGEST}`,
+      tags: [tag('0.21.0', { protected: true }), tag('latest')],
+      platforms: [
+        { digest: `sha256:${'c3'.repeat(32)}`, os: 'linux', architecture: 'amd64', size_bytes: '42500000' },
+        { digest: `sha256:${'d4'.repeat(32)}`, os: 'linux', architecture: 'arm64', variant: 'v8', size_bytes: '41713760' },
+      ],
+    },
+    {
+      ...IMAGE_IDS,
+      digest: PUSHED_DIGEST,
+      media_type: 'application/vnd.oci.image.manifest.v1+json',
+      size_bytes: '42000000',
+      pushed_at: ago(30),
+      pushed_by: 'combine-dev',
+      pull_ref: `${IMAGE_NAME}@${PUSHED_DIGEST}`,
+      client_metadata: { labels: { 'org.opencontainers.image.revision': MB } },
+    },
+  ];
+}
+
+function buildReceipt() {
+  return {
+    ...IMAGE_IDS,
+    receipt_id: 'rcpt_1',
+    repo_id: '1',
+    commit_sha: HEAD,
+    build_job_id: 'job-81',
+    attempt: 1,
+    output_key: 'image',
+    workflow_ref: 'workflows/image.yml',
+    workflow_revision: BASE,
+    builder_identity: 'combine-builder',
+    digest: BUILT_DIGEST,
+    verified_at: ago(2),
+  };
+}
+
 const FILLER = [
   ['fix(sync): retry rate-limited upstream fetches', 'fix/sync-retry', 'combine-dev'],
   ['docs: describe the pull request index filters', 'docs/pr-index', 'docs-bot'],
@@ -542,6 +595,10 @@ export async function installMockAPI(page: Page, state: MockState = createState(
         { name: 'orphan', sha: MB, is_default: false },
       ]);
     }
+    if (/^\/repos\/combine\/image-repositories$/.test(p)) return json(route, { repositories: [{ ...IMAGE_IDS, name: 'combine', full_name: 'workfort/combine' }] });
+    if (/^\/repos\/combine\/image-repositories\/fac_1\/img_1\/images$/.test(p)) return json(route, { factory_id: 'fac_1', images: containerImages() });
+    if (/^\/repos\/combine\/build-receipts$/.test(p)) return json(route, { receipts: [buildReceipt()] });
+    if (/^\/repos\/.+\/(image-repositories|build-receipts)$/.test(p)) return json(route, {});
     if ((m = p.match(/^\/repos\/(.+)\/tags$/))) return json(route, [{ name: 'v0.21.0', sha: BASE }, { name: 'v0.20.0', sha: MB }]);
     if ((m = p.match(/^\/repos\/(.+)\/commits\/([^/]+)$/))) {
       const c = commits.find((x) => x.sha.startsWith(m![2])) ?? commits[0];
