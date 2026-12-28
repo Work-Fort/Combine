@@ -63,8 +63,8 @@ func TestBuildsNewestFirst(t *testing.T) {
 			}
 			return strings.Compare(a.GetDigest()+a.GetJobId(), b.GetDigest()+b.GetJobId())
 		})
-		if all[0].GetAppId() != "app_1" || all[0].GetGameId() != "app_1" {
-			e.Errorf("receipt = %v, want both IDs", all[0])
+		if all[0].GetAppId() != "app_1" || all[0].GetGameId() != "" {
+			e.Errorf("receipt = %v, want only app_id", all[0])
 		}
 		for size, pages := range map[int32]int{0: 1, 1: 7, 2: 4, 3: 3, 7: 1, 1 << 30: 1} {
 			builds, n := e.list(size)

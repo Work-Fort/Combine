@@ -22,7 +22,7 @@ const maxVisibilityBody = 16 << 10
 // member of the owning team.
 func visibilityToProto(v *domain.WebBundleVisibility, member, canChange bool) *combinev1.WebBundleVisibility {
 	out := &combinev1.WebBundleVisibility{
-		ProjectId: v.ProjectID, AppId: v.AppID, GameId: v.AppID, Channel: v.Channel,
+		ProjectId: v.ProjectID, AppId: v.AppID, Channel: v.Channel,
 		Visibility: domain.VisibilityTeam, CanChange: canChange,
 		Kind: bundles.KindToProto(v.Kind),
 	}

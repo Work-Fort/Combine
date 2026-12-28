@@ -41,6 +41,7 @@ func TestBundleVisibilityAPI(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
+		wantNoGameID(t, w.Body.String())
 		if w.Code != want {
 			t.Errorf("%s %s %s %v = %d, want %d: %s", caller, method, path, headers, w.Code, want, w.Body)
 		} else if into != nil {
@@ -143,7 +144,7 @@ func TestBundleVisibilityAPI(t *testing.T) {
 	// By default only the team sees a channel. Whoever promotes sees it too.
 	var got combinev1.GetWebBundleVisibilityResponse
 	do(200, "adm", "GET", visibility+live, "", &got)
-	if v := got.GetVisibility(); v.GetVisibility() != "team" || !v.GetCanChange() || v.GetUpdatedBy() != nil || v.GetUpdatedAt() != nil || v.GetAppId() != "app_1" || v.GetGameId() != "app_1" || v.GetChannel() != "live" {
+	if v := got.GetVisibility(); v.GetVisibility() != "team" || !v.GetCanChange() || v.GetUpdatedBy() != nil || v.GetUpdatedAt() != nil || v.GetAppId() != "app_1" || v.GetGameId() != "" || v.GetChannel() != "live" {
 		t.Errorf("default = %v", v)
 	}
 	if do(200, "ops", "GET", visibility+live, "", &got); got.GetVisibility().GetCanChange() {

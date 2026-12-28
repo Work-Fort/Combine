@@ -515,7 +515,7 @@ func (s *Service) checkCover(projectID string, m *combinev1.WebBundleManifest) e
 
 func toProto(r *domain.WebBundleReceipt) *combinev1.WebBundleReceipt {
 	return &combinev1.WebBundleReceipt{
-		ProjectId: r.ProjectID, AppId: r.AppID, GameId: r.AppID, JobId: r.JobID, SourceSha: r.SourceSHA,
+		ProjectId: r.ProjectID, AppId: r.AppID, JobId: r.JobID, SourceSha: r.SourceSHA,
 		Digest: r.Digest, UploadedAt: timestamppb.New(r.UploadedAt),
 	}
 }

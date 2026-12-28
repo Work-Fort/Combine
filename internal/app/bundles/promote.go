@@ -162,7 +162,7 @@ func (s *Service) Promotion(ctx context.Context, c domain.WebBundleChannel) (*co
 
 func promotionToProto(p *domain.WebBundlePromotion, kind string) *combinev1.WebBundlePromotion {
 	return &combinev1.WebBundlePromotion{
-		ProjectId: p.ProjectID, AppId: p.AppID, GameId: p.AppID, Channel: p.Channel, Digest: p.Digest, Revision: p.Revision,
+		ProjectId: p.ProjectID, AppId: p.AppID, Channel: p.Channel, Digest: p.Digest, Revision: p.Revision,
 		SourceSha: p.SourceSHA, PromotedAt: timestamppb.New(p.PromotedAt), Kind: KindToProto(kind),
 	}
 }
