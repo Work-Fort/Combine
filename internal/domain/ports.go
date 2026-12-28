@@ -240,6 +240,7 @@ type Store interface {
 	ForgeGrantStore
 	ContributionStore
 	WorkflowActionStore
+	BuildReceiptStore
 	ImportSourceStore
 	TeamDirectoryStore
 	PolicyBundleStore

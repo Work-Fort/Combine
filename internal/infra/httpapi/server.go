@@ -41,6 +41,7 @@ func newRoutes(ctx context.Context, httpAuth *HTTPAuth, modules []module) *mux.R
 
 	// REST API routes (auth required)
 	if httpAuth != nil {
+		registerBuildReceiptRoutes(router, httpAuth)
 		api := router.PathPrefix("/api/v1").Subrouter()
 		api.Use(httpAuth.Middleware)
 		// Issue routes MUST be registered before repo routes — the {repo:.+} pattern

@@ -33,6 +33,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
+	"github.com/Work-Fort/Combine/internal/app/receipts"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/config"
@@ -75,6 +76,12 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("hive-cert", "", "Client certificate PEM path for Hive")
 	cmd.Flags().String("hive-key", "", "Client private key PEM path for Hive")
 	cmd.Flags().String("hive-ca-cert", "", "Optional CA PEM bundle path for verifying Hive")
+	cmd.Flags().StringSlice("nexus-authority", nil, "Trusted Nexus that runs builds, as NAME=URL. NAME is its lasting identity: a DNS name that its certificate must have, whatever host the https URL has. Can be given several times")
+	cmd.Flags().String("nexus-cert", "", "Client certificate PEM path for Nexus")
+	cmd.Flags().String("nexus-key", "", "Client private key PEM path for Nexus")
+	cmd.Flags().String("nexus-ca-cert", "", "Optional CA PEM bundle path for verifying Nexus")
+	cmd.Flags().StringSlice("factory", nil, "Factory container registry, as FACTORY_ID=URL (https). It gets the OIDC tokens of callers, to decide what they may see, so it must accept Combine's audience. Can be given several times")
+	cmd.Flags().String("factory-ca-cert", "", "Optional CA PEM bundle path for verifying Factory")
 	cmd.Flags().StringSlice("http-internal-urls", nil, "Further base URLs at which clients reach this server, such as http://combine:23232. Git LFS requests sent to one get links to it instead of the public URL")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
 	cmd.Flags().String("allow-keyless", "", "Accept Git over HTTP without credentials and SSH without a key (true or false). Without it the database value applies, or else true")
@@ -366,6 +373,11 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		return fmt.Errorf("read the open workflow actions: %w", err)
 	}
 	ctx = workflow.WithContext(ctx, actions)
+	builds, err := newReceipts(cfg, store)
+	if err != nil {
+		return err
+	}
+	ctx = receipts.WithContext(ctx, builds)
 	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
 		return policyProvider.Snapshot(ctx).Policy, nil
 	}))

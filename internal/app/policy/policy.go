@@ -19,24 +19,25 @@ import (
 
 // KnownCapabilities lists all valid capability strings (excluding "*").
 var KnownCapabilities = map[string]struct{}{
-	"repo:read":       {},
-	"repo:write":      {},
-	"repo:admin":      {},
-	CapRepoCreate:     {},
-	CapRepoForgeAdmin: {},
-	CapBundleUpload:   {},
-	CapBundleRead:     {},
-	CapBundlePromote:  {},
-	"pr:read":         {},
-	"pr:write":        {},
-	"pr:merge":        {},
-	"issue:read":      {},
-	"issue:write":     {},
-	"webhook:admin":   {},
-	"key:manage":      {},
-	CapPolicyRead:     {},
-	CapPolicyOnboard:  {},
-	CapPolicyAdmin:    {},
+	"repo:read":           {},
+	"repo:write":          {},
+	"repo:admin":          {},
+	CapRepoCreate:         {},
+	CapRepoForgeAdmin:     {},
+	CapBundleUpload:       {},
+	CapBundleRead:         {},
+	CapBundlePromote:      {},
+	CapBuildReceiptVerify: {},
+	"pr:read":             {},
+	"pr:write":            {},
+	"pr:merge":            {},
+	"issue:read":          {},
+	"issue:write":         {},
+	"webhook:admin":       {},
+	"key:manage":          {},
+	CapPolicyRead:         {},
+	CapPolicyOnboard:      {},
+	CapPolicyAdmin:        {},
 
 	CapAgentKeyManage: {},
 	CapActForUser:     {},
@@ -107,6 +108,11 @@ const CapBundleRead = "bundle:read"
 // CapBundleUpload. Neither includes the other.
 const CapBundlePromote = "bundle:promote"
 
+// CapBuildReceiptVerify asks Combine to verify a build of a repository and write a receipt
+// for its container image. It neither includes repo:read nor is included in it, and like
+// repo:forge_admin it must be named outside rules for everything.
+const CapBuildReceiptVerify = "build_receipt:verify"
+
 // BundleTarget is what the repo pattern of a rule matches for the web bundles of
 // an app, such as "bundle:prj_1/*". Repository names have no colon.
 func BundleTarget(projectID, appID string) string {
@@ -115,7 +121,7 @@ func BundleTarget(projectID, appID string) string {
 
 // namedCapabilities are those that "*" grants only in rules for every
 // repository and branch.
-var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote}
+var namedCapabilities = []string{CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote, CapBuildReceiptVerify}
 
 // Policy defines coarse group memberships and Combine capability rules loaded from HuJSON.
 // Top-level keys owned by sibling services (such as "hive", "channels", "acls", "nexus") are ignored.

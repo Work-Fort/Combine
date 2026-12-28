@@ -101,6 +101,14 @@ func InitViper() {
 	viper.SetDefault("hive.key", "")
 	viper.SetDefault("hive.ca_cert", "")
 
+	// Build receipts (off without a Nexus and a Factory)
+	viper.SetDefault("nexus.authorities", []string{})
+	viper.SetDefault("nexus.cert", "")
+	viper.SetDefault("nexus.key", "")
+	viper.SetDefault("nexus.ca_cert", "")
+	viper.SetDefault("factory.instances", []string{})
+	viper.SetDefault("factory.ca_cert", "")
+
 	// Webhooks (no flag; see WebhookConfig)
 	viper.SetDefault("webhook.internal_hosts", []string{})
 
@@ -384,6 +392,12 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"hive-cert":                "hive.cert",
 		"hive-key":                 "hive.key",
 		"hive-ca-cert":             "hive.ca_cert",
+		"nexus-authority":          "nexus.authorities",
+		"nexus-cert":               "nexus.cert",
+		"nexus-key":                "nexus.key",
+		"nexus-ca-cert":            "nexus.ca_cert",
+		"factory":                  "factory.instances",
+		"factory-ca-cert":          "factory.ca_cert",
 		"http-internal-urls":       "http.internal_urls",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
@@ -452,6 +466,23 @@ type HiveConfig struct {
 	Cert   string
 	Key    string
 	CACert string
+}
+
+// NexusConfig locates the Nexus instances that run Combine's builds, and the client
+// certificate presented to them.
+type NexusConfig struct {
+	// Authorities maps the name in the server certificate of each one to its URL.
+	Authorities map[string]string
+	Cert        string
+	Key         string
+	CACert      string
+}
+
+// FactoryConfig locates the Factory container registries.
+type FactoryConfig struct {
+	// Instances maps each factory_id to its URL.
+	Instances map[string]string
+	CACert    string
 }
 
 // CORSConfig is the CORS configuration for the server.
@@ -559,6 +590,8 @@ type Config struct {
 	OIDC             OIDCConfig
 	MTLS             MTLSConfig
 	Hive             HiveConfig
+	Nexus            NexusConfig
+	Factory          FactoryConfig
 	Webhook          WebhookConfig
 	Upstream         UpstreamConfig
 	InitialAdminKeys []string
@@ -748,7 +781,19 @@ func FromViper() (*Config, error) {
 		Key:    strings.TrimSpace(viper.GetString("hive.key")),
 		CACert: strings.TrimSpace(viper.GetString("hive.ca_cert")),
 	}
-	for _, p := range []*string{&hiveCfg.Cert, &hiveCfg.Key, &hiveCfg.CACert} {
+	nexusCfg := NexusConfig{
+		Cert:   strings.TrimSpace(viper.GetString("nexus.cert")),
+		Key:    strings.TrimSpace(viper.GetString("nexus.key")),
+		CACert: strings.TrimSpace(viper.GetString("nexus.ca_cert")),
+	}
+	if nexusCfg.Authorities, err = parseServices("nexus-authority", viper.GetStringSlice("nexus.authorities")); err != nil {
+		return nil, err
+	}
+	factoryCfg := FactoryConfig{CACert: strings.TrimSpace(viper.GetString("factory.ca_cert"))}
+	if factoryCfg.Instances, err = parseServices("factory", viper.GetStringSlice("factory.instances")); err != nil {
+		return nil, err
+	}
+	for _, p := range []*string{&hiveCfg.Cert, &hiveCfg.Key, &hiveCfg.CACert, &nexusCfg.Cert, &nexusCfg.Key, &nexusCfg.CACert, &factoryCfg.CACert} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dataPath, *p)
 		}
@@ -843,6 +888,8 @@ func FromViper() (*Config, error) {
 			PublicURL: mtlsPublicURL,
 		},
 		Hive:    hiveCfg,
+		Nexus:   nexusCfg,
+		Factory: factoryCfg,
 		Webhook: WebhookConfig{InternalHosts: webhookInternalHosts},
 		Upstream: UpstreamConfig{
 			TokenDir:     filepath.Clean(upstreamTokenDir),
