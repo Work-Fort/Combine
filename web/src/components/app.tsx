@@ -10,6 +10,9 @@ import { RepoOverview } from './repo-overview';
 import { ServerSettings } from './server-settings';
 import { UpstreamPull } from './upstream-pull';
 import { Link } from './common';
+// Colours every <void-diff>. Bundled here: Scope does not provide it.
+import '@voidable/highlight';
+import '@voidable/highlight/styles.css';
 import '../styles/app.css';
 
 const HOME: Location = { route: { kind: 'home' }, query: {} };

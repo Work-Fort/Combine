@@ -213,7 +213,7 @@ test('PR files: layout toggle, tree selection, viewed progress', async ({ page }
   await expect(health).toHaveAttribute('layout', 'unified');
   await expect(health.locator('void-diff-line[kind="add"][new="13"]')).toContainText('uiName');
   await expect(health.locator('void-diff-line[kind="del"][old="11"] del')).toHaveText("Combine's headless");
-  await expect(health.locator('.tok-keyword', { hasText: 'func' }).first()).toBeVisible();
+  await expect(health.locator('.void-tok-keyword', { hasText: 'func' }).first()).toBeVisible();
 
   await page.locator('void-segmented-control-item', { hasText: 'Split' }).click();
   await expect(page).toHaveURL(/view=split/);

@@ -1,6 +1,7 @@
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
+  - '@voidable/highlight'
   - '@voidable/theme'
   - '@voidable/ui'
   - '@workfort/proto'

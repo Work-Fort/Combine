@@ -27,6 +27,7 @@ import {
 } from '../lib/diff';
 import { eventValue, listen } from '../lib/events';
 import { plural, truncatedFilesNotice } from '../lib/format';
+import { languageFor } from '../lib/highlight';
 import { useNav } from '../lib/nav';
 import { TREE_SIZE } from '../lib/preferences';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
@@ -547,6 +548,7 @@ function FileDiff(props: FileDiffProps) {
     <void-diff
       data-path={props.file.path}
       layout={props.layout}
+      language={languageFor(props.file.path)}
       line-numbers
       wrap={props.wrap}
       collapsible
@@ -621,7 +623,7 @@ function FileDiff(props: FileDiffProps) {
             {(hunk, i) => (
               <>
                 {expandBar(gapBefore(i()), i() === 0 ? 'top' : 'middle')}
-                <Hunk hunk={hunk} path={props.file.path} layout={props.layout} thread={thread} />
+                <Hunk hunk={hunk} layout={props.layout} thread={thread} />
               </>
             )}
           </For>
@@ -634,11 +636,10 @@ function FileDiff(props: FileDiffProps) {
 
 function Hunk(props: {
   hunk: DiffHunk;
-  path: string;
   layout: DiffLayout;
   thread: (side: Side, line: number, split: boolean) => JSX.Element;
 }) {
-  const lines = createMemo(() => renderHunkLines(props.hunk.lines, props.path));
+  const lines = createMemo(() => renderHunkLines(props.hunk.lines));
   const rows = createMemo(() => (props.layout === 'split' ? toSplitRows(lines()) : []));
   const header = () => props.hunk.header || `@@ -${props.hunk.old_start},${props.hunk.old_lines} +${props.hunk.new_start},${props.hunk.new_lines} @@`;
   return (
