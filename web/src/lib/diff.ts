@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure helpers over the structured diff: split rows, rendered lines with
-// word diff and syntax highlighting, context gaps between hunks and splicing
+// word diff, context gaps between hunks and splicing
 // expanded context back in, and the changed-file tree.
 import type { DiffFile, DiffHunk, DiffLine, FileStatus, Side } from '../types';
-import { languageFor, renderLine, tokenize, type HighlightState } from './highlight';
+import { renderLine } from './highlight';
 import { pairChangedLines, wordDiff, type Range } from './worddiff';
 
-/** A diff line with its HTML (highlighted, changed words marked). */
+/** A diff line with its HTML (changed words marked). */
 export interface RenderedLine extends DiffLine {
   html: string;
 }
@@ -17,10 +17,7 @@ export interface SplitRow {
 }
 
 /** Renders a hunk's lines, word-diffing paired removed/added lines. */
-export function renderHunkLines(lines: DiffLine[], path: string): RenderedLine[] {
-  const lang = languageFor(path);
-  const oldState: HighlightState = { inBlock: false };
-  const newState: HighlightState = { inBlock: false };
+export function renderHunkLines(lines: DiffLine[]): RenderedLine[] {
   const pairs = pairChangedLines(lines.map((l) => l.type));
   const changed = new Map<number, Range[] | null>();
   for (const [a, b] of pairs) {
@@ -30,16 +27,8 @@ export function renderHunkLines(lines: DiffLine[], path: string): RenderedLine[]
     changed.set(b, wd ? wd.new : null);
   }
   return lines.map((l, idx) => {
-    // Context lines advance both sides' block-comment state.
-    let tokens;
-    if (l.type === 'del') tokens = tokenize(l.content, lang, oldState);
-    else if (l.type === 'add') tokens = tokenize(l.content, lang, newState);
-    else {
-      tokens = tokenize(l.content, lang, newState);
-      oldState.inBlock = newState.inBlock;
-    }
     const mark = l.type === 'add' ? 'ins' : l.type === 'del' ? 'del' : null;
-    return { ...l, html: renderLine(l.content, tokens, changed.get(idx), mark) };
+    return { ...l, html: renderLine(l.content, changed.get(idx), mark) };
   });
 }
 

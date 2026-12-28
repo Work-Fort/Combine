@@ -321,40 +321,6 @@ void-diff-empty {
   border-color: var(--void-color-caution);
 }
 
-/* Syntax highlighting (only --void-color-syntax-* tokens). */
-.tok-keyword {
-  color: var(--void-color-syntax-keyword);
-}
-
-.tok-string {
-  color: var(--void-color-syntax-string);
-}
-
-.tok-comment {
-  color: var(--void-color-syntax-comment);
-  font-style: italic;
-}
-
-.tok-number {
-  color: var(--void-color-syntax-number);
-}
-
-.tok-function {
-  color: var(--void-color-syntax-function);
-}
-
-.tok-type {
-  color: var(--void-color-syntax-type);
-}
-
-.tok-operator {
-  color: var(--void-color-syntax-operator);
-}
-
-.tok-punctuation {
-  color: var(--void-color-syntax-punctuation);
-}
-
 .cmb-checks,
 .cmb-log {
   display: grid;

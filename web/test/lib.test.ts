@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { href, parseDeepLink, parseLocation, routePath } from '../src/lib/routes';
 import { pairChangedLines, wordDiff } from '../src/lib/worddiff';
-import { languageFor, renderLine, tokenize } from '../src/lib/highlight';
+import { languageFor, renderLine } from '../src/lib/highlight';
 import {
   buildFileTree,
   contextGaps,
@@ -94,35 +94,21 @@ describe('word diff', () => {
 describe('highlighter', () => {
   it('picks languages by extension and name', () => {
     expect(languageFor('cmd/main.go')).toBe('go');
-    expect(languageFor('web/src/x.tsx')).toBe('ts');
-    expect(languageFor('Dockerfile')).toBe('docker');
-    expect(languageFor('README')).toBeNull();
+    expect(languageFor('web/src/x.tsx')).toBe('tsx');
+    expect(languageFor('Dockerfile')).toBe('dockerfile');
+    expect(languageFor('build/ci.Dockerfile')).toBe('dockerfile');
+    expect(languageFor('policy.hujson')).toBe('json');
+    expect(languageFor('Makefile')).toBe('sh');
+    expect(languageFor('go.mod')).toBe('go');
+    expect(languageFor('README')).toBe('text');
+    expect(languageFor('a.constructor')).toBe('text');
   });
 
-  it('tokenizes keywords, strings, numbers, functions and comments', () => {
-    const t = tokenize('func main() { x := "hi" + 42 } // done', 'go');
-    const cls = (s: string) => t.find((x) => 'func main() { x := "hi" + 42 } // done'.slice(x.start, x.end) === s)?.cls;
-    expect(cls('func')).toBe('keyword');
-    expect(cls('main')).toBe('function');
-    expect(cls('"hi"')).toBe('string');
-    expect(cls('42')).toBe('number');
-    expect(cls('// done')).toBe('comment');
-  });
-
-  it('carries block comments across lines', () => {
-    const state = { inBlock: false };
-    tokenize('a /* start', 'ts', state);
-    expect(state.inBlock).toBe(true);
-    const t = tokenize('still comment */ b', 'ts', state);
-    expect(t[0]).toEqual({ start: 0, end: 16, cls: 'comment' });
-    expect(state.inBlock).toBe(false);
-  });
-
-  it('renders escaped HTML with nested change markers', () => {
+  it('renders escaped text with change markers', () => {
     const line = 'x := "<a>"';
-    const html = renderLine(line, tokenize(line, 'go'), [{ start: 5, end: 10 }], 'ins');
-    expect(html).toBe('x <span class="tok-operator">:=</span> <ins><span class="tok-string">&quot;&lt;a&gt;&quot;</span></ins>');
-    expect(renderLine('<b>', [], null, null)).toBe('&lt;b&gt;');
+    expect(renderLine(line, [{ start: 5, end: 10 }], 'ins')).toBe('x := <ins>&quot;&lt;a&gt;&quot;</ins>');
+    expect(renderLine('a b c', [{ start: 0, end: 1 }, { start: 4, end: 5 }], 'del')).toBe('<del>a</del> b <del>c</del>');
+    expect(renderLine('<b>', null, null)).toBe('&lt;b&gt;');
   });
 });
 
@@ -144,7 +130,6 @@ describe('diff helpers', () => {
         { type: 'del', old_line: 3, content: 'c' },
         { type: 'add', new_line: 2, content: 'b = 2' },
       ],
-      'x.txt',
     );
     expect(lines[1].html).toBe('b = <del>1</del>');
     expect(lines[3].html).toBe('b = <ins>2</ins>');
