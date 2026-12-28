@@ -49,8 +49,9 @@ func buildListRequest(r *http.Request) (*combinev1.ListWebBundleBuildsRequest, e
 	}
 	vars := mux.Vars(r)
 	req := &combinev1.ListWebBundleBuildsRequest{
-		ProjectId: vars["project"], AppId: vars["app"], GameId: q.Get("game_id"), PageToken: q.Get("page_token"),
+		ProjectId: vars["project"], AppId: vars["app"], PageToken: q.Get("page_token"),
 	}
+	req.GameId = q.Get("game_id") // Deprecated; goes when Proto drops the field.
 	if v := q.Get("page_size"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 32)
 		if err != nil {

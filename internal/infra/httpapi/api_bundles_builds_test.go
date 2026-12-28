@@ -45,6 +45,7 @@ func TestBundleBuildsAPI(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
+		wantNoGameID(t, w.Body.String())
 		return w
 	}
 	must := func(into proto.Message, caller, method, path, body string) {
@@ -90,6 +91,7 @@ func TestBundleBuildsAPI(t *testing.T) {
 	}{
 		"bundle:promote":                   {"ops", builds, nil, 200},
 		"bundle:read":                      {"bot", builds, nil, 200},
+		"same app in game_id":              {"bot", builds + "?game_id=app_1", nil, 200},
 		"team member":                      {"adm", builds, nil, 200},
 		"for a team member":                {"bot", builds, []string{"sub-adm"}, 200},
 		"for someone else":                 {"bot", builds, []string{"sub-boss"}, 404},

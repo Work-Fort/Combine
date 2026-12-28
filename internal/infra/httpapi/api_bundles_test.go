@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,17 @@ func bundleSum(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// gameIDKey matches the field name only, as a value may be "game_id" too.
+var gameIDKey = regexp.MustCompile(`"game_id"\s*:`)
+
+// wantNoGameID checks that an answer leaves out the deprecated game_id field.
+func wantNoGameID(t *testing.T, body string) {
+	t.Helper()
+	if gameIDKey.MatchString(body) {
+		t.Errorf("the answer has game_id: %s", body)
+	}
+}
+
 func mustWire(t *testing.T, m proto.Message) string {
 	t.Helper()
 	b, err := wire.Marshal(m)
@@ -53,6 +65,7 @@ func TestBundleUploadAPI(t *testing.T) {
 	expect := func(want int, user, method, path, body string, into proto.Message) string {
 		t.Helper()
 		got, resp := call(user, method, path, body)
+		wantNoGameID(t, resp)
 		if got != want {
 			t.Fatalf("%s %s %s = %d, want %d: %s", user, method, path, got, want, resp)
 		}
@@ -111,7 +124,7 @@ func TestBundleUploadAPI(t *testing.T) {
 	var done, again combinev1.CompleteWebBundleUploadResponse
 	expect(200, "bot", "POST", path+"/complete", "", &done)
 	expect(200, "bot", "POST", path+"/complete", "", &again)
-	if r := done.GetReceipt(); r.GetProjectId() != "prj_1" || r.GetGameId() != "app_1" || r.GetJobId() != "job" || len(r.GetDigest()) != 64 || !proto.Equal(&done, &again) {
+	if r := done.GetReceipt(); r.GetProjectId() != "prj_1" || r.GetAppId() != "app_1" || r.GetGameId() != "" || r.GetJobId() != "job" || len(r.GetDigest()) != 64 || !proto.Equal(&done, &again) {
 		t.Errorf("receipts = %v, %v", &done, &again)
 	}
 	// A receipt is no more public than its upload.
@@ -157,6 +170,7 @@ func TestBundlePromotionAPI(t *testing.T) {
 	expect := func(want int, user, method, path, body string, into proto.Message) string {
 		t.Helper()
 		got, resp := call(user, method, path, body)
+		wantNoGameID(t, resp)
 		if got != want {
 			t.Fatalf("%s %s %s = %d, want %d: %s", user, method, path, got, want, resp)
 		}
@@ -244,7 +258,7 @@ func TestBundlePromotionAPI(t *testing.T) {
 	var first, again combinev1.PromoteWebBundleResponse
 	expect(200, "ops", "POST", promotions, request(0, nil), &first)
 	expect(200, "ops", "POST", promotions, request(0, func(r *combinev1.WebBundleReleaseTarget) { r.AppId, r.GameId = "", r.AppId }), &again)
-	if p := first.GetPromotion(); p.GetRevision() != 1 || p.GetAppId() != "app_1" || p.GetGameId() != "app_1" || !proto.Equal(&first, &again) {
+	if p := first.GetPromotion(); p.GetRevision() != 1 || p.GetAppId() != "app_1" || p.GetGameId() != "" || !proto.Equal(&first, &again) {
 		t.Errorf("promotions = %v, %v", &first, &again)
 	}
 	if e := refused(409, "stale_revision", "ops", "POST", promotions, request(5, nil)); !proto.Equal(e.GetCurrentPromotion(), first.GetPromotion()) {

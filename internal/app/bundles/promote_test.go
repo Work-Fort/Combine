@@ -246,13 +246,13 @@ func TestJobConflictCarriesReceipt(t *testing.T) {
 }
 
 // Clients that only know game_id reach the same channel, and answers name the
-// app both ways.
+// app only in app_id.
 func TestPromoteWithDeprecatedID(t *testing.T) {
 	onStores(t, func(e *env) {
 		old := target(e.build("job1", commitA, "one"), "live", 0)
 		old.AppId, old.GameId = "", old.AppId
 		p := e.promote(old, 1)
-		if p.GetAppId() != "app_1" || p.GetGameId() != "app_1" {
+		if p.GetAppId() != "app_1" || p.GetGameId() != "" {
 			t.Errorf("promotion = %v", p)
 		}
 		e.live(p)

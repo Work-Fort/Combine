@@ -219,7 +219,7 @@ func TestUploadAndReceipts(t *testing.T) {
 		e.missing(again, "wasm")
 		e.put(up.GetUploadId(), "wasm")
 		first := e.complete(up.GetUploadId())
-		if first.GetProjectId() != "prj_1" || first.GetGameId() != "app_1" || first.GetJobId() != "job1" || first.GetSourceSha() != commitA ||
+		if first.GetProjectId() != "prj_1" || first.GetAppId() != "app_1" || first.GetGameId() != "" || first.GetJobId() != "job1" || first.GetSourceSha() != commitA ||
 			first.GetDigest() != Digest(m) || first.GetUploadedAt().AsTime().IsZero() {
 			t.Errorf("receipt = %v", first)
 		}

@@ -407,7 +407,7 @@ defines the digest, the path rules and the error codes.
   build. Every revision is kept. A build with missing or damaged files on disk
   gets `422 no_receipt`: upload it again with a new job.
 - `app_id` names the app. The deprecated `game_id` still works in its place;
-  if both are sent they must be equal. Receipts and promotions carry both.
+  if both are sent they must be equal. Answers carry only `app_id`.
 - Besides the codes in `web_bundle.proto` there are `invalid_request` (400),
   `upload_not_found` (404, also after an upload expired or was replaced: begin
   again), `unknown_file` (404) and `not_promoted` (404: nothing was ever

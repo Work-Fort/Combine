@@ -20,8 +20,8 @@ func (e *env) upload(project, app, job string, m *combinev1.WebBundleManifest, c
 	up := e.begin(&combinev1.BeginWebBundleUploadRequest{ProjectId: project, AppId: app, JobId: job, SourceSha: commitA, Manifest: m})
 	e.put(up.GetUploadId(), contents...)
 	receipt := e.complete(up.GetUploadId())
-	if receipt.GetAppId() != app || receipt.GetGameId() != app {
-		e.Errorf("receipt = %v, want app %s in both fields", receipt, app)
+	if receipt.GetAppId() != app || receipt.GetGameId() != "" {
+		e.Errorf("receipt = %v, want app %s only in app_id", receipt, app)
 	}
 	return receipt.GetDigest()
 }

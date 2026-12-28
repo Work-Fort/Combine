@@ -241,6 +241,7 @@ func TestBundleUploadAPI_AppIDFields(t *testing.T) {
 	expect := func(want int, method, path, body string, into proto.Message) {
 		t.Helper()
 		code, resp := call("bot", method, path, body)
+		wantNoGameID(t, resp)
 		if code != want {
 			t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, resp)
 		}
@@ -272,7 +273,7 @@ func TestBundleUploadAPI_AppIDFields(t *testing.T) {
 			expect(200, "PUT", path+"/files/"+bundleSum("page"), "page", nil)
 			var done combinev1.CompleteWebBundleUploadResponse
 			expect(200, "POST", path+"/complete", "", &done)
-			if r := done.GetReceipt(); r.GetAppId() != "app_1" || r.GetGameId() != "app_1" {
+			if r := done.GetReceipt(); r.GetAppId() != "app_1" || r.GetGameId() != "" {
 				t.Errorf("receipt = %v", r)
 			}
 			if n := strings.Count(logged.String(), `"app":"app_1"`); n != 2 {
