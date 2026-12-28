@@ -1405,7 +1405,9 @@ combine repos events my/repo --after 42 --json              # read the feed
 ```
 
 The REST endpoint is `GET /api/v1/repos/{repo}/upstream/events?after=<seq>&limit=<1..500>`
-and needs `repo:read`. Polling uses the tokens of `upstream_token_files`
+and needs `repo:read`. It answers with `workfort.combine.v1.UpstreamEventPage` as
+ProtoJSON: `seq`, `run_id` and the cursors are strings, and empty fields are left
+out, also `events`. Polling uses the tokens of `upstream_token_files`
 (see [GitHub tokens](#github-tokens)).
 Server-wide settings live in the database and apply without a restart:
 

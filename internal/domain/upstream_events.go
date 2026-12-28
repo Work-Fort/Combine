@@ -41,7 +41,7 @@ func ValidateUpstreamEventsPollInterval(d time.Duration) error {
 var ErrUpstreamFeedChanged = errors.New("upstream event feed changed during poll")
 
 // UpstreamEvent is one entry of a repository's ordered upstream event feed.
-// Fields that do not apply to an event type are empty or zero, never omitted.
+// Fields that do not apply to an event type are empty or zero.
 type UpstreamEvent struct {
 	Seq               int64     `json:"seq"`
 	ID                string    `json:"id"`

@@ -638,5 +638,5 @@ func handleListUpstreamEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list upstream events"})
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	writeProto(w, r, http.StatusOK, upstreamEventPageAnswer(page))
 }
