@@ -14,6 +14,7 @@ import (
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -26,6 +27,7 @@ const (
 	uiLabel   = "Combine"
 	uiRoute   = "/combine"
 	uiDisplay = "menu"
+	uiIcon    = "git-branch"
 )
 
 // dbHealthTimeout bounds the database ping of GET /v1/health.
@@ -102,6 +104,9 @@ func registerUIRoutes(router *mux.Router, fsys fs.FS, ver string) {
 		Display: uiDisplay,
 		Version: &ver,
 		Status:  &status,
+		Icon:    uiIcon,
+
+		CommandsPath: proto.String(commandsPath),
 
 		Capabilities: []string{bundleContract, sharedPolicyContract, delegationContract},
 		CapabilityBasePaths: map[string]string{

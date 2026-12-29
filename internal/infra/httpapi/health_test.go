@@ -156,6 +156,9 @@ func decodeManifest(t *testing.T, rec *httptest.ResponseRecorder) (map[string]an
 	if m.GetName() != "combine" || m.GetLabel() != "Combine" || m.GetRoute() != "/combine" || m.GetDisplay() != "menu" {
 		t.Errorf("manifest = %+v, want combine/Combine//combine/menu", keys)
 	}
+	if m.GetIcon() != "git-branch" || m.GetCommandsPath() != "/api/v1/commands" || keys["entity_prefixes"] != nil {
+		t.Errorf("manifest = %v, want icon git-branch, commands_path /api/v1/commands and no entity_prefixes", keys)
+	}
 	if m.GetVersion() != "1.2.3" {
 		t.Errorf("Version = %q, want 1.2.3", m.GetVersion())
 	}
