@@ -119,6 +119,34 @@ func PullRequests(t *testing.T, s domain.Store) {
 		t.Errorf("count q=a_ = %d, want 0", n)
 	}
 
+	// NumberPrefix matches the start of the number, the lowest number first,
+	// although a1 was updated last.
+	for range 9 {
+		create(repos[0], "more")
+	}
+	numbers := func(opts domain.AllPullRequestsOptions) []int64 {
+		t.Helper()
+		prs, err := s.ListAllPullRequests(ctx, opts)
+		if err != nil {
+			t.Fatalf("ListAllPullRequests: %v", err)
+		}
+		var out []int64
+		for _, pr := range prs {
+			out = append(out, pr.Number)
+		}
+		return out
+	}
+	onlyA := []int64{repos[0].ID}
+	if got := numbers(domain.AllPullRequestsOptions{RepoIDs: onlyA, NumberPrefix: "1", Limit: 10}); !slices.Equal(got, []int64{1, 10, 11}) {
+		t.Errorf("number prefix 1 = %v, want [1 10 11]", got)
+	}
+	if got := numbers(domain.AllPullRequestsOptions{RepoIDs: onlyA, NumberPrefix: "1", Status: &open, Limit: 1}); !slices.Equal(got, []int64{10}) {
+		t.Errorf("open with number prefix 1 = %v, want [10]", got)
+	}
+	if n := count(domain.AllPullRequestsOptions{RepoIDs: onlyA, NumberPrefix: "%"}); n != 0 {
+		t.Errorf("count number prefix %% = %d, want 0", n)
+	}
+
 	// Reopening clears them.
 	a1.Status, a1.MergedAt, a1.BaseSHA, a1.HeadSHA = domain.PullRequestStatusOpen, nil, "", ""
 	if err := s.UpdatePullRequest(ctx, a1); err != nil {

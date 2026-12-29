@@ -361,9 +361,12 @@ type AllPullRequestsOptions struct {
 	Status *PullRequestStatus
 	// Query, if set, keeps pull requests whose title, source or target
 	// branch or author username contains it (case-insensitive).
-	Query  string
-	Limit  int
-	Offset int
+	Query string
+	// NumberPrefix, if set, keeps pull requests whose number starts with these
+	// digits, and lists the lowest numbers first.
+	NumberPrefix string
+	Limit        int
+	Offset       int
 }
 
 // ReviewState represents the state of a pull request review.

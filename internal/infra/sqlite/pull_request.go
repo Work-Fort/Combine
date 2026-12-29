@@ -176,7 +176,7 @@ func nullString(s string) sql.NullString {
 // allPullRequestsWhere builds the WHERE clause and arguments of opts.
 func allPullRequestsWhere(opts domain.AllPullRequestsOptions) (string, []any) {
 	marks := make([]string, len(opts.RepoIDs))
-	args := make([]any, 0, len(opts.RepoIDs)+6)
+	args := make([]any, 0, len(opts.RepoIDs)+8)
 	for i, id := range opts.RepoIDs {
 		marks[i] = "?"
 		args = append(args, id)
@@ -192,7 +192,19 @@ func allPullRequestsWhere(opts domain.AllPullRequestsOptions) (string, []any) {
 			` OR author_id IN (SELECT id FROM identities WHERE username LIKE ? ESCAPE '\'))`
 		args = append(args, pat, pat, pat, pat)
 	}
+	if opts.NumberPrefix != "" {
+		where += ` AND CAST(number AS TEXT) LIKE ? ESCAPE '\'`
+		args = append(args, likeEscaper.Replace(opts.NumberPrefix)+"%")
+	}
 	return where, args
+}
+
+// allPullRequestsOrder is the ORDER BY clause of opts.
+func allPullRequestsOrder(opts domain.AllPullRequestsOptions) string {
+	if opts.NumberPrefix != "" {
+		return "number, updated_at DESC, id DESC"
+	}
+	return "updated_at DESC, id DESC"
 }
 
 // likeEscaper escapes the wildcards of a LIKE pattern.
@@ -205,7 +217,7 @@ func listAllPullRequests(ctx context.Context, q querier, opts domain.AllPullRequ
 	where, args := allPullRequestsWhere(opts)
 	args = append(args, opts.Limit, opts.Offset)
 	rows, err := q.QueryContext(ctx,
-		`SELECT `+prColumns+` FROM pull_requests WHERE `+where+` ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`, args...)
+		`SELECT `+prColumns+` FROM pull_requests WHERE `+where+` ORDER BY `+allPullRequestsOrder(opts)+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
 	}
