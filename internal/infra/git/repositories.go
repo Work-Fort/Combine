@@ -103,6 +103,32 @@ func (s *Repositories) SetLastModified(name string, t time.Time) error {
 	return os.WriteFile(fp, []byte(t.Format(time.RFC3339)), os.ModePerm) //nolint:gosec
 }
 
+// Size implements domain.GitRepositories.
+func (s *Repositories) Size(ctx context.Context, name string) (int64, error) {
+	root := s.Path(name)
+	var size int64
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var info fs.FileInfo
+		if err == nil && d.Type().IsRegular() {
+			info, err = d.Info()
+		}
+		if p != root && errors.Is(err, fs.ErrNotExist) {
+			return nil // Git replaces files at any time.
+		}
+		if err == nil && info != nil {
+			size += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return size, nil
+}
+
 // SetDefaultBranch makes HEAD name branch.
 func (r *Repository) SetDefaultBranch(branch string) error {
 	_, err := r.SymbolicRef("HEAD", RefsHeads+branch)

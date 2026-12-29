@@ -261,6 +261,11 @@ type WebBundleStore interface {
 	DeleteUnusedWebBundleObject(ctx context.Context, projectID, sha256 string) error
 	// WebBundleUsage returns the bytes stored plus those that uploads reserve.
 	WebBundleUsage(ctx context.Context) (int64, error)
+	// EachWebBundleObjectUse calls fn for every stored object with every app that
+	// uses it, the uses of an object one after the other and sorted by app. Uploads
+	// that expired at now use nothing. keep is that of ListRemovableWebBundles. fn
+	// must not use the store.
+	EachWebBundleObjectUse(ctx context.Context, keep int, now time.Time, fn func(WebBundleObjectUse) error) error
 }
 
 // WebBundleCoverType returns the media type of an image that may be a cover, by

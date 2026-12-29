@@ -10,6 +10,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/grants"
 	"github.com/Work-Fort/Combine/internal/app/network"
 	"github.com/Work-Fort/Combine/internal/app/settings"
+	"github.com/Work-Fort/Combine/internal/app/storageusage"
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -54,6 +55,7 @@ type Backend struct {
 	cache     *cache
 	network   *network.Service
 	bundles   *bundles.Service
+	usage     *storageusage.Service
 	syncMu    sync.Mutex
 	repoLocks map[string]*sync.Mutex
 
@@ -102,6 +104,8 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 		repoLocks: make(map[string]*sync.Mutex),
 	}
 
+	b.usage = storageusage.New(ctx, store, cfg.Ports.Repos, b.bundles.KeepUnpromoted, logger.WithPrefix("storage-usage"))
+
 	// TODO: implement a proper caching interface
 	cache := newCache(b, 1000)
 	b.cache = cache
@@ -137,4 +141,9 @@ func (d *Backend) gitRefFormat(ctx context.Context) (string, error) {
 // Config returns the backend's config.
 func (d *Backend) Config() BackendConfig {
 	return d.cfg
+}
+
+// StorageUsage returns the service that counts what Combine stores.
+func (d *Backend) StorageUsage() *storageusage.Service {
+	return d.usage
 }

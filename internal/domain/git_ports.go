@@ -26,6 +26,9 @@ type GitRepositories interface {
 	// LastModified returns the time that SetLastModified saved.
 	LastModified(name string) (time.Time, error)
 	SetLastModified(name string, t time.Time) error
+	// Size returns the bytes of all files of a repository. It fails if it can't read
+	// all of them, or there is no such repository.
+	Size(ctx context.Context, name string) (int64, error)
 }
 
 // GitRepository is a Git repository that Combine hosts. Branch names are short,
