@@ -1453,6 +1453,37 @@ combine upstream issues reopen my/repo 34
 - The MCP bridge has the same calls as `combine_upstream_issues_list`, `_get`,
   `_comment`, `_close` and `_reopen`.
 
+## Storage usage
+
+`GET /v1/storage/usage` says what Combine stores, for the Fort's storage page. The
+path is the same on every WorkFort service. The answer is a `StorageUsage`, and the
+contract is `workfort/common/v1/storage_usage.proto` in Proto. The call needs a
+sign-in and changes nothing.
+
+| Bucket kind | One bucket is | `live_bytes` | Who sees it |
+|---|---|---|---|
+| `repository` | A repository | Its Git files on disk and its LFS objects | `repo:read` |
+| `bundle` | All web bundles of an app; its ID is `<project ID>/<app ID>` | The distinct files that its builds and uploads use | Who may list the builds of the app |
+
+- `bucket_kind`, `page_size` (50 if absent, at most 200) and `page_token` choose
+  the buckets. A token works only for the same caller and kind, and until Combine
+  restarts. After a `400`, start again at the first page.
+- `fort_totals` and the `estimated_reclaimable_bytes` of buckets need
+  `policy:admin`, the right to [remove old builds](#removing-old-builds). Apps of
+  a project share files, so the estimate would tell other callers of apps that
+  they can't see.
+- `estimated_reclaimable_bytes` is what removing old builds would free. Combine has
+  no cleanup for repositories, so their buckets have no estimate.
+- `pending_gc_bytes` are files of expired uploads that weren't removed yet.
+  Unreachable Git objects stay in the `live_bytes` of their repository until Git
+  removes them.
+- `locked_backup_bytes` is always absent: backups are made outside of Combine.
+- If a repository can't be read, the answer is `incomplete` for those who see it or
+  the totals, and the counts that include it are absent.
+- A count is used again for 30 seconds; `as_of` is when it began. While the first
+  one takes long, the answer is `incomplete` with the reason `COUNTING`.
+- [App state](#app-state) isn't counted.
+
 ## Health and metrics
 
 `GET /v1/health` needs no authentication and reports each check on its own,

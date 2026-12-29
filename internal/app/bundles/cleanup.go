@@ -50,7 +50,7 @@ var errDryRun = errors.New("dry run")
 // database and rolls them back, so it lists exactly what would go. by is who
 // asked for the cleanup, for the log.
 func (s *Service) Cleanup(ctx context.Context, by string, dryRun bool) (*Cleanup, error) {
-	keep, err := s.keepUnpromoted(ctx)
+	keep, err := s.KeepUnpromoted(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -92,10 +92,11 @@ func (s *Service) Cleanup(ctx context.Context, by string, dryRun bool) (*Cleanup
 	return done, nil
 }
 
-// keepUnpromoted returns the setting. Unlike other settings, an unusable value
+// KeepUnpromoted returns how many never promoted builds of each app the cleanup
+// keeps. Unlike other settings, an unusable value
 // is an error: the default might remove builds that the administrator meant to
 // keep.
-func (s *Service) keepUnpromoted(ctx context.Context) (int, error) {
+func (s *Service) KeepUnpromoted(ctx context.Context) (int, error) {
 	set, err := s.settings.Get(ctx, domain.SettingWebBundleKeepUnpromoted)
 	if err != nil {
 		return 0, err

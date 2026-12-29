@@ -160,7 +160,7 @@ var (
 // purpose, also for a status constant or an error value.
 var coreNames = map[string]names{
 	"bufio": everything, "bytes": everything, "cmp": everything, "context": everything,
-	"crypto/aes": everything, "crypto/cipher": everything,
+	"crypto/aes": everything, "crypto/cipher": everything, "crypto/hmac": everything,
 	"crypto/rand": everything, "crypto/sha256": everything, "crypto/subtle": everything, "crypto/x509": pureX509,
 	"encoding": everything, "encoding/base64": everything, "encoding/hex": everything,
 	"encoding/json": everything, "encoding/pem": everything,

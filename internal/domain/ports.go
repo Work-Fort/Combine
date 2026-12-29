@@ -51,6 +51,9 @@ type LFSStore interface {
 	ListLFSObjects(ctx context.Context, repoID int64) ([]*LFSObject, error)
 	ListLFSObjectsByName(ctx context.Context, name string) ([]*LFSObject, error)
 	DeleteLFSObjectByOid(ctx context.Context, repoID int64, oid string) error
+	// LFSUsage returns the size of all LFS objects of each repository, by its ID.
+	// Repositories without any are left out.
+	LFSUsage(ctx context.Context) (map[int64]int64, error)
 
 	CreateLFSLockForIdentity(ctx context.Context, repoID int64, identityID, path, refname string) error
 	ListLFSLocks(ctx context.Context, repoID int64, page, limit int) ([]*LFSLock, error)
