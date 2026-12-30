@@ -26,4 +26,5 @@ func TestProvisioning(t *testing.T) {
 	storetest.RevisionTransfers(t, s)
 	storetest.ImportSources(t, s)
 	storetest.Contributions(t, s)
+	storetest.Identities(t, s)
 }
