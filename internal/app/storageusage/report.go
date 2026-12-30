@@ -24,6 +24,9 @@ const (
 	// KindBundle is the kind of the bucket of all web bundles of an app. Its ID is
 	// "<project ID>/<app ID>".
 	KindBundle = "bundle"
+	// KindAppState is the kind of the bucket of what an app stores for the caller.
+	// Its ID is "<project ID>/<app ID>".
+	KindAppState = "app_state"
 
 	defaultPageSize = 50
 	maxPageSize     = 200
@@ -43,6 +46,10 @@ type Viewer struct {
 	ServiceAdmin bool
 	ReadsRepo    func(name string) bool
 	ReadsApp     func(App) bool
+	// AppStateUser is the user whose app state the caller may see, or "" for none. It
+	// must be the subject of a person who signed in, and is only ever the caller:
+	// administrators don't see the app state of others either.
+	AppStateUser string
 }
 
 // Report returns the answer for a viewer. It returns ErrInvalid for a request that
@@ -88,7 +95,7 @@ func (s *Service) Report(ctx context.Context, v Viewer, req *commonv1.GetStorage
 	unread := visible == nil
 	if v.ServiceAdmin {
 		out.FortTotals = c.totals()
-		unread = unread || out.FortTotals.LiveBytes == nil
+		unread = unread || out.FortTotals.LiveBytes == nil || out.FortTotals.PendingGcBytes == nil
 	} else {
 		out.FortTotalsWithheld = true
 	}
@@ -130,8 +137,16 @@ func (c *count) totals() *commonv1.StorageTotals {
 			cleanable += o.size
 		}
 	}
-	t := &commonv1.StorageTotals{PendingGcBytes: &c.pending}
-	// The sum of only some repositories would pass for the usage.
+	pending := &c.pending
+	if c.appState != nil {
+		size, ok := c.appState.live()
+		live, known = live+size, known && ok
+		if pending = c.appState.Pending; pending != nil {
+			pending = proto.Int64(*pending + c.pending)
+		}
+	}
+	t := &commonv1.StorageTotals{PendingGcBytes: pending}
+	// The sum of only a part would pass for the usage.
 	if known {
 		t.LiveBytes = &live
 	}
@@ -184,6 +199,11 @@ func (c *count) visible(v Viewer, repos []*domain.Repo) (buckets []*commonv1.Sto
 		if slices.ContainsFunc(o.users, func(u user) bool { return reads[u.app] }) {
 			total += o.size
 		}
+	}
+	if c.appState != nil && v.AppStateUser != "" {
+		own, size, ok := c.appState.visible(v.AppStateUser)
+		buckets = append(buckets, own...)
+		total, known = total+size, known && ok
 	}
 	if !known {
 		return buckets, nil

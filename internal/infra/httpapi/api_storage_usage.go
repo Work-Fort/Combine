@@ -60,7 +60,7 @@ func handleStorageUsage(w http.ResponseWriter, r *http.Request) {
 	caller, _ := domain.CallerFromContext(ctx)
 	// The right that the cleanup of web bundles needs too.
 	_, admin := globalRequest(r, policy.CapPolicyAdmin)
-	usage, err := backend.FromContext(ctx).StorageUsage().Report(ctx, storageusage.Viewer{
+	viewer := storageusage.Viewer{
 		ID:           caller.AuthMethod + ":" + caller.Subject,
 		ServiceAdmin: admin,
 		ReadsRepo:    func(name string) bool { return authorize(ctx, "repo:read", name, "") },
@@ -68,7 +68,13 @@ func handleStorageUsage(w http.ResponseWriter, r *http.Request) {
 			ok, _ := mayListBuilds(ctx, app.ProjectID, app.ID, "")
 			return ok
 		},
-	}, req)
+	}
+	// As the API of app state does, which only a person can use. Another credential
+	// can have the same subject.
+	if caller.IsHuman() {
+		viewer.AppStateUser = caller.Subject
+	}
+	usage, err := backend.FromContext(ctx).StorageUsage().Report(ctx, viewer, req)
 	switch {
 	case errors.Is(err, storageusage.ErrInvalid):
 		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", strings.TrimPrefix(err.Error(), storageusage.ErrInvalid.Error()+": "))

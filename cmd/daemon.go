@@ -337,7 +337,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 				return fmt.Errorf("create the app state folder: %w", err)
 			}
 		}
-		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), be.Settings(), userNames{store}, healthChecks, logger.WithPrefix("app-state"))
+		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), be.Settings(), userNames{store}, be.StorageUsage(), healthChecks, logger.WithPrefix("app-state"))
 		if err != nil {
 			return fmt.Errorf("start app state: %w", err)
 		}

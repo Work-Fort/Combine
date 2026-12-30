@@ -1,5 +1,5 @@
 // Package storageusage counts what Combine stores: Git repositories with their LFS
-// objects, and web bundles. The contract is common/v1/storage_usage.proto in Proto.
+// objects, web bundles and app state. The contract is common/v1/storage_usage.proto in Proto.
 //
 // The count doesn't depend on who asks. Report makes the answer for one caller
 // from it, and is the only place that decides what that caller learns.
@@ -55,6 +55,8 @@ type Service struct {
 	now    func() time.Time
 	wait   time.Duration
 	tokens tokens
+	// appState is nil if app state is off.
+	appState AppState
 
 	mu   sync.Mutex
 	last *count
@@ -84,6 +86,8 @@ type count struct {
 	pending int64
 	// cleanupUnknown is set if it can't be told what the cleanup would remove.
 	cleanupUnknown bool
+	// appState is nil if app state is off.
+	appState *appStateCount
 }
 
 type repo struct {
@@ -163,6 +167,7 @@ func (s *Service) count(ctx context.Context) (*count, error) {
 	if err := s.countRepos(ctx, c); err != nil {
 		return nil, err
 	}
+	s.countAppState(ctx, c)
 	keep, err := s.keep(ctx)
 	if err != nil {
 		s.logger.Warn("can't tell what the cleanup of web bundles would remove", "err", err)

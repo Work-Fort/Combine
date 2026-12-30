@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/bundles"
 	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/app/settings"
+	"github.com/Work-Fort/Combine/internal/app/storageusage"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
@@ -30,8 +31,8 @@ import (
 )
 
 // startAppState opens the module for app state and adds its API, health check and
-// metrics to the returned context. This file is all that connects it to Combine.
-func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, set *settings.Service, users userNames, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
+// metrics to the returned context, and its files to the storage usage. This file is all that connects it to Combine.
+func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Service, set *settings.Service, users userNames, usage *storageusage.Service, checks *health.Registry, logger *log.Logger) (context.Context, *appstate.Module, error) {
 	store, err := database.Open(ctx, cfg.DB.DataSource)
 	if err != nil {
 		return ctx, nil, fmt.Errorf("appstate: %w", err)
@@ -63,9 +64,37 @@ func startAppState(ctx context.Context, cfg *config.Config, builds *bundles.Serv
 		}
 		return domain.HealthResult{Severity: domain.HealthOK}
 	})
+	usage.SetAppState(appStateUsage{m})
 	m.Start()
 	ctx = stats.WithAppState(ctx, m)
 	return web.WithModule(ctx, httpapi.PathPrefix, handler), m, nil
+}
+
+// appStateUsage tells the report on storage usage what the module stores.
+type appStateUsage struct {
+	module interface {
+		StoredBytes(ctx context.Context) (*appstate.StoredBytes, error)
+	}
+}
+
+func (a appStateUsage) AppStateUsage(ctx context.Context) (*storageusage.AppStateUsage, error) {
+	stored, err := a.module.StoredBytes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &storageusage.AppStateUsage{
+		Users:       make(map[string]storageusage.UserAppState, len(stored.Users)),
+		Pending:     stored.Pending,
+		Unavailable: stored.Problem != "",
+	}
+	for id, user := range stored.Users {
+		apps := make(map[storageusage.App]int64, len(user.Apps))
+		for app, size := range user.Apps {
+			apps[storageusage.App(app)] = size
+		}
+		out.Users[id] = storageusage.UserAppState{Apps: apps, Size: user.Total}
+	}
+	return out, nil
 }
 
 // appStateLimits reads the limits from Combine's settings, in the database.
