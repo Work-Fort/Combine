@@ -6,9 +6,16 @@ import { eventValue, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
+import { MergeBar } from './action-bar';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
 import { DiffViewer } from './diff-viewer';
+
+const MERGE_METHODS = [
+  { value: 'squash', label: 'Squash and merge' },
+  { value: 'merge', label: 'Create a merge commit' },
+  { value: 'rebase', label: 'Rebase and merge' },
+] as const;
 
 const TABS = ['overview', 'files', 'checks'] as const;
 
@@ -83,14 +90,16 @@ export function UpstreamPull(props: { repo: string; number: number }) {
               </void-tabs-list>
               <void-tabs-content value="overview">
                 <Show when={tab() === 'overview'}>
-                  <void-panel variant="bordered">
-                    <void-panel-body>
-                      <Show when={p().body?.trim()} fallback={<p class="cmb-muted">No description provided.</p>}>
-                        <div class="cmb-prose">{p().body}</div>
-                      </Show>
-                    </void-panel-body>
-                  </void-panel>
-                  <p class="cmb-muted cmb-small">Inline review comments on upstream pull requests are made on the forge.</p>
+                  <void-stack gap="inside">
+                    <void-panel variant="bordered">
+                      <void-panel-body>
+                        <Show when={p().body?.trim()} fallback={<p class="cmb-muted">No description provided.</p>}>
+                          <div class="cmb-prose">{p().body}</div>
+                        </Show>
+                      </void-panel-body>
+                    </void-panel>
+                    <p class="cmb-muted cmb-small">Inline review comments on upstream pull requests are made on the forge.</p>
+                  </void-stack>
                 </Show>
               </void-tabs-content>
               <void-tabs-content value="files">
@@ -120,7 +129,6 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
   const [event, setEvent] = createSignal('COMMENT');
   const [body, setBody] = createSignal('');
   const [method, setMethod] = createSignal('squash');
-  const [confirm, setConfirm] = createSignal<'merge' | 'close' | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [msg, setMsg] = createSignal<{ ok: boolean; text: string } | null>(null);
   let textarea: (HTMLElement & { value: string }) | undefined;
@@ -134,7 +142,6 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
       setMsg({ ok: false, text: describeError(err).detail || 'Request failed.' });
     } finally {
       setBusy(false);
-      setConfirm(null);
     }
   }
 
@@ -163,87 +170,59 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
     });
 
   return (
-    <void-stack gap="group">
+    <void-stack gap="inside">
       <Show when={msg()}>
         <void-alert color={msg()!.ok ? 'success' : 'error'}>
           <void-alert-description>{msg()!.text}</void-alert-description>
         </void-alert>
       </Show>
       <Show when={props.open}>
-      <void-panel variant="bordered" aria-label="Review upstream">
-        <void-panel-body>
-          <void-compose-input
-            aria-label="Upstream review body"
-            placeholder="Review summary (required for comments and change requests)"
-            rows={1}
-            max-rows={8}
-            allow-empty={event() === 'APPROVE'}
-            sending={busy()}
-            prop:keys={SUBMIT_KEYS}
-            ref={[
-              (el: HTMLElement) => (textarea = el as HTMLElement & { value: string }),
-              listen('void-input', (e: Event) => setBody(eventValue(e))),
-              listen('void-submit', (e: Event) => {
-                e.preventDefault();
-                if (canReview()) void review();
-              }),
-            ]}
-          >
-            <void-compose-input-actions>
-              <void-select size="sm">
-                <select aria-label="Upstream review verdict" value={event()} onChange={(e) => setEvent(e.currentTarget.value)}>
-                  <option value="COMMENT">Comment</option>
-                  <option value="APPROVE">Approve</option>
-                  <option value="REQUEST_CHANGES">Request changes</option>
-                </select>
-              </void-select>
-              <void-button variant="filled" size="sm" type="submit" disabled={!canReview()}>
-                Submit review
-              </void-button>
-            </void-compose-input-actions>
-          </void-compose-input>
-        </void-panel-body>
-      </void-panel>
-      <void-toolbar class="cmb-merge">
-        <void-select size="sm">
-          <select aria-label="Upstream merge method" value={method()} onChange={(e) => setMethod(e.currentTarget.value)}>
-            <option value="squash">Squash and merge</option>
-            <option value="merge">Create a merge commit</option>
-            <option value="rebase">Rebase and merge</option>
-          </select>
-        </void-select>
-        <Show
-          when={confirm() === 'merge'}
-          fallback={
-            <void-button variant="filled" color="success" disabled={busy() || props.pr.mergeable === false || props.pr.draft} onClick={() => setConfirm('merge')}>
-              Merge upstream
-            </void-button>
-          }
-        >
-          <void-button variant="filled" color="success" disabled={busy()} onClick={() => void merge()}>
-            {busy() ? 'Merging…' : 'Confirm merge'}
-          </void-button>
-          <void-button variant="ghost" onClick={() => setConfirm(null)}>
-            Cancel
-          </void-button>
-        </Show>
-        <void-spacer />
-        <Show
-          when={confirm() === 'close'}
-          fallback={
-            <void-button variant="outline" color="error" disabled={busy()} onClick={() => setConfirm('close')}>
-              Close upstream
-            </void-button>
-          }
-        >
-          <void-button variant="filled" color="error" disabled={busy()} onClick={() => void close()}>
-            Confirm close
-          </void-button>
-          <void-button variant="ghost" onClick={() => setConfirm(null)}>
-            Cancel
-          </void-button>
-        </Show>
-      </void-toolbar>
+        <void-panel variant="bordered" aria-label="Review upstream">
+          <void-panel-body>
+            <void-compose-input
+              aria-label="Upstream review body"
+              placeholder="Review summary (required for comments and change requests)"
+              rows={1}
+              max-rows={8}
+              allow-empty={event() === 'APPROVE'}
+              sending={busy()}
+              prop:keys={SUBMIT_KEYS}
+              ref={[
+                (el: HTMLElement) => (textarea = el as HTMLElement & { value: string }),
+                listen('void-input', (e: Event) => setBody(eventValue(e))),
+                listen('void-submit', (e: Event) => {
+                  e.preventDefault();
+                  if (canReview()) void review();
+                }),
+              ]}
+            >
+              <void-compose-input-actions>
+                <void-select size="sm">
+                  <select aria-label="Upstream review verdict" value={event()} onChange={(e) => setEvent(e.currentTarget.value)}>
+                    <option value="COMMENT">Comment</option>
+                    <option value="APPROVE">Approve</option>
+                    <option value="REQUEST_CHANGES">Request changes</option>
+                  </select>
+                </void-select>
+                <void-button variant="filled" size="sm" type="submit" disabled={!canReview()}>
+                  Submit review
+                </void-button>
+              </void-compose-input-actions>
+            </void-compose-input>
+          </void-panel-body>
+        </void-panel>
+        <MergeBar
+          methodLabel="Upstream merge method"
+          methods={MERGE_METHODS}
+          method={method()}
+          onMethod={setMethod}
+          mergeLabel="Merge on upstream"
+          mergeDisabled={props.pr.mergeable === false || props.pr.draft}
+          closeLabel="Close pull request on upstream"
+          busy={busy()}
+          onMerge={merge}
+          onClose={close}
+        />
       </Show>
     </void-stack>
   );

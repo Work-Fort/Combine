@@ -323,7 +323,7 @@ test('PR merge flow and commits tab', async ({ page }) => {
 
   await page.getByLabel('Merge method').selectOption('squash');
   await page.locator('void-button', { hasText: 'Merge pull request' }).click();
-  await page.locator('void-button', { hasText: 'Confirm squash' }).click();
+  await page.locator('void-button', { hasText: 'Confirm merge' }).click();
   await expect(page.locator('.cmb-pr-header void-badge', { hasText: 'merged' })).toBeVisible();
   expect(state.merged).toEqual([{ merge_method: 'squash', expected_head_sha: state.pr.head_sha }]);
   await expect(page.locator('void-button', { hasText: 'Merge pull request' })).toHaveCount(0);
@@ -366,7 +366,7 @@ test('upstream PR: forge link, non-commentable diff, review and merge', async ({
   await page.locator('void-tabs-trigger', { hasText: 'Files changed' }).click();
   await expect(diffFor(page, HEALTH)).not.toHaveAttribute('commentable', '');
 
-  await page.locator('void-button', { hasText: 'Merge upstream' }).click();
+  await page.locator('void-button', { hasText: 'Merge on upstream' }).click();
   await page.locator('void-button', { hasText: 'Confirm merge' }).click();
   await expect(page.getByText('Pull Request successfully merged')).toBeVisible();
 });
@@ -390,7 +390,8 @@ test('a specific 403 reason is shown instead of the generic denial', async ({ pa
   const state = createState();
   state.forbidClose = 'username belongs to another identity: "kazw"';
   await open(page, '/combine/repos/combine/upstream/pulls/42', state);
-  await page.locator('void-button', { hasText: 'Close upstream' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Close pull request on upstream' }).click();
   await page.locator('void-button', { hasText: 'Confirm close' }).click();
   const alert = page.locator('void-alert[color="error"]');
   await expect(alert).toContainText('username belongs to another identity: "kazw". Ask a Combine admin for help.');

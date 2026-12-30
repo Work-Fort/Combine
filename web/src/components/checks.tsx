@@ -4,6 +4,7 @@ import { api, APIError, qs, repoPath } from '../client';
 import { readForgeChecks, readForgeJobLog, type Wire } from '../lib/answers';
 import { createGet } from '../lib/resource';
 import type { ForgeCheck, ForgeChecks, ForgeJobLog } from '../types';
+import { OverflowMenu } from './action-bar';
 import { describeError, EmptyState, ErrorState, LoadingRows, Time } from './common';
 
 const STATE_COLOR: Record<string, 'success' | 'error' | 'warning' | 'default'> = {
@@ -33,6 +34,11 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
     for (const c of checks()?.checks ?? []) if (failed(c) && c.run_id) ids.add(c.run_id);
     return [...ids];
   });
+
+  // Two runs fit beside Refresh; with more, all but the first go in the overflow menu.
+  const inlineRuns = () => (failedRuns().length > 2 ? 1 : 2);
+  const rerunning = (runId: number) => rerun()?.runId === runId && rerun()?.state === 'busy';
+  const rerunLabel = (runId: number) => `Re-run failed jobs${failedRuns().length > 1 ? ` (run ${runId})` : ''}`;
 
   // 400/404/424 mean no upstream forge (or no CI) is configured for the repo.
   const notConfigured = () => {
@@ -95,28 +101,36 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
                 <span class="cmb-bad">{c().summary.failed} failed</span> · {c().summary.pending} pending
               </span>
               <void-spacer />
-              <For each={failedRuns()}>
+              <For each={failedRuns().slice(0, inlineRuns())}>
                 {(runId) => (
-                  <void-button
-                    size="sm"
-                    color="warning"
-                    disabled={rerun()?.runId === runId && rerun()?.state === 'busy'}
-                    onClick={() => void rerunFailed(runId)}
-                  >
-                    Re-run failed jobs{failedRuns().length > 1 ? ` (run ${runId})` : ''}
+                  <void-button size="sm" color="warning" disabled={rerunning(runId)} onClick={() => void rerunFailed(runId)}>
+                    {rerunLabel(runId)}
                   </void-button>
                 )}
               </For>
               <void-button size="sm" variant="ghost" onClick={() => void refetch()}>
                 Refresh
               </void-button>
+              <Show when={failedRuns().length > inlineRuns()}>
+                <OverflowMenu
+                  size="sm"
+                  actions={failedRuns()
+                    .slice(inlineRuns())
+                    .map((runId) => ({
+                      value: String(runId),
+                      label: rerunLabel(runId),
+                      disabled: rerunning(runId),
+                      onSelect: () => void rerunFailed(runId),
+                    }))}
+                />
+              </Show>
             </void-toolbar>
             <Show when={rerun()?.message}>
               <void-alert color={rerun()?.state === 'error' ? 'error' : 'success'}>
                 <void-alert-description>{rerun()!.message}</void-alert-description>
               </void-alert>
             </Show>
-            <Show when={c().checks.length} fallback={<EmptyState title="No checks reported for this commit" />}>
+            <Show when={c().checks.length} fallback={<EmptyState title="No checks have run for this commit yet." />}>
               <void-table hoverable compact aria-label="Checks" stack="48rem">
                 <table>
                   <thead>
