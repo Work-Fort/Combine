@@ -573,6 +573,10 @@ func IsGlobalCapability(capability string) bool {
 		explicitOnly(capability) && !slices.Contains(repoTransfers, capability)
 }
 
+// IsExplicitCapability reports whether capability is never part of "everything": somebody
+// must decide to name it in a rule.
+func IsExplicitCapability(capability string) bool { return explicitOnly(capability) }
+
 // explicitOnly reports whether only a rule that names capability grants it: "*"
 // does not, and neither does being a super admin or bootstrap admin.
 func explicitOnly(capability string) bool {

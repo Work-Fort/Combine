@@ -182,7 +182,7 @@ func TestApply(t *testing.T) {
 			allowed func(capability string) bool
 		}{
 			"signed-in person": {signedIn, func(c string) bool {
-				return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner && !strings.HasPrefix(c, "delegate:")
+				return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner && !strings.HasPrefix(c, "delegate:") && !strings.HasPrefix(c, "revision_transfer:")
 			}},
 			"person's key":   {person, viaKey},
 			"renamed person": {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, viaKey},
