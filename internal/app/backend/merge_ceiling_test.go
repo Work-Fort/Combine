@@ -43,7 +43,7 @@ func setCeiling(t *testing.T, d *Backend, name string, c domain.MergeCeiling) {
 // the upstream, or make another one the default branch.
 var branchWriters = []string{
 	"UpdateRefCAS", "DeleteRefCAS", "MergeBranches", "SquashBranches", "RebaseBranches", "MergePullRequest", "DeleteBranch",
-	"SymbolicRef", "SetDefaultBranch", "EnsureDefaultBranch", "FetchMirror", "FetchUpstream", "PushUpstream", "DeleteUpstreamBranch", "ApplySettings", `"push"`, `"update-ref"`, `"symbolic-ref"`, `"fetch"`,
+	"SymbolicRef", "SetDefaultBranch", "EnsureDefaultBranch", "FetchMirror", "FetchUpstream", "PushUpstream", "DeleteUpstreamBranch", "ApplySettings", "WriteForgeOperation", `"push"`, `"update-ref"`, `"symbolic-ref"`, `"fetch"`,
 }
 
 // uncheckedWriters are the functions that change a branch without asking the
@@ -52,6 +52,7 @@ var uncheckedWriters = map[string]string{
 	"internal/app/backend/upstream.go:syncByServer":    "the sync from the upstream",
 	"internal/domain/git_ports.go:FetchUpstreamArgs":   "runs nothing: the arguments for the sync from the upstream",
 	"internal/domain/git_ports.go:PushUpstreamArgs":    "runs nothing: the arguments for PublishByGrant, which checks",
+	"internal/domain/forge_applier.go:write":           "offline: nothing calls it yet. What does must ask first, since a plan can change the default branch",
 	"internal/app/backend/upstream.go:syncRepoLocked":  "the sync from the upstream",
 	"internal/app/backend/upstream.go:initTrackedRepo": "sets HEAD of a repository that is being created",
 	"internal/app/backend/mirror.go:UpdateMirror":      "the sync of a mirror",

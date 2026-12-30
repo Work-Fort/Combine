@@ -9,7 +9,7 @@ Approved in #combine#317 (request), #combine#320 (proposal), #combine#322 (revie
 | Phase | Scope | Writes to the forge |
 |---|---|---|
 | 1 | The port, the GitHub read adapter, desired settings stored in Combine, the diff, the drift report | none |
-| 2 | `apply`: make the forge match the desired settings, with tokens that have Administration write | yes |
+| 2 | `apply`: make the forge match the desired settings, with tokens that have Administration write. Offline so far, see [the design](2026-12-30-forge-apply-design.md) | yes |
 | 3 | Move the upstream event poller and the publish authentication behind the port | as today |
 
 ## The port
