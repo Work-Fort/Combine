@@ -5,10 +5,9 @@ package revisions
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
-	"encoding/binary"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -267,34 +266,28 @@ func cached[T any](ctx context.Context, s *Service, repo *domain.Repo, key readK
 	return v, nil
 }
 
-// A page token is the number of entries before the page and a digest of that with the
-// listing. The digest finds tokens of other listings and changed ones. It isn't a secret:
-// a token gives no access, and whoever makes one up only skips entries. So tokens survive
-// a restart.
-const (
-	tokenStart  = 8
-	tokenDigest = 16
-)
+// A page token is a digest of the listing and the number of entries before the page, and that
+// number. The digest finds tokens of other listings and changed ones. It isn't a secret: a
+// token gives no access, and whoever makes one up only skips entries. So tokens survive a
+// restart.
+const tokenDigest = 16
 
 func newToken(p Pin, dir string, after int) string {
-	raw := binary.BigEndian.AppendUint64(nil, uint64(after))
+	number := strconv.Itoa(after)
 	h := sha256.New()
-	h.Write([]byte("combine revision tree 1"))
-	h.Write(raw)
-	for _, part := range []string{p.RepoID, p.Commit, dir} {
-		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(part))))
-		h.Write([]byte(part))
+	for _, part := range []string{"combine revision tree 1", p.RepoID, p.Commit, dir, number} {
+		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
 	}
-	return base64.RawURLEncoding.EncodeToString(append(raw, h.Sum(nil)[:tokenDigest]...))
+	return base64.RawURLEncoding.EncodeToString(append(h.Sum(nil)[:tokenDigest], number...))
 }
 
 func readToken(token string, p Pin, dir string) (int, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || len(raw) != tokenStart+tokenDigest {
+	if err != nil || len(raw) <= tokenDigest {
 		return 0, domain.ErrRevisionRequest
 	}
-	after := int(binary.BigEndian.Uint64(raw)) //nolint:gosec // checked next
-	if after <= 0 || subtle.ConstantTimeCompare([]byte(newToken(p, dir, after)), []byte(token)) != 1 {
+	after, err := strconv.Atoi(string(raw[tokenDigest:]))
+	if err != nil || after <= 0 || newToken(p, dir, after) != token {
 		return 0, domain.ErrRevisionRequest
 	}
 	return after, nil
