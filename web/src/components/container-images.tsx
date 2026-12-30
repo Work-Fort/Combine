@@ -88,7 +88,7 @@ function ImageRow(props: { repo: string; image: ContainerImage; receipts?: Recei
           <CopyButton text={props.image.pull_ref} label="Copy digest reference" name={`Copy pull reference ${props.image.pull_ref}`} />
         </div>
         <Show when={props.image.tags.length}>
-          <ul class="cmb-image-list" aria-label="Tags">
+          <ul class="cmb-image-list cmb-image-tags" aria-label="Tags">
             <For each={props.image.tags}>
               {(t) => (
                 <li class="cmb-inline">

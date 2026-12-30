@@ -205,6 +205,7 @@ export function RepoOverview(props: { repo: string }) {
                     <span aria-hidden="true">←</span>
                     <RefSelect label="Head" value={head()} allowEmpty="choose a ref" branches={branches() ?? []} tags={tags() ?? []} onChange={setHead} />
                     <void-button
+                      size="sm"
                       variant="filled"
                       disabled={!head()}
                       onClick={() => nav.go({ kind: 'compare', repo: props.repo }, { base: base() || undefined, head: head() })}

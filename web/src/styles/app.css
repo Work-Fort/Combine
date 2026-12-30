@@ -107,8 +107,16 @@
   gap: var(--void-space-2, 0.5rem);
 }
 
-.cmb-merge {
-  flex-wrap: wrap;
+/* Wide enough for the longest merge method. */
+.cmb-merge > void-select {
+  flex: 0 1 15rem;
+}
+
+/* On a phone the method has its own line, so the menu stays at the end of the buttons' line. */
+@media (width <= 30rem) {
+  .cmb-merge > void-select {
+    flex: 1 1 100%;
+  }
 }
 
 .cmb-timeline {
@@ -386,6 +394,11 @@ void-diff-empty {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* One tag per line: each has its own copy button, and an image can have many tags. */
+.cmb-image-tags {
+  flex-direction: column;
 }
 
 .cmb-claims {

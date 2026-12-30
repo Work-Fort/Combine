@@ -8,6 +8,7 @@ import { firstLine, plural } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
+import { MergeBar } from './action-bar';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
 import { DiffViewer, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
@@ -217,7 +218,6 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
     return on.length ? on : MERGE_METHODS;
   });
   const [method, setMethod] = createSignal('');
-  const [confirming, setConfirming] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
   const chosen = () => method() || methods()[0].value;
@@ -231,7 +231,6 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
         // The commit that is shown, so that a later push isn't merged unseen.
         expected_head_sha: props.pr.head_sha || undefined,
       }));
-      setConfirming(false);
       props.onChange(next);
     } catch (err) {
       setError(err);
@@ -283,40 +282,28 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
         <ErrorState error={error()} />
       </Show>
       <Show when={props.pr.status === 'open'}>
-        <void-toolbar class="cmb-merge">
-          <Show when={props.pr.mergeable === false}>
-            <void-badge color="warning">Conflicts — cannot merge automatically</void-badge>
-          </Show>
-          <void-select size="sm">
-            <select aria-label="Merge method" value={chosen()} onChange={(e) => setMethod(e.currentTarget.value)}>
-              <For each={methods()}>{(m) => <option value={m.value}>{m.label}</option>}</For>
-            </select>
-          </void-select>
-          <Show
-            when={confirming()}
-            fallback={
-              <void-button variant="filled" color="success" disabled={busy() || props.pr.mergeable === false} onClick={() => setConfirming(true)}>
-                Merge pull request
-              </void-button>
-            }
-          >
-            <void-button variant="filled" color="success" disabled={busy()} onClick={() => void merge()}>
-              {busy() ? 'Merging…' : `Confirm ${chosen()}`}
-            </void-button>
-            <void-button variant="ghost" onClick={() => setConfirming(false)}>
-              Cancel
-            </void-button>
-          </Show>
-          <void-spacer />
-          <void-button variant="outline" color="error" disabled={busy()} onClick={() => void setStatus('closed')}>
-            Close
-          </void-button>
-        </void-toolbar>
+        <Show when={props.pr.mergeable === false}>
+          <void-alert color="warning">
+            <void-alert-description>Merge conflicts must be resolved before merging.</void-alert-description>
+          </void-alert>
+        </Show>
+        <MergeBar
+          methodLabel="Merge method"
+          methods={methods()}
+          method={chosen()}
+          onMethod={setMethod}
+          mergeLabel="Merge pull request"
+          mergeDisabled={props.pr.mergeable === false}
+          closeLabel="Close pull request"
+          busy={busy()}
+          onMerge={merge}
+          onClose={() => setStatus('closed')}
+        />
       </Show>
       <Show when={props.pr.status === 'closed'}>
         <void-toolbar>
-          <void-button variant="outline" disabled={busy()} onClick={() => void setStatus('open')}>
-            Reopen
+          <void-button variant="filled" disabled={busy()} onClick={() => void setStatus('open')}>
+            Reopen pull request
           </void-button>
         </void-toolbar>
       </Show>
