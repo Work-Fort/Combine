@@ -371,7 +371,7 @@ export function createState() {
       created_at: ago(2),
     },
   ];
-  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', settings: undefined as MockSetting[] | undefined };
+  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, settings: undefined as MockSetting[] | undefined };
 }
 
 export type MockState = ReturnType<typeof createState>;
@@ -524,6 +524,28 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     const body = req.postDataJSON?.() as Record<string, unknown> | undefined;
     let m: RegExpMatchArray | null;
 
+    // Repository changes: create, import, sync, update and delete.
+    if (method !== 'GET' && /^\/repos(\/import|\/[^/]+|\/org\/tools|\/.+\/sync)?$/.test(p)) {
+      state.repoRequests.push({ method, path: p, body: body ?? undefined });
+      if (state.refuseRepoChange) return json(route, { error: state.refuseRepoChange.error }, state.refuseRepoChange.status);
+      if (method === 'POST' && p.endsWith('/sync')) return json(route, { repo: p.slice('/repos/'.length, -'/sync'.length) }, state.syncStatus);
+      if (method === 'POST') {
+        if (state.repos.some((x) => x.name === body?.name)) return json(route, { error: 'repository already exists' }, 409);
+        const repo = { ...state.repos[1], project_name: '', ...body, created_at: ago(0), updated_at: ago(0) } as (typeof state.repos)[number];
+        state.repos.push(repo);
+        return json(route, p === '/repos/import' ? { repo, sync: { repo: repo.name, upstream_url: repo.upstream_url } } : repo, 201);
+      }
+      const i = state.repos.findIndex((x) => `/repos/${x.name}` === p);
+      if (i < 0) return json(route, { error: 'repository not found' }, 404);
+      if (method === 'DELETE') {
+        state.repos.splice(i, 1);
+        return route.fulfill({ status: 204 });
+      }
+      // A new object: the page compares answers, and the server ignores unknown fields.
+      const { default_branch: _, ...known } = body ?? {};
+      state.repos[i] = { ...state.repos[i], ...known };
+      return json(route, state.repos[i]);
+    }
     if (p === '/repos') return json(route, state.repos);
     if (p === '/user') return json(route, { username: 'combine-dev', policy_admin: !!state.settings });
     if (p === '/settings') return state.settings ? json(route, { settings: state.settings }) : json(route, { error: 'forbidden', code: 'forbidden' }, 403);

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import { qs, repoPath } from '../client';
+import { api, qs, repoPath } from '../client';
 import { readForgePRList, readPullRequests } from '../lib/answers';
 import { firstLine } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { Branch, CommitList, ForgePRList, PullRequest, Repo, Tag } from '../types';
+import { OverflowMenu } from './action-bar';
 import { ContainerImages } from './container-images';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, Time } from './common';
 import { SyncBadge, UpstreamLink } from './home';
+import { DeleteRepoDialog, RepoSettingsDialog } from './repo-dialogs';
 
 export function RefSelect(props: {
   label: string;
@@ -51,9 +53,9 @@ export function RepoOverview(props: { repo: string }) {
   const path = () => `/repos/${repoPath(props.repo)}`;
   const [repo, { refetch }] = createGet<Repo>(path);
   const [pulls] = createGet<PullRequest[]>(() => `${path()}/pulls${qs({ status: 'open' })}`, readPullRequests);
-  const [branches] = createGet<Branch[]>(() => `${path()}/branches`);
-  const [tags] = createGet<Tag[]>(() => `${path()}/tags`);
-  const [commits] = createGet<CommitList>(() => `${path()}/commits${qs({ limit: 15 })}`);
+  const [branches, { refetch: refetchBranches }] = createGet<Branch[]>(() => `${path()}/branches`);
+  const [tags, { refetch: refetchTags }] = createGet<Tag[]>(() => `${path()}/tags`);
+  const [commits, { refetch: refetchCommits }] = createGet<CommitList>(() => `${path()}/commits${qs({ limit: 15 })}`);
   const [upstream] = createGet<ForgePRList>(
     () => (repo()?.upstream_url ? `${path()}/upstream/prs${qs({ state: 'open' })}` : null),
     readForgePRList,
@@ -62,6 +64,34 @@ export function RepoOverview(props: { repo: string }) {
   const [base, setBase] = createSignal('');
   const [head, setHead] = createSignal('');
   const defaultBranch = createMemo(() => repo()?.default_branch ?? branches()?.find((b) => b.is_default)?.name ?? '');
+
+  const [dialog, setDialog] = createSignal<'settings' | 'delete' | null>(null);
+  const [syncing, setSyncing] = createSignal(false);
+  const [syncResult, setSyncResult] = createSignal<{ status: number } | { error: unknown } | null>(null);
+  const syncError = () => {
+    const r = syncResult();
+    return r && 'error' in r ? r.error : undefined;
+  };
+  const syncStatus = () => {
+    const r = syncResult();
+    return r && 'status' in r ? r.status : undefined;
+  };
+
+  const sync = async () => {
+    if (syncing()) return;
+    setSyncing(true);
+    setSyncResult(null);
+    try {
+      setSyncResult({ status: await api.postStatus(`${path()}/sync`) });
+      void Promise.all([refetchBranches(), refetchTags(), refetchCommits()]);
+    } catch (error) {
+      setSyncResult({ error });
+    } finally {
+      setSyncing(false);
+    }
+    // A failed sync changes the sync status of the repository too.
+    void refetch();
+  };
 
   return (
     <void-page width="wide">
@@ -81,7 +111,38 @@ export function RepoOverview(props: { repo: string }) {
               <Show when={r().description}>
                 <p class="cmb-muted">{r().description}</p>
               </Show>
+              <void-actions>
+                <Show when={r().upstream_url}>
+                  <void-button variant="filled" disabled={syncing()} onClick={() => void sync()}>
+                    {syncing() ? 'Syncing…' : 'Sync now'}
+                  </void-button>
+                </Show>
+                <OverflowMenu
+                  actions={[
+                    { value: 'settings', label: 'Repository settings', onSelect: () => setDialog('settings') },
+                    { value: 'delete', label: 'Delete repository', destructive: true, onSelect: () => setDialog('delete') },
+                  ]}
+                />
+              </void-actions>
             </void-page-head>
+            <Show when={syncError()}>
+              <ErrorState error={syncError()} />
+            </Show>
+            <Show when={syncStatus()}>
+              <void-alert color="success" role="status">
+                <void-alert-description>
+                  {syncStatus() === 202 ? 'Upstream sync started.' : 'Upstream sync completed.'}
+                </void-alert-description>
+              </void-alert>
+            </Show>
+            <RepoSettingsDialog
+              repo={r()}
+              defaultBranch={defaultBranch()}
+              open={dialog() === 'settings'}
+              onSaved={refetch}
+              onClose={() => setDialog(null)}
+            />
+            <DeleteRepoDialog repo={props.repo} open={dialog() === 'delete'} onClose={() => setDialog(null)} />
             <void-description-list>
               <dl>
                 <div>

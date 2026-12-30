@@ -64,7 +64,7 @@ async function requestWithHeaders<T>(
   path: string,
   body?: unknown,
   accept = 'application/json',
-): Promise<{ data: T; headers: Headers }> {
+): Promise<{ data: T; headers: Headers; status: number }> {
   const headers: Record<string, string> = { Accept: accept };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;
@@ -83,10 +83,10 @@ async function requestWithHeaders<T>(
     const { message, code } = parseErrorBody(text, res.statusText);
     throw new APIError(res.status, message, code);
   }
-  if (res.status === 204) return { data: undefined as T, headers: res.headers };
-  if (accept !== 'application/json') return { data: (await res.text()) as T, headers: res.headers };
+  if (res.status === 204) return { data: undefined as T, headers: res.headers, status: res.status };
+  if (accept !== 'application/json') return { data: (await res.text()) as T, headers: res.headers, status: res.status };
   const text = await res.text();
-  return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers };
+  return { data: (text ? JSON.parse(text) : undefined) as T, headers: res.headers, status: res.status };
 }
 
 /** A page of a list endpoint and its total (`X-Total-Count`), if sent. */
@@ -106,8 +106,11 @@ export const api = {
   },
   text: (path: string) => request<string>('GET', path, undefined, 'text/plain'),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  /** POSTs and gives the status of the answer, for routes where 200 and 202 differ. */
+  postStatus: async (path: string, body?: unknown): Promise<number> => (await requestWithHeaders<unknown>('POST', path, body ?? {})).status,
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
+  delete: (path: string) => request<void>('DELETE', path),
 };
 
 /** Encodes a repository name for an API path: segments escaped, slashes kept. */

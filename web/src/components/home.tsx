@@ -6,8 +6,10 @@ import { FLOW_PROBLEM_TEXT } from '../lib/flow';
 import { useNav, type Query } from '../lib/nav';
 import { createGet, createResource } from '../lib/resource';
 import type { CIState, CurrentUser, Repo, RepoPullRequest, ReviewState } from '../types';
+import { OverflowMenu } from './action-bar';
 import { AttentionList, createAttention } from './attention';
 import { EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Time } from './common';
+import { NewRepoDialog } from './repo-dialogs';
 
 export function SyncBadge(props: { repo: Repo }) {
   const status = () => props.repo.upstream_last_sync_status;
@@ -318,6 +320,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
 
 export function Home() {
   const [filter, setFilter] = createSignal('');
+  const [dialog, setDialog] = createSignal<'create' | 'import' | null>(null);
   const [repos, { refetch: refetchRepos }] = createGet<Repo[]>(() => '/repos');
 
   const [user] = createGet<CurrentUser>(() => '/user');
@@ -338,7 +341,15 @@ export function Home() {
             Server settings
           </Link>
         </Show>
+        <void-actions>
+          <void-button variant="filled" onClick={() => setDialog('create')}>
+            New repository
+          </void-button>
+          <OverflowMenu actions={[{ value: 'import', label: 'Import repository', onSelect: () => setDialog('import') }]} />
+        </void-actions>
       </void-page-head>
+      <NewRepoDialog mode="create" open={dialog() === 'create'} onClose={() => setDialog(null)} />
+      <NewRepoDialog mode="import" open={dialog() === 'import'} onClose={() => setDialog(null)} />
 
       <PullIndex repos={repos()} />
 
