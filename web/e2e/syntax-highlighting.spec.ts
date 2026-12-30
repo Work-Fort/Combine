@@ -97,3 +97,31 @@ test('colours renamed files in the language of their new path', async ({ page })
   await expect(notes.locator('void-diff-line[kind="add"]')).toHaveText('FROM there');
   await expect(notes.locator('[class^="void-tok-"]')).toHaveCount(0);
 });
+
+test('colours a shell heredoc in the language it contains', async ({ page }) => {
+  const content = ["python3 - <<'PY'", 'def serve(): return 1', 'PY', 'echo done'];
+  await openWith(page, [
+    {
+      path: 'scripts/serve.sh',
+      status: 'added',
+      is_binary: false,
+      is_truncated: false,
+      additions: content.length,
+      deletions: 0,
+      hunks: [
+        {
+          header: `@@ -0,0 +1,${content.length} @@`,
+          old_start: 0,
+          old_lines: 0,
+          new_start: 1,
+          new_lines: content.length,
+          lines: content.map((text, i) => ({ type: 'add', new_line: i + 1, content: text })),
+        },
+      ],
+    },
+  ]);
+  const diff = diffFor(page, 'scripts/serve.sh');
+  await expect(diff).toHaveJSProperty('language', 'sh');
+  await expect(diff.locator('void-diff-line[new="2"] .void-tok-keyword', { hasText: 'def' })).toBeVisible();
+  await expect(diff.locator('void-diff-line[new="2"]')).toHaveText(content[1]);
+});
