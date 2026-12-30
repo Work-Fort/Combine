@@ -15,14 +15,14 @@ importers:
         specifier: ^2.0.5
         version: 2.0.5(solid-js@2.0.5)
       '@voidable/highlight':
-        specifier: 0.73.0
-        version: 0.73.0(@voidable/ui@0.73.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5))(lit@3.3.3)
+        specifier: 0.76.0
+        version: 0.76.0(@voidable/ui@0.76.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5))(lit@3.3.3)
       '@voidable/theme':
-        specifier: 0.73.0
-        version: 0.73.0
+        specifier: 0.76.0
+        version: 0.76.0
       '@voidable/ui':
-        specifier: 0.73.0
-        version: 0.73.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5)
+        specifier: 0.76.0
+        version: 0.76.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5)
       '@workfort/proto':
         specifier: 0.66.0
         version: 0.66.0
@@ -383,17 +383,17 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@voidable/highlight@0.73.0':
-    resolution: {integrity: sha512-KHYiYyfrj7peqLO9ocTySZvILqXfxPYRhqbFuBuqJxFy9ux3NhFP1T5DLU4+LyAOCX1MpmgDWjbI/ABxAXDh+Q==}
+  '@voidable/highlight@0.76.0':
+    resolution: {integrity: sha512-+H36BAHXAA0EIuKf91GSGJiOHAWaPGTqcUCFVA+d2hTXFbwbgBV16XPBJeC2R1aobqcy/hk2Yv3+/VxnwPQzLA==}
     peerDependencies:
-      '@voidable/ui': 0.73.0
+      '@voidable/ui': 0.76.0
       lit: ^3.3.0
 
-  '@voidable/theme@0.73.0':
-    resolution: {integrity: sha512-Ghw2frd5FPOBZyZjqX/SlCEBLf07otLFtDsaekfOS45L/qozaxhwb9qyHqGoHwW9hzLrZ+ZY2BjEgE2BG6YEtg==}
+  '@voidable/theme@0.76.0':
+    resolution: {integrity: sha512-MZ9/1GDGoQOz143qsZtdniMOOrcBtsYcJ7HP9UEhNT48jmMIrneX3xmhyeSZCH6fWjTcWj4apyiwz8CsJs/yuQ==}
 
-  '@voidable/ui@0.73.0':
-    resolution: {integrity: sha512-14ZuhHMUElCY7IZaKGpcxD44IvgFpGp5wCaV0GkgLyXqv8/QR4Hs4Jfvc4w2bxcVJhIXwFVGQMI9BoBkBVkRJg==}
+  '@voidable/ui@0.76.0':
+    resolution: {integrity: sha512-aUdx19vJ+OO4WbH+ZXdbkyMMiNOFWygvtJrVmFuoGcU81YIEkaTxATDOl298CF71bLp77OUltiTY1AOa1O//Yg==}
     peerDependencies:
       '@angular/core': '>=19'
       '@angular/forms': '>=19'
@@ -1281,16 +1281,16 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@voidable/highlight@0.73.0(@voidable/ui@0.73.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5))(lit@3.3.3)':
+  '@voidable/highlight@0.76.0(@voidable/ui@0.76.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5))(lit@3.3.3)':
     dependencies:
       '@shikijs/engine-javascript': 4.8.2
       '@shikijs/vscode-textmate': 10.1.0
-      '@voidable/ui': 0.73.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5)
+      '@voidable/ui': 0.76.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5)
       lit: 3.3.3
 
-  '@voidable/theme@0.73.0': {}
+  '@voidable/theme@0.76.0': {}
 
-  '@voidable/ui@0.73.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5)':
+  '@voidable/ui@0.76.0(@solidjs/web@2.0.5(solid-js@2.0.5))(lit@3.3.3)(solid-js@2.0.5)':
     dependencies:
       lit: 3.3.3
     optionalDependencies:
