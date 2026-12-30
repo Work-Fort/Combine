@@ -99,9 +99,8 @@ test.describe('TestRepoLifecycleMFEParity', () => {
         const dialog = await choose(page, 'Repository settings');
         await expect(page.getByRole('dialog', { name: 'Repository settings' })).toBeVisible();
         await expect(dialog.getByLabel('Description')).toHaveValue('Git hosting and forge integration for WorkFort');
-        // The API can't change the default branch, so the dialog only shows it.
-        await expect(dialog.getByLabel('Default branch')).toBeDisabled();
-        await expect(dialog.getByLabel('Default branch')).toHaveValue('master');
+        // Only what the API can change: it has no field for the default branch.
+        await expect(dialog.getByLabel('Default branch')).toHaveCount(0);
         await expect(dialog.getByRole('group', { name: 'Allowed merge methods' }).getByRole('checkbox')).toHaveCount(3);
         await expect(dialog.getByRole('checkbox', { name: 'Merge commit' })).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Rebase' })).not.toBeChecked();

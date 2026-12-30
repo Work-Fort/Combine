@@ -137,7 +137,6 @@ export function RepoOverview(props: { repo: string }) {
             </Show>
             <RepoSettingsDialog
               repo={r()}
-              defaultBranch={defaultBranch()}
               open={dialog() === 'settings'}
               onSaved={refetch}
               onClose={() => setDialog(null)}

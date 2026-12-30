@@ -177,13 +177,7 @@ const MERGE_METHODS = [
 type RepoSettings = Pick<Repo, 'description' | 'private' | (typeof MERGE_METHODS)[number]['key']>;
 
 /** Changes the settings of a repository; sends only what the user changed. */
-export function RepoSettingsDialog(props: {
-  repo: Repo;
-  defaultBranch: string;
-  open: boolean;
-  onSaved: () => Promise<unknown>;
-  onClose: () => void;
-}) {
+export function RepoSettingsDialog(props: { repo: Repo; open: boolean; onSaved: () => Promise<unknown>; onClose: () => void }) {
   const [edits, setEdits] = createSignal<Partial<RepoSettings>>({});
   const patch = (p: Partial<RepoSettings>) => setEdits((d) => ({ ...d, ...p }));
   const value = <K extends keyof RepoSettings>(key: K): RepoSettings[K] => (edits()[key] ?? props.repo[key]) as RepoSettings[K];
@@ -204,14 +198,6 @@ export function RepoSettingsDialog(props: {
   return (
     <FormDialog open={props.open} title="Repository settings" submitLabel="Save changes" onSubmit={submit} onClose={close}>
       <TextField label="Description" value={value('description') ?? ''} onInput={(description) => patch({ description })} />
-      {/* Read-only: PATCH /repos/{repo} has no default_branch and would ignore it. */}
-      <void-field label="Default branch">
-        <void-select>
-          <select disabled>
-            <option>{props.defaultBranch || '—'}</option>
-          </select>
-        </void-select>
-      </void-field>
       <PrivateSwitch checked={!!value('private')} onChange={(v) => patch({ private: v })} />
       <void-checkbox-group label="Allowed merge methods" required>
         <For each={MERGE_METHODS}>
