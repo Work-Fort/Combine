@@ -208,6 +208,7 @@ A bundle reaches people and agents in two ways:
 - `principals` work as in rules. `id` and `description` are optional.
 - `scope` may have `repo`, `branch` and `bundle` patterns. It narrows the scope that a grant has in the bundle and never replaces it. A permission that a key cannot narrow is not granted: with a `repo` scope, `key:manage` is left out.
 - A central assignment to a `group:` or `role:` name matches nobody. Hive sends the holders of a role by name.
+- `revision_transfer:offer`, `:fetch`, `:import` and `:promote` (exact revisions between Forts) come only from a rule in Combine's own policy that names them. No bundle, `*` or super admin gives them, and `revision_transfer:fetch` needs repo `"*"`.
 - Privileged permissions (`policy:*`, `agent-key:manage`, `repo:forge_admin`, `bundle:upload`, `bundle:read`, `bundle:promote`, `build_receipt:verify`) count only without any scope, and only if the bundle names them: `*:*:read` does not include `policy:read`.
 - `bundle:act-for-user`, `bundle:upload-for-owner` and `delegate:*` permissions never come from a bundle. Name them in a rule.
 - Adding an assignment of a bundle that Hive does not have is refused, as is adding any before the first fetch, or a scope for a privileged bundle. Only `policy:admin` may assign a privileged bundle.
@@ -316,7 +317,7 @@ A group is protected if it is `admin` or `super_admin`, or a rule grants it `*`,
 
 - change a protected group, any membership of themselves, of a bootstrap principal, of a protected principal or of a protected group's member;
 - change a rule or bundle assignment that names one of those principals or groups, `"*"`, or a group or team that the caller is in;
-- change a rule that grants `*`, `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read`, `bundle:promote` or `build_receipt:verify`, or an assignment of a bundle that may give any of these;
+- change a rule that grants `*`, `policy:*`, `agent-key:manage`, `bundle:act-for-user`, `bundle:upload-for-owner`, `repo:forge_admin`, `bundle:upload`, `bundle:read`, `bundle:promote`, `build_receipt:verify` or a `revision_transfer:*` permission, or an assignment of a bundle that may give any of these;
 - change a rule or bundle assignment that gives one of the rights in the table below without its limits;
 - add a member to a group that has one of these rights without its limits, or create a group with members under a name that such a rule or assignment already uses;
 - change anything about a group that applies to an admin, other members included, or a rule or assignment for such a group or for a team with an admin in it;

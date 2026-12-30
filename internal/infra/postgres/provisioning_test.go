@@ -23,6 +23,7 @@ func TestProvisioning(t *testing.T) {
 	storetest.ForgeGrants(t, s)
 	storetest.WorkflowActions(t, s)
 	storetest.BuildReceipts(t, s)
+	storetest.RevisionTransfers(t, s)
 	storetest.ImportSources(t, s)
 	storetest.Contributions(t, s)
 }

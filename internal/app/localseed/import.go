@@ -38,11 +38,12 @@ var adminCapabilities = []string{policy.CapAgentKeyManage, "repo:read", "pr:read
 // names, which includes loading and saving their app state.
 var appGatewayCapabilities = []string{policy.CapBundleRead, policy.CapActForUser}
 
-// personCapabilities returns every capability that is not global.
+// personCapabilities returns every capability that is not global, without those that
+// must be given on purpose.
 func personCapabilities() []string {
 	var out []string
 	for c := range policy.KnownCapabilities {
-		if !policy.IsGlobalCapability(c) {
+		if !policy.IsGlobalCapability(c) && !policy.IsExplicitCapability(c) {
 			out = append(out, c)
 		}
 	}

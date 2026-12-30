@@ -51,6 +51,11 @@ var sharedCapabilities = []sharedCapability{
 	{CapRepoForgeAdmin, "Repositories", "Manage forge settings", "Change a repository's settings on its upstream forge (GitHub), and create repositories there.", true, byRepo},
 	{CapBuildReceiptVerify, "Repositories", "Verify container builds", "Have Combine check a build of a repository and write a receipt for its container image. It also takes the right to read the repository, and to read the image in Factory.", true, byRepo},
 
+	{CapTransferOffer, "Repositories", "Offer revisions to another Fort", "Offer exact commits of a repository to another Fort, and see and revoke those offers. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, byRepo},
+	{CapTransferFetch, "Repositories", "Fetch offered revisions", "Fetch the commits that were offered to the one who asks. It gives no access to repositories. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
+	{CapTransferImport, "Repositories", "Import revisions from another Fort", "Import commits that another Fort offered. They stay hidden until somebody promotes them. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, byRepo},
+	{CapTransferPromote, "Repositories", "Promote imported revisions", "Show imported commits on a new branch, never on the default or a protected branch. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, byRepo},
+
 	{"pr:read", "Pull requests", "Read pull requests", "See pull requests with their changes, comments and reviews.", false, byRepo},
 	{"pr:write", "Pull requests", "Write pull requests", "Open, edit and review pull requests. A branch limits only reviewing and closing pull requests on the upstream forge, by their target branch.", false, byRepoBranch},
 	{"pr:merge", "Pull requests", "Merge pull requests", "Merge pull requests. A branch limits which target branches they may be merged into.", false, byRepoBranch},

@@ -42,6 +42,7 @@ func newRoutes(ctx context.Context, httpAuth *HTTPAuth, modules []module) *mux.R
 	// REST API routes (auth required)
 	if httpAuth != nil {
 		registerBuildReceiptRoutes(router, httpAuth)
+		registerRevisionTransferRoutes(router, httpAuth)
 		registerStorageUsageRoute(router, httpAuth)
 		api := router.PathPrefix("/api/v1").Subrouter()
 		api.Use(httpAuth.Middleware)
@@ -93,7 +94,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	// Adds context to the request
 	h := NewLoggingMiddleware(router, logger)
 	h = NewContextHandler(ctx)(h)
-	h = bundleFileHandler(h, compressExcept(modules, h))
+	h = transferBundleHandler(h, bundleFileHandler(h, compressExcept(modules, h)))
 	h = handlers.RecoveryHandler()(h)
 
 	settings := domain.ServerSettingsFromContext(ctx)

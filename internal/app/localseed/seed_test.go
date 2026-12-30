@@ -176,13 +176,15 @@ func TestApply(t *testing.T) {
 		signedIn := person
 		signedIn.Human = true
 		// Creating a repository needs a team, and a new installation has none.
-		viaKey := func(c string) bool { return !policy.IsGlobalCapability(c) && c != policy.CapRepoCreate }
+		viaKey := func(c string) bool {
+			return !policy.IsGlobalCapability(c) && !policy.IsExplicitCapability(c) && c != policy.CapRepoCreate
+		}
 		callers := map[string]struct {
 			caller  policy.Caller
 			allowed func(capability string) bool
 		}{
 			"signed-in person": {signedIn, func(c string) bool {
-				return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner && !strings.HasPrefix(c, "delegate:")
+				return c != policy.CapActForUser && c != policy.CapBundleUploadForOwner && !strings.HasPrefix(c, "delegate:") && !strings.HasPrefix(c, "revision_transfer:")
 			}},
 			"person's key":   {person, viaKey},
 			"renamed person": {policy.Caller{Subject: "6f1c-uuid", Username: "x"}, viaKey},

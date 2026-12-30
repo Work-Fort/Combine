@@ -22,7 +22,8 @@ import (
 const defaultServerURL = "http://localhost:23232"
 
 // Config configures authentication and TLS transport for calling Combine's REST API.
-// Leave fields empty to fall back to standard COMBINE_* environment variables.
+// Leave fields empty to fall back to standard COMBINE_* environment variables, unless
+// NoEnv is set.
 type Config struct {
 	ServerURL       string
 	CredentialsFile string
@@ -31,6 +32,11 @@ type Config struct {
 	ClientKey       string
 	CACert          string
 	Timeout         time.Duration
+	// NoEnv ignores the COMBINE_* variables, for a second server that must never get the
+	// credential of the first one.
+	NoEnv bool
+	// NoRedirects returns a redirect as the answer instead of following it.
+	NoRedirects bool
 }
 
 // AddClientFlags registers shared API connection and file/mTLS authentication flags.
@@ -73,12 +79,19 @@ type Client struct {
 
 // New constructs an authenticated Client from cfg and COMBINE_* environment fallbacks.
 func New(cfg Config) (*Client, error) {
-	serverURL := firstNonEmpty(cfg.ServerURL, os.Getenv("COMBINE_SERVER_URL"), os.Getenv("COMBINE_URL"), defaultServerURL)
+	getenv := os.Getenv
+	if cfg.NoEnv {
+		getenv = func(string) string { return "" }
+		if strings.TrimSpace(cfg.ServerURL) == "" {
+			return nil, fmt.Errorf("the server URL is missing")
+		}
+	}
+	serverURL := firstNonEmpty(cfg.ServerURL, getenv("COMBINE_SERVER_URL"), getenv("COMBINE_URL"), defaultServerURL)
 	serverURL = strings.TrimRight(serverURL, "/")
 
-	clientCert := firstNonEmpty(cfg.ClientCert, os.Getenv("COMBINE_CLIENT_CERT"))
-	clientKey := firstNonEmpty(cfg.ClientKey, os.Getenv("COMBINE_CLIENT_KEY"))
-	caCert := firstNonEmpty(cfg.CACert, os.Getenv("COMBINE_CA_CERT"))
+	clientCert := firstNonEmpty(cfg.ClientCert, getenv("COMBINE_CLIENT_CERT"))
+	clientKey := firstNonEmpty(cfg.ClientKey, getenv("COMBINE_CLIENT_KEY"))
+	caCert := firstNonEmpty(cfg.CACert, getenv("COMBINE_CA_CERT"))
 
 	timeout := cfg.Timeout
 	if timeout <= 0 {
@@ -97,7 +110,7 @@ func New(cfg Config) (*Client, error) {
 			return nil, fmt.Errorf("init mTLS client: %w", err)
 		}
 	} else {
-		token, err = resolveToken(cfg)
+		token, err = resolveToken(cfg, getenv)
 		if err != nil {
 			return nil, err
 		}
@@ -105,6 +118,10 @@ func New(cfg Config) (*Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("init HTTP client: %w", err)
 		}
+	}
+
+	if cfg.NoRedirects {
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 
 	return &Client{
@@ -178,6 +195,27 @@ func (c *Client) DoWithHeaders(ctx context.Context, method, reqPath string, body
 	return respBody, resp.StatusCode, nil
 }
 
+// Send makes a request with a body of any type and size, and returns the answer to read. The
+// caller closes its body. size is that of body.
+func (c *Client) Send(ctx context.Context, method, reqPath, contentType string, body io.Reader, size int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+reqPath, body)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	if body != nil {
+		req.ContentLength = size
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	return resp, nil
+}
+
 // DoJSON executes a request, returns *APIError on status >= 400, and decodes JSON into out when non-nil.
 // A Proto message is decoded with the wire helpers.
 func (c *Client) DoJSON(ctx context.Context, method, reqPath string, body, out any) ([]byte, error) {
@@ -218,12 +256,12 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func resolveToken(cfg Config) (string, error) {
-	if credFile := firstNonEmpty(cfg.CredentialsFile, os.Getenv("COMBINE_CREDENTIALS_FILE")); credFile != "" {
+func resolveToken(cfg Config, getenv func(string) string) (string, error) {
+	if credFile := firstNonEmpty(cfg.CredentialsFile, getenv("COMBINE_CREDENTIALS_FILE")); credFile != "" {
 		return readCredentialsFile(credFile)
 	}
 
-	if tokenFile := firstNonEmpty(cfg.TokenFile, os.Getenv("COMBINE_TOKEN_FILE")); tokenFile != "" {
+	if tokenFile := firstNonEmpty(cfg.TokenFile, getenv("COMBINE_TOKEN_FILE")); tokenFile != "" {
 		data, err := os.ReadFile(tokenFile)
 		if err != nil {
 			return "", fmt.Errorf("read token file %s: %w", tokenFile, err)
@@ -235,7 +273,7 @@ func resolveToken(cfg Config) (string, error) {
 		return tok, nil
 	}
 
-	if tok := strings.TrimSpace(os.Getenv("COMBINE_TOKEN")); tok != "" {
+	if tok := strings.TrimSpace(getenv("COMBINE_TOKEN")); tok != "" {
 		return tok, nil
 	}
 
