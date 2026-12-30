@@ -118,6 +118,50 @@ func rule(repo, who string, capabilities ...string) map[string]any {
 	return map[string]any{"repo": repo, "principals": []string{who}, "capabilities": capabilities}
 }
 
+// allow replaces the rules of a daemon.
+func (f *forts) allow(d *harness.Daemon, rules ...map[string]any) {
+	f.Helper()
+	if a := f.as(d, "root", "PUT", "/api/v1/policy", map[string]any{"combine": rules}); a.status != http.StatusOK {
+		f.Fatalf("policy = %d %s", a.status, a.raw)
+	}
+}
+
+// sourceRules let the peers fetch offers, and nothing else.
+func sourceRules() []map[string]any {
+	return []map[string]any{
+		rule("app", "offerer", "revision_transfer:offer"),
+		rule("*", peerB, "revision_transfer:fetch"), rule("*", peerC, "revision_transfer:fetch"),
+	}
+}
+
+func targetRules() []map[string]any {
+	return []map[string]any{
+		rule("app", "importer", "revision_transfer:import"), rule("other", "importer", "revision_transfer:import"),
+		rule("app", "promoter", "revision_transfer:promote"),
+		rule("app", "reader", "repo:read"),
+	}
+}
+
+// recheck repeats a call that succeeded after its caller lost the right to it, which must be
+// refused, and once more with the right back. The caller has no other right in "app".
+func (f *forts) recheck(what, user string, first answer, call func() answer) {
+	f.Helper()
+	var rest []map[string]any
+	for _, r := range targetRules() {
+		if r["principals"].([]string)[0] != user {
+			rest = append(rest, r)
+		}
+	}
+	f.allow(f.target, rest...)
+	f.expect(what+" without any right", call(), http.StatusNotFound, "REPOSITORY_NOT_FOUND")
+	f.allow(f.target, append(rest, rule("app", user, "repo:read"))...)
+	f.expect(what+" with only the right to read", call(), http.StatusForbidden, "PERMISSION_DENIED")
+	f.allow(f.target, targetRules()...)
+	if a := call(); a.status != http.StatusOK || !bytes.Equal(a.raw, first.raw) {
+		f.Errorf("%s with the right back = %d %s, want %s", what, a.status, a.raw, first.raw)
+	}
+}
+
 func newForts(t *testing.T, targetEnv ...string) *forts {
 	t.Helper()
 	f := &forts{T: t, ca: harness.NewCA(t), work: t.TempDir(), secrets: map[string]string{}, vouched: map[string]map[string]any{}}
@@ -143,25 +187,13 @@ func newForts(t *testing.T, targetEnv ...string) *forts {
 		"COMBINE_TRANSFER_CERT=" + cert, "COMBINE_TRANSFER_KEY=" + key, "COMBINE_TRANSFER_CA_CERT=" + f.ca.File,
 	}, targetEnv...))
 
-	// The peers may fetch offers, and nothing else.
 	root := f.source.APIClient(t, "root")
 	root.CreateRepo(t, "app", true)
-	if got := status(t, root, "PUT", "/api/v1/policy", map[string]any{"combine": []any{
-		rule("app", "offerer", "revision_transfer:offer"),
-		rule("*", peerB, "revision_transfer:fetch"), rule("*", peerC, "revision_transfer:fetch"),
-	}}); got != http.StatusOK {
-		t.Fatalf("policy of the source = %d", got)
-	}
+	f.allow(f.source, sourceRules()...)
 	root = f.target.APIClient(t, "root")
 	root.CreateRepo(t, "app", true)
 	root.CreateRepo(t, "other", true)
-	if got := status(t, root, "PUT", "/api/v1/policy", map[string]any{"combine": []any{
-		rule("app", "importer", "revision_transfer:import"), rule("other", "importer", "revision_transfer:import"),
-		rule("app", "promoter", "revision_transfer:promote"),
-		rule("app", "reader", "repo:read"),
-	}}); got != http.StatusOK {
-		t.Fatalf("policy of the target = %d", got)
-	}
+	f.allow(f.target, targetRules()...)
 	f.appID = fmt.Sprint(root.GetRepo(t, "app")["id"])
 
 	f.git("init", "-q", "-b", "main")
@@ -242,9 +274,23 @@ func (f *forts) as(d *harness.Daemon, user, method, path string, body any) answe
 // asPeer calls the source with a client certificate only.
 func (f *forts) asPeer(name, method, path string) answer {
 	f.Helper()
+	return f.asPeerWith(name, method, path, nil)
+}
+
+func (f *forts) asPeerWith(name, method, path string, body map[string]any) answer {
+	f.Helper()
+	var kind string
+	var content io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			f.Fatal(err)
+		}
+		kind, content = "application/json", bytes.NewReader(raw)
+	}
 	cert, key := f.ca.Issue(f.T, name)
 	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: f.ca.TLSConfig(f.T, cert, key), DisableKeepAlives: true}}
-	a, err := f.do(c, method, f.sourceURL+path, "", "", nil)
+	a, err := f.do(c, method, f.sourceURL+path, "", kind, content)
 	if err != nil {
 		f.Fatalf("%s %s as %s: %v", method, path, name, err)
 	}
@@ -539,6 +585,41 @@ func TestRevisionTransferSendsOnlyTheRange(t *testing.T) {
 	}
 }
 
+// The peer never sees the idempotency key of its offer, also when it may make offers itself.
+func TestRevisionTransferHidesKeyFromPeer(t *testing.T) {
+	t.Parallel()
+	f := newForts(t)
+	const secret = "key-of-the-offerer"
+	offer := f.offer(secret, nil)
+	path := "/api/v1/revision-offers/" + offer.str("offer_id")
+	f.allow(f.source, append(sourceRules(), rule("app", peerB, "revision_transfer:offer"), rule("app", peerC, "revision_transfer:offer"))...)
+
+	redacted := func(what string, a answer, status int, key string) {
+		t.Helper()
+		if a.status != status || !bytes.Contains(a.raw, []byte(offer.str("bundle_sha256"))) {
+			t.Errorf("%s = %d %s, want %d with the offer", what, a.status, a.raw, status)
+		}
+		if bytes.Contains(a.raw, []byte("idempotency_key")) || bytes.Contains(a.raw, []byte(key)) {
+			t.Errorf("%s shows the idempotency key: %s", what, a.raw)
+		}
+	}
+	redacted("the offer for its peer", f.asPeer(peerB, "GET", path), http.StatusOK, secret)
+	// The same right to make offers shows the key to everyone else.
+	if a := f.asPeer(peerC, "GET", path); a.status != http.StatusOK || a.str("idempotency_key") != secret {
+		t.Errorf("the offer for another offerer = %d %s", a.status, a.raw)
+	}
+	if a := f.as(f.source, "offerer", "GET", path, nil); a.status != http.StatusOK || a.str("idempotency_key") != secret {
+		t.Errorf("the offer for its offerer = %d %s", a.status, a.raw)
+	}
+	// Only the right to make offers allows these two, so the peer does have it.
+	const own = "key-of-the-peer"
+	const offers = "/api/v1/repos/app/revision-offers"
+	redacted("an offer that the peer makes", f.asPeerWith(peerB, "POST", offers, f.offerRequest(own, nil)), http.StatusCreated, own)
+	redacted("the same offer again", f.asPeerWith(peerB, "POST", offers, f.offerRequest(own, nil)), http.StatusOK, own)
+	redacted("a revocation by the peer", f.asPeerWith(peerB, "POST", path+"/revoke", map[string]any{}), http.StatusOK, secret)
+	redacted("the revoked offer for its peer", f.asPeer(peerB, "GET", path), http.StatusOK, secret)
+}
+
 // Only the peer of an offer, for its repository, while it is active and the source says so.
 func TestRevisionTransferRefusesOthersAndRevoked(t *testing.T) {
 	t.Parallel()
@@ -814,6 +895,12 @@ func TestRevisionTransferQuarantineAndPromotion(t *testing.T) {
 	hook := root.CreateWebhook(t, "app", "http://[100::1]:9/hook", []string{"push", "branch_tag_create", "pull_request_opened"})
 	since := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 
+	// Git runs this hook for each change of a ref, unless the caller turned hooks off.
+	ran := filepath.Join(t.TempDir(), "ran")
+	if err := os.WriteFile(filepath.Join(f.appDir(), "hooks", "reference-transaction"), []byte("#!/bin/sh\necho \"$1\" >>'"+ran+"'\n"), 0o755); err != nil { //nolint:gosec // Git runs it
+		t.Fatal(err)
+	}
+
 	offer := f.offer("k", nil)
 	bundle := f.download(offer)
 	before, calls := f.served(), len(upstreamCalls())
@@ -827,6 +914,9 @@ func TestRevisionTransferQuarantineAndPromotion(t *testing.T) {
 		t.Helper()
 		if n := len(upstreamCalls()); n != calls {
 			t.Errorf("%s: %d calls to the upstream", when, n-calls)
+		}
+		if _, err := os.Stat(ran); !os.IsNotExist(err) {
+			t.Errorf("%s: a Git hook ran, %v", when, err)
 		}
 		if prs := root.ListPullRequests(t, "app"); len(prs) != 0 {
 			t.Errorf("%s: pull requests %v", when, prs)
@@ -874,6 +964,17 @@ func TestRevisionTransferQuarantineAndPromotion(t *testing.T) {
 		t.Fatalf("promote = %d %s", done.status, done.raw)
 	}
 	quiet("after the promotion")
+	promoted := f.served()
+	again := func() answer { t.Helper(); return promote("promoter", "review/fort-a") }
+	if a := again(); a.status != http.StatusOK || !bytes.Equal(a.raw, done.raw) {
+		t.Errorf("promotion replay = %d %s, want %s", a.status, a.raw, done.raw)
+	}
+	quiet("after promotion replay")
+	f.recheck("promotion replay", "promoter", done, again)
+	quiet("after promotion replays without the right")
+	if f.served() != promoted {
+		t.Error("a promotion replay changed a served repository")
+	}
 	refs, err := runGitE2E(t, f.appDir(), nil, "for-each-ref", "--format=%(refname) %(objectname)")
 	if want := "refs/heads/main " + f.base + "\nrefs/heads/review/fort-a " + f.head; err != nil || refs != want {
 		t.Errorf("refs after the promotion:\n%s\nwant\n%s", refs, want)
@@ -896,8 +997,8 @@ func TestRevisionTransferQuarantineAndPromotion(t *testing.T) {
 	}
 	root.SubmitReview(t, "app", number, "commented", "looks right", nil)
 
-	// The detectors work: the pull request is the only event there ever was, and a sync is
-	// seen by the upstream.
+	// The detectors work: the pull request is the only event there ever was, a sync is seen by
+	// the upstream, and a push runs the hook.
 	redeliver := fmt.Sprintf("/api/v1/repos/app/webhooks/%v/deliveries/redeliver?failed=true&since=%s", hook["id"], since)
 	var a answer
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
@@ -911,6 +1012,10 @@ func TestRevisionTransferQuarantineAndPromotion(t *testing.T) {
 	f.as(f.target, "root", "POST", "/api/v1/repos/app/sync", map[string]any{})
 	if len(upstreamCalls()) == calls {
 		t.Error("a sync doesn't reach the upstream")
+	}
+	pushAs(t, f.target, f.work, "root", "app", f.base+":refs/heads/pushed")
+	if _, err := os.Stat(ran); err != nil {
+		t.Errorf("a push doesn't run the hook: %v", err)
 	}
 }
 
@@ -969,12 +1074,35 @@ func TestRevisionTransferRetries(t *testing.T) {
 	}
 	once("after conflicts")
 
+	// A key that only ever repeated an import (B after A) belongs to that request too. The
+	// other offer is of a revision that isn't here yet, so only the key can be the conflict.
+	replay := func() answer { t.Helper(); return f.upload("app", importRequest("B", offer.body), bundle) }
+	if a := replay(); a.status != http.StatusOK || !bytes.Equal(a.raw, answers[0].raw) {
+		t.Errorf("replay with the key B = %d %s", a.status, a.raw)
+	}
+	shorter := f.offer("shorter", map[string]any{"head_sha": f.chain[1]})
+	shorterBundle := f.download(shorter)
+	a := f.upload("app", importRequest("B", shorter.body), shorterBundle)
+	f.expect("another offer with the key B", a, http.StatusConflict, "CONFLICT")
+	if a.str("existing_import_id") != answers[0].str("import_id") {
+		t.Errorf("the conflict of the key B is with %q", a.str("existing_import_id"))
+	}
+	once("after another offer with the key B")
+
+	f.recheck("import replay", "importer", answers[0], replay)
+	once("after replays without the right")
+
 	// A receipt stays an answer when the source is gone.
 	f.source.Kill(t)
 	if a := f.upload("app", importRequest("i0", offer.body), bundle); a.status != http.StatusOK || !bytes.Equal(a.raw, answers[0].raw) {
 		t.Errorf("replay without the source = %d %s", a.status, a.raw)
 	}
 	f.source.Start(t)
+
+	// The other offer was fine, but for the key.
+	if a := f.upload("app", importRequest("C", shorter.body), shorterBundle); a.status != http.StatusCreated || a.str("head_sha") != f.chain[1] {
+		t.Errorf("import of the other offer with a new key = %d %s", a.status, a.raw)
+	}
 	if log := f.target.Log(t); strings.Contains(log, "revision transfer") && strings.Contains(log, "status=500") {
 		t.Errorf("an import failed in the target:\n%s", log)
 	}
