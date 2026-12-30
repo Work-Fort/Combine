@@ -654,9 +654,13 @@ type WorkflowEvent struct {
 	ChangedPaths []string
 	// Schedule is the cron expression that is due. Empty stands for any.
 	Schedule string
-	// CommitMessage is the whole message of the commit that was pushed, or of the last
-	// commit of the pull request. A format may let it ask for no runs.
+	// CommitMessage is the whole message of the head commit: the last one of the push, or
+	// of the pull request. A format may let it ask for no runs.
 	CommitMessage string
+	// PushCommitMessages are the whole messages of all commits of a push, if they are
+	// known. A format may let any of them ask for no runs of the push. They say nothing
+	// about a pull request, where only the head commit counts.
+	PushCommitMessages []string
 }
 
 // WorkflowMatch is the answer of WorkflowFormat.Match.

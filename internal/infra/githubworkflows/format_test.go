@@ -423,6 +423,63 @@ func TestMatch(t *testing.T) {
 }
 
 // Most of these are from GitHub's documentation.
+func TestMatchSkipsPushAndHead(t *testing.T) {
+	set := workflow(t, "on: {push: {branches: [main], tags: [v1]}, pull_request: , schedule: [{cron: '0 1 * * *'}], workflow_dispatch: }\njobs: {a: {runs-on: linux, steps: [run: x]}}")
+	if len(set.Diagnostics) > 0 {
+		t.Fatal(set.Diagnostics)
+	}
+	const (
+		push     = domain.WorkflowEventPush
+		tag      = domain.WorkflowEventTag
+		pr       = domain.WorkflowEventPullRequest
+		schedule = domain.WorkflowEventSchedule
+		manual   = domain.WorkflowEventManual
+		trailer  = "skip-checks: true"
+	)
+	for name, tc := range map[string]struct {
+		kind   domain.WorkflowEventKind
+		head   string
+		pushed []string
+		reason string // empty if the event starts the plan
+	}{
+		"push, only the head is known":     {push, "fix: b", nil, ""},
+		"push, no commit asks":             {push, "fix: b", []string{"fix: a", "fix: b"}, ""},
+		"push, an earlier commit asks":     {push, "fix: b", []string{"fix: a [skip ci]", "fix: b"}, "[skip ci]"},
+		"push, an earlier trailer":         {push, "fix: b", []string{"fix: a\n\n\nskip-checks: true", "fix: b"}, trailer},
+		"push, the head isn't in the list": {push, "fix: b [no ci]", []string{"fix: a"}, "[no ci]"},
+		"tag, an earlier commit asks":      {tag, "fix: b", []string{"fix: a [skip ci]", "fix: b"}, "[skip ci]"},
+		"pull request, an earlier commit":  {pr, "fix: b", []string{"fix: a [skip ci]", "fix: b"}, ""},
+		"pull request, an earlier trailer": {pr, "fix: b", []string{"fix: a\n\n\nskip-checks: true"}, ""},
+		"pull request, the head":           {pr, "fix: b [skip ci]", []string{"fix: a", "fix: b [skip ci]"}, "[skip ci]"},
+		"pull request, trailer":            {pr, "fix: b\n\n\nskip-checks: true", nil, trailer},
+		"schedule":                         {schedule, "x\n\n\nskip-checks: true", []string{"[skip ci]"}, ""},
+		"manual":                           {manual, "x\n\n\nskip-checks: true", []string{"[skip ci]"}, ""},
+
+		"trailer without a space":         {push, "x\n\n\nskip-checks:true", nil, trailer},
+		"trailer with CRLF":               {push, "x\r\n\r\n\r\nskip-checks: true\r\n", nil, trailer},
+		"trailer with CRLF, no space":     {push, "x\r\n\r\n\r\nskip-checks:true", nil, trailer},
+		"trailer in mixed case":           {push, "x\n\n\nSkip-Checks: TRUE", nil, trailer},
+		"trailer, then white space":       {push, "x\n\nbody\n\n\nskip-checks: true \t\n\n", nil, trailer},
+		"trailer after three empty lines": {push, "x\n\n\n\nskip-checks: true", nil, trailer},
+		"trailer after one empty line":    {push, "x\n\nskip-checks: true", nil, ""},
+		"the same with CRLF":              {push, "x\r\n\r\nskip-checks: true", nil, ""},
+		"trailer after no empty line":     {push, "x\nskip-checks: true", nil, ""},
+		"trailer in the body":             {push, "x\n\n\nskip-checks: true\n\nmore", nil, ""},
+		"trailer in a line":               {push, "x\n\n\nuse skip-checks: true", nil, ""},
+		"trailer that is false":           {push, "x\n\n\nskip-checks: false", nil, ""},
+		"trailer with a longer value":     {push, "x\n\n\nskip-checks: trueish", nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := New().Match(&set.Plans[0], domain.WorkflowEvent{
+				Kind: tc.kind, Branch: "main", Tag: "v1", CommitMessage: tc.head, PushCommitMessages: tc.pushed,
+			})
+			if m.Matched != (tc.reason == "") || (m.SkipReason != "") != (tc.reason != "") || !strings.Contains(m.SkipReason, tc.reason) {
+				t.Errorf("%+v", m)
+			}
+		})
+	}
+}
+
 func TestPatterns(t *testing.T) {
 	for _, tc := range []struct {
 		pattern, name string
