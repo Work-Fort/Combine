@@ -144,10 +144,15 @@ func (g *Gate) ConfirmAudienceIn(ctx context.Context, tx domain.Store, caller do
 	}
 	in := &Gate{cfg: Config{Policies: g.cfg.Policies.In(tx), Store: tx, Issuer: g.cfg.Issuer}}
 	rules := in.cfg.Policies.Latest(ctx)
-	if !mayDelegate(rules, caller, req) {
+	// Without the history of Hive, only a setup grant that was issued before counts.
+	setup, refused := in.setupPath(ctx, rules, caller, req.Operation.Permission)
+	if refused != nil {
+		return refused
+	}
+	if setup == nil && !mayDelegate(rules, caller, req) {
 		return denied("the service lost " + req.Operation.Permission)
 	}
-	grant, refused := in.authorizeActor(ctx, rules, caller, req, false)
+	grant, refused := in.authorizeActor(ctx, rules, caller, req, false, setup)
 	if refused != nil {
 		return refused
 	}

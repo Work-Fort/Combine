@@ -68,6 +68,8 @@ type Syncer struct {
 	beat    *domain.Heartbeat
 }
 
+var _ domain.TeamHistory = (*Syncer)(nil)
+
 // NewSyncer returns a Syncer.
 func NewSyncer(client *Client, store Store, logger *log.Logger) *Syncer {
 	s := &Syncer{client: client, store: store, logger: logger, now: time.Now, wake: make(chan struct{}, 1)}
@@ -116,7 +118,26 @@ func (s *Syncer) wait(ctx context.Context, last time.Time) bool {
 func (s *Syncer) Sync(ctx context.Context) error {
 	s.syncing.Lock()
 	defer s.syncing.Unlock()
-	return s.syncOnce(ctx)
+	_, err := s.syncOnce(ctx, false)
+	return err
+}
+
+// FreshTeams implements domain.TeamHistory: it is Sync, but Hive sends the whole
+// directory, also if the stored one is still current. The answer isn't shared, so it is
+// never from before the call.
+func (s *Syncer) FreshTeams(ctx context.Context) (*domain.TeamSnapshot, error) {
+	s.syncing.Lock()
+	defer s.syncing.Unlock()
+	dir, err := s.syncOnce(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.TeamSnapshot{Teams: dir.teams, Tip: dir.tip}, nil
+}
+
+// TeamCheckpoint implements domain.TeamHistory.
+func (s *Syncer) TeamCheckpoint(ctx context.Context, seq uint64) (*domain.TeamHistoryCheckpoint, error) {
+	return s.client.checkpoint(ctx, seq)
 }
 
 // Refresh is Sync for a caller that misses something in the stored teams. Callers
@@ -129,16 +150,18 @@ func (s *Syncer) Refresh(ctx context.Context) error {
 	if s.began.Load() > before && s.lastErr == nil {
 		return nil
 	}
-	return s.syncOnce(ctx)
+	_, err := s.syncOnce(ctx, false)
+	return err
 }
 
-// syncOnce needs syncing.
-func (s *Syncer) syncOnce(ctx context.Context) (err error) {
+// syncOnce needs syncing. It returns the directory if Hive sent it, which it always does
+// if whole is set.
+func (s *Syncer) syncOnce(ctx context.Context, whole bool) (dir *directory, err error) {
 	s.began.Add(1)
 	defer func() { s.lastErr = err }()
-	err = s.sync(ctx)
+	dir, err = s.sync(ctx, whole)
 	if err == nil || ctx.Err() != nil {
-		return err
+		return dir, err
 	}
 	reason := err.Error()
 	if len(reason) > maxErrorLen {
@@ -146,43 +169,43 @@ func (s *Syncer) syncOnce(ctx context.Context) (err error) {
 	}
 	storeCtx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	return errors.Join(err, s.store.RecordTeamSyncFailure(storeCtx, reason, s.now()))
+	return nil, errors.Join(err, s.store.RecordTeamSyncFailure(storeCtx, reason, s.now()))
 }
 
-func (s *Syncer) sync(ctx context.Context) error {
+func (s *Syncer) sync(ctx context.Context, whole bool) (*directory, error) {
 	var etag string
 	stored, err := s.store.GetTeamDirectory(ctx)
 	switch {
-	case err == nil && !stored.CheckedAt.IsZero() && !incomplete(stored.Teams):
+	case err == nil && !whole && !stored.CheckedAt.IsZero() && !incomplete(stored.Teams):
 		etag = stored.ETag
 	case err != nil && !errors.Is(err, domain.ErrInvalidTeamDirectory):
-		return err
+		return nil, err
 	}
 
 	// The answer is at least as recent as the request.
 	at := s.now()
 	dir, err := s.client.fetch(ctx, etag)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if dir == nil {
 		if err := s.store.ConfirmTeamDirectory(ctx, etag, at); err != nil {
-			return err
+			return nil, err
 		}
 		s.warnShared(stored.Teams, false)
 		if s.now().Sub(s.lastRepeatedWarn) >= warnEvery {
 			s.warnRepeated()
 		}
-		return nil
+		return nil, nil
 	}
 	if err := s.store.ReplaceTeamDirectory(ctx, dir.etag, dir.teams, at); err != nil {
-		return err
+		return nil, err
 	}
 	s.logger.Info("synced teams from Hive", "teams", len(dir.teams), "etag", dir.etag)
 	s.warnShared(dir.teams, true)
 	s.repeated = dir.repeated
 	s.warnRepeated()
-	return nil
+	return dir, nil
 }
 
 // warnRepeated logs one warning if a team lists the same project more than once.

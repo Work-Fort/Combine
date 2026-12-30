@@ -36,6 +36,7 @@ var (
 type Store struct {
 	forgecreds.Queries
 	provisioning
+	setupGrants
 	db *sql.DB
 }
 
@@ -61,7 +62,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("goose up: %w", err)
 	}
 
-	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, provisioning: provisioning{Q: db}}, nil
+	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, provisioning: provisioning{Q: db}, setupGrants: setupGrants{DB: db}}, nil
 }
 
 // Ping checks that the database is reachable.
@@ -81,7 +82,7 @@ func (s *Store) Transaction(ctx context.Context, fn func(tx domain.Store) error)
 		return fmt.Errorf("begin tx: %w", err)
 	}
 
-	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx, ForUpdate: " FOR UPDATE"}, provisioning: provisioning{Q: sqlTx, ForUpdate: " FOR UPDATE"}}
+	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx, ForUpdate: " FOR UPDATE"}, provisioning: provisioning{Q: sqlTx, ForUpdate: " FOR UPDATE"}, setupGrants: setupGrants{DB: sqlTx}}
 	if err := fn(ts); err != nil {
 		_ = sqlTx.Rollback()
 		return err
@@ -100,6 +101,7 @@ func (s *Store) q() querier { return s.db }
 type txStore struct {
 	forgecreds.Queries
 	provisioning
+	setupGrants
 	tx *sql.Tx
 }
 

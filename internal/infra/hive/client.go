@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 
 const (
 	directoryPath  = "/v1/directory/teams"
+	checkpointPath = "/v1/directory/teams/history-checkpoint"
 	bundlesPath    = "/v1/policy/shared/bundles"
 	requestTimeout = 10 * time.Second
 	maxBody        = 16 << 20
@@ -68,6 +71,8 @@ type directory struct {
 	// repeated describes the projects that one team lists more than once.
 	// teams has each of them once.
 	repeated []string
+	// tip is nil unless Hive sent all of it.
+	tip *domain.TeamHistoryTip
 }
 
 // fetch returns the current directory, or nil if it still has the given ETag.
@@ -78,6 +83,32 @@ func (c *Client) fetch(ctx context.Context, etag string) (*directory, error) {
 		return nil, err
 	}
 	return parseDirectory(body)
+}
+
+// checkpoint returns the digest of the team history at seq.
+func (c *Client) checkpoint(ctx context.Context, seq uint64) (*domain.TeamHistoryCheckpoint, error) {
+	body, err := c.get(ctx, checkpointPath+"?seq="+strconv.FormatUint(seq, 10), "", "team history")
+	if err != nil {
+		return nil, err
+	}
+	var doc hivev1.TeamCreationCheckpoint
+	if err := wire.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("malformed hive response: %w", err)
+	}
+	// Whoever asked decides what an empty or wrong field means.
+	return &domain.TeamHistoryCheckpoint{
+		Tip: domain.TeamHistoryTip{Epoch: doc.GetDirectoryEpoch(), Seq: doc.GetTeamCreationWatermark(), Digest: doc.GetTeamCreationDigest()},
+		Seq: doc.GetSeq(), Digest: doc.GetHistoryDigest(),
+	}, nil
+}
+
+// historyTip returns nil if a part is missing, as from an older Hive, or if the number
+// can't be stored. The teams are still good then.
+func historyTip(doc *hivev1.TeamDirectory) *domain.TeamHistoryTip {
+	if doc.GetDirectoryEpoch() == "" || doc.TeamCreationWatermark == nil || doc.GetTeamCreationDigest() == "" || doc.GetTeamCreationWatermark() > math.MaxInt64 {
+		return nil
+	}
+	return &domain.TeamHistoryTip{Epoch: doc.GetDirectoryEpoch(), Seq: doc.GetTeamCreationWatermark(), Digest: doc.GetTeamCreationDigest()}
 }
 
 // get returns the body at path, or nil if it still has the given ETag. what
@@ -153,7 +184,7 @@ func parseDirectory(body []byte) (*directory, error) {
 	} else if len(doc.GetTeams()) == 0 && !hasTeams(body) {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
-	out := &directory{etag: doc.GetEtag(), teams: make([]domain.Team, 0, len(doc.GetTeams()))}
+	out := &directory{etag: doc.GetEtag(), teams: make([]domain.Team, 0, len(doc.GetTeams())), tip: historyTip(&doc)}
 	slugs, ids := map[string]bool{}, map[string]bool{}
 	for i, t := range doc.GetTeams() {
 		switch {
@@ -169,6 +200,8 @@ func parseDirectory(body []byte) (*directory, error) {
 			ID: t.GetId(), Slug: t.GetSlug(), DisplayName: t.GetDisplayName(),
 			Members:  make([]domain.TeamMember, 0, len(t.GetMembers())),
 			Projects: make([]domain.TeamProject, 0, len(t.GetProjects())),
+
+			CreatedSeq: t.GetCreatedSeq(), CreationHistoryDigest: t.GetCreationHistoryDigest(),
 		}
 		projects := map[string]int{} // project ID to number of entries
 		for j, m := range t.GetMembers() {

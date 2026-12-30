@@ -37,6 +37,7 @@ var (
 type Store struct {
 	forgecreds.Queries
 	provisioning
+	setupGrants
 	db *sql.DB
 }
 
@@ -87,7 +88,7 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("goose up: %w", err)
 	}
 
-	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, provisioning: provisioning{Q: db}}, nil
+	return &Store{db: db, Queries: forgecreds.Queries{Q: db}, provisioning: provisioning{Q: db}, setupGrants: setupGrants{DB: db}}, nil
 }
 
 // migrationsOf returns what migrates db. It has no global state, so stores can open at
@@ -117,7 +118,7 @@ func (s *Store) Transaction(ctx context.Context, fn func(tx domain.Store) error)
 		return fmt.Errorf("begin tx: %w", err)
 	}
 
-	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx}, provisioning: provisioning{Q: sqlTx}}
+	ts := &txStore{tx: sqlTx, Queries: forgecreds.Queries{Q: sqlTx}, provisioning: provisioning{Q: sqlTx}, setupGrants: setupGrants{DB: sqlTx}}
 	if err := fn(ts); err != nil {
 		_ = sqlTx.Rollback()
 		return err
@@ -136,6 +137,7 @@ func (s *Store) q() querier { return s.db }
 type txStore struct {
 	forgecreds.Queries
 	provisioning
+	setupGrants
 	tx *sql.Tx
 }
 

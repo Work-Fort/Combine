@@ -356,7 +356,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			return fmt.Errorf("configure hive team sync: %w", err)
 		}
 		syncer = hive.NewSyncer(hiveClient, store, logger.WithPrefix("hive-teams"))
-		delegationCfg.Refresh = syncer.Refresh
+		delegationCfg.Refresh, delegationCfg.History = syncer.Refresh, syncer
 	}
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)

@@ -48,6 +48,11 @@ type Rules interface {
 	// MayDelegate reports whether the service c, and its key, may act for others in
 	// a team.
 	MayDelegate(c Caller, capability, teamID string) bool
+	// MayDelegateSomewhere reports whether MayDelegate is true for any team.
+	MayDelegateSomewhere(c Caller, capability string) bool
+	// CanDelegate reports whether c is a service whose key covers capability, so that
+	// a setup grant can count for it. It is no permission.
+	CanDelegate(c Caller, capability string) bool
 
 	// HasAgent reports whether id is an agent in Hive, however old the copy is.
 	HasAgent(id string) bool
