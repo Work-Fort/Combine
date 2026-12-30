@@ -445,6 +445,7 @@ func (r *receiver) run(steps []optInStep) {
 // TestDelegationOptInScenarios runs the vectors of the contract against the real gate,
 // administration and store.
 func TestDelegationOptInScenarios(t *testing.T) {
+	t.Parallel()
 	v := loadOptIn(t)
 	ran := map[string]bool{}
 	for _, s := range v.Scenarios {
@@ -452,7 +453,10 @@ func TestDelegationOptInScenarios(t *testing.T) {
 			continue
 		}
 		ran[s.ID] = true
-		t.Run(s.ID, func(t *testing.T) { newReceiver(t, v, s.Cache, s.Manual...).run(s.Steps) })
+		t.Run(s.ID, func(t *testing.T) {
+			t.Parallel()
+			newReceiver(t, v, s.Cache, s.Manual...).run(s.Steps)
+		})
 	}
 	// A vector that is dropped or renamed must fail here.
 	for _, id := range []string{
