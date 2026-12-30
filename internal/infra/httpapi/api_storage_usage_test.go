@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ import (
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/app/storageusage"
+	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
 	"github.com/Work-Fort/Combine/tests/testports"
 )
@@ -26,23 +29,25 @@ import (
 type usageAPI struct {
 	*browseAPI
 	store domain.Store
+	usage *storageusage.Service
 }
 
 // newUsageAPI sets up the repositories org/app (1000 bytes and 24 in LFS) and
 // secret/x (3000), and builds of app_1 ("mine" and "both") and, if shared is set, of
 // app_2 ("both" and "other"). root administers the policy and reads everything, kazw
-// administers it and reads nothing else, ops reads org/ and promotes app_1.
+// and adm administer it and read nothing else, ops reads org/ and promotes app_1.
 func newUsageAPI(t *testing.T, shared bool) *usageAPI {
 	t.Helper()
 	st := openTestStore(t)
 	a := &usageAPI{browseAPI: &browseAPI{t: t, repoDir: t.TempDir()}, store: st}
-	a.router = newPolicyRouter(t, st, policy.Bootstrap{Admins: []string{"root"}},
+	ctx, auth := newPolicyContext(t, config.DefaultConfig(), st, policy.Bootstrap{Admins: []string{"root"}},
 		backend.BackendConfig{Ports: testports.Repos(a.repoDir)}, log.New(io.Discard))
+	a.router, a.usage = NewRouter(ctx, auth), backend.FromContext(ctx).StorageUsage()
 	a.expect(200, "root", "PUT", "/policy", `{"combine": [
 		{"repo": "bundle:*", "principals": ["root"], "capabilities": ["bundle:upload", "bundle:promote"]},
 		{"repo": "bundle:prj_1/app_1", "principals": ["ops"], "capabilities": ["bundle:promote"]},
 		{"repo": "org/*", "principals": ["ops"], "capabilities": ["repo:read"]},
-		{"repo": "*", "principals": ["kazw"], "capabilities": ["policy:admin"]}
+		{"repo": "*", "principals": ["kazw", "adm"], "capabilities": ["policy:admin"]}
 	]}`, "")
 	for name, size := range map[string]int{"org/app": 1000, "secret/x": 3000} {
 		if err := st.CreateRepo(t.Context(), &domain.Repo{Name: name}); err != nil {
@@ -208,4 +213,40 @@ func TestStorageUsageAPIIncomplete(t *testing.T) {
 		"fort_totals": {"estimated_reclaimable_bytes": "0", "pending_gc_bytes": "0"},
 		"buckets": [`+usageApp+`, {"kind": "repository", "id": "SECRET", "name": "secret/x"}]}`)
 	a.want("ops", "", usageOps)
+}
+
+// everyonesAppState has 10 bytes in prj_1/app_9 for each of these subjects.
+type everyonesAppState []string
+
+func (s everyonesAppState) AppStateUsage(context.Context) (*storageusage.AppStateUsage, error) {
+	u := &storageusage.AppStateUsage{Users: make(map[string]storageusage.UserAppState), Pending: new(int64)}
+	for _, id := range s {
+		u.Users[id] = storageusage.UserAppState{Apps: map[storageusage.App]int64{{ProjectID: "prj_1", ID: "app_9"}: 10}, Size: 10}
+	}
+	return u, nil
+}
+
+// Only a person who signed in sees app state, and only their own. Other credentials
+// may have the same subject.
+func TestStorageUsageAPIAppState(t *testing.T) {
+	const (
+		own    = `"visible_live_bytes": "10", "buckets": [{"kind": "app_state", "id": "prj_1/app_9", "name": "app_9", "live_bytes": "10"}]}`
+		none   = `"visible_live_bytes": "0"}`
+		scoped = `{"service": "combine", "fort_totals_withheld": true, `
+		// 4037 and 10 of each of the 6 subjects.
+		totals = `{"service": "combine", "fort_totals": {"live_bytes": "4097", "estimated_reclaimable_bytes": "0", "pending_gc_bytes": "0"}, `
+	)
+	a := newUsageAPI(t, true)
+	a.usage.SetAppState(everyonesAppState{"person-1", "sub-adm", "sub-kazw", "robot", "service-flow", "someone else"})
+	for user, want := range map[string]string{
+		"person-1":     scoped + own,
+		"person-2":     scoped + none,
+		"robot":        scoped + none,
+		"service-flow": scoped + none,
+		"adm":          totals + own,
+		"kazw":         totals + none, // the token doesn't say that it is a person's
+	} {
+		a.want(user, "", want)
+		a.want(user, "?bucket_kind=app_state", want)
+	}
 }

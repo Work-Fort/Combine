@@ -1516,6 +1516,7 @@ sign-in and changes nothing.
 |---|---|---|---|
 | `repository` | A repository | Its Git files on disk and its LFS objects | `repo:read` |
 | `bundle` | All web bundles of an app; its ID is `<project ID>/<app ID>` | The distinct files that its builds and uploads use | Who may list the builds of the app |
+| `app_state` | What an app stores for the caller; its ID is `<project ID>/<app ID>` | The distinct files of the snapshots that the caller's slots keep, conflicts included | Only the person whose [app state](#app-state) it is, signed in as themselves |
 
 - `bucket_kind`, `page_size` (50 if absent, at most 200) and `page_token` choose
   the buckets. A token works only for the same caller and kind, and until Combine
@@ -1534,7 +1535,14 @@ sign-in and changes nothing.
   the totals, and the counts that include it are absent.
 - A count is used again for 30 seconds; `as_of` is when it began. While the first
   one takes long, the answer is `incomplete` with the reason `COUNTING`.
-- [App state](#app-state) isn't counted.
+- App state is counted while it is turned on. Nobody sees the app state of others
+  in buckets, not even with `policy:admin`; it is only part of `fort_totals`. Each
+  user has files of their own, so what two users have in common counts twice.
+- Files of app state that nothing uses any more are in `pending_gc_bytes` until the
+  cleanup removes them. Uploads in progress aren't counted anywhere.
+- If app state can't be read or its folder isn't writable, the answer is
+  `incomplete` for those who have some or see the totals, and the counts that
+  include it are absent.
 
 ## Health and metrics
 

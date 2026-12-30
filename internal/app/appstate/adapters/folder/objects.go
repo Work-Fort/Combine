@@ -31,6 +31,15 @@ func (s *Folder) Has(object string, size int64) (bool, error) {
 	return info.Mode().IsRegular() && info.Size() == size, nil
 }
 
+// Size returns the size of a content on disk.
+func (s *Folder) Size(object string) (int64, error) {
+	info, err := os.Stat(s.objectPath(object))
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 // Open opens a content.
 func (s *Folder) Open(object string) (io.ReadSeekCloser, error) {
 	f, err := os.Open(s.objectPath(object))

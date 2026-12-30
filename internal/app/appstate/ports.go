@@ -204,6 +204,11 @@ type Store interface {
 	// ExpiredWrites sets only the IDs of the writes and of their users.
 	ExpiredWrites(ctx context.Context, now int64) ([]Write, error)
 	UsersWithUnusedObjects(ctx context.Context) ([]string, error)
+	// EachObjectUse calls fn with each content and each app whose snapshots have it,
+	// and once with those that neither a snapshot nor an open write has. All uses of
+	// a content follow each other, and all are of the same moment. fn must not use
+	// the store.
+	EachObjectUse(ctx context.Context, now int64, fn func(ObjectUse) error) error
 	// Deletions returns when each deleted slot was deleted, by ID.
 	Deletions(ctx context.Context) (map[string]int64, error)
 	// UsersWithDeletedSlots returns whose slots are there though they were deleted.
@@ -282,6 +287,14 @@ type Object struct {
 	Kept           bool // a snapshot has it
 }
 
+// ObjectUse is a content of a user that an app has in a snapshot. ProjectID, AppID and
+// Size are not set if nothing uses the content any more.
+type ObjectUse struct {
+	UserID, SHA256   string
+	ProjectID, AppID string
+	Size             int64
+}
+
 // Archive is what an export and an import need of a Store.
 type Archive interface {
 	// Version is that of the tables.
@@ -323,6 +336,8 @@ type Files interface {
 
 	// Has reports whether a content is really there, with that size.
 	Has(object string, size int64) (bool, error)
+	// Size returns fs.ErrNotExist if a content is not there.
+	Size(object string) (int64, error)
 	// Open returns fs.ErrNotExist if a content is not there.
 	Open(object string) (io.ReadSeekCloser, error)
 	// Receive stores body outside of the contents, and returns a name for Keep or
