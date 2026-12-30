@@ -326,23 +326,65 @@ func TestWorkflowTreeIsImmutable(t *testing.T) {
 	}
 }
 
+// The process can hold credentials, so Git gets exactly these variables and no others.
 func TestWorkflowTreeCommandEnvironment(t *testing.T) {
+	t.Setenv("COMBINE_TEST_SENTINEL", "must-not-leak")
 	t.Setenv("GIT_TRACE", "/tmp/trace")
 	t.Setenv("LC_ALL", "de_DE.UTF-8")
-	cmd := workflowTreeCommand(t.Context(), "/r.git", "cat-file")
-	if want := []string{"git", "--git-dir=/r.git", "-c", "core.hooksPath=/dev/null", "cat-file"}; !slices.Equal(cmd.Args, want) {
-		t.Errorf("args %q, want %q", cmd.Args, want)
+	fixed := []string{
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_TERMINAL_PROMPT=0", "HOME=/nonexistent", "LC_ALL=C",
 	}
-	var got []string
-	for _, e := range cmd.Env {
-		if strings.HasPrefix(e, "GIT_") || strings.HasPrefix(e, "LC_ALL=") {
-			got = append(got, e)
+	for _, args := range [][]string{{"rev-parse", "--is-bare-repository"}, {"cat-file", "--batch-command"}} {
+		for _, searchPath := range []string{os.Getenv("PATH"), ""} {
+			t.Run(fmt.Sprintf("%s/PATH=%t", args[0], searchPath != ""), func(t *testing.T) {
+				t.Setenv("PATH", searchPath)
+				cmd := workflowTreeCommand(t.Context(), "/r.git", args...)
+				wantArgs := append([]string{"git", "--git-dir=/r.git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)
+				if !slices.Equal(cmd.Args, wantArgs) {
+					t.Errorf("args %q, want %q", cmd.Args, wantArgs)
+				}
+				want := slices.Clone(fixed)
+				if searchPath != "" {
+					want = append(want, "PATH="+searchPath)
+				}
+				got := slices.Sorted(slices.Values(cmd.Env))
+				if !slices.Equal(got, want) {
+					t.Errorf("environment %q, want %q", got, want)
+				}
+			})
 		}
 	}
-	slices.Sort(got)
-	want := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
-	if !slices.Equal(got, want) {
-		t.Errorf("environment %q, want %q", got, want)
+}
+
+// Checks what the Git processes of checkBare and withObjects really receive.
+func TestWorkflowTreeSubprocessEnvironment(t *testing.T) {
+	repo := newBareRepo(t)
+	commit := commitFiles(t, repo, treeFiles[0])
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	script := fmt.Sprintf("#!/bin/sh\n{ echo \"args: $*\"; env; } >> '%s'\nexec '%s' \"$@\"\n", log, git)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("COMBINE_TEST_SENTINEL", "must-not-leak")
+	openTree(t, repo, commit)
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"rev-parse --is-bare-repository", "cat-file --batch-command", "HOME=/nonexistent"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%q isn't in the log of the Git processes", want)
+		}
+	}
+	if strings.Contains(string(raw), "COMBINE_TEST_SENTINEL") {
+		t.Error("a Git process received COMBINE_TEST_SENTINEL")
 	}
 }
 

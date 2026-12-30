@@ -89,15 +89,25 @@ func checkBare(ctx context.Context, gitDir string) error {
 	return nil
 }
 
-// workflowTreeCommand returns a command that only depends on the repository: it takes
-// no Git settings from the environment, and never fetches objects that are missing.
+// workflowTreeCommand returns a command that only depends on the repository, and never
+// fetches objects that are missing. Its environment is a fixed list: the environment of
+// this process can hold credentials, so only PATH is taken from it.
 func workflowTreeCommand(ctx context.Context, gitDir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + gitDir, "-c", "core.hooksPath=/dev/null"}, args...)...)
-	env := slices.DeleteFunc(os.Environ(), func(e string) bool {
-		return strings.HasPrefix(e, "GIT_") || strings.HasPrefix(e, "LC_ALL=")
-	})
-	cmd.Env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1",
-		"GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd := exec.CommandContext(ctx, "git", append([]string{
+		"--git-dir=" + gitDir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+	}, args...)...)
+	cmd.Env = []string{
+		"HOME=/nonexistent",
+		"LC_ALL=C",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_NO_LAZY_FETCH=1",
+		"GIT_TERMINAL_PROMPT=0",
+	}
+	if p := os.Getenv("PATH"); p != "" {
+		cmd.Env = append(cmd.Env, "PATH="+p)
+	}
 	return cmd
 }
 
