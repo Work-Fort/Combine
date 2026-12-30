@@ -50,6 +50,7 @@ func newRoutes(ctx context.Context, httpAuth *HTTPAuth, modules []module) *mux.R
 		// is greedy and will swallow /repos/{repo}/issues paths otherwise.
 		RegisterPolicyRoutes(api)
 		RegisterSharedPolicyRoutes(api)
+		RegisterSetupGrantRoutes(api)
 		RegisterSettingRoutes(api)
 		RegisterNetworkRoutes(api)
 		RegisterBundleRoutes(api)

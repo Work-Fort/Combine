@@ -360,6 +360,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	gate := delegation.NewGate(delegationCfg)
 	ctx = delegation.WithContext(ctx, gate)
+	ctx = delegation.WithSetupGrants(ctx, delegation.NewSetupGrants(delegation.SetupGrantsConfig{
+		Policies: policyProvider, Store: store, History: delegationCfg.History,
+	}))
 	people := newGrants(cfg, store, creds, gate, be, oidcIssuer, logger.WithPrefix("grants"))
 	be.SetGrants(people)
 	ctx = grants.WithContext(ctx, people)

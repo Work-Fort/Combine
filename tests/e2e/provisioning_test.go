@@ -115,6 +115,19 @@ func TestProvisioning(t *testing.T) {
 	botAPI, botTLS := agent("bot")
 	leadAPI, _ := agent("lead")
 
+	// The daemon serves the opt-in to setup grants to its policy administrator only. This
+	// Hive doesn't tell in which order it created its teams, so nothing can be enabled.
+	optIn := json.RawMessage(`{"idempotency_key": "on", "service_principal": "flow", "operations": ["combine:delegate:repo-create"], "base_revision": "0"}`)
+	if got := status(t, root, "GET", "/api/v1/policy/setup-grants/rules", nil); got != 200 {
+		t.Errorf("list setup grant rules = %d", got)
+	}
+	if got := status(t, flow, "GET", "/api/v1/policy/setup-grants/rules", nil); got != 403 {
+		t.Errorf("list setup grant rules as a service = %d", got)
+	}
+	if got := status(t, root, "POST", "/api/v1/policy/setup-grants/rules/enable", optIn); got != 503 {
+		t.Errorf("enable setup grants without a team history = %d", got)
+	}
+
 	aliceToken := d.SignJWT("uuid-alice", "alice", "Alice", "user")
 	claims, err := base64.RawURLEncoding.DecodeString(strings.Split(aliceToken, ".")[1])
 	if err != nil {

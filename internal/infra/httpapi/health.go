@@ -108,9 +108,10 @@ func registerUIRoutes(router *mux.Router, fsys fs.FS, ver string) {
 
 		CommandsPath: proto.String(commandsPath),
 
-		Capabilities: []string{bundleContract, sharedPolicyContract, delegationContract},
+		Capabilities: []string{bundleContract, sharedPolicyContract, delegationContract, setupGrantsContract},
 		CapabilityBasePaths: map[string]string{
 			bundleContract: bundleBasePath, sharedPolicyContract: sharedPolicyBasePath, delegationContract: delegationBasePath,
+			setupGrantsContract: setupGrantsBasePath,
 		},
 	}
 	if hasRemoteEntry {

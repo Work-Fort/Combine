@@ -31,6 +31,7 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	policyProvider := policy.ProviderFromContext(ctx)
 	access := appaccess.FromContext(ctx)
 	gate := delegation.FromContext(ctx)
+	setupGrants := delegation.SetupGrantsFromContext(ctx)
 	provisioner := provisioning.FromContext(ctx)
 	people := grants.FromContext(ctx)
 	actions := workflow.FromContext(ctx)
@@ -60,6 +61,9 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			}
 			if gate != nil {
 				ctx = delegation.WithContext(ctx, gate)
+			}
+			if setupGrants != nil {
+				ctx = delegation.WithSetupGrants(ctx, setupGrants)
 			}
 			if provisioner != nil {
 				ctx = provisioning.WithContext(ctx, provisioner)

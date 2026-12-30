@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 )
 
@@ -37,6 +38,10 @@ var typedBodies = map[string]proto.Message{
 	"POST /api/v1/policy/shared/validate":                                   &policyv1.ValidatePolicyRequest{},
 	"POST /api/v1/policy/shared/rollback":                                   &policyv1.RollbackPolicyRequest{},
 	"POST /api/v1/policy/shared/eval":                                       &policyv1.EvalPolicyRequest{},
+	"POST /api/v1/policy/setup-grants/rules/enable":                         &commonv1.EnableSetupGrantsRequest{},
+	"POST /api/v1/policy/setup-grants/rules/disable":                        &commonv1.DisableSetupGrantsRequest{},
+	"POST /api/v1/policy/setup-grants/grants/revoke":                        &commonv1.RevokeSetupGrantRequest{},
+	"POST /api/v1/policy/setup-grants/grants/bulk-revoke":                   &commonv1.BulkRevokeSetupGrantsRequest{},
 	"POST /api/v1/repos":                                                    &combinev1.CreateRepoRequest{},
 	"POST /api/v1/repos/import":                                             &combinev1.ImportRepoRequest{},
 	"PATCH /api/v1/repos/{repo:.+}":                                         &combinev1.UpdateRepoRequest{},

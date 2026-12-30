@@ -1086,7 +1086,7 @@ The right names one service, one operation and one Hive team by its ID:
 - None of these rights implies another, so a service that may start an import can't
   read, cancel or resume one, and one that may publish can't merge.
 - `*`, admin status, patterns, groups, teams, bundles and `bundle:act-for-user` never
-  give it, so each new team needs its own grants.
+  give it, so each new team needs its own grants, by hand or as a setup grant (below).
 - Without an active policy these calls are refused.
 - Among agents, only Leads of the repository's project can be acted for, and only by the
   workflow actions. Combine asks Hive's team directory on every call and again right
@@ -1098,6 +1098,33 @@ The right names one service, one operation and one Hive team by its ID:
   still unknown, the answer is `503`, not a refusal.
 - The table `delegation_audit` records each call of a service that has the right, with
   the service and the person. Calls without the right are only in the log.
+
+#### Setup grants for new teams
+
+Instead of adding these grants by hand for each new team, the policy administrator can
+opt in once, for one service and one operation
+(`workfort/common/v1/delegation_opt_in.proto`). Combine then issues the grant by itself,
+at the first call for a team that Hive created after the opt-in. This is off by default.
+All routes, reading included, need `policy:admin`; `policy:onboard` isn't enough.
+`GET /ui/health` lists them as `workfort.common.v1.delegation_opt_in`.
+
+| Route under `/api/v1/policy/setup-grants` | Does |
+|---|---|
+| `GET /rules` | Lists the rules, their `revision` and the operations that can be opted in to |
+| `POST /rules/enable` | Turns operations on for one service. Needs `base_revision` and an answer from Hive: `409` if the rules changed, `503` if Hive can't be read, and then nothing is saved. |
+| `POST /rules/disable` | Stops new grants. Issued ones keep working. |
+| `GET /grants?service_principal=&operation=&team_id=&include_revoked=&limit=&page_token=` | Lists issued grants, whatever the state of their rules (100 by default, at most 500) |
+| `POST /grants/revoke` | Revokes one grant for good |
+| `POST /grants/bulk-revoke` | Revokes the grants of one service for the given operations, in `team_ids` or in `all_teams` |
+
+- The `combine:delegate:workflow-*` operations can't be opted in to.
+- An operation that is turned on again covers only teams created after that.
+- A revoked grant is never issued again. Grants in the policy are separate: nothing here
+  lists or changes them, and they work next to a revoked one.
+- If Hive's team history no longer matches the opt-in, Combine suspends the rule until
+  an administrator enables it again.
+
+#### Calls that make changes
 
 These calls make changes. Each has an `idempotency_key`: repeating the same request with
 the same key gives the original answer and changes nothing.
