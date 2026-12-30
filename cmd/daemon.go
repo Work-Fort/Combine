@@ -35,6 +35,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/receipts"
 	"github.com/Work-Fort/Combine/internal/app/settings"
+	"github.com/Work-Fort/Combine/internal/app/transfers"
 	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -81,6 +82,13 @@ func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().String("nexus-key", "", "Client private key PEM path for Nexus")
 	cmd.Flags().String("nexus-ca-cert", "", "Optional CA PEM bundle path for verifying Nexus")
 	cmd.Flags().StringSlice("factory", nil, "Factory container registry, as FACTORY_ID=URL (https). It gets the OIDC tokens of callers, to decide what they may see, so it must accept Combine's audience. Can be given several times")
+	cmd.Flags().String("transfer-fort-id", "", "Lasting ID of this Fort for exact-revision transfers with other Forts, which are off without it")
+	cmd.Flags().StringSlice("transfer-source", nil, "Combine of another Fort to import revisions from, as FORT_ID=URL (https). Can be given several times")
+	cmd.Flags().StringSlice("transfer-source-identity", nil, "Who this Combine is at a source, as FORT_ID=NAME: the peer_principal of its offers. Every source needs one. Can be given several times")
+	cmd.Flags().StringSlice("transfer-recipient", nil, "Fort that revisions may be offered to, as FORT_ID=NAME. NAME is the identity of its Combine here, such as the name in its client certificate. Can be given several times")
+	cmd.Flags().String("transfer-cert", "", "Client certificate PEM path for the sources")
+	cmd.Flags().String("transfer-key", "", "Client private key PEM path for the sources")
+	cmd.Flags().String("transfer-ca-cert", "", "Optional CA PEM bundle path for verifying the sources")
 	cmd.Flags().String("factory-ca-cert", "", "Optional CA PEM bundle path for verifying Factory")
 	cmd.Flags().StringSlice("http-internal-urls", nil, "Further base URLs at which clients reach this server, such as http://combine:23232. Git LFS requests sent to one get links to it instead of the public URL")
 	cmd.Flags().String("ssh-user-ca", "", "Path to OpenSSH user CA public keys file")
@@ -378,6 +386,14 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		return err
 	}
 	ctx = receipts.WithContext(ctx, builds)
+	revisions, err := newTransfers(cfg, store, be)
+	if err != nil {
+		return err
+	}
+	if err := revisions.Recover(ctx); err != nil {
+		logger.Error("cannot remove what was left of transfers that were cut off", "err", err)
+	}
+	ctx = transfers.WithContext(ctx, revisions)
 	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
 		return policyProvider.Snapshot(ctx).Policy, nil
 	}))

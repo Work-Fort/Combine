@@ -244,6 +244,7 @@ type Store interface {
 	ContributionStore
 	WorkflowActionStore
 	BuildReceiptStore
+	RevisionTransferStore
 	ImportSourceStore
 	TeamDirectoryStore
 	PolicyBundleStore

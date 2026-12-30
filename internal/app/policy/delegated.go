@@ -23,13 +23,13 @@ const adminGroup = "admin"
 // never hand out or take away.
 func isPrivileged(caps []string) bool {
 	return slices.Contains(caps, "*") || slices.ContainsFunc(caps, IsGlobalCapability) ||
-		slices.ContainsFunc(caps, func(c string) bool { return slices.Contains(namedCapabilities, c) })
+		slices.ContainsFunc(caps, func(c string) bool { return slices.Contains(namedCapabilities, c) || slices.Contains(repoTransfers, c) })
 }
 
 // NamesPrivileged reports whether a rule gives c "*", policy:*,
 // agent-key:manage, bundle:act-for-user, bundle:upload-for-owner,
 // repo:forge_admin, bundle:upload, bundle:read, bundle:promote or
-// build_receipt:verify, if only for some repositories, or a bundle that may give any of these. It ignores scopes,
+// build_receipt:verify or revision_transfer:*, if only for some repositories, or a bundle that may give any of these. It ignores scopes,
 // and counts teams by the names of their members, whether or not their grants
 // are in force.
 func (p *Policy) NamesPrivileged(c Caller) bool {
@@ -54,6 +54,7 @@ func (p *Policy) NamesPrivileged(c Caller) bool {
 var protectingCapabilities = []string{
 	"*", CapPolicyAdmin, CapPolicyOnboard, CapAgentKeyManage, CapActForUser, CapBundleUploadForOwner,
 	CapRepoForgeAdmin, CapBundleUpload, CapBundleRead, CapBundlePromote, CapBuildReceiptVerify,
+	CapTransferOffer, CapTransferFetch, CapTransferImport, CapTransferPromote,
 	CapDelegateRepoPreview, CapDelegateRepoCreate, CapDelegateWebhookCreate,
 	CapDelegateRepoConditionalDelete, CapDelegateWebhookConditionalDelete,
 	CapDelegateImportStart, CapDelegateImportStatus, CapDelegateImportCancel, CapDelegateImportResume,
@@ -324,7 +325,7 @@ func checkDelegated(names *aliases, old, proposed *Policy, caller Caller) error 
 	}
 	for _, r := range changedRules {
 		if isPrivileged(r.names()) {
-			return deny("rules granting \"*\", policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner, delegate:*, repo:forge_admin, bundle:upload, bundle:read, bundle:promote or build_receipt:verify are protected")
+			return deny("rules granting \"*\", policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner, delegate:*, repo:forge_admin, bundle:upload, bundle:read, bundle:promote, build_receipt:verify or revision_transfer:* are protected")
 		}
 		for _, entry := range r.Principals {
 			pr := strings.TrimSpace(entry)

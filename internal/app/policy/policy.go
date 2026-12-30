@@ -28,16 +28,22 @@ var KnownCapabilities = map[string]struct{}{
 	CapBundleRead:         {},
 	CapBundlePromote:      {},
 	CapBuildReceiptVerify: {},
-	"pr:read":             {},
-	"pr:write":            {},
-	"pr:merge":            {},
-	"issue:read":          {},
-	"issue:write":         {},
-	"webhook:admin":       {},
-	"key:manage":          {},
-	CapPolicyRead:         {},
-	CapPolicyOnboard:      {},
-	CapPolicyAdmin:        {},
+
+	CapTransferOffer:   {},
+	CapTransferFetch:   {},
+	CapTransferImport:  {},
+	CapTransferPromote: {},
+
+	"pr:read":        {},
+	"pr:write":       {},
+	"pr:merge":       {},
+	"issue:read":     {},
+	"issue:write":    {},
+	"webhook:admin":  {},
+	"key:manage":     {},
+	CapPolicyRead:    {},
+	CapPolicyOnboard: {},
+	CapPolicyAdmin:   {},
 
 	CapAgentKeyManage: {},
 	CapActForUser:     {},
@@ -112,6 +118,24 @@ const CapBundlePromote = "bundle:promote"
 // for its container image. It neither includes repo:read nor is included in it, and like
 // repo:forge_admin it must be named outside rules for everything.
 const CapBuildReceiptVerify = "build_receipt:verify"
+
+// Capabilities to exchange exact revisions with another Fort. Only a rule that names one
+// grants it: "*" does not, and neither does being a super admin or bootstrap admin. None
+// includes another one, or any right on repositories.
+const (
+	// CapTransferOffer makes, reads and revokes offers of a repository.
+	CapTransferOffer = "revision_transfer:offer"
+	// CapTransferFetch reads the offers made to the caller. It is not about a
+	// repository, so only rules for every repository can grant it.
+	CapTransferFetch = "revision_transfer:fetch"
+	// CapTransferImport imports into the quarantine of a repository.
+	CapTransferImport = "revision_transfer:import"
+	// CapTransferPromote makes an import visible on a new branch of a repository.
+	CapTransferPromote = "revision_transfer:promote"
+)
+
+// repoTransfers are the transfer capabilities that rules can give for some repositories.
+var repoTransfers = []string{CapTransferOffer, CapTransferImport, CapTransferPromote}
 
 // BundleTarget is what the repo pattern of a rule matches for the web bundles of
 // an app, such as "bundle:prj_1/*". Repository names have no colon.
@@ -321,7 +345,7 @@ func (r *Rule) compile(i int, issues *issueList) {
 		issues.warnf(codeAlias, at+".grants", "combine[%d]: older names of permissions, which now start with %q: %s", i, sharedService+":", strings.Join(aliases, ", "))
 	}
 	if (r.Repo != "*" || len(r.Branches) > 0) && slices.ContainsFunc(r.Capabilities, IsGlobalCapability) {
-		issues.failf("privileged_scoped", at, "combine[%d]: policy:*, agent-key:manage, bundle:act-for-user and bundle:upload-for-owner capabilities require repo \"*\" and no branches", i)
+		issues.failf("privileged_scoped", at, "combine[%d]: policy:*, agent-key:manage, bundle:act-for-user, bundle:upload-for-owner and revision_transfer:fetch capabilities require repo \"*\" and no branches", i)
 	}
 	for j, br := range r.Branches {
 		if strings.TrimSpace(br) == "" {
@@ -543,15 +567,17 @@ func (p *Policy) IsBootstrap(c Caller) bool {
 
 // IsGlobalCapability reports whether capability is one that only rules for
 // every repository can grant: policy:*, agent-key:manage,
-// bundle:act-for-user, bundle:upload-for-owner or delegate:*.
+// bundle:act-for-user, bundle:upload-for-owner, revision_transfer:fetch or delegate:*.
 func IsGlobalCapability(capability string) bool {
-	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage || explicitOnly(capability)
+	return strings.HasPrefix(capability, policyCapPrefix) || capability == CapAgentKeyManage ||
+		explicitOnly(capability) && !slices.Contains(repoTransfers, capability)
 }
 
 // explicitOnly reports whether only a rule that names capability grants it: "*"
 // does not, and neither does being a super admin or bootstrap admin.
 func explicitOnly(capability string) bool {
-	return capability == CapActForUser || capability == CapBundleUploadForOwner || isDelegation(capability)
+	return capability == CapActForUser || capability == CapBundleUploadForOwner || isDelegation(capability) ||
+		capability == CapTransferFetch || slices.Contains(repoTransfers, capability)
 }
 
 // ScopesExceed reports whether a credential with the wanted scopes could use a

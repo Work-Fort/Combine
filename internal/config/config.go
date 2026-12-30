@@ -109,6 +109,15 @@ func InitViper() {
 	viper.SetDefault("factory.instances", []string{})
 	viper.SetDefault("factory.ca_cert", "")
 
+	// Exact-revision transfers with other Forts (off without the ID of this one)
+	viper.SetDefault("transfer.fort_id", "")
+	viper.SetDefault("transfer.sources", []string{})
+	viper.SetDefault("transfer.source_identities", []string{})
+	viper.SetDefault("transfer.recipients", []string{})
+	viper.SetDefault("transfer.cert", "")
+	viper.SetDefault("transfer.key", "")
+	viper.SetDefault("transfer.ca_cert", "")
+
 	// Webhooks (no flag; see WebhookConfig)
 	viper.SetDefault("webhook.internal_hosts", []string{})
 
@@ -398,6 +407,13 @@ func BindDaemonFlags(flags *pflag.FlagSet) {
 		"nexus-ca-cert":            "nexus.ca_cert",
 		"factory":                  "factory.instances",
 		"factory-ca-cert":          "factory.ca_cert",
+		"transfer-fort-id":         "transfer.fort_id",
+		"transfer-source":          "transfer.sources",
+		"transfer-source-identity": "transfer.source_identities",
+		"transfer-recipient":       "transfer.recipients",
+		"transfer-cert":            "transfer.cert",
+		"transfer-key":             "transfer.key",
+		"transfer-ca-cert":         "transfer.ca_cert",
 		"http-internal-urls":       "http.internal_urls",
 		"ssh-user-ca":              "ssh.user_ca",
 		"policy-file":              "policy_file",
@@ -483,6 +499,20 @@ type FactoryConfig struct {
 	// Instances maps each factory_id to its URL.
 	Instances map[string]string
 	CACert    string
+}
+
+// TransferConfig is about exact-revision transfers with other Forts. All maps are by the
+// ID of the other Fort.
+type TransferConfig struct {
+	// FortID is the lasting ID of this Fort. Transfers are off without it.
+	FortID string
+	// Sources are the URLs of the Combines that this one may import from, and
+	// SourceIdentities who this one is there.
+	Sources, SourceIdentities map[string]string
+	// Recipients are the identities, here, of the Combines that offers may be made to.
+	Recipients map[string]string
+	// Cert and Key are the client certificate presented to the sources.
+	Cert, Key, CACert string
 }
 
 // CORSConfig is the CORS configuration for the server.
@@ -592,6 +622,7 @@ type Config struct {
 	Hive             HiveConfig
 	Nexus            NexusConfig
 	Factory          FactoryConfig
+	Transfer         TransferConfig
 	Webhook          WebhookConfig
 	Upstream         UpstreamConfig
 	InitialAdminKeys []string
@@ -793,7 +824,25 @@ func FromViper() (*Config, error) {
 	if factoryCfg.Instances, err = parseServices("factory", viper.GetStringSlice("factory.instances")); err != nil {
 		return nil, err
 	}
-	for _, p := range []*string{&hiveCfg.Cert, &hiveCfg.Key, &hiveCfg.CACert, &nexusCfg.Cert, &nexusCfg.Key, &nexusCfg.CACert, &factoryCfg.CACert} {
+	transferCfg := TransferConfig{
+		FortID: strings.TrimSpace(viper.GetString("transfer.fort_id")),
+		Cert:   strings.TrimSpace(viper.GetString("transfer.cert")),
+		Key:    strings.TrimSpace(viper.GetString("transfer.key")),
+		CACert: strings.TrimSpace(viper.GetString("transfer.ca_cert")),
+	}
+	for _, o := range []struct {
+		option, key string
+		to          *map[string]string
+	}{
+		{"transfer-source", "transfer.sources", &transferCfg.Sources},
+		{"transfer-source-identity", "transfer.source_identities", &transferCfg.SourceIdentities},
+		{"transfer-recipient", "transfer.recipients", &transferCfg.Recipients},
+	} {
+		if *o.to, err = parseServices(o.option, viper.GetStringSlice(o.key)); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range []*string{&transferCfg.Cert, &transferCfg.Key, &transferCfg.CACert, &hiveCfg.Cert, &hiveCfg.Key, &hiveCfg.CACert, &nexusCfg.Cert, &nexusCfg.Key, &nexusCfg.CACert, &factoryCfg.CACert} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dataPath, *p)
 		}
@@ -887,10 +936,11 @@ func FromViper() (*Config, error) {
 			SANSuffix: strings.TrimSpace(viper.GetString("mtls.san_suffix")),
 			PublicURL: mtlsPublicURL,
 		},
-		Hive:    hiveCfg,
-		Nexus:   nexusCfg,
-		Factory: factoryCfg,
-		Webhook: WebhookConfig{InternalHosts: webhookInternalHosts},
+		Hive:     hiveCfg,
+		Nexus:    nexusCfg,
+		Factory:  factoryCfg,
+		Transfer: transferCfg,
+		Webhook:  WebhookConfig{InternalHosts: webhookInternalHosts},
 		Upstream: UpstreamConfig{
 			TokenDir:     filepath.Clean(upstreamTokenDir),
 			AllowedHosts: upstreamAllowedHosts,
