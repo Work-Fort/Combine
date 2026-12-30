@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -106,4 +107,35 @@ func oneLine(s string, maxLen int) string {
 		return line[:maxLen-3] + "..."
 	}
 	return line
+}
+
+// setQuery sets a query parameter unless its value is empty.
+func setQuery(q url.Values, key, value string) {
+	if value != "" {
+		q.Set(key, value)
+	}
+}
+
+// setPageQuery sets page and limit if their flags were given.
+func setPageQuery(c *cobra.Command, q url.Values, page, limit int) error {
+	for _, f := range []struct {
+		name  string
+		value int
+	}{{"page", page}, {"limit", limit}} {
+		if !c.Flags().Changed(f.name) {
+			continue
+		}
+		if f.value < 1 {
+			return fmt.Errorf("--%s must be a positive integer", f.name)
+		}
+		q.Set(f.name, strconv.Itoa(f.value))
+	}
+	return nil
+}
+
+func withQuery(path string, q url.Values) string {
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
 }

@@ -54,6 +54,10 @@ combine repos publish org/repo feat/my-change --as feat/my-change
 combine repos publish org/repo feat/my-change --force-with-lease=<full-upstream-sha>
 combine repos update org/repo --allow-squash-merge=false --allow-merge-commit --allow-rebase-merge
 
+combine repos commits org/repo --ref my-branch --page 2       # commits of a branch, tag or SHA (repo:read)
+combine repos commit org/repo <sha> --path main.go           # a commit and its files; --path adds that file's changed lines, --full if it is large
+combine repos compare org/repo --head feat/x --base main     # commits and files between two refs; --mode two_dot for the direct difference
+
 combine repos forge get org/repo                             # live GitHub settings and branch rules (repo:read)
 combine repos forge desired org/repo                         # desired settings in force (repo:read)
 combine repos forge desired org/repo --set-file forge.yaml --note "why"  # new revision (repo:forge_admin)
@@ -89,6 +93,7 @@ combine issues comment org/repo 12 --body "Investigating now."
 combine issues update org/repo 12 --status closed --resolution fixed
 
 combine prs list org/repo --status open
+combine prs list --status all --query "text" --page 2        # without a repo: every repository you can read, open by default; --repo and --limit too
 combine prs create org/repo --title "Add feature" --source feat/x --target main --body-file - < pr.md
 combine prs diff org/repo 7
 combine prs files org/repo 7
@@ -104,6 +109,13 @@ combine settings set git_maintenance_schedule "@every 30m"  # applies without a 
 combine settings set upstream_token_files "Work-Fort=/run/secrets/gh-work-fort,/run/secrets/gh-default"  # GitHub org=token file list (paths on the server, inside COMBINE_UPSTREAM_TOKEN_DIR, default <data path>/secrets); replaces the whole list
 combine settings set ci_max_reruns 4                         # CI re-runs per head commit; default 2, 0 to 10
 combine settings changes                                    # who changed what
+
+combine setup-grants rules list                              # policy:admin; what services are granted for new teams, the revision and the available operations
+combine setup-grants rules enable --service service-flow --op combine:delegate:repo-create --base-revision 3  # 409: the rules changed, list them again; 503: Hive can't be read, nothing was saved
+combine setup-grants rules disable --service service-flow --op combine:delegate:repo-create  # stops new grants only
+combine setup-grants grants list --service service-flow --include-revoked  # --page-token for the next page
+combine setup-grants grants revoke --service service-flow --op combine:delegate:repo-create --team <team-id>  # final
+combine setup-grants grants bulk-revoke --service service-flow --op combine:delegate:repo-create --all-teams  # or --team <id>, repeatable; final
 
 combine bundles cleanup --dry-run                           # policy:admin; old web bundles that would go, and the space they free
 combine bundles cleanup                                     # remove them now instead of on web_bundle_cleanup_schedule
