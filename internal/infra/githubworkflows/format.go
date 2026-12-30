@@ -282,7 +282,7 @@ func (s *scan) resolveAll(ctx context.Context) error {
 		plan := s.plans[name]
 		for i := range plan.Jobs {
 			if c := plan.Jobs[i].Calls; c != nil {
-				s.resolveCall(c)
+				s.resolveCall(&plan.Jobs[i])
 			}
 			if err := s.resolveSteps(ctx, plan.Jobs[i].Steps); err != nil {
 				return err
@@ -306,7 +306,8 @@ func (s *scan) missing(r *domain.WorkflowReference, why string) {
 	s.addf(r.Location, domain.WorkflowSeverityError, domain.WorkflowMissingReference, "%s %s", short(r.Text), why)
 }
 
-func (s *scan) resolveCall(r *domain.WorkflowReference) {
+func (s *scan) resolveCall(j *domain.WorkflowJob) {
+	r := j.Calls
 	switch r.Kind {
 	case domain.WorkflowReferenceContainer:
 		s.addf(r.Location, domain.WorkflowSeverityError, domain.WorkflowMalformed, "a job can only call a workflow")
@@ -322,9 +323,12 @@ func (s *scan) resolveCall(r *domain.WorkflowReference) {
 			s.missing(r, "can't be used, because its file is broken")
 			return
 		}
-		if !slices.ContainsFunc(plan.Triggers, func(t domain.WorkflowTrigger) bool { return t.Event == domain.WorkflowEventCall }) {
+		i := slices.IndexFunc(plan.Triggers, func(t domain.WorkflowTrigger) bool { return t.Event == domain.WorkflowEventCall })
+		if i < 0 {
 			s.addf(r.Location, domain.WorkflowSeverityError, domain.WorkflowMalformed, "%s can't be called, because it has no workflow_call trigger", short(r.Text))
+			return
 		}
+		s.checkInputs(r, j.Arguments, plan.Triggers[i].Inputs, domain.WorkflowSeverityError)
 	}
 }
 
@@ -348,9 +352,18 @@ func (s *scan) resolveSteps(ctx context.Context, steps []domain.WorkflowStep) er
 			continue
 		}
 		r.Path = file
-		if s.actions[file] == nil {
+		a := s.actions[file]
+		if a == nil {
 			s.missing(r, "can't be used, because its file is broken")
+			continue
 		}
+		inputs := a.Inputs
+		if a.Kind == domain.WorkflowActionContainer {
+			// Every container action has these two.
+			inputs = append(slices.Clone(inputs), domain.WorkflowInput{Name: "args"}, domain.WorkflowInput{Name: "entrypoint"})
+		}
+		// GitHub runs an action also if its inputs are wrong.
+		s.checkInputs(r, steps[i].Arguments, inputs, domain.WorkflowSeverityWarning)
 	}
 	return nil
 }

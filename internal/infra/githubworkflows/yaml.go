@@ -77,6 +77,10 @@ type document struct {
 	*diagnostics
 	file  domain.WorkflowFile
 	lines []string
+	// limits are set by root. matrixValues and matrixSteps count what the matrices of
+	// the file use of them.
+	limits                    domain.WorkflowLimits
+	matrixValues, matrixSteps int
 	// places has the results of inside.
 	places map[scalarOffset]domain.WorkflowLocation
 }
@@ -107,6 +111,7 @@ var yamlErrorLine = regexp.MustCompile(`line (\d+)`)
 // root parses the file and checks its size with all aliases expanded. It returns nil,
 // with a diagnostic, if nothing in the file can be used.
 func (d *document) root(limits domain.WorkflowLimits) *yaml.Node {
+	d.limits = limits
 	start := domain.WorkflowLocation{Path: d.file.Path, Line: 1, Column: 1}
 	dec := yaml.NewDecoder(bytes.NewReader(d.file.Raw))
 	var doc, second yaml.Node
@@ -278,6 +283,7 @@ func (d *document) value(n *yaml.Node, in place) domain.WorkflowValue {
 	n = resolve(n)
 	v := domain.WorkflowValue{Location: d.at(n)}
 	if isNull(n) {
+		v.Type = domain.WorkflowValueNull
 		return v
 	}
 	if n.Kind != yaml.ScalarNode {
@@ -285,8 +291,25 @@ func (d *document) value(n *yaml.Node, in place) domain.WorkflowValue {
 		return v
 	}
 	v.Text = n.Value
-	v.Dynamic = d.checkTemplate(n, in)
+	if v.Dynamic = d.checkTemplate(n, in); !v.Dynamic {
+		v.Type = scalarType(n)
+	}
 	return v
+}
+
+// yamlNumber is a number in the core schema of YAML 1.2, which GitHub uses. The parser
+// also takes others, such as 1_000.
+var yamlNumber = regexp.MustCompile(`^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|0x[0-9a-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$`)
+
+func scalarType(n *yaml.Node) domain.WorkflowValueType {
+	const notPlain = yaml.SingleQuotedStyle | yaml.DoubleQuotedStyle | yaml.LiteralStyle | yaml.FoldedStyle
+	switch {
+	case n.Tag == "!!bool":
+		return domain.WorkflowValueBoolean
+	case n.Tag != "!!str" && n.Style&notPlain == 0 && yamlNumber.MatchString(n.Value):
+		return domain.WorkflowValueNumber
+	}
+	return domain.WorkflowValueText
 }
 
 // text returns a scalar in a place without expressions.

@@ -23,12 +23,35 @@ func (*Format) Match(plan *domain.WorkflowPlan, event domain.WorkflowEvent) doma
 	for i := range plan.Triggers {
 		t := &plan.Triggers[i]
 		if matches(diags, t, event) {
-			out.Matched, out.Trigger = true, t
+			if out.SkipReason = skipReason(event); out.SkipReason == "" {
+				out.Matched, out.Trigger = true, t
+			}
 			break
 		}
 	}
 	out.Diagnostics = diags.sorted()
 	return out
+}
+
+// skipInstructions in a commit message keep a push or pull request from starting
+// workflows:
+// https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs
+var skipInstructions = []string{"[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]"}
+
+// skipReason says which instruction applies to an event, or returns "".
+func skipReason(e domain.WorkflowEvent) string {
+	switch e.Kind {
+	case domain.WorkflowEventPush, domain.WorkflowEventTag, domain.WorkflowEventPullRequest: // GitHub pushes tags too.
+	default:
+		return ""
+	}
+	message := strings.ToLower(e.CommitMessage)
+	for _, s := range skipInstructions {
+		if strings.Contains(message, s) {
+			return "the commit message has " + s
+		}
+	}
+	return ""
 }
 
 func matches(d *diagnostics, t *domain.WorkflowTrigger, e domain.WorkflowEvent) bool {

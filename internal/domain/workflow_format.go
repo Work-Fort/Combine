@@ -89,6 +89,8 @@ type WorkflowLimits struct {
 	// one file once all references inside it are expanded.
 	MaxExpandedNodes int
 	MaxExpandedBytes int64
+	// MaxMatrixJobs is the most jobs that one matrix may make.
+	MaxMatrixJobs int
 	// MaxDiagnostics is the most diagnostics of a commit. The last one says so if
 	// there would be more.
 	MaxDiagnostics int
@@ -105,6 +107,7 @@ func DefaultWorkflowLimits() WorkflowLimits {
 		MaxDepth:         64,
 		MaxExpandedNodes: 50_000,
 		MaxExpandedBytes: 4 << 20,
+		MaxMatrixJobs:    256,
 		MaxDiagnostics:   1_000,
 	}
 }
@@ -122,6 +125,7 @@ func (l WorkflowLimits) OrDefaults() WorkflowLimits {
 		MaxDepth:         positiveOr(l.MaxDepth, d.MaxDepth),
 		MaxExpandedNodes: positiveOr(l.MaxExpandedNodes, d.MaxExpandedNodes),
 		MaxExpandedBytes: positiveOr(l.MaxExpandedBytes, d.MaxExpandedBytes),
+		MaxMatrixJobs:    positiveOr(l.MaxMatrixJobs, d.MaxMatrixJobs),
 		MaxDiagnostics:   positiveOr(l.MaxDiagnostics, d.MaxDiagnostics),
 	}
 }
@@ -266,7 +270,8 @@ const (
 	// WorkflowSeverityError means that the file is wrong, or asks for something that
 	// Combine doesn't support, so that it must not run as it is.
 	WorkflowSeverityError WorkflowSeverity = "error"
-	// WorkflowSeverityWarning means that it needs something that isn't in the commit.
+	// WorkflowSeverityWarning means that it needs something that isn't in the commit, or
+	// that it runs, but probably not as intended.
 	WorkflowSeverityWarning WorkflowSeverity = "warning"
 	// WorkflowSeverityInfo is for files that have no effect.
 	WorkflowSeverityInfo WorkflowSeverity = "info"
@@ -291,6 +296,9 @@ const (
 	WorkflowUnresolvedExpression  WorkflowDiagnosticCode = "unresolved_expression"
 	WorkflowUnresolvedReference   WorkflowDiagnosticCode = "unresolved_external_reference"
 	WorkflowMissingReference      WorkflowDiagnosticCode = "missing_local_reference"
+	WorkflowMissingInput          WorkflowDiagnosticCode = "missing_input"
+	WorkflowUnknownInput          WorkflowDiagnosticCode = "unknown_input"
+	WorkflowWrongInputType        WorkflowDiagnosticCode = "wrong_input_type"
 	WorkflowUnknownNeed           WorkflowDiagnosticCode = "unknown_need"
 	WorkflowNeedsCycle            WorkflowDiagnosticCode = "needs_cycle"
 	WorkflowCallCycle             WorkflowDiagnosticCode = "call_cycle"
@@ -348,9 +356,22 @@ func (p *WorkflowPlan) Job(id string) *WorkflowJob {
 	return nil
 }
 
+// WorkflowValueType is the type that a value has in the file.
+type WorkflowValueType string
+
+// The types of values.
+const (
+	WorkflowValueText    WorkflowValueType = "text"
+	WorkflowValueNumber  WorkflowValueType = "number"
+	WorkflowValueBoolean WorkflowValueType = "boolean"
+	WorkflowValueNull    WorkflowValueType = "null"
+)
+
 // WorkflowValue is a text of the file. Nothing in it was evaluated.
 type WorkflowValue struct {
 	Text string
+	// Type is empty if the format doesn't say, or if the value is Dynamic.
+	Type WorkflowValueType
 	// Dynamic says that Text has expressions, which only a run can evaluate.
 	Dynamic  bool
 	Location WorkflowLocation
@@ -480,15 +501,27 @@ type WorkflowRunner struct {
 	Location WorkflowLocation
 }
 
-// WorkflowMatrix declares the variants of a job. It isn't expanded.
+// WorkflowMatrix declares the variants of a job.
 type WorkflowMatrix struct {
 	// Dynamic is the expression that makes the whole matrix during a run, if any.
 	Dynamic          WorkflowValue
 	Axes             []WorkflowField
 	Include, Exclude []WorkflowData
-	FailFast         WorkflowValue
-	MaxParallel      WorkflowValue
-	Location         WorkflowLocation
+	// Expanded says that Jobs has all jobs that the matrix makes. Otherwise Jobs is
+	// empty, and a diagnostic says why: only a run knows them, there are too many, or
+	// the matrix is wrong.
+	Expanded    bool
+	Jobs        []WorkflowMatrixJob
+	FailFast    WorkflowValue
+	MaxParallel WorkflowValue
+	Location    WorkflowLocation
+}
+
+// WorkflowMatrixJob is one of the jobs that a matrix makes. Its place in
+// WorkflowMatrix.Jobs is its index in a run.
+type WorkflowMatrixJob struct {
+	// Values are as in the file. Some may be Dynamic.
+	Values []WorkflowField
 }
 
 // WorkflowDataKind says which part of a WorkflowData is set.
@@ -621,6 +654,9 @@ type WorkflowEvent struct {
 	ChangedPaths []string
 	// Schedule is the cron expression that is due. Empty stands for any.
 	Schedule string
+	// CommitMessage is the whole message of the commit that was pushed, or of the last
+	// commit of the pull request. A format may let it ask for no runs.
+	CommitMessage string
 }
 
 // WorkflowMatch is the answer of WorkflowFormat.Match.
@@ -628,6 +664,9 @@ type WorkflowMatch struct {
 	Matched bool
 	// Trigger is the first trigger that matched, or nil.
 	Trigger *WorkflowTrigger
+	// SkipReason says why the event doesn't start the plan although a trigger fits. It
+	// is empty if none does, or if Matched is true.
+	SkipReason string
 	// Diagnostics say what could not be decided.
 	Diagnostics []WorkflowDiagnostic
 }

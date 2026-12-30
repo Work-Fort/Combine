@@ -208,7 +208,7 @@ func TestDiagnostics(t *testing.T) {
 		"Windows in an include":    {job("strategy: {matrix: {include: [{on: {os: Windows-2025}}]}}", "runs-on: ${{ matrix.on['os'] }}"), []string{"7:14 unsupported_runner"}},
 		"part of a runner":         {job("strategy: {matrix: {os: [macos, ubuntu]}}", "runs-on: ${{ matrix.os }}-latest"), []string{"7:14 unsupported_runner"}},
 		"runner of an expression":  {job("runs-on: ${{ inputs.os || 'macos-14' }}"), []string{"6:14 unresolved_expression"}},
-		"runner of a dynamic axis": {job("strategy: {matrix: {os: '${{ fromJSON(inputs.x) }}'}}", "runs-on: ${{ matrix.os }}"), []string{"7:14 unresolved_expression"}},
+		"runner of a dynamic axis": {job("strategy: {matrix: {os: '${{ fromJSON(inputs.x) }}'}}", "runs-on: ${{ matrix.os }}"), []string{"6:29 unresolved_expression", "7:14 unresolved_expression"}},
 		"own runner":               {job("runs-on: {group: big, labels: gpu}"), []string{"6:22 unsupported_runner", "6:35 unsupported_runner"}},
 		"OIDC of a job":            {job("runs-on: linux", "permissions: {id-token: write}"), []string{"7:19 unsupported_identity_token"}},
 		"OIDC in write-all":        {"permissions: write-all\n" + job("runs-on: linux"), []string{"1:14 unsupported_identity_token"}},

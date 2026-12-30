@@ -226,10 +226,12 @@ func (t *WorkflowTree) find(o *objectReader, name string) (rawEntry, error) {
 	return at, nil
 }
 
-// validTreePath reports whether name is a plain relative path.
+// validTreePath reports whether name is a plain relative path. Only a slash separates
+// directories in a tree. A backslash is a normal character of a name, and safe, because
+// names are only compared with entries and never used as paths on the host.
 func validTreePath(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.HasPrefix(name, "../") && !strings.HasPrefix(name, "/") &&
-		path.Clean(name) == name && !strings.ContainsAny(name, "\x00\\")
+		path.Clean(name) == name && !strings.Contains(name, "\x00")
 }
 
 // rawEntry is an entry as it is stored in a tree.

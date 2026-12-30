@@ -556,8 +556,9 @@ func expand(s string, m *domain.WorkflowMatrix) ([]string, bool) {
 // matrixTexts returns the values of a property of a matrix, such as "os".
 func matrixTexts(m *domain.WorkflowMatrix, path []string) ([]string, bool) {
 	complete := m.Dynamic.Text == ""
-	const most = 1000 // values to look at
+	const most = 10_000 // values to look at
 	var out []string
+	seen := map[string]bool{}
 	looked := 0
 	var collect func(v domain.WorkflowData, path []string)
 	collect = func(v domain.WorkflowData, path []string) {
@@ -583,9 +584,16 @@ func matrixTexts(m *domain.WorkflowMatrix, path []string) ([]string, bool) {
 			}
 		case v.Kind != domain.WorkflowDataScalar || v.Scalar.Dynamic:
 			complete = false
-		case !slices.Contains(out, v.Scalar.Text):
+		case !seen[v.Scalar.Text]:
+			seen[v.Scalar.Text] = true
 			out = append(out, v.Scalar.Text)
 		}
+	}
+	if m.Expanded {
+		for _, j := range m.Jobs {
+			collect(domain.WorkflowData{Kind: domain.WorkflowDataObject, Fields: j.Values}, path)
+		}
+		return out, complete && len(out) > 0
 	}
 	for _, a := range m.Axes {
 		if !strings.EqualFold(a.Name, path[0]) {
@@ -606,6 +614,7 @@ func matrixTexts(m *domain.WorkflowMatrix, path []string) ([]string, bool) {
 
 func (d *document) strategy(f field) *domain.WorkflowMatrix {
 	m := &domain.WorkflowMatrix{Location: d.at(f.key)}
+	var matrix *field
 	for _, o := range d.fields(f.val, "strategy") {
 		switch o.name {
 		case "fail-fast":
@@ -613,6 +622,7 @@ func (d *document) strategy(f field) *domain.WorkflowMatrix {
 		case "max-parallel":
 			m.MaxParallel = d.value(o.val, inMatrix)
 		case "matrix":
+			matrix = &o
 			if isScalar(o.val) && !isNull(o.val) {
 				m.Dynamic = d.value(o.val, inMatrix)
 				if !m.Dynamic.Dynamic {
@@ -652,6 +662,9 @@ func (d *document) strategy(f field) *domain.WorkflowMatrix {
 		default:
 			d.unknown(o, "strategy")
 		}
+	}
+	if matrix != nil {
+		d.expandMatrix(*matrix, m)
 	}
 	return m
 }
