@@ -43,6 +43,8 @@ type repoState struct {
 	info     domain.ForgeRepoInfo
 	settings domain.ForgeRepoSettings
 	rules    []domain.ForgeBranchRule
+	// apply is set once the repository is used through the apply port.
+	apply *applyState
 	// protection has the checks that branches require besides the rules, by branch.
 	protection map[string][]string
 	// protectionErr, when set, is returned by BranchProtectionChecks.
@@ -403,7 +405,7 @@ func (f *Forge) ApplyBranchRules(ctx context.Context, ref domain.ForgeRepoRef, r
 			}
 		}
 	}
-	st.rules = clone(rules)
+	st.rules, st.apply = clone(rules), nil
 	return nil
 }
 
