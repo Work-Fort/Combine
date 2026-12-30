@@ -97,7 +97,7 @@ func (d *document) trigger(f field) []domain.WorkflowTrigger {
 		options = d.fields(f.val, what)
 	}
 	switch f.name {
-	case "push":
+	case string(domain.WorkflowEventPush): // GitHub has the same name for it.
 		t.Event = domain.WorkflowEventPush
 		for _, o := range options {
 			if !d.filter(o, &t, true) {
