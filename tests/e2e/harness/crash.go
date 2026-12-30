@@ -41,7 +41,7 @@ func (d *Daemon) HoldImportReceipts(t *testing.T) (release func()) {
 		}
 		tx, err := db.BeginTx(t.Context(), nil)
 		if err == nil {
-			_, err = tx.Exec("LOCK TABLE revision_imports IN SHARE MODE")
+			_, err = tx.ExecContext(t.Context(), "LOCK TABLE revision_imports IN SHARE MODE")
 		}
 		if err != nil {
 			t.Fatalf("lock revision_imports: %v", err)

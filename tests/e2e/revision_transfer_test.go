@@ -862,8 +862,12 @@ func TestRevisionTransferRejectsBadBundles(t *testing.T) {
 		name, head, code string
 		status           int
 	}{
-		{"merge", merge, "NON_LINEAR_HISTORY", 422}, {"empty", f.base, "EMPTY_RANGE", 422}, {"modules", modules, "UNSAFE_CONTENT", 422},
-		{"submodule", submodule, "UNSAFE_CONTENT", 422}, {"lfs", lfs, "UNSAFE_CONTENT", 422}, {"long", long, "LIMIT_EXCEEDED", 413},
+		{"merge", merge, "NON_LINEAR_HISTORY", 422},
+		{"empty", f.base, "EMPTY_RANGE", 422},
+		{"modules", modules, "UNSAFE_CONTENT", 422},
+		{"submodule", submodule, "UNSAFE_CONTENT", 422},
+		{"lfs", lfs, "UNSAFE_CONTENT", 422},
+		{"long", long, "LIMIT_EXCEEDED", 413},
 	} {
 		f.expect("offer of "+c.name, f.as(f.source, "offerer", "POST", "/api/v1/repos/app/revision-offers", f.offerRequest(c.name, map[string]any{"head_sha": c.head})), c.status, c.code)
 	}
@@ -883,11 +887,12 @@ func TestRevisionTransferQuarantineAndPromotion(t *testing.T) {
 		t.Fatal(out)
 	}
 	upstreamURL, upstreamCA, upstreamCalls := startE2EUpstreamServer(t, upstream, "")
-	f := newForts(t, "COMBINE_UPSTREAM_ALLOWED_HOSTS=127.0.0.1", "COMBINE_UPSTREAM_ALLOW_PRIVATE=true", "COMBINE_UPSTREAM_CA_CERT="+upstreamCA)
+	// The mirror syncs by itself, but not by the clock while this test counts the calls.
+	f := newForts(t, "COMBINE_JOBS_UPSTREAM_SYNC=@every 1000h", "COMBINE_UPSTREAM_ALLOWED_HOSTS=127.0.0.1", "COMBINE_UPSTREAM_ALLOW_PRIVATE=true", "COMBINE_UPSTREAM_CA_CERT="+upstreamCA)
 	f.git("push", "-q", upstream, "main")
 	root := f.target.APIClient(t, "root")
 	if a := f.as(f.target, "root", "PATCH", "/api/v1/repos/app/upstream", map[string]any{
-		"upstream_url": upstreamURL, "sync_mode": "manual", "public_branches": []string{"main", "release/*"},
+		"upstream_url": upstreamURL, "sync_mode": "auto", "allow_trunk_push": true, "public_branches": []string{"main", "release/*"},
 	}); a.status != http.StatusOK {
 		t.Fatalf("set upstream = %d %s", a.status, a.raw)
 	}
@@ -1134,7 +1139,7 @@ func TestRevisionTransferCrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := net.Dial("tcp", f.target.HTTPAddr)
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", f.target.HTTPAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
