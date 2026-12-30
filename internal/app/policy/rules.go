@@ -83,6 +83,14 @@ func (r rules) MayDelegate(c domain.Caller, capability, teamID string) bool {
 		r.Policy.MayDelegate(CallerOf(c), capability, teamID)
 }
 
+func (r rules) MayDelegateSomewhere(c domain.Caller, capability string) bool {
+	return r.Policy.MayDelegateSomewhere(CallerOf(c), capability)
+}
+
+func (r rules) CanDelegate(c domain.Caller, capability string) bool {
+	return r.Policy != nil && actsForOthers(CallerOf(c), capability)
+}
+
 func (r rules) HasAgent(id string) bool              { return r.Policy.HasAgent(id) }
 func (r rules) Kinds(id string) (person, agent bool) { return r.Teams.Kinds(id) }
 func (r rules) HasTeam(teamID string) bool           { return r.Teams.HasTeam(teamID) }

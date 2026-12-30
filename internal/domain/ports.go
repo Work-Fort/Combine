@@ -238,6 +238,7 @@ type Store interface {
 	ForcePublishStore
 	SuperAdminAuditStore
 	DelegationAuditStore
+	SetupGrantStore
 	ProvisioningStore
 	ImportStore
 	ForgeGrantStore

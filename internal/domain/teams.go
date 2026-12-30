@@ -53,6 +53,11 @@ type Team struct {
 	Members     []TeamMember `json:"members"`
 	// Projects is nil only in a copy stored before Combine kept projects.
 	Projects []TeamProject `json:"projects"`
+	// CreatedSeq is the number of the team in the order in which Hive created them,
+	// from 1, and CreationHistoryDigest the digest of Hive's history up to it. They
+	// are empty if Hive didn't send them. Only a TeamSnapshot proves anything.
+	CreatedSeq            uint64 `json:"created_seq,omitempty"`
+	CreationHistoryDigest string `json:"creation_history_digest,omitempty"`
 }
 
 // TeamDirectory is the local copy of Hive's teams and the state of its sync.

@@ -16,6 +16,8 @@ func asked(r domain.Rules, c domain.Caller) map[string]bool {
 		"MaySetProject": r.MaySetProject(c, "app", "prj_1"),
 		"MayCreateIn":   r.MayCreateIn(c, "app", "t1", ""),
 		"MayDelegate":   r.MayDelegate(c, domain.CapDelegateRepoCreate, "t1"),
+
+		"MayDelegateSomewhere": r.MayDelegateSomewhere(c, domain.CapDelegateRepoCreate),
 	}
 }
 

@@ -26,6 +26,9 @@ type Config struct {
 	// Leads asks Hive who the Leads of projects are. Only they can be acted for among
 	// agents. It is nil without a Hive: then no agent can.
 	Leads domain.ProjectLeadDirectory
+	// History asks Hive in which order it created its teams. Without it no setup grant
+	// is issued, but those that were issued count.
+	History domain.TeamHistory
 }
 
 // Gate decides about calls on behalf of others. A nil *Gate refuses all.
@@ -177,13 +180,18 @@ func (g *Gate) authorize(ctx context.Context, caller domain.Caller, req Request,
 	rules := g.cfg.Policies.Latest(ctx)
 	// Before anything about the team or the actor, so that a caller without the
 	// right learns nothing. It isn't recorded either: anyone could fill the trail.
-	if !mayDelegate(rules, caller, req) {
-		err := denied("the service has no " + req.Operation.Permission + " for this team")
+	// For setup operations, something for another team is enough to go on: only then
+	// may the call cost a request to Hive.
+	setup, err := g.setupPath(ctx, rules, caller, req.Operation.Permission)
+	if err == nil && setup == nil && !mayDelegate(rules, caller, req) {
+		err = denied("the service has no " + req.Operation.Permission + " for this team")
+	}
+	if err != nil {
 		g.log(ctx, caller, req, err)
 		return nil, err
 	}
 
-	grant, refused := g.authorizeActor(ctx, rules, caller, req, again)
+	grant, refused := g.authorizeActor(ctx, rules, caller, req, again, setup)
 	if again && refused == nil {
 		return grant, nil
 	}
@@ -236,7 +244,9 @@ func mayDelegate(rules domain.Rules, caller domain.Caller, req Request) bool {
 }
 
 // authorizeActor makes the checks after the one of the caller.
-func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller domain.Caller, req Request, again bool) (*Grant, *Error) {
+// setup is nil unless the operation is one of setup grants. Then the permission of the
+// caller for this very team is only checked at the end.
+func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller domain.Caller, req Request, again bool, setup *setupPath) (*Grant, *Error) {
 	who := req.Claim.Actor
 	switch {
 	case who.Kind == domain.PrincipalAgent && req.Claim.Issuer != AgentIssuer:
@@ -245,7 +255,7 @@ func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller do
 		return nil, denied("the issuer is not the one of this server's people")
 	}
 
-	if req.Operation.TakesAway || req.Operation.OwnOutcome && who.Kind == domain.PrincipalAgent {
+	if (setup == nil || mayDelegate(rules, caller, req)) && (req.Operation.TakesAway || req.Operation.OwnOutcome && who.Kind == domain.PrincipalAgent) {
 		return &Grant{Request: req, Rules: rules}, nil
 	}
 	if who.Kind == domain.PrincipalAgent {
@@ -255,25 +265,41 @@ func (g *Gate) authorizeActor(ctx context.Context, rules domain.Rules, caller do
 		}
 	}
 
-	known := func(t domain.Rules) bool {
-		return t.HasTeam(req.Claim.TeamID) && (req.ProjectID == "" || t.HasProject(req.ProjectID))
-	}
-	if !known(rules) {
+	var snap *domain.TeamSnapshot
+	if !known(rules, req) {
 		var err error
-		if rules, err = g.refresh(ctx); err != nil {
+		if rules, snap, err = g.reread(ctx, setup); err != nil {
 			log.FromContext(ctx).Warn("cannot refresh the teams from Hive", "err", err)
+			snap = nil
 		}
-		if !mayDelegate(rules, caller, req) {
+		if setup == nil && !mayDelegate(rules, caller, req) {
 			return nil, denied("the service lost " + req.Operation.Permission)
 		}
-		if !known(rules) {
-			return nil, unavailable("Combine doesn't know this team or project yet. Try again.", "team or project missing in the directory")
+		if !known(rules, req) {
+			return nil, missingTeam()
 		}
 	}
+	grant, refused := g.checkActor(ctx, rules, req)
+	if refused != nil || mayDelegate(rules, caller, req) {
+		return grant, refused
+	}
+	if setup == nil {
+		return nil, denied("the service lost " + req.Operation.Permission)
+	}
+	return g.setupGrant(ctx, caller, grant, setup, snap)
+}
+
+// known reports whether Combine has the team of a call, and its project if there is one.
+func known(rules domain.Rules, req Request) bool {
+	return rules.HasTeam(req.Claim.TeamID) && (req.ProjectID == "" || rules.HasProject(req.ProjectID))
+}
+
+// checkActor requires that the project belongs to the team and that the actor may do it
+// themselves. It says nothing about the service.
+func (g *Gate) checkActor(ctx context.Context, rules domain.Rules, req Request) (*Grant, *Error) {
 	if req.ProjectID != "" && rules.Owner(req.ProjectID).TeamID != req.Claim.TeamID {
 		return nil, denied("the project belongs to another team")
 	}
-
 	actor, refused := g.actor(ctx, rules, req)
 	if refused != nil {
 		return nil, refused

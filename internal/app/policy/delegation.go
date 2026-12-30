@@ -58,11 +58,28 @@ func (g Grant) checkDelegation(caps, principals []string, path string, issues *i
 // others, for the team with this ID. c must be a service: people act for
 // themselves. Only its ID counts, because it may have picked its username.
 func (p *Policy) MayDelegate(c Caller, capability, teamID string) bool {
-	if p == nil || !isDelegation(capability) || teamID == "" || c.Subject == "" ||
-		c.Human || c.Principal.Kind == domain.PrincipalUser {
+	if p == nil || teamID == "" || !actsForOthers(c, capability) {
 		return false
 	}
 	return p.allows(Caller{Subject: c.Subject, Scopes: c.Scopes, Principal: c.Principal, exact: true}, capability, target{team: teamID})
+}
+
+// actsForOthers reports whether c is a service whose key covers capability. It gives
+// no permission.
+func actsForOthers(c Caller, capability string) bool {
+	return isDelegation(capability) && c.Subject != "" && !c.Human && c.Principal.Kind != domain.PrincipalUser &&
+		ScopeAllows(c.Scopes, capability)
+}
+
+// MayDelegateSomewhere reports whether MayDelegate is true for any team.
+func (p *Policy) MayDelegateSomewhere(c Caller, capability string) bool {
+	if p == nil || !actsForOthers(c, capability) {
+		return false
+	}
+	// Each of these grants names one team.
+	return slices.ContainsFunc(p.Combine, func(r Rule) bool {
+		return slices.ContainsFunc(r.Grants, func(g Grant) bool { return p.MayDelegate(c, capability, g.Scope[scopeTeam]) })
+	})
 }
 
 // MayCreateIn is MayCreateFor for a team whose project may not exist yet: then
