@@ -38,18 +38,45 @@ func (*Format) Match(plan *domain.WorkflowPlan, event domain.WorkflowEvent) doma
 // https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs
 var skipInstructions = []string{"[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]"}
 
-// skipReason says which instruction applies to an event, or returns "".
+// skipTrailer is the other way to ask for no runs. It ends the message, after two empty
+// lines.
+var skipTrailer = regexp.MustCompile(`(?i)\n\n\nskip-checks: ?true\s*\z`)
+
+// skipReason says which instruction applies to an event, or returns "". Any commit of a
+// push can have it, but only the head commit of a pull request.
 func skipReason(e domain.WorkflowEvent) string {
+	messages := []string{e.CommitMessage}
 	switch e.Kind {
-	case domain.WorkflowEventPush, domain.WorkflowEventTag, domain.WorkflowEventPullRequest: // GitHub pushes tags too.
+	case domain.WorkflowEventPush, domain.WorkflowEventTag: // GitHub pushes tags too.
+		messages = append(messages, e.PushCommitMessages...)
+	case domain.WorkflowEventPullRequest:
 	default:
 		return ""
 	}
-	message := strings.ToLower(e.CommitMessage)
-	for _, s := range skipInstructions {
-		if strings.Contains(message, s) {
-			return "the commit message has " + s
+	for i, message := range messages {
+		found := skipInstruction(message)
+		switch {
+		case found == "":
+		case i == 0:
+			return "the commit message has " + found
+		default:
+			return "the message of a commit in the push has " + found
 		}
+	}
+	return ""
+}
+
+// skipInstruction returns the instruction that a commit message has, or "".
+func skipInstruction(message string) string {
+	message = strings.ReplaceAll(message, "\r\n", "\n")
+	lower := strings.ToLower(message)
+	for _, s := range skipInstructions {
+		if strings.Contains(lower, s) {
+			return s
+		}
+	}
+	if skipTrailer.MatchString(message) {
+		return "skip-checks: true"
 	}
 	return ""
 }

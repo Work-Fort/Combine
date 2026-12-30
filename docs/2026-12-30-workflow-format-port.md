@@ -52,10 +52,26 @@ has an `unresolved_expression`.
 
 ## Skipped commits
 
-For pushes, of tags too, and for pull requests, GitHub's format looks for `[skip ci]`,
-`[ci skip]`, `[no ci]`, `[skip actions]` and `[actions skip]` in
-`WorkflowEvent.CommitMessage`, in any case. Manual starts and schedules are never
-skipped. The `skip-checks: true` trailer, which GitHub also has, isn't read yet.
+GitHub's format looks for `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` and
+`[actions skip]` anywhere in a commit message, in any case. It also reads the trailer
+`skip-checks: true`, or `skip-checks:true`, in any case. The trailer must be the end of the
+message, apart from white space, and come after two empty lines. Line ends may be `\n` or
+`\r\n`.
+
+Which messages count depends on the event:
+
+| Event | Messages |
+|---|---|
+| Push, of a tag too | `CommitMessage`, the head commit, and all of `PushCommitMessages`. One commit that asks is enough to skip the whole push |
+| Pull request | Only `CommitMessage`, the head commit. `PushCommitMessages` is ignored |
+| Manual start, schedule | None. They are never skipped |
+
+`PushCommitMessages` is optional. Without it, an earlier commit of a push that asks for
+no runs isn't noticed.
+
+**A skipped check hasn't passed.** `SkipReason` says that nothing ran. A required check
+that was skipped, or that can't be resolved, never counts as passed, so it holds up a
+merge until it runs and passes. `domain.EvaluateRequiredChecks` has this rule.
 
 ## Inputs
 
