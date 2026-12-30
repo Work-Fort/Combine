@@ -115,6 +115,19 @@ func TestWorkflowTreeReaderEnforcesLimits(t *testing.T) {
 	}
 }
 
+func TestWorkflowLimitsOrDefaults(t *testing.T) {
+	d := domain.DefaultWorkflowLimits()
+	if d.MaxMatrixJobs != 256 {
+		t.Errorf("MaxMatrixJobs is %d", d.MaxMatrixJobs)
+	}
+	if got := (domain.WorkflowLimits{MaxMatrixJobs: -1}).OrDefaults(); got != d {
+		t.Errorf("got %+v, want the defaults", got)
+	}
+	if got := (domain.WorkflowLimits{MaxMatrixJobs: 3}).OrDefaults().MaxMatrixJobs; got != 3 {
+		t.Errorf("MaxMatrixJobs is %d, want 3", got)
+	}
+}
+
 func TestGitFileMode(t *testing.T) {
 	if s := domain.GitModeDirectory.String(); s != "040000" {
 		t.Error(s)

@@ -193,7 +193,7 @@ func TestWorkflowTreeInvalidPaths(t *testing.T) {
 	tree := openTree(t, dir, commitFiles(t, dir, treeFiles...))
 	for _, name := range []string{
 		"", "/", "/README.md", "a/", "a//one", ".", "./README.md", "a/.", "a/./one", "..", "../repo.git/HEAD", "a/..", "a/../README.md",
-		"README.md\x00", "a\\one", "HEAD:README.md", "README.md\ninfo HEAD", strings.Repeat("x/", 200_000) + "x",
+		"README.md\x00", "\x00", "a\\one", "..\\README.md", "a\\..\\README.md", "HEAD:README.md", "README.md\ninfo HEAD", strings.Repeat("x/", 200_000) + "x",
 	} {
 		if e, err := tree.Entry(t.Context(), name); !errors.Is(err, domain.ErrFileNotFound) {
 			t.Errorf("Entry(%.40q) = %v, %v, want ErrFileNotFound", name, e, err)
@@ -369,6 +369,49 @@ func TestWorkflowTreeCancelled(t *testing.T) {
 		if err := call(); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v, want context.Canceled", name, err)
 		}
+	}
+}
+
+// A backslash is a normal character in a Git tree.
+func TestWorkflowTreeBackslash(t *testing.T) {
+	const (
+		odd    = `.github/workflows/a\b.yml`
+		parent = `.github/workflows/..\..\up.yml`
+		plain  = ".github/workflows/z.yml"
+		nested = `dir\sub/x\y`
+		text   = "on: push\njobs: {a: {runs-on: ubuntu-latest, steps: [run: x]}}\n"
+	)
+	dir := newBareRepo(t)
+	tree := openTree(t, dir, commitFiles(t, dir, treeFile(odd, text), treeFile(parent, text), treeFile(plain, text), treeFile(nested, "n")))
+	for name, want := range map[string]string{odd: text, parent: text, nested: "n"} {
+		if e, err := tree.Entry(t.Context(), name); err != nil || e.Path != name || e.Size != int64(len(want)) {
+			t.Errorf("Entry(%q) = %v, %v", name, e, err)
+		}
+		if got, err := tree.ReadBlob(t.Context(), name, 1000); err != nil || string(got) != want {
+			t.Errorf("ReadBlob(%q) = %q, %v", name, got, err)
+		}
+	}
+	want := []domain.WorkflowTreeEntry{{Path: nested, Mode: domain.GitModeFile, Size: 1}}
+	if got, err := tree.List(t.Context(), `dir\sub`, 10); err != nil || !slices.Equal(got, want) {
+		t.Errorf("List = %v, %v, want %v", got, err, want)
+	}
+	// It doesn't separate directories.
+	for _, name := range []string{"dir/sub/x/y", `.github\workflows\z.yml`, `.github/workflows\z.yml`} {
+		if e, err := tree.Entry(t.Context(), name); !errors.Is(err, domain.ErrFileNotFound) {
+			t.Errorf("Entry(%q) = %v, %v, want ErrFileNotFound", name, e, err)
+		}
+	}
+
+	set, err := githubworkflows.New().Read(t.Context(), tree, domain.WorkflowLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plans []string
+	for _, p := range set.Plans {
+		plans = append(plans, p.Path)
+	}
+	if !slices.Equal(plans, []string{parent, odd, plain}) || len(set.Diagnostics) > 0 {
+		t.Errorf("plans %q, diagnostics %v", plans, set.Diagnostics)
 	}
 }
 
