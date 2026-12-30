@@ -265,7 +265,8 @@ A service with `bundle:upload-for-owner` may set `owner` when it begins a web bu
 
 The routes under `/api/v1/provisioning/` and `/api/v1/workflow-actions/` take a context that names a person, the issuer of their sign-in and a Hive team. Combine checks the service's right and the person's own rights on every call, repeats included.
 
-- Grant the right per service, operation and team. Nothing else gives it: not `*`, admin status, a pattern, group, team, bundle or `bundle:act-for-user`. A new team needs its own grants.
+- Grant the right per service, operation and team. Nothing else gives it: not `*`, admin status, a pattern, group, team, bundle or `bundle:act-for-user`. A new team needs its own grants, by hand or by an opt-in.
+- To opt in, a `policy:admin` (not `policy:onboard`) enables operations for one service with `POST /api/v1/policy/setup-grants/rules/enable`. Combine then issues the grant for teams that Hive creates later; `workflow-*` operations are excluded. `/rules/disable` stops new grants only: issued ones work until `/grants/revoke` or `/grants/bulk-revoke`, which is final. `GET /rules` and `GET /grants` show both.
 
 ```jsonc
 {"principals": ["flow"], "grants": [

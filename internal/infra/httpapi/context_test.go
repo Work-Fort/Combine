@@ -45,6 +45,7 @@ func TestContextHandlerPassesServices(t *testing.T) {
 		serviceInContext("app access", &appaccess.Access{}, appaccess.WithContext, appaccess.FromContext),
 		serviceInContext("health", health.NewRegistry(), health.WithContext, health.FromContext),
 		serviceInContext("delegation", &delegation.Gate{}, delegation.WithContext, delegation.FromContext),
+		serviceInContext("setup grants", &delegation.SetupGrants{}, delegation.WithSetupGrants, delegation.SetupGrantsFromContext),
 		serviceInContext("grants", &grants.Service{}, grants.WithContext, grants.FromContext),
 		serviceInContext("provisioning", &provisioning.Service{}, provisioning.WithContext, provisioning.FromContext),
 		serviceInContext("workflow", &workflow.Service{}, workflow.WithContext, workflow.FromContext),

@@ -55,6 +55,19 @@ type SetupGrants struct{ cfg SetupGrantsConfig }
 // NewSetupGrants returns a SetupGrants.
 func NewSetupGrants(cfg SetupGrantsConfig) *SetupGrants { return &SetupGrants{cfg: cfg} }
 
+type setupGrantsKey struct{}
+
+// WithSetupGrants returns a copy of ctx with s attached.
+func WithSetupGrants(ctx context.Context, s *SetupGrants) context.Context {
+	return context.WithValue(ctx, setupGrantsKey{}, s)
+}
+
+// SetupGrantsFromContext returns the SetupGrants in ctx, or nil, which refuses everybody.
+func SetupGrantsFromContext(ctx context.Context) *SetupGrants {
+	s, _ := ctx.Value(setupGrantsKey{}).(*SetupGrants)
+	return s
+}
+
 func (s *SetupGrants) authorize(ctx context.Context, admin domain.Caller) error {
 	if s == nil || s.cfg.Policies == nil || admin.Subject == "" || !s.cfg.Policies.Latest(ctx).Allows(admin, capPolicyAdmin, "", "") {
 		return ErrNotPolicyAdmin
