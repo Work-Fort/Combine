@@ -176,7 +176,9 @@ func TestApply(t *testing.T) {
 		signedIn := person
 		signedIn.Human = true
 		// Creating a repository needs a team, and a new installation has none.
-		viaKey := func(c string) bool { return !policy.IsGlobalCapability(c) && c != policy.CapRepoCreate }
+		viaKey := func(c string) bool {
+			return !policy.IsGlobalCapability(c) && !policy.IsExplicitCapability(c) && c != policy.CapRepoCreate
+		}
 		callers := map[string]struct {
 			caller  policy.Caller
 			allowed func(capability string) bool
