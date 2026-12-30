@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -38,19 +39,31 @@ func scanIdentities(rows *sql.Rows) ([]*domain.Identity, error) {
 
 const identityColumns = `id, username, display_name, type, is_admin, created_at, updated_at`
 
+// upsertIdentity needs two statements. With ON CONFLICT(id), simultaneous
+// inserts of one new identity can fail on the username constraint, which looks
+// as if the name belonged to somebody else, and aborts the transaction.
 func upsertIdentity(ctx context.Context, q querier, id, username, displayName, identityType string) (*domain.Identity, error) {
-	row := q.QueryRowContext(ctx,
+	// Without a conflict target this covers the ID and the username, and waits
+	// for a simultaneous insert of either to commit or roll back.
+	ident, err := scanIdentity(q.QueryRowContext(ctx,
 		`INSERT INTO identities (id, username, display_name, type, updated_at)
 		 VALUES ($1, $2, $3, $4, NOW())
-		 ON CONFLICT(id) DO UPDATE SET
-		   username=excluded.username,
-		   display_name=excluded.display_name,
-		   type=excluded.type,
-		   updated_at=NOW()
+		 ON CONFLICT DO NOTHING
 		 RETURNING `+identityColumns,
-		id, username, displayName, identityType)
-	ident, err := scanIdentity(row)
-	if isUniqueViolation(err) {
+		id, username, displayName, identityType))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ident, err
+	}
+	// Matches by ID only, so it never touches another holder of the username.
+	ident, err = scanIdentity(q.QueryRowContext(ctx,
+		`UPDATE identities
+		 SET username = $2, display_name = $3, type = $4, updated_at = NOW()
+		 WHERE id = $1
+		 RETURNING `+identityColumns,
+		id, username, displayName, identityType))
+	// No row: the insert conflicted on the username of another ID.
+	// Unique violation: this ID exists, but another one has the username.
+	if errors.Is(err, sql.ErrNoRows) || isUniqueViolation(err) {
 		return nil, fmt.Errorf("%w: username %q", domain.ErrAlreadyExists, username)
 	}
 	return ident, err
