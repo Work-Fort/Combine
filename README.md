@@ -44,6 +44,10 @@ environment variables prefixed with `COMBINE_`.
 | `COMBINE_NEXUS_CERT`, `COMBINE_NEXUS_KEY`, `COMBINE_NEXUS_CA_CERT` | Client certificate and key for Nexus, and an optional CA bundle | |
 | `COMBINE_FACTORY_INSTANCES` | Factory registries as `FACTORY_ID=URL`, comma-separated | |
 | `COMBINE_FACTORY_CA_CERT` | Optional CA bundle for Factory | |
+| `COMBINE_TRANSFER_FORT_ID` | Lasting ID of this Fort. Turns on [exact-revision transfers](#exact-revision-transfers-between-forts) | |
+| `COMBINE_TRANSFER_SOURCES`, `COMBINE_TRANSFER_SOURCE_IDENTITIES` | Forts to import from as `FORT_ID=URL`, and who this Combine is there as `FORT_ID=NAME`, comma-separated | |
+| `COMBINE_TRANSFER_RECIPIENTS` | Forts that offers may be made to as `FORT_ID=NAME`, comma-separated | |
+| `COMBINE_TRANSFER_CERT`, `COMBINE_TRANSFER_KEY`, `COMBINE_TRANSFER_CA_CERT` | Client certificate and key for the sources, and an optional CA bundle | |
 | `COMBINE_STATS_ENABLED` | Serve Prometheus metrics (see [Health and metrics](#health-and-metrics)) | `true` |
 | `COMBINE_STATS_LISTEN_ADDR` | Metrics listen address (`stats.listen_addr`); localhost only by default | `localhost:23233` |
 
@@ -627,6 +631,54 @@ factory:
 **Nothing in Combine starts Nexus builds yet.** Whatever does so must call `RecordDispatch`
 in `internal/app/receipts` when it starts one. Until then there are no records, so verifying
 answers `BUILD_NOT_FOUND` and the lists are empty.
+
+## Exact-revision transfers between Forts
+
+One Fort can offer the commits `base..head` of a repository to the Combine of another Fort,
+which imports exactly those into quarantine and shows them on a review branch only when
+somebody promotes them. The contract is `workfort/combine/v1/revision_transfer.proto`.
+
+```yaml
+transfer:
+  fort_id: fort_b                               # of this Fort
+  sources: ["fort_a=https://combine.fort-a.example"]   # where to import from
+  source_identities: ["fort_a=combine-fort-b"]  # who this Combine is there
+  recipients: ["fort_c=combine-fort-c"]         # who offers may be made to
+  cert: /path/to/combine.crt                    # shown to the sources
+  key: /path/to/combine.key
+  ca_cert: /path/to/ca.pem                      # optional
+```
+
+| Route, below `/api/v1` | Permission |
+|-------|--------|
+| `POST /repos/{repo}/revision-offers` | `revision_transfer:offer` |
+| `GET /revision-offers/{offer_id}` | `revision_transfer:offer`, or the peer with `revision_transfer:fetch` |
+| `GET /revision-offers/{offer_id}/bundle` | the peer with `revision_transfer:fetch` |
+| `POST /revision-offers/{offer_id}/revoke` | `revision_transfer:offer` |
+| `POST /repos/{repo}/revision-imports` | `revision_transfer:import` |
+| `GET /repos/{repo}/revision-imports`, also with `/{import_id}` | `repo:read`, `revision_transfer:import` or `revision_transfer:promote` |
+| `POST /repos/{repo}/revision-imports/{import_id}/promote` | `revision_transfer:promote` |
+
+- A rule must name each of these permissions. `"*"` never includes them, and neither does
+  being a super admin. `revision_transfer:fetch` needs a rule for repo `"*"`, but gives no
+  right on any repository.
+- A source sees this Combine by its client certificate, never by a token of the caller. A
+  request can't name a URL, and redirects aren't followed.
+- The base must be in a main branch of the target, such as its default branch. Only a chain of commits with
+  one parent each is accepted, without submodules, `.gitmodules` and Git LFS files.
+- Imports are in repositories of their own below `<data>/quarantine`, which nothing serves.
+  Bundles of offers are in `<data>/transfers`, until the offer is revoked or expires.
+- Promoting creates a branch, but never the default or a protected one. It starts no
+  CI, hooks, webhooks or mirroring.
+- Deleting a repository doesn't delete its quarantine yet.
+
+`combine transfer pull` moves an offer. The source gets only the `--source-*` credential, and
+the target only the usual one:
+
+```bash
+combine transfer pull <offer-id> --repo team/app --source-fort fort_a \
+  --source-url https://combine.fort-a.example --source-token-file ./fort-a.token
+```
 
 ## App state
 

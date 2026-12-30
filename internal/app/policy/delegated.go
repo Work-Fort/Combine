@@ -28,10 +28,10 @@ func isPrivileged(caps []string) bool {
 
 // NamesPrivileged reports whether a rule gives c "*", policy:*,
 // agent-key:manage, bundle:act-for-user, bundle:upload-for-owner,
-// repo:forge_admin, bundle:upload, bundle:read, bundle:promote or
-// build_receipt:verify or revision_transfer:*, if only for some repositories, or a bundle that may give any of these. It ignores scopes,
-// and counts teams by the names of their members, whether or not their grants
-// are in force.
+// repo:forge_admin, bundle:upload, bundle:read, bundle:promote,
+// build_receipt:verify or revision_transfer:*, if only for some repositories, or a
+// bundle that may give any of these. It ignores scopes, and counts teams by the
+// names of their members, whether or not their grants are in force.
 func (p *Policy) NamesPrivileged(c Caller) bool {
 	if p == nil {
 		return false
