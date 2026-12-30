@@ -194,3 +194,28 @@ func TestBuildReceiptAPI(t *testing.T) {
 		}
 	}
 }
+
+// The daemon serves NewRouter, where a request has only what NewContextHandler gives it.
+func TestBuildReceiptRouteThroughRouter(t *testing.T) {
+	st := openTestStore(t)
+	pol := mustPolicy(t, `{"combine": [{"repo": "team/app", "principals": ["ann"], "capabilities": ["repo:read"]}]}`)
+	if _, err := policy.Save(t.Context(), st, pol, 0, "t", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateRepo(t.Context(), &domain.Repo{Name: "team/app", Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	services := &receiptServices{}
+	ctx := domain.WithStoreContext(t.Context(), st)
+	ctx = policy.WithProviderContext(ctx, policy.NewProvider(st, nil, policy.Bootstrap{}))
+	ctx = receipts.WithContext(ctx, receipts.New(receipts.Config{Store: st, Jobs: services, Factories: services}))
+	router := NewRouter(ctx, NewHTTPAuth(HTTPAuthOptions{OIDCValidator: byToken{}, Store: st}))
+
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/repos/team/app/build-receipts", nil)
+	r.Header.Set("Authorization", "Bearer ann")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Errorf("build receipts = %d %s, want 200", w.Code, w.Body)
+	}
+}
