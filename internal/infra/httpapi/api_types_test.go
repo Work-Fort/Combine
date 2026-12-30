@@ -77,11 +77,15 @@ var typedBodies = map[string]proto.Message{
 	"PUT /api/v1/network":                                                   &combinev1.UpstreamNetworkSettings{},
 	"POST /api/v1/api-keys":                                                 &combinev1.CreateCombineApiKeyRequest{},
 	"POST /api/v1/user/tokens":                                              &combinev1.CreateUserTokenRequest{},
+	"POST /api/v1/repos/{repo:.+}/revision-offers":                          &combinev1.CreateRevisionOfferRequest{},
+	"POST /api/v1/revision-offers/{offer_id}/revoke":                        &combinev1.RevokeRevisionOfferRequest{},
+	"POST /api/v1/repos/{repo:.+}/revision-imports/{import_id}/promote":     &combinev1.PromoteRevisionImportRequest{},
 	"POST /api/v1/user/keys":                                                &combinev1.AddUserSshKeyRequest{},
 }
 
 // noJSONBody are the routes that take no body, or a file.
 var noJSONBody = []string{
+	"POST /api/v1/repos/{repo:.+}/revision-imports", // a part of a form, read strictly
 	"PUT /api/v1/bundles/uploads/{upload}/files/{sha256}",
 	"POST /api/v1/bundles/uploads/{upload}/complete",
 	"POST /api/v1/bundles/cleanup",

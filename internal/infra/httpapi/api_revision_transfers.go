@@ -47,17 +47,20 @@ func registerRevisionTransferRoutes(router *mux.Router, httpAuth *HTTPAuth) {
 			}
 		}), func(w http.ResponseWriter, r *http.Request, status int, _ string) {
 			c := &transferCall{w: w, r: r, ctx: r.Context(), action: action}
-			if status == http.StatusInternalServerError {
+			switch status {
+			case http.StatusInternalServerError:
 				c.refuse(errors.New("cannot check the credential"))
-				return
+			case http.StatusForbidden: // the name belongs to somebody else
+				c.refuse(errTransferPermission)
+			default:
+				c.refuse(errTransferSignIn)
 			}
-			c.refuse(errTransferSignIn)
 		})).Methods(method)
 	}
 	const repo = "/api/v1/repos/{repo:.+}"
 	handle(http.MethodPost, repo+"/revision-offers", "offer", handleCreateOffer)
 	handle(http.MethodGet, offerPath+"{offer_id}", "read_offer", handleGetOffer)
-	handle(http.MethodGet, offerPath+"{offer_id}"+bundleSuffix, "fetch", handleGetOfferBundle)
+	handle(http.MethodGet, offerPath+"{offer_id}"+bundleSuffix, "read_bundle", handleGetOfferBundle)
 	handle(http.MethodPost, offerPath+"{offer_id}/revoke", "revoke", handleRevokeOffer)
 	handle(http.MethodPost, repo+"/revision-imports/{import_id}/promote", "promote", handlePromoteImport)
 	handle(http.MethodPost, repo+"/revision-imports", "import", handleImportRevision)
