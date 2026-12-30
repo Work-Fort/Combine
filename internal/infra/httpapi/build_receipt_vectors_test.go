@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,8 +140,9 @@ func readReceiptVectors(t *testing.T) *receiptVectors {
 type receiptWorld struct {
 	*testing.T
 	vectors *receiptVectors
-	call    *receiptCallVector
-	dir     string
+	// call is atomic because the handler of a cancelled request can outlive its call.
+	call atomic.Pointer[receiptCallVector]
+	dir  string
 	// servers has the URL of each Nexus by the identity that it proves.
 	servers   map[string]string
 	factories *factory.Client
@@ -226,8 +228,9 @@ func newReceiptWorld(t *testing.T) *receiptWorld {
 }
 
 func (w *receiptWorld) nexus(rw http.ResponseWriter, _ *http.Request) {
-	switch job, ok := w.vectors.World.Jobs[w.call.NexusJob]; {
-	case w.call.NexusJob == unavailable:
+	c := w.call.Load()
+	switch job, ok := w.vectors.World.Jobs[c.NexusJob]; {
+	case c.NexusJob == unavailable:
 		rw.WriteHeader(http.StatusServiceUnavailable)
 	case !ok:
 		rw.WriteHeader(http.StatusNotFound)
@@ -238,7 +241,7 @@ func (w *receiptWorld) nexus(rw http.ResponseWriter, _ *http.Request) {
 
 // factory answers as the Factory with this ID does for the grants of the caller.
 func (w *receiptWorld) factory(rw http.ResponseWriter, r *http.Request, id string) {
-	c := w.call
+	c := w.call.Load()
 	if r.Header.Get("Authorization") != "Bearer "+c.Caller {
 		rw.WriteHeader(http.StatusUnauthorized)
 		return
@@ -407,7 +410,7 @@ func (s *receiptSequence) grant(caller string, grants []string) {
 // do makes a call and returns its status and body.
 func (s *receiptSequence) do(c *receiptCallVector) (int, []byte) {
 	s.Helper()
-	s.w.call = c
+	s.w.call.Store(c)
 	if c.Repositories != nil {
 		s.repositories(c.Repositories)
 	}
