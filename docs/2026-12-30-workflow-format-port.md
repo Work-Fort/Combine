@@ -10,9 +10,9 @@ and checks, and it runs nothing.
 | GitHub's files | `internal/infra/githubworkflows` |
 | Conformance suite, commit in memory | `internal/infra/workflowformat/formattest` |
 | Fake with a syntax of its own | `internal/infra/workflowformat/fake` |
+| Commit in a bare repository | `internal/infra/git/workflow_tree.go` |
 
-Nothing in the server uses the port yet, and no adapter reads a real repository
-through `WorkflowCommitTree` yet. The tests have a small one that uses `git`.
+Nothing in the server uses the port yet.
 
 ## The port
 
