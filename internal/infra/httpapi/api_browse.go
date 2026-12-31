@@ -5,8 +5,10 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -175,6 +177,22 @@ func handleListTags(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
+// historyPath reads ?path= of a commit list, "" if it is unset. A directory may end in one
+// slash.
+func historyPath(r *http.Request) (string, bool) {
+	// Not r.URL.Query, which leaves out what it can't read: the list would be of all files.
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", false
+	}
+	path := q.Get("path")
+	if path == "" {
+		return "", true
+	}
+	path = strings.TrimSuffix(path, "/")
+	return path, validRepoPath(path) && !strings.ContainsFunc(path, unicode.IsControl)
+}
+
 func handleListCommits(w http.ResponseWriter, r *http.Request) {
 	_, repo, ok := openBrowseRepo(w, r)
 	if !ok {
@@ -187,6 +205,11 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, ok := queryInt(w, r, "limit", 30, 100)
 	if !ok {
+		return
+	}
+	path, ok := historyPath(r)
+	if !ok {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "invalid path")
 		return
 	}
 	ref := r.URL.Query().Get("ref")
@@ -205,7 +228,7 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, r, err, "ref")
 		return
 	}
-	commits, err := repo.CommitLog(ctx, []string{sha}, (page-1)*limit, limit+1)
+	commits, err := repo.CommitLog(ctx, []string{sha}, path, (page-1)*limit, limit+1)
 	if err != nil {
 		writeGitError(w, r, err, "ref")
 		return
@@ -232,7 +255,7 @@ func handleGetCommit(w http.ResponseWriter, r *http.Request) {
 		writeGitError(w, r, err, "commit")
 		return
 	}
-	commits, err := repo.CommitLog(ctx, []string{sha}, 0, 1)
+	commits, err := repo.CommitLog(ctx, []string{sha}, "", 0, 1)
 	if err != nil || len(commits) != 1 {
 		if err == nil {
 			err = domain.ErrRevisionNotExist
@@ -324,7 +347,7 @@ func handleCompare(w http.ResponseWriter, r *http.Request) {
 		diff.MergeBaseSHA = mb
 	}
 	revs := []string{headSHA, "^" + baseSHA}
-	commits, err := repo.CommitLog(ctx, revs, 0, maxCompareCommits)
+	commits, err := repo.CommitLog(ctx, revs, "", 0, maxCompareCommits)
 	if err != nil {
 		writeGitError(w, r, err, "head")
 		return

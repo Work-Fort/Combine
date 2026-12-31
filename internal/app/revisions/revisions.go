@@ -243,6 +243,33 @@ func (s *Service) Read(ctx context.Context, p Pin, path string, offset int64, ma
 	})
 }
 
+// Download calls send once with a whole regular file, after all checks. The timeout only
+// bounds the time until then: how long send takes depends on the caller's connection, so
+// send must bound that itself.
+func (s *Service) Download(ctx context.Context, p Pin, path string, send func(domain.RevisionFile) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := time.AfterFunc(s.cfg.Timeout, cancel)
+	defer timer.Stop()
+	if !domain.ValidRevisionPath([]byte(path)) {
+		return domain.ErrRevisionRequest
+	}
+	repo, err := s.open(ctx, p)
+	if err != nil {
+		return err
+	}
+	return s.cfg.Git.StreamFile(ctx, repo.Name, p.Commit, path, s.cfg.Limits, func(f domain.RevisionFile) error {
+		// Git has found the file, and nothing of it was sent yet.
+		if err := s.stillIs(ctx, repo); err != nil {
+			return err
+		}
+		if !timer.Stop() {
+			return context.DeadlineExceeded
+		}
+		return send(f)
+	})
+}
+
 // cached returns what the cache has for key, or what read returns with its size. The caller
 // has checked the access.
 func cached[T any](ctx context.Context, s *Service, repo *domain.Repo, key readKey, read func() (T, int, error)) (T, error) {

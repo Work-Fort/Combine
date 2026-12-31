@@ -55,6 +55,7 @@ combine repos publish org/repo feat/my-change --force-with-lease=<full-upstream-
 combine repos update org/repo --allow-squash-merge=false --allow-merge-commit --allow-rebase-merge
 
 combine repos commits org/repo --ref my-branch --page 2       # commits of a branch, tag or SHA (repo:read)
+combine repos commits org/repo --path docs/guide.md --limit 1  # last commit that changed a file or folder
 combine repos commit org/repo <sha> --path main.go           # a commit and its files; --path adds that file's changed lines, --full if it is large
 combine repos compare org/repo --head feat/x --base main     # commits and files between two refs; --mode two_dot for the direct difference
 

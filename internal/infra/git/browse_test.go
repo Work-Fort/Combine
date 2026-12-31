@@ -248,7 +248,7 @@ func TestRefsAndLog(t *testing.T) {
 		t.Errorf("default branch = %q", b.r.DefaultBranch())
 	}
 
-	log, err := b.r.CommitLog(ctx, []string{b.c2}, 0, 10)
+	log, err := b.r.CommitLog(ctx, []string{b.c2}, "", 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,18 +257,18 @@ func TestRefsAndLog(t *testing.T) {
 		log[0].AuthorEmail != "tester@example.com" || log[0].Date.IsZero() || !strings.HasPrefix(b.c2, log[0].ShortSHA) {
 		t.Errorf("log = %+v", log)
 	}
-	page, err := b.r.CommitLog(ctx, []string{"main"}, 1, 1)
+	page, err := b.r.CommitLog(ctx, []string{"main"}, "", 1, 1)
 	if err != nil || len(page) != 1 || page[0].SHA != b.c1 {
 		t.Errorf("page 2 = %+v, %v", page, err)
 	}
-	between, err := b.r.CommitLog(ctx, []string{b.c3, "^" + b.c2}, 0, 10)
+	between, err := b.r.CommitLog(ctx, []string{b.c3, "^" + b.c2}, "", 0, 10)
 	if err != nil || len(between) != 1 || between[0].SHA != b.c3 {
 		t.Errorf("between = %+v, %v", between, err)
 	}
 	if n, err := b.r.CountRevs(ctx, []string{b.c3, "^" + b.c2}); err != nil || n != 1 {
 		t.Errorf("CountRevs = %d, %v", n, err)
 	}
-	if _, err := b.r.CommitLog(ctx, []string{"nope"}, 0, 1); !errors.Is(err, domain.ErrRevisionNotExist) {
+	if _, err := b.r.CommitLog(ctx, []string{"nope"}, "", 0, 1); !errors.Is(err, domain.ErrRevisionNotExist) {
 		t.Errorf("log of unknown rev = %v", err)
 	}
 }

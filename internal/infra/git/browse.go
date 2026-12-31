@@ -297,15 +297,19 @@ func (r *Repository) ListRefs(ctx context.Context, prefix string) ([]domain.RefI
 const logFormat = "--format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%B"
 
 // CommitLog returns up to limit commits reachable from revs after skipping skip,
-// newest first. revs may hold exclusions such as "^base".
-func (r *Repository) CommitLog(ctx context.Context, revs []string, skip, limit int) ([]domain.CommitInfo, error) {
+// newest first. revs may hold exclusions such as "^base". A path that isn't empty is taken
+// literally, and leaves only the commits that changed it.
+func (r *Repository) CommitLog(ctx context.Context, revs []string, path string, skip, limit int) ([]domain.CommitInfo, error) {
 	for _, rev := range revs {
 		if !validRev(strings.TrimPrefix(rev, "^")) {
 			return nil, domain.ErrRevisionNotExist
 		}
 	}
-	args := []string{"log", "-z", logFormat, "--skip=" + strconv.Itoa(skip), "-n", strconv.Itoa(limit), "--end-of-options"}
+	args := []string{"--literal-pathspecs", "log", "-z", logFormat, "--skip=" + strconv.Itoa(skip), "-n", strconv.Itoa(limit), "--end-of-options"}
 	args = append(append(args, revs...), "--")
+	if path != "" {
+		args = append(args, path)
+	}
 	out, err := r.command(ctx, args...).Output()
 	if err != nil {
 		if exitCode(err) == 128 {

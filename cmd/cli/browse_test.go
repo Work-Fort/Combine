@@ -52,6 +52,10 @@ func TestCrossRepoPRsAndBrowseCLI(t *testing.T) {
 			path: "/api/v1/repos/org/app/commits", query: "limit=1&page=2&ref=feat%2Fx", want: "Fix it",
 		},
 		{
+			cmd: NewReposCmd, args: "commits org/app --path docs/a.md --limit 1", answer: commits,
+			path: "/api/v1/repos/org/app/commits", query: "limit=1&path=docs%2Fa.md", want: "Fix it",
+		},
+		{
 			cmd: NewReposCmd, args: "commit org/app " + sha, answer: oneCommit, path: "/api/v1/repos/org/app/commits/" + sha,
 			want: "commit " + sha + " author: Al <al@example.com> date: - Fix it Because. STATUS ADD DEL FILE renamed +1 -1 a.go -> b.go " +
 				"modified +9000 -0 big.txt only 2 of 3 changed files are listed", not: "@@",
