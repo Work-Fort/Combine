@@ -328,10 +328,21 @@ export function Home() {
       <void-page-head>
         <span data-void-type="label">Combine</span>
         <h1>Repositories</h1>
-        <Show when={user()?.policy_admin}>
-          <Link to={{ kind: 'settings' }} class="cmb-small">
-            Server settings
-          </Link>
+        <Show when={user()}>
+          {(u) => (
+            <Show
+              when={u().policy_admin}
+              fallback={
+                <Link to={{ kind: 'settings' }} query={{ tab: 'keys' }} class="cmb-small">
+                  Keys & tokens
+                </Link>
+              }
+            >
+              <Link to={{ kind: 'settings' }} class="cmb-small">
+                Server settings
+              </Link>
+            </Show>
+          )}
         </Show>
         <void-actions>
           <void-button variant="filled" onClick={() => setDialog('create')}>

@@ -106,11 +106,13 @@ export function TextField(props: {
   value: string;
   required?: boolean;
   placeholder?: string;
+  inputmode?: 'numeric';
   onInput: (v: string) => void;
 }) {
   return (
     <void-field label={props.label} required={props.required}>
       <void-input
+        inputmode={props.inputmode}
         value={props.value}
         required={props.required}
         placeholder={props.placeholder}
@@ -122,10 +124,11 @@ export function TextField(props: {
 }
 
 /** A text field of several lines, which Enter doesn't submit. */
-export function TextAreaField(props: { label: string; value: string; placeholder?: string; onInput: (v: string) => void }) {
+export function TextAreaField(props: { label: string; value: string; required?: boolean; placeholder?: string; onInput: (v: string) => void }) {
   return (
-    <void-field label={props.label}>
+    <void-field label={props.label} required={props.required}>
       <void-textarea
+        required={props.required}
         value={props.value}
         placeholder={props.placeholder}
         autosize

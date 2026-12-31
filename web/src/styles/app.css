@@ -439,3 +439,65 @@ void-diff-empty {
 .cmb-claims dt {
   color: var(--void-color-text-muted);
 }
+
+/* Names, IDs and keys without spaces break instead of widening the page. */
+.cmb-break {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The sections of a settings tab are further apart than what is in them. */
+.cmb-settings {
+  gap: var(--void-space-8, 2rem);
+}
+
+.cmb-row-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+/* Where the tables are stacked, the buttons start below their label. */
+@media (width <= 48rem) {
+  .cmb-row-actions {
+    justify-content: flex-start;
+  }
+}
+
+.cmb-policy-editor {
+  font-family: var(--void-type-code-family);
+}
+
+/* At most three controls on a line, with the button in line with the inputs. */
+.cmb-check-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 14rem), 30%), 1fr));
+  align-items: end;
+  gap: var(--void-space-4, 1rem);
+}
+
+.cmb-check-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--void-space-3, 0.75rem);
+}
+
+.cmb-check-result:empty {
+  display: none;
+}
+
+/* An SSH key is one long word: its type and start tell it apart. */
+.cmb-ssh-key {
+  overflow: hidden;
+  max-inline-size: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmb-token {
+  user-select: all;
+}
+
+.cmb-principal {
+  max-inline-size: 20rem;
+}

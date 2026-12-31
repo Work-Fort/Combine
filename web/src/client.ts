@@ -55,6 +55,11 @@ export function parseErrorBody(text: string, statusText = ''): { message: string
   return { message: message.trim(), code };
 }
 
+/** A request body that is JSON text already, which may have comments, and is sent as it is. */
+class RawBody {
+  constructor(readonly text: string) {}
+}
+
 async function request<T>(method: string, path: string, body?: unknown, accept = 'application/json'): Promise<T> {
   return (await requestWithHeaders<T>(method, path, body, accept)).data;
 }
@@ -73,7 +78,7 @@ async function requestWithHeaders<T>(
       method,
       headers,
       credentials: 'same-origin',
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : body instanceof RawBody ? body.text : JSON.stringify(body),
     });
   } catch (err) {
     throw new APIError(0, err instanceof Error ? err.message : 'network error');
@@ -109,6 +114,8 @@ export const api = {
   /** POSTs and gives the status of the answer, for routes where 200 and 202 differ. */
   postStatus: async (path: string, body?: unknown): Promise<number> => (await requestWithHeaders<unknown>('POST', path, body ?? {})).status,
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
+  /** PUTs a document as the user wrote it. */
+  putText: <T>(path: string, text: string) => request<T>('PUT', path, new RawBody(text)),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
   delete: (path: string) => request<void>('DELETE', path),
 };

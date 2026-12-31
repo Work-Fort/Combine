@@ -3,7 +3,7 @@
 //
 // Routes (all optionally prefixed with /forts/<fort>):
 //   /combine
-//   /combine/settings
+//   /combine/settings?tab=
 //   /combine/repos/<repo>
 //   /combine/repos/<repo>/pulls/<n>
 //   /combine/repos/<repo>/upstream/pulls/<n>

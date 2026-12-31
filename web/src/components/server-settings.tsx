@@ -5,7 +5,7 @@ import { eventValue, listen } from '../lib/events';
 import { createGet } from '../lib/resource';
 import { readSetting, readSettings, type ListSettingsResponse, type Setting } from '../lib/settings';
 import { formatTokenFiles, parseTokenFiles, TOKEN_FILES_KEY, type TokenFile } from '../lib/token-files';
-import { describeError, ErrorState, Link, LoadingRows } from './common';
+import { describeError, ErrorState, LoadingRows } from './common';
 
 const SOURCE_LABEL: Record<string, string> = {
   database: 'database',
@@ -160,14 +160,7 @@ export function ServerSettings() {
   const saved = (next: Setting) => mutate((list) => list && { ...list, settings: list.settings.map((s) => (s.key === next.key ? next : s)) });
 
   return (
-    <void-page width="full">
-      <void-page-head>
-        <span data-void-type="label">
-          <Link to={{ kind: 'home' }}>Combine</Link>
-        </span>
-        <h1>Server settings</h1>
-        <p class="cmb-muted">Changes apply without a restart.</p>
-      </void-page-head>
+    <>
       <Show when={settings.loading && !settings()}>
         <LoadingRows rows={8} />
       </Show>
@@ -212,6 +205,6 @@ export function ServerSettings() {
           </table>
         </void-table>
       </Show>
-    </void-page>
+    </>
   );
 }

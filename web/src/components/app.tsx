@@ -8,7 +8,7 @@ import { Home } from './home';
 import { IssueDetail, IssuesPage, UpstreamIssueDetail } from './issues';
 import { PullDetail } from './pull-detail';
 import { RepoOverview } from './repo-overview';
-import { ServerSettings } from './server-settings';
+import { SettingsPage } from './settings-page';
 import { UpstreamPull } from './upstream-pull';
 import { WebhooksPage } from './webhooks';
 import { Link } from './common';
@@ -93,7 +93,7 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
                 <Home />
               </Match>
               <Match when={route().kind === 'settings'}>
-                <ServerSettings />
+                <SettingsPage />
               </Match>
               <Match when={route().kind === 'repo' && (route() as { repo: string })}>
                 {(r) => <RepoOverview repo={r().repo} />}
