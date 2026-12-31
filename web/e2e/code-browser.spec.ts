@@ -272,6 +272,9 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
       });
 
       test('an empty repository says how to push', async ({ page }) => {
+        await page.addInitScript(() => {
+          Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void ((window as unknown as { copied: string }).copied = t) } });
+        });
         const state = createState();
         state.empty = true;
         await open(page, REPO, state);
@@ -279,6 +282,17 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
         await expect(page.getByText('Push your first commit to start browsing code here.')).toBeVisible();
         await expect(page.locator('void-code')).toContainText(/git clone http.*\/combine\.git/);
         await expect(page.locator('void-code')).toContainText('git push -u origin HEAD:master');
+        await page.locator('void-code').getByRole('button', { name: 'Copy code' }).click();
+        await expect(page.locator('void-code-copy')).toHaveAttribute('copied');
+        const copied = await page.evaluate(() => (window as unknown as { copied: string }).copied);
+        expect(copied.trim().split('\n')).toEqual([
+          expect.stringMatching(/^git clone http.*\/combine\.git$/),
+          'cd combine',
+          '# Add your files to this folder',
+          'git add .',
+          'git commit -m "First commit"',
+          'git push -u origin HEAD:master',
+        ]);
         await expect(page.getByRole('alert')).toHaveCount(0);
         await expectNoSidewaysScroll(page);
       });

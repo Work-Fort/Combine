@@ -611,6 +611,7 @@ function EmptyRepository(props: { repo: string; branch: string }) {
     [
       `git clone ${url()}`,
       `cd ${props.repo.split('/').pop()}`,
+      '# Add your files to this folder',
       'git add .',
       'git commit -m "First commit"',
       `git push -u origin ${props.branch ? `HEAD:${props.branch}` : 'HEAD'}`,
@@ -619,6 +620,9 @@ function EmptyRepository(props: { repo: string; branch: string }) {
     <div class="cmb-empty-repo">
       <EmptyState title="This repository is empty.">Push your first commit to start browsing code here.</EmptyState>
       <void-code language="sh">
+        <void-code-copy>
+          <button type="button" />
+        </void-code-copy>
         <pre>
           <code>{commands()}</code>
         </pre>
