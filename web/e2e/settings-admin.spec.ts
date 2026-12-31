@@ -333,6 +333,10 @@ test.describe('TestSettingsAdminMFEParity', () => {
       test('a caller without policy:admin gets to their keys from the start page', async ({ page }) => {
         await open(page, '', createAdminState(false));
         await page.goto('/combine');
+        // A phone has the links behind the menu button.
+        const menu = page.locator('void-sidebar void-hamburger');
+        await expect(page.locator('void-page-head h1')).toBeVisible();
+        if (await menu.isVisible()) await menu.click();
         await page.getByRole('link', { name: 'Keys & tokens', exact: true }).click();
         await expect(page).toHaveURL(/\/combine\/settings\?tab=keys$/);
         await expect(section(page, 'SSH keys')).toBeVisible();

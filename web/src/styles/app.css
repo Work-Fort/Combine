@@ -5,7 +5,59 @@
   display: flex;
   flex-direction: column;
   gap: var(--void-gap-group, 1rem);
+  flex: 1 1 auto;
+  align-self: stretch;
   min-inline-size: 0;
+  /* Beside the sidebar 32px at the sides are enough; narrow screens keep the theme's gutter. */
+  --void-gutter: clamp(1rem, calc(4vw * var(--void-rhythm)), 2rem);
+}
+
+.cmb-icon {
+  flex: none;
+  inline-size: 1.25em;
+  block-size: 1.25em;
+}
+
+.cmb-sidebar a[aria-current='page'] > .cmb-icon {
+  color: var(--void-item-border-selected);
+}
+
+.cmb-sidebar .cmb-count {
+  margin-inline-start: auto;
+}
+
+.cmb-sidebar > .cmb-menu-button {
+  display: none;
+}
+
+/* The sidebar is a bar on a narrow screen: its links are a column that the menu button opens. */
+@media (width <= 48rem) {
+  .cmb-sidebar > .cmb-menu-button {
+    display: inline-flex;
+    margin-inline-start: auto;
+  }
+
+  void-shell[nav='side'] > .cmb-sidebar > void-nav-links {
+    display: none;
+    flex: 1 0 100%;
+    flex-direction: column;
+    align-items: stretch;
+    margin-inline: 0;
+    padding-inline: 0;
+    overflow: visible;
+    mask-image: none;
+  }
+
+  void-shell[nav='side'] > .cmb-sidebar-open > void-nav-links {
+    display: flex;
+  }
+
+  /* As large as a finger needs. */
+  void-shell[nav='side'] > .cmb-sidebar > void-nav-links > a {
+    min-block-size: 2.75rem;
+    /* The links don't scroll here, so this would scroll the page to the current one. */
+    scroll-initial-target: none;
+  }
 }
 
 .cmb-muted {
@@ -404,6 +456,16 @@ void-diff-empty {
 .cmb-log {
   display: grid;
   gap: var(--void-space-3, 0.75rem);
+}
+
+/* The filter at the end of the line above a list. */
+.cmb-list-filter {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.cmb-list-filter void-input {
+  inline-size: min(100%, 20rem);
 }
 
 /* Pull request index */

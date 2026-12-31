@@ -32,7 +32,7 @@ describe('combine remote contract', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const el = document.createElement('div');
-    mount(el, { fort: 'main', apiBase: '/forts/main/api/combine/', connected: false, route: '/forts/main/combine' });
+    mount(el, { fort: 'main', apiBase: '/forts/main/api/combine/', connected: false, route: '/forts/main/combine/repositories' });
     expect(getAPIBase()).toBe('/forts/main/api/combine');
     await tick();
     expect(el.querySelector('void-banner')?.getAttribute('color')).toBe('warning');
@@ -56,7 +56,7 @@ describe('combine remote contract', () => {
     expect(el.querySelector('h1')?.textContent).toBe('org/repo');
     window.dispatchEvent(new CustomEvent('workfort:deep-link', { detail: { serviceRoute: '/combine', path: '/combine' } }));
     await tick();
-    expect(el.querySelector('h1')?.textContent).toBe('Repositories');
+    expect(el.querySelector('h1')?.textContent).toBe('Pull requests');
 
     unmount(el);
     expect(el.children.length).toBe(0);

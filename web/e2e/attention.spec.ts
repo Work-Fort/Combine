@@ -85,7 +85,7 @@ test('live: one refetch per burst, reconnects, closes when leaving the page', as
   await expect(toggle(page).locator('void-badge')).toHaveText('33');
 
   const closed = flow.closed;
-  await page.locator('void-table[aria-label="Repositories"]').getByRole('link', { name: 'org/tools' }).click();
+  await page.locator('void-table[aria-label="Pull requests"]').getByRole('link', { name: 'org/tools', exact: true }).first().click();
   await expect.poll(() => flow.closed).toBe(closed + 1);
 });
 

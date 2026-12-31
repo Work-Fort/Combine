@@ -39,7 +39,7 @@ describe('server settings link', () => {
     ['hidden when the caller is unknown', () => reply({ error: 'unauthorized' }, 401), false],
   ])('is %s', async (_, user, shown) => {
     await open('/combine', (path) => (path === '/user' ? user() : undefined));
-    expect(el.querySelector('h1')?.textContent).toBe('Repositories');
+    expect(el.querySelector('h1')?.textContent).toBe('Pull requests');
     expect(!!link()).toBe(shown);
   });
 });

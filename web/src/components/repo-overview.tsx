@@ -9,7 +9,7 @@ import type { Branch, CommitList, ForgePRList, PullRequest, Repo, Tag } from '..
 import { OverflowMenu } from './action-bar';
 import { ContainerImages } from './container-images';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, Time } from './common';
-import { SyncState, UpstreamLink } from './home';
+import { SyncState, UpstreamLink } from './repos-page';
 import { OpenIssues } from './issues';
 import { NewPullDialog } from './pull-dialogs';
 import { DeleteRepoDialog, RepoSettingsDialog } from './repo-dialogs';

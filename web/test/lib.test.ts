@@ -32,6 +32,11 @@ describe('routes', () => {
   it('parses every locked route, with and without a fort prefix', () => {
     expect(parseLocation('/combine')?.route).toEqual({ kind: 'home' });
     expect(parseLocation('/forts/main/combine/')?.route).toEqual({ kind: 'home' });
+    expect(parseLocation('/combine/repositories')?.route).toEqual({ kind: 'repos' });
+    expect(parseLocation('/forts/main/combine/repos/')?.route).toEqual({ kind: 'repos' });
+    expect(routePath({ kind: 'repos' })).toBe('/combine/repositories');
+    // A repository may have the name of the page.
+    expect(parseLocation('/combine/repos/repositories')?.route).toEqual({ kind: 'repo', repo: 'repositories' });
     expect(parseLocation('/forts/main/combine/settings')?.route).toEqual({ kind: 'settings' });
     expect(routePath({ kind: 'settings' })).toBe('/combine/settings');
     expect(parseLocation('/combine/repos/combine')?.route).toEqual({ kind: 'repo', repo: 'combine' });

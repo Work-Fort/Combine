@@ -9,13 +9,14 @@ import type { Route } from '../lib/routes';
 import type { PullStatus } from '../types';
 
 /** An in-app link: a real href (new tab works), pushState on plain clicks. */
-export function Link(props: { to: Route; query?: Query; class?: string; children: JSX.Element; 'aria-label'?: string }) {
+export function Link(props: { to: Route; query?: Query; class?: string; children: JSX.Element; 'aria-label'?: string; 'aria-current'?: 'page' }) {
   const nav = useNav();
   return (
     <a
       href={nav.href(props.to, props.query)}
       class={props.class}
       aria-label={props['aria-label']}
+      aria-current={props['aria-current']}
       onClick={(e: MouseEvent) => {
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
