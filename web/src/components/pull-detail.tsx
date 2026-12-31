@@ -4,7 +4,7 @@ import { api, qs, repoPath } from '../client';
 import { readPullRequest, type Wire } from '../lib/answers';
 import { viewedKey } from '../lib/diff';
 import { eventValue, listen } from '../lib/events';
-import { firstLine, plural } from '../lib/format';
+import { firstLine, plural, stateLabel } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
@@ -91,7 +91,7 @@ export function PullDetail(props: { repo: string; number: number }) {
   };
 
   return (
-    <void-page width="full">
+    <void-page width="full" class="cmb-pull">
       <Breadcrumbs repo={props.repo} current={`Pull request #${props.number}`} />
       <Show when={pr.loading && !pr()}>
         <LoadingRows rows={4} />
@@ -273,7 +273,7 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
           </span>
         </Show>
       </div>
-      <div class="cmb-inline cmb-wrap cmb-small">
+      <div class="cmb-inline cmb-wrap cmb-shas">
         <Sha sha={props.pr.base_sha} label="base" />
         <Sha sha={props.pr.head_sha} label="head" />
         <Sha sha={props.pr.merge_base_sha} label="merge base" />
@@ -325,7 +325,7 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
 
 function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; reviewsError?: unknown }) {
   return (
-    <void-stack gap="group">
+    <void-stack gap="stack">
       <void-panel variant="bordered">
         <void-panel-header>
           <void-panel-title class="cmb-byline">
@@ -353,7 +353,7 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
                         <void-panel-title class="cmb-byline">
                           <strong>{r.author?.username}</strong>{' '}
                           <void-state color={r.state === 'approved' ? 'success' : r.state === 'changes_requested' ? 'warning' : 'default'}>
-                            {r.state.replace('_', ' ')}
+                            {stateLabel(r.state)}
                           </void-state>{' '}
                           <span class="cmb-muted">
                             <Time iso={r.created_at} />

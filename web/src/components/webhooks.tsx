@@ -220,7 +220,7 @@ export function WebhooksPage(props: { repo: string }) {
                           {w.format} · {w.events.join(', ')}
                         </span>
                       </void-row-text>
-                      <void-state color={w.active ? 'success' : 'default'}>{w.active ? 'active' : 'inactive'}</void-state>
+                      <void-state color={w.active ? 'success' : 'default'}>{w.active ? 'Active' : 'Inactive'}</void-state>
                       <OverflowMenu
                         size="sm"
                         actions={[

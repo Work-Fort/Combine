@@ -2,7 +2,8 @@
 import { Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { APIError } from '../client';
-import { relativeTime } from '../lib/format';
+import { listen } from '../lib/events';
+import { relativeTime, stateLabel } from '../lib/format';
 import { useNav, type Query } from '../lib/nav';
 import type { Route } from '../lib/routes';
 import type { PullStatus } from '../types';
@@ -104,8 +105,35 @@ const STATUS_COLOR: Record<string, 'success' | 'info' | 'error' | 'default'> = {
 export function PullState(props: { status: PullStatus | string; draft?: boolean }) {
   return (
     <void-state color={props.draft ? 'default' : (STATUS_COLOR[props.status] ?? 'default')}>
-      {props.draft ? 'draft' : props.status}
+      {stateLabel(props.draft ? 'draft' : props.status)}
     </void-state>
+  );
+}
+
+/**
+ * The pages of a list, with the items of this page in words ("1 to 25 of 31").
+ * The range of void-pagination has a dash, and its texts are shared with the
+ * other apps of the shell, so the range is written here.
+ */
+export function Pagination(props: { total: number; pageSize: number; page: number; onChange: (page: number) => void }) {
+  const range = () => {
+    const end = Math.min(props.page * props.pageSize, props.total);
+    const start = Math.min((props.page - 1) * props.pageSize + 1, end);
+    return start === end ? `${end} of ${props.total}` : `${start} to ${end} of ${props.total}`;
+  };
+  return (
+    <div class="cmb-pagination">
+      <span class="cmb-pagination-range">{range()}</span>
+      <void-pagination
+        param="page"
+        total={Math.max(1, Math.ceil(props.total / props.pageSize))}
+        value={props.page}
+        ref={listen('void-change', (e: Event) => {
+          e.preventDefault();
+          props.onChange((e as CustomEvent<{ value: number }>).detail.value);
+        })}
+      />
+    </div>
   );
 }
 

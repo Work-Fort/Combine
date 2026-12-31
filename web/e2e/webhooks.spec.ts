@@ -57,8 +57,8 @@ test.describe('TestWebhooksMFEParity', () => {
 
         await expect(page.locator('void-row')).toHaveCount(2);
         await expect(row(page, DEPLOY)).toContainText('standard · push, pull_request_merged');
-        await expect(row(page, DEPLOY).locator('void-state[color="success"]')).toHaveText('active');
-        await expect(row(page, CHAT).locator('void-state')).toHaveText('inactive');
+        await expect(row(page, DEPLOY).locator('void-state[color="success"]')).toHaveText('Active');
+        await expect(row(page, CHAT).locator('void-state')).toHaveText('Inactive');
         await expectTidy(page);
 
         await row(page, DEPLOY).getByRole('button', { name: 'More actions' }).click();
@@ -96,7 +96,7 @@ test.describe('TestWebhooksMFEParity', () => {
         await dialog.getByRole('button', { name: 'Create webhook' }).click();
 
         await expect(openDialog(page)).toHaveCount(0);
-        await expect(row(page, 'https://new.example.test/hook').locator('void-state')).toHaveText('inactive');
+        await expect(row(page, 'https://new.example.test/hook').locator('void-state')).toHaveText('Inactive');
         expect(state.webhookRequests).toEqual([
           { method: 'POST', path: API, body: { url: 'https://new.example.test/hook', format: 'standard', events: ['push', 'issue_comment'], active: false } },
         ]);
@@ -117,7 +117,7 @@ test.describe('TestWebhooksMFEParity', () => {
         await dialog.getByRole('checkbox', { name: 'push', exact: true }).click();
         await dialog.getByRole('switch', { name: 'Active' }).click();
         await dialog.getByRole('button', { name: 'Save changes' }).click();
-        await expect(row(page, DEPLOY).locator('void-state')).toHaveText('inactive');
+        await expect(row(page, DEPLOY).locator('void-state')).toHaveText('Inactive');
         await expect(row(page, DEPLOY)).not.toContainText('push');
 
         // A form webhook has to become a JSON one for the standard format.

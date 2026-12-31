@@ -75,6 +75,36 @@
   color: var(--void-color-text-secondary);
 }
 
+/* The commits of a comparison, at the size of the text around them. */
+.cmb-shas {
+  font-size: 0.875rem;
+}
+
+.cmb-shas .cmb-sha {
+  font-size: inherit;
+}
+
+/* Gray: a fact about the item, not a state that is good or bad. */
+void-badge.cmb-neutral {
+  color: var(--void-color-text-secondary);
+  background: var(--void-color-bg-secondary);
+  border-color: var(--void-color-border-strong);
+}
+
+/* The range first, then the pages, as void-pagination has them. */
+.cmb-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--void-space-2, 0.5rem) var(--void-space-4, 1rem);
+}
+
+.cmb-pagination-range {
+  color: var(--void-color-text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .cmb-loading {
   display: grid;
   gap: var(--void-space-2, 0.5rem);
@@ -129,6 +159,12 @@
 }
 
 /* PR header & review */
+/* The boxes of a pull request belong together: closer than the sections of a page. */
+void-page.cmb-pull,
+.cmb-pull .cmb-timeline {
+  gap: 1.5rem;
+}
+
 .cmb-pr-header {
   display: flex;
   flex-direction: column;
@@ -172,6 +208,13 @@
   position: sticky;
   inset-block-end: var(--void-space-2, 0.5rem);
   z-index: 3;
+}
+
+/* A phone has no room for a bar over the reviews: there it ends the page. */
+@media (width <= 48rem) {
+  .cmb-review-bar {
+    position: static;
+  }
 }
 
 /* Diff workspace */
@@ -370,6 +413,26 @@ void-diff-empty {
 
 .cmb-pull-filters void-combobox {
   inline-size: 16rem;
+}
+
+/* The list opens like a select, so it has the arrow of void-select. */
+.cmb-pull-filters void-combobox::after {
+  content: '';
+  position: absolute;
+  inset-block-start: calc((var(--_void-field-height, var(--void-control-height-sm)) - 0.75rem) / 2);
+  inset-inline-end: var(--_void-field-padding, 0.5rem);
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  background-color: var(--void-color-text-secondary);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  pointer-events: none;
+}
+
+/* A long repository name ends before the arrow. */
+.cmb-pull-filters void-combobox .void-combobox-input {
+  padding-inline-end: 1.75rem;
+  text-overflow: ellipsis;
 }
 
 .cmb-pull-filters void-input {

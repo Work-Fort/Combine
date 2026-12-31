@@ -38,7 +38,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
   const status = () => (pr()?.merged ? 'merged' : (pr()?.state ?? 'open'));
 
   return (
-    <void-page width="full">
+    <void-page width="full" class="cmb-pull">
       <Breadcrumbs repo={props.repo} current={`Upstream pull request #${props.number}`} />
       <Show when={pr.loading && !pr()}>
         <LoadingRows rows={4} />
@@ -70,7 +70,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
                   </span>
                 </Show>
               </div>
-              <div class="cmb-inline cmb-wrap cmb-small">
+              <div class="cmb-inline cmb-wrap cmb-shas">
                 <Sha sha={p().base_sha} label="base" />
                 <Sha sha={p().head_sha} label="head" />
                 <Sha sha={p().merge_sha} label="merge" />

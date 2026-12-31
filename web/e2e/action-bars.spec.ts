@@ -146,7 +146,7 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await page.keyboard.press('ArrowLeft');
           await expect(button(page, 'Confirm close')).toBeFocused();
           await page.keyboard.press('Enter');
-          await expect(page.locator('.cmb-pr-header void-state', { hasText: 'closed' })).toBeVisible();
+          await expect(page.locator('.cmb-pr-header void-state', { hasText: /^Closed$/ })).toBeVisible();
           await expect(bar(page)).toHaveCount(0);
         });
       }

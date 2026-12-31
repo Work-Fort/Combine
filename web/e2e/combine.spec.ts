@@ -39,22 +39,22 @@ test('PR index: filters live in the URL, server pagination and empty states', as
   const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
   await expect(rows).toHaveCount(25);
   await expect(rows.first().locator('void-row-text [data-void-type="caption"]')).toContainText('feat/combine-ui');
-  await expect(rows.first()).toContainText('changes requested');
-  await expect(rows.first()).toContainText('failing');
-  await expect(rows.filter({ hasText: 'passing' }).first()).toBeVisible();
-  await expect(rows.filter({ hasText: 'pending' }).first()).toBeVisible();
+  await expect(rows.first()).toContainText('Changes requested');
+  await expect(rows.first()).toContainText('Failing');
+  await expect(rows.filter({ hasText: 'Passing' }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: 'Pending' }).first()).toBeVisible();
   expect(ciRequests).toEqual([]);
 
   // Page 2 holds the rest of the 31 open pull requests; back returns to page 1.
-  const range = page.locator('void-pagination .void-pagination-range');
-  await expect(range).toHaveText('1–25 of 31');
+  const range = page.locator('.cmb-pagination-range');
+  await expect(range).toHaveText('1 to 25 of 31');
   await page.locator('void-pagination').getByRole('link', { name: '2', exact: true }).click();
   await expect(page).toHaveURL(/[?&]page=2/);
   await expect(rows).toHaveCount(6);
-  await expect(range).toHaveText('26–31 of 31');
+  await expect(range).toHaveText('26 to 31 of 31');
   await page.goBack();
   await expect(page).not.toHaveURL(/page=/);
-  await expect(range).toHaveText('1–25 of 31');
+  await expect(range).toHaveText('1 to 25 of 31');
   await expect(rows).toHaveCount(25);
 
   // Repository filter.
@@ -110,7 +110,7 @@ test('PR index: CI states that are not known yet fill in without a reload, asked
   expect(asked).toBe(1);
 
   await page.clock.runFor(5_000);
-  await expect(ci).toHaveText('passing');
+  await expect(ci).toHaveText('Passing');
   await expect(rows.nth(1).locator('td').nth(3)).toBeEmpty();
   // The badge filled in inside the same row.
   expect(await rows.first().evaluate((el) => (el as HTMLElement & { kept?: boolean }).kept)).toBe(true);
@@ -324,7 +324,7 @@ test('PR merge flow and commits tab', async ({ page }) => {
   await page.getByLabel('Merge method').selectOption('squash');
   await page.locator('void-button', { hasText: 'Merge pull request' }).click();
   await page.locator('void-button', { hasText: 'Confirm merge' }).click();
-  await expect(page.locator('.cmb-pr-header void-state', { hasText: 'merged' })).toBeVisible();
+  await expect(page.locator('.cmb-pr-header void-state', { hasText: /^Merged$/ })).toBeVisible();
   expect(state.merged).toEqual([{ merge_method: 'squash', expected_head_sha: state.pr.head_sha }]);
   await expect(page.locator('void-button', { hasText: 'Merge pull request' })).toHaveCount(0);
 });

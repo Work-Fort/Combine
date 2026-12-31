@@ -19,7 +19,7 @@ import { createGet, createResource } from '../lib/resource';
 import type { Route } from '../lib/routes';
 import type { ForgeIssue, ForgeIssueComment, ForgeIssueList, Issue, IssueComment, Repo } from '../types';
 import { OverflowMenu } from './action-bar';
-import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, SUBMIT_KEYS, Time } from './common';
+import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, Pagination, PullState, SUBMIT_KEYS, Time } from './common';
 import { FormDialog, TextAreaField, TextField } from './form-dialog';
 import { Markdown } from './markdown';
 
@@ -55,7 +55,7 @@ function IssueRow(props: { to: Route; number: number; title: string; status: str
           {props.author} · <Time iso={props.updated} />
         </span>
       </void-row-text>
-      <PullState status={props.status.replace('_', ' ')} />
+      <PullState status={props.status} />
     </void-row>
   );
 }
@@ -161,16 +161,11 @@ export function IssuesPage(props: { repo: string }) {
             <Show when={list().length} fallback={<EmptyState title={emptyTitle(filter())} />}>
               <IssueRows repo={props.repo} issues={list().slice((page() - 1) * PAGE_SIZE, page() * PAGE_SIZE)} />
               <Show when={list().length > PAGE_SIZE}>
-                <void-pagination
-                  param="page"
-                  total-items={list().length}
-                  page-size={PAGE_SIZE}
-                  value={page()}
-                  ref={listen('void-change', (e: Event) => {
-                    e.preventDefault();
-                    const n = (e as CustomEvent<{ value: number }>).detail.value;
-                    nav.setQuery({ page: n > 1 ? String(n) : null });
-                  })}
+                <Pagination
+                  total={list().length}
+                  pageSize={PAGE_SIZE}
+                  page={page()}
+                  onChange={(n) => nav.setQuery({ page: n > 1 ? String(n) : null })}
                 />
               </Show>
             </Show>
@@ -356,7 +351,7 @@ function IssueBody(props: {
           {props.link}
         </void-page-head>
         <div class="cmb-inline cmb-wrap">
-          <PullState status={props.issue.status.replace('_', ' ')} />
+          <PullState status={props.issue.status} />
           <For each={props.issue.labels}>{(l) => <void-badge variant="outline">{l}</void-badge>}</For>
           <strong>{props.issue.author}</strong>
           <span class="cmb-muted">

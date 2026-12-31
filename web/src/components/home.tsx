@@ -2,12 +2,13 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { api, apiURL, qs } from '../client';
 import { eventValue, listen } from '../lib/events';
+import { stateLabel } from '../lib/format';
 import { useNav, type Query } from '../lib/nav';
 import { createGet, createResource } from '../lib/resource';
 import type { CIState, CurrentUser, Repo, RepoPullRequest, ReviewState } from '../types';
 import { OverflowMenu } from './action-bar';
 import { AttentionList, createAttention } from './attention';
-import { EmptyState, ErrorState, Link, LoadingRows, PullState, Time } from './common';
+import { EmptyState, ErrorState, Link, LoadingRows, Pagination, PullState, Time } from './common';
 import { NewRepoDialog } from './repo-dialogs';
 
 export function SyncState(props: { repo: Repo }) {
@@ -16,7 +17,7 @@ export function SyncState(props: { repo: Repo }) {
   return (
     <Show when={props.repo.upstream_url}>
       <void-state color={color()} title={props.repo.upstream_last_sync_error || undefined}>
-        {status() ? `sync ${status()}` : 'not synced'}
+        {status() ? `Sync ${status()}` : 'Not synced'}
       </void-state>
     </Show>
   );
@@ -54,9 +55,9 @@ const SEARCH_DEBOUNCE = 300;
 export const CI_STATE_DELAY = 4000;
 
 const CI_STATE: Partial<Record<CIState, { color: 'success' | 'error' | 'caution'; label: string }>> = {
-  success: { color: 'success', label: 'passing' },
-  failing: { color: 'error', label: 'failing' },
-  pending: { color: 'caution', label: 'pending' },
+  success: { color: 'success', label: 'Passing' },
+  failing: { color: 'error', label: 'Failing' },
+  pending: { color: 'caution', label: 'Pending' },
 };
 
 /** The CI state of an open pull request's head on the upstream forge, as served by /pulls. */
@@ -72,7 +73,7 @@ function ReviewCell(props: { state?: ReviewState }) {
   return (
     <Show when={props.state}>
       <void-state color={props.state === 'approved' ? 'success' : props.state === 'changes_requested' ? 'warning' : 'default'}>
-        {props.state === 'changes_requested' ? 'changes requested' : props.state}
+        {stateLabel(props.state!)}
       </void-state>
     </Show>
   );
@@ -149,17 +150,14 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
   let section: HTMLElement | undefined;
   const pagination = (total: number | undefined) => (
     <Show when={(total ?? 0) > PULLS_PAGE_SIZE}>
-      <void-pagination
-        param="page"
-        total-items={total}
-        page-size={PULLS_PAGE_SIZE}
-        value={page()}
-        ref={listen('void-change', (e: Event) => {
-          e.preventDefault();
-          const n = (e as CustomEvent<{ value: number }>).detail.value;
+      <Pagination
+        total={total ?? 0}
+        pageSize={PULLS_PAGE_SIZE}
+        page={page()}
+        onChange={(n) => {
           nav.setQuery({ page: n > 1 ? String(n) : null });
           section?.scrollIntoView?.({ block: 'start' });
-        })}
+        }}
       />
     </Show>
   );
@@ -390,7 +388,7 @@ export function Home() {
                           </Link>
                           <Show when={r.private}>
                             {' '}
-                            <void-badge size="sm" variant="outline">
+                            <void-badge size="sm" variant="outline" class="cmb-neutral">
                               private
                             </void-badge>
                           </Show>

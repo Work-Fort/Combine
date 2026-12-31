@@ -36,7 +36,7 @@ test('on and off: lists Flow actions, disables the other filters, keeps the URL'
 
   const row = (n: number) => actions(page).nth(n);
   await expect(row(0)).toContainText('approval');
-  await expect(row(0)).toContainText('open');
+  await expect(row(0)).toContainText('Open');
   await expect(row(0).locator('void-row-text a')).toHaveAttribute('href', '/forts/main/combine/repos/combine/upstream/pulls/42');
   await expect(row(1).locator('void-row-text a')).toHaveAttribute('href', '/forts/main/combine/repos/org/tools/compare?head=fix%2Fstream-replay');
   await expect(row(2)).toContainText('assigned');
@@ -52,8 +52,8 @@ test('on and off: lists Flow actions, disables the other filters, keeps the URL'
 
 test('paging follows the total of Flow and returns from a page that emptied', async ({ page }) => {
   const flow = await open(page, '/combine?fort=main&attention=1');
-  const range = page.locator('void-pagination .void-pagination-range');
-  await expect(range).toHaveText('1–25 of 31');
+  const range = page.locator('.cmb-pagination-range');
+  await expect(range).toHaveText('1 to 25 of 31');
   await page.locator('void-pagination').getByRole('link', { name: '2', exact: true }).click();
   await expect(page).toHaveURL(/page=2/);
   await expect(actions(page)).toHaveCount(6);

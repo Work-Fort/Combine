@@ -104,7 +104,7 @@ export function Compare(props: { repo: string }) {
       <Show when={result()}>
         {(r) => (
           <>
-            <div class="cmb-inline cmb-wrap cmb-small">
+            <div class="cmb-inline cmb-wrap cmb-shas">
               <Sha sha={r().base_sha} label="base" />
               <Sha sha={r().head_sha} label="head" />
               <Sha sha={r().merge_base_sha} label="merge base" />

@@ -41,8 +41,8 @@ test.describe('TestDesignGuideLayoutStatesAndTabCounts', () => {
     await page.goto('/combine');
 
     const repos = page.locator('void-table[aria-label="Repositories"]');
-    await expect(repos.locator('void-state[color="success"]', { hasText: /^sync ok$/ }).first()).toBeVisible();
-    const failed = repos.locator('void-state[color="error"]', { hasText: /^sync error$/ });
+    await expect(repos.locator('void-state[color="success"]', { hasText: /^Sync ok$/ }).first()).toBeVisible();
+    const failed = repos.locator('void-state[color="error"]', { hasText: /^Sync error$/ });
     await expect(failed.first()).toHaveAttribute('title', 'authentication failed');
 
     const pulls = page.locator('void-table[aria-label="Pull requests"]');
@@ -51,9 +51,9 @@ test.describe('TestDesignGuideLayoutStatesAndTabCounts', () => {
       expect(heads).toContain(name);
       return pulls.locator(`tbody td:nth-child(${heads.indexOf(name) + 1})`);
     };
-    await expect((await column('CI')).locator('void-state', { hasText: /^(passing|failing|pending)$/ }).first()).toBeVisible();
-    await expect((await column('Review')).locator('void-state[color="warning"]', { hasText: /^changes requested$/ }).first()).toBeVisible();
-    await expect((await column('Status')).locator('void-state', { hasText: /^open$/ }).first()).toBeVisible();
+    await expect((await column('CI')).locator('void-state', { hasText: /^(Passing|Failing|Pending)$/ }).first()).toBeVisible();
+    await expect((await column('Review')).locator('void-state[color="warning"]', { hasText: /^Changes requested$/ }).first()).toBeVisible();
+    await expect((await column('Status')).locator('void-state', { hasText: /^Open$/ }).first()).toBeVisible();
     await expect(pulls.locator('void-badge')).toHaveCount(0);
     await expect(repos.locator('void-badge', { hasText: /sync/ })).toHaveCount(0);
   });
@@ -189,7 +189,7 @@ test.describe('TestDesignGuidePolishPassTwo', () => {
     const style = (path: string, within: string) =>
       page.goto(path).then(() =>
         page
-          .locator(`${within} void-state`, { hasText: /^changes requested$/ })
+          .locator(`${within} void-state`, { hasText: /^Changes requested$/ })
           .first()
           .evaluate((el) => {
             const { textTransform, letterSpacing, fontVariantCaps, fontFamily, fontWeight } = getComputedStyle(el);
@@ -226,4 +226,140 @@ test.describe('TestDesignGuidePolishPassTwo', () => {
       await expect(confirm).toHaveAttribute('color', 'default');
     });
   }
+});
+
+test.describe('TestDesignGuidePolishPassThree', () => {
+  const PULL = `${REPO}/pulls/7`;
+  const reviews = (page: Page) => page.locator('ol[aria-label="Reviews"] > li');
+
+  /** The labels of the states in view, once there are any. */
+  async function stateLabels(page: Page) {
+    await expect(page.locator('void-state').first()).toBeVisible();
+    await expect(page.locator('void-skeleton')).toHaveCount(0);
+    return (await page.locator('void-state').allInnerTexts()).map((s) => s.trim());
+  }
+
+  test('on a phone the review composer ends the page and covers no review', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMockAPI(page);
+    await page.goto(PULL);
+    await expect(reviews(page).first()).toBeVisible();
+    const composer = page.locator('.cmb-review-bar');
+    expect(await composer.evaluate((el) => getComputedStyle(el).position)).toBe('static');
+    // A bar that sticks would move over the reviews as the page scrolls.
+    for (const end of [false, true]) {
+      await page.evaluate((down) => window.scrollTo(0, down ? document.documentElement.scrollHeight : 0), end);
+      const card = (await reviews(page).last().boundingBox())!;
+      const bar = (await composer.boundingBox())!;
+      expect(bar.y).toBeGreaterThanOrEqual(card.y + card.height);
+    }
+  });
+
+  test('on a wide screen the review composer stays in view', async ({ page }) => {
+    await installMockAPI(page);
+    await page.goto(PULL);
+    await expect(page.locator('.cmb-review-bar')).toHaveCSS('position', 'sticky');
+  });
+
+  for (const { name, path, expected } of [
+    { name: 'home', path: '/combine', expected: ['Open', 'Passing', 'Failing', 'Pending', 'Changes requested', 'Sync ok', 'Sync error'] },
+    { name: 'pull request', path: PULL, expected: ['Open', 'Changes requested'] },
+    { name: 'checks', path: `${PULL}?tab=checks`, expected: ['Open'] },
+    { name: 'issues', path: `${REPO}/issues`, expected: ['Open'] },
+    { name: 'webhooks', path: `${REPO}/webhooks`, expected: ['Active', 'Inactive'] },
+  ]) {
+    test(`${name} starts its states with a capital letter`, async ({ page }) => {
+      await installMockAPI(page);
+      await page.goto(path);
+      await expect.poll(() => stateLabels(page)).toEqual(expect.arrayContaining(expected));
+      for (const label of await stateLabels(page)) expect(label).toMatch(/^[A-Z][^_]*$/);
+    });
+  }
+
+  test('the commits under the title are at least 14px', async ({ page }) => {
+    await installMockAPI(page);
+    await page.goto(PULL);
+    const shas = page.locator('.cmb-shas .cmb-sha');
+    await expect(shas).toHaveText([/^base /, /^head /, /^merge base /]);
+    for (const size of await shas.evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el).fontSize)))) {
+      expect(size).toBeGreaterThanOrEqual(14);
+    }
+  });
+
+  test('the boxes of a pull request are 24px apart', async ({ page }) => {
+    await installMockAPI(page);
+    await page.goto(PULL);
+    await expect(reviews(page).first()).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const gaps = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll('.cmb-pull void-panel')].map((el) => el.getBoundingClientRect());
+      return boxes.slice(1).map((b, i) => Math.round(b.top - boxes[i].bottom));
+    });
+    expect(gaps.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(gaps)).toEqual(new Set([24]));
+  });
+
+  for (const { name, path, range } of [
+    { name: 'home', path: '/combine', range: '1 to 25 of 31' },
+    { name: 'the last page of home', path: '/combine?page=2', range: '26 to 31 of 31' },
+    { name: 'home with Flow', path: '/combine?fort=main&attention=1', range: '1 to 25 of 31' },
+    { name: 'pull request', path: PULL, range: undefined },
+  ]) {
+    test(`${name} has no dash in its text`, async ({ page }) => {
+      await installMockAPI(page);
+      await installMockFlow(page);
+      await page.goto(path);
+      if (range) await expect(page.locator('.cmb-pagination-range')).toHaveText(range);
+      else await expect(reviews(page).first()).toBeVisible();
+      await expect(page.locator('void-skeleton')).toHaveCount(0);
+      expect(await page.locator('body').innerText()).not.toMatch(/[\u2013\u2014]/);
+    });
+  }
+
+  test('the private badge is gray', async ({ page }) => {
+    await installMockAPI(page);
+    await page.goto('/combine');
+    const badge = page.locator('void-badge', { hasText: /^private$/ }).first();
+    await expect(badge).toBeVisible();
+    await useAurora(page);
+    // Resolves theme colours to RGB, whatever notation the theme uses.
+    const colours = await badge.evaluate((el) => {
+      const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const rgb = (colour: string) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = colour;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const s = getComputedStyle(el);
+      return [s.color, s.borderTopColor, s.backgroundColor].map(rgb);
+    });
+    // Gray: the channels are close to each other.
+    for (const c of colours) expect(Math.max(...c) - Math.min(...c), `rgb(${c})`).toBeLessThanOrEqual(40);
+  });
+
+  test('the repository filter has the arrow of a select', async ({ page }) => {
+    await installMockAPI(page);
+    await page.goto('/combine');
+    const filter = page.locator('.cmb-pull-filters void-combobox');
+    await expect(filter).toBeVisible();
+    await expect(filter.locator('input')).toHaveAttribute('placeholder', 'All repositories');
+    const arrow = await filter.evaluate((el) => {
+      const s = getComputedStyle(el, '::after');
+      const box = el.getBoundingClientRect();
+      return {
+        mask: s.maskImage,
+        fill: s.backgroundColor,
+        width: parseFloat(s.width),
+        // From the arrow's middle to the middle of the input, and its place from the end.
+        offCentre: Math.abs(parseFloat(s.top) + parseFloat(s.height) / 2 - box.height / 2),
+        end: parseFloat(s.right),
+      };
+    });
+    expect(arrow.mask).toContain('svg');
+    expect(arrow.fill).not.toMatch(/transparent|, 0\)$/);
+    expect(arrow.width).toBeGreaterThanOrEqual(12);
+    expect(arrow.offCentre).toBeLessThanOrEqual(1);
+    expect(arrow.end).toBeGreaterThan(0);
+  });
 });

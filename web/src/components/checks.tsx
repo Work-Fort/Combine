@@ -2,6 +2,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { api, APIError, qs, repoPath } from '../client';
 import { readForgeChecks, readForgeJobLog, type Wire } from '../lib/answers';
+import { stateLabel } from '../lib/format';
 import { createGet } from '../lib/resource';
 import { parseInputs } from '../lib/workflow-inputs';
 import type { ForgeCheck, ForgeChecks, ForgeJobLog } from '../types';
@@ -239,7 +240,7 @@ export function ChecksPanel(props: { repo: string; sha?: string; branch?: string
                             </Show>
                           </td>
                           <td>
-                            <void-state color={STATE_COLOR[item().state] ?? 'default'}>{item().conclusion || item().state}</void-state>
+                            <void-state color={STATE_COLOR[item().state] ?? 'default'}>{stateLabel(item().conclusion || item().state)}</void-state>
                           </td>
                           <td>
                             <Time iso={item().completed_at ?? item().started_at} />

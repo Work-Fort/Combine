@@ -84,7 +84,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         await expect(openDialog(page)).toHaveCount(0);
 
         await expect(rules.locator('tbody tr')).toHaveCount(2);
-        await expect(rules.locator('tr', { hasText: OPERATIONS[1] }).locator('void-state[color="success"]')).toHaveText('enabled');
+        await expect(rules.locator('tr', { hasText: OPERATIONS[1] }).locator('void-state[color="success"]')).toHaveText('Enabled');
         const change = { service_principal: 'flow-service', operations: [OPERATIONS[1]] };
         const key = expect.stringMatching(UUID);
         expect(state.requests).toEqual([
@@ -105,10 +105,10 @@ test.describe('TestSettingsAdminMFEParity', () => {
         let form = await dialog(page, 'Disable automatic setup grants');
         await expect(form).toContainText('Disabling a rule stops future automatic grants. Existing grants remain active until revoked.');
         await form.getByRole('button', { name: 'Disable rule' }).click();
-        await expect(rule.locator('void-state')).toHaveText('disabled');
+        await expect(rule.locator('void-state')).toHaveText('Disabled');
         await expect(rule.getByRole('button', { name: 'Enable rule' })).toBeVisible();
         await expect(grants).toHaveCount(3);
-        await expect(grants.locator('void-state[color="success"]')).toHaveText(['active', 'active', 'active']);
+        await expect(grants.locator('void-state[color="success"]')).toHaveText(['Active', 'Active', 'Active']);
 
         await grants.filter({ hasText: 'team_beta' }).getByRole('button', { name: 'Revoke grant' }).click();
         form = await dialog(page, 'Revoke grant');
@@ -159,7 +159,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         await check.getByLabel('Action').selectOption('pr:merge');
         await check.getByLabel('Branch').fill('master');
         await check.getByRole('button', { name: 'Check access' }).click();
-        await expect(check.locator('void-state[color="error"]')).toHaveText('denied');
+        await expect(check.locator('void-state[color="error"]')).toHaveText('Denied');
         await expect(check.getByRole('status')).toContainText('the username matches nothing');
 
         // The answer goes away with the question that it was for.
@@ -167,7 +167,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         await expect(check.locator('void-state')).toHaveCount(0);
         await check.getByLabel('Kind').selectOption('user');
         await check.getByRole('button', { name: 'Check access' }).click();
-        await expect(check.locator('void-state[color="success"]')).toHaveText('allowed');
+        await expect(check.locator('void-state[color="success"]')).toHaveText('Allowed');
 
         const asked = { username: 'ci-agent', repo: 'combine', branch: 'master' };
         expect(state.requests).toEqual([
@@ -207,7 +207,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         const state = await open(page, 'policy');
         const revisions = section(page, 'Revisions').locator('void-row');
         await expect(revisions).toHaveCount(2);
-        await expect(revisions.first().locator('void-state')).toHaveText('active');
+        await expect(revisions.first().locator('void-state')).toHaveText('Active');
         await expect(revisions.first().getByRole('button', { name: 'More actions' })).toHaveCount(0);
         await revisions.nth(1).getByRole('button', { name: 'More actions' }).click();
         await page.getByRole('menuitem', { name: 'Roll back', exact: true }).click();
@@ -263,7 +263,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         await keys.locator('void-row', { hasText: 'releases' }).getByRole('button', { name: 'Revoke' }).click();
         await expect(openDialog(page)).toContainText('releases');
         await openDialog(page).getByRole('button', { name: 'Revoke' }).click();
-        await expect(keys.locator('void-row', { hasText: 'releases' }).locator('void-state')).toHaveText('revoked');
+        await expect(keys.locator('void-row', { hasText: 'releases' }).locator('void-state')).toHaveText('Revoked');
         expect(state.requests[1]).toEqual({ method: 'DELETE', path: '/api-keys/41', body: undefined });
       });
 
@@ -293,7 +293,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         const state = await open(page, 'keys', createAdminState(false));
         const tokens = section(page, 'Personal access tokens');
         await expect(section(page, 'SSH keys').locator('void-row')).toHaveCount(1);
-        await expect(tokens.locator('void-state')).toHaveText(['active', 'revoked']);
+        await expect(tokens.locator('void-state')).toHaveText(['Active', 'Revoked']);
         await expect(section(page, 'API keys').getByRole('alert')).toContainText('Permission denied');
         await expect(button(page, 'New API key')).toHaveCount(0);
         await expect(section(page, 'API keys').getByRole('searchbox')).toHaveCount(0);
@@ -312,7 +312,7 @@ test.describe('TestSettingsAdminMFEParity', () => {
         const phone = tokens.locator('void-row', { hasText: 'phone' });
         await phone.getByRole('button', { name: 'Revoke' }).click();
         await openDialog(page).getByRole('button', { name: 'Revoke' }).click();
-        await expect(phone.locator('void-state')).toHaveText('revoked');
+        await expect(phone.locator('void-state')).toHaveText('Revoked');
         expect(state.requests).toEqual([
           { method: 'POST', path: '/user/tokens', body: { name: 'phone', scopes: [], expires_in_days: 7 } },
           { method: 'DELETE', path: '/user/tokens/31', body: undefined },
