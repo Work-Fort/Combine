@@ -106,7 +106,7 @@ Only people qualify. The caller must be signed in through OIDC with a token issu
 - Only a super admin can change the `super_admin` group or rules naming `group:super_admin`, including by import or rollback.
 - Known agents and services cannot be added, and the last super admin cannot be removed unless `--bootstrap-super-admin` lists a person's subject. Entries that are usernames don't count.
 - `combine admin policy import` cannot change the group. To create the first super admin, use `--bootstrap-super-admin`.
-- `combine policy audit` lists super admin changes and refused policy changes.
+- `combine policy audit` lists super admin changes, refused policy changes and guarded forge settings changes (trunk `bypass_actors`, `--allow-lockout`).
 - `combine whoami` (`GET /api/v1/user`) shows whether you are a super admin with the credential you are using.
 
 `--bootstrap-admin` / `COMBINE_BOOTSTRAP_ADMINS` is deprecated. Its principals still hold every capability with any credential, but cannot change super admins. To migrate, list the OIDC subjects of the human operators in `--bootstrap-super-admin`, grant everyone else access through policy rules, then, as a `policy:admin` holder, run `combine policy check-live` for each bootstrap admin and capability they use. `allowed` still counts the old setting, so look at `allowed_by_rules`: it must be `true` before you drop the old setting.

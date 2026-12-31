@@ -80,8 +80,8 @@ func TestForgeDesiredAndDiff(t *testing.T) {
 	}
 	admin.CreateRepo(t, "app", false)
 	expect(admin, http.StatusOK, "PATCH", "/api/v1/repos/app/upstream", map[string]any{"upstream_url": "https://github.com/acme/app", "allow_trunk_push": true})
-	// infra is a person in the admin group, which holds repo:forge_admin;
-	// boss is the super admin.
+	// infra is a person in the admin group, which holds repo:forge_admin, and
+	// not a super admin; boss is.
 	expect(admin, http.StatusOK, "PUT", "/api/v1/policy", map[string]any{"groups": map[string]any{"admin": []string{"infra"}}, "combine": []map[string]any{
 		{"repo": "*", "principals": []string{"group:admin"}, "capabilities": []string{"repo:forge_admin"}},
 		{"repo": "*", "principals": []string{"lead"}, "capabilities": []string{"*"}, "branches": []string{"feat/*"}},
@@ -113,7 +113,7 @@ func TestForgeDesiredAndDiff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(`settings:
+	desired := `settings:
   description: Managed by Combine
   merge_methods: [merge, rebase]
 branch_rules:
@@ -124,7 +124,8 @@ branch_rules:
     block_force_push: true
     bypass_actors:
       - {type: app, id: 777}
-`)
+`
+	write(desired)
 
 	// A Lead with every capability on the repository may not set it.
 	if out, err := cli("lead", "forge", "desired", "app", "--set-file", desiredFile); err == nil || !strings.Contains(out, "403") {
@@ -134,31 +135,38 @@ branch_rules:
 	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile); err == nil || !strings.Contains(out, "forge_publish_identity") {
 		t.Fatalf("set without a publish identity: %v\n%s", err, out)
 	}
+	// An admin may override the guard and set the bypass list of a trunk rule.
+	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile, "--allow-lockout", "--note", "first"); err != nil || !strings.Contains(out, "stored revision 1") {
+		t.Fatalf("admin overriding the lockout guard: %v\n%s", err, out)
+	}
 	expect(admin, http.StatusOK, "PUT", "/api/v1/settings/forge_publish_identity", map[string]any{"value": "app:777"})
-	// Setting the bypass list of a trunk rule, or overriding the guard, is
-	// for super admins only: an admin is refused, even signed in as a person.
-	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile); err == nil || !strings.Contains(out, "requires super admin") {
-		t.Fatalf("admin changed a trunk bypass list: %v\n%s", err, out)
-	}
-	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile, "--allow-lockout"); err == nil || !strings.Contains(out, "allow_lockout") {
-		t.Fatalf("admin overrode the lockout guard: %v\n%s", err, out)
-	}
-	if out, err := cli("boss", "forge", "desired", "app", "--set-file", desiredFile, "--note", "first"); err != nil || !strings.Contains(out, "stored revision 1") {
-		t.Fatalf("set desired settings: %v\n%s", err, out)
+	write(strings.Replace(desired, "{type: app, id: 777}", "{type: app, id: 777}\n      - {type: team, id: 9}", 1))
+	if out, err := cli("infra", "forge", "desired", "app", "--set-file", desiredFile); err != nil || !strings.Contains(out, "stored revision 2") {
+		t.Fatalf("admin changing a trunk bypass list: %v\n%s", err, out)
 	}
 	var audit []struct {
 		ActorName string `json:"actor_name"`
 		Result    string `json:"result"`
+		Detail    string `json:"detail"`
 	}
 	if err := json.Unmarshal([]byte(expect(admin, http.StatusOK, "GET", "/api/v1/policy/audit", nil)), &audit); err != nil {
 		t.Fatal(err)
 	}
-	results := map[string]int{}
+	var applied, overrides, bypasses int
 	for _, a := range audit {
-		results[a.ActorName+" "+a.Result]++
+		if a.ActorName != "infra" || a.Result != "applied" {
+			continue
+		}
+		applied++
+		if strings.Contains(a.Detail, "allow_lockout") {
+			overrides++
+		}
+		if strings.Contains(a.Detail, "bypass_actors") {
+			bypasses++
+		}
 	}
-	if results["infra refused"] != 2 || results["boss applied"] != 1 {
-		t.Errorf("super admin audit = %+v", audit)
+	if applied != 2 || overrides != 1 || bypasses != 2 {
+		t.Errorf("audit = %+v", audit)
 	}
 
 	out, err := cli("lead", "forge", "diff", "app")
@@ -202,7 +210,7 @@ branch_rules:
 		}
 	}
 
-	if out, err := cli("lead", "forge", "history", "app"); err != nil || !strings.Contains(out, "first") || !strings.Contains(out, "boss") {
+	if out, err := cli("lead", "forge", "history", "app"); err != nil || !strings.Contains(out, "first") || !strings.Contains(out, "infra") {
 		t.Errorf("forge history: %v\n%s", err, out)
 	}
 }

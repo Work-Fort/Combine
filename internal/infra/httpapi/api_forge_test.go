@@ -20,8 +20,8 @@ func TestForgeAPI(t *testing.T) {
 	f := fake.New()
 	f.Put(domain.ForgeRepoRef{Host: "github.com", Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
 	st := openTestStore(t)
-	// boss is a super admin; adm is a person in the admin group, not listed
-	// in super_admin.
+	// Nobody here but boss, who changes nothing, is a super admin; adm is a
+	// person in the admin group.
 	call := newPolicyAPIWith(t, st, policy.Bootstrap{Admins: []string{"root"}, SuperAdmins: []string{"sub-boss"}},
 		backend.BackendConfig{Forge: f, UpstreamAllowPrivate: true, Ports: testports.New(t.TempDir())}, log.Default())
 	expect := func(want int, user, method, path, body, contains string) string {
@@ -111,27 +111,26 @@ func TestForgeAPI(t *testing.T) {
 	expect(200, "root", "PUT", "/settings/forge_publish_identity", `{"value": "acme=app:12345, app:999"}`, "")
 	expect(422, "ops", "PUT", "/repos/org/app/forge/desired", trunkRule(`{"type": "app", "id": "999"}`), "app:12345")
 	expect(422, "ops", "PUT", "/repos/org/app/forge/desired", trunkRule(`{"type": "app", "id": "12345", "mode": "pull_request"}`), "lock Combine out")
-	// Changing the bypass list of a trunk rule is for super admins only,
-	// whether one holds repo:forge_admin per repository or as an admin.
+	// Changing the bypass list of a trunk rule needs only repo:forge_admin,
+	// held per repository or as an admin.
 	bypassed := trunkRule(`{"type": "app", "id": "12345"}`)
-	expect(403, "ops", "PUT", "/repos/org/app/forge/desired", bypassed, "change requires super admin")
-	expect(403, "adm", "PUT", "/repos/org/app/forge/desired", bypassed, `bypass_actors of trunk branch rule \"trunk\"`)
-	expect(200, "boss", "PUT", "/repos/org/app/forge/desired", bypassed, `"revision":2`)
-	// Unchanged, it is anyone's with repo:forge_admin.
-	expect(200, "adm", "PUT", "/repos/org/app/forge/desired", bypassed, `"revision":3`)
-	// Bypass lists of other branches are not reserved.
+	expect(403, "bot", "PUT", "/repos/org/app/forge/desired", bypassed, "repo:forge_admin")
+	expect(200, "ops", "PUT", "/repos/org/app/forge/desired", bypassed, `"revision":2`)
+	expect(200, "adm", "PUT", "/repos/org/app/forge/desired",
+		trunkRule(`{"type": "app", "id": "12345"}, {"type": "team", "id": "9"}`), `"revision":3`)
+	// Bypass lists of other branches are not audited; restoring the trunk's is.
 	expect(200, "ops", "PUT", "/repos/org/app/forge/desired",
 		`{"settings": {"branch_rules": [`+strings.TrimSuffix(strings.TrimPrefix(bypassed, `{"settings": {"branch_rules": [`), `]}}`)+
 			`, {"name": "rel", "targets": ["release/*"], "block_deletion": true, "bypass_actors": [{"type": "team", "id": "7"}]}]}}`, `"revision":4`)
 
-	// Overriding the lockout guard is for super admins only.
+	// So does overriding the lockout guard.
 	noBypass := `{"settings": {"branch_rules": [{"name": "trunk2", "targets": ["~DEFAULT_BRANCH"], "require_pull_request": true}]}, "allow_lockout": true}`
-	expect(403, "ops", "PUT", "/repos/org/app/forge/desired", noBypass, "allow_lockout")
-	expect(403, "adm", "PUT", "/repos/org/app/forge/desired", noBypass, "allow_lockout")
-	expect(422, "adm", "PUT", "/repos/org/app/forge/desired", strings.Replace(noBypass, `, "allow_lockout": true`, "", 1), "super admin may override")
-	expect(200, "boss", "PUT", "/repos/org/app/forge/desired", noBypass, `"revision":5`)
+	expect(403, "bot", "PUT", "/repos/org/app/forge/desired", noBypass, "repo:forge_admin")
+	expect(422, "adm", "PUT", "/repos/org/app/forge/desired", strings.Replace(noBypass, `, "allow_lockout": true`, "", 1), "(override the guard with allow_lockout)")
+	expect(200, "ops", "PUT", "/repos/org/app/forge/desired", noBypass, `"revision":5`)
+	expect(200, "adm", "PUT", "/repos/org/app/forge/desired", noBypass, `"revision":6`)
 
-	// Each reserved change is audited, refused or applied.
+	// Each guarded change is audited.
 	resp = expect(200, "root", "GET", "/policy/audit", "", "")
 	type auditRecord struct {
 		ActorName              string `json:"actor_name"`
@@ -148,18 +147,18 @@ func TestForgeAPI(t *testing.T) {
 		}
 		results[a.ActorName+" "+a.Result]++
 	}
-	if len(audit) != 6 || results["ops refused"] != 2 || results["adm refused"] != 2 || results["boss applied"] != 2 {
+	if len(audit) != 5 || results["ops applied"] != 3 || results["adm applied"] != 2 {
 		t.Errorf("audit = %+v", audit)
 	}
 	if !slices.ContainsFunc(audit, func(a auditRecord) bool {
-		return a.ActorName == "boss" && strings.Contains(a.Detail, "lock Combine out") && strings.Contains(a.Detail, "desired revision 5")
+		return a.ActorName == "adm" && strings.Contains(a.Detail, "lock Combine out") && strings.Contains(a.Detail, "desired revision 6")
 	}) {
 		t.Errorf("no audit record of the override: %+v", audit)
 	}
 
 	// Without trunk pushes, Combine never publishes to the trunk.
 	expect(200, "root", "PATCH", "/repos/org/app/upstream", `{"allow_trunk_push":false}`, "")
-	expect(200, "ops", "PUT", "/repos/org/app/forge/desired", strings.Replace(noBypass, `, "allow_lockout": true`, "", 1), `"revision":6`)
+	expect(200, "ops", "PUT", "/repos/org/app/forge/desired", strings.Replace(noBypass, `, "allow_lockout": true`, "", 1), `"revision":7`)
 	// Feature branches are always published.
 	expect(422, "ops", "PUT", "/repos/org/app/forge/desired",
 		`{"settings": {"branch_rules": [{"name": "all", "targets": ["~ALL"], "block_force_push": true}]}}`, "feature branches")
@@ -169,7 +168,7 @@ func TestForgeAPI(t *testing.T) {
 	if err := json.Unmarshal([]byte(resp), &history); err != nil {
 		t.Fatal(err)
 	}
-	if len(history.Revisions) != 6 || history.Revisions[0].Revision != 6 || history.Revisions[5].Note != "first" || history.Revisions[1].CreatedBy != "boss" {
+	if len(history.Revisions) != 7 || history.Revisions[0].Revision != 7 || history.Revisions[6].Note != "first" || history.Revisions[1].CreatedBy != "adm" {
 		t.Errorf("history = %s", resp)
 	}
 	if f.Calls() == 0 {

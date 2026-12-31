@@ -104,7 +104,7 @@ When desired branch rules are set, Combine refuses (HTTP 422, `ErrForgeLockout`)
 
 Combine's publish identities come from the `forge_publish_identity` setting: comma-separated `[owner=]type:id`, e.g. `app:123456` or `work-fort=app:123456,user:4242`. Entries with an owner apply to that owner's repositories only, matching the per-owner tokens. If it is empty, a blocking rule is refused with an error that says to set it.
 
-A super admin may store rules the guard refuses with `allow_lockout` (CLI `--allow-lockout`); see [Policy](#policy).
+Anyone with `repo:forge_admin` may store rules the guard refuses with `allow_lockout` (CLI `--allow-lockout`), which is audited; see [Policy](#policy).
 
 ## API, CLI and MCP
 
@@ -112,7 +112,7 @@ A super admin may store rules the guard refuses with `allow_lockout` (CLI `--all
 |---|---|---|---|---|
 | Live settings | `GET /api/v1/repos/{repo}/forge` | `combine repos forge get <repo>` | `get_repo_forge` | `repo:read` |
 | Desired settings | `GET .../forge/desired` | `combine repos forge desired <repo>` | `get_repo_forge_desired` | `repo:read` |
-| Set desired | `PUT .../forge/desired` `{"settings": {...}, "note": "...", "allow_lockout": false}` | `... desired <repo> --set-file <yaml\|json> [--allow-lockout]` | `set_repo_forge_desired` | `repo:forge_admin`; super admin for trunk bypass lists and `allow_lockout` |
+| Set desired | `PUT .../forge/desired` `{"settings": {...}, "note": "...", "allow_lockout": false}` | `... desired <repo> --set-file <yaml\|json> [--allow-lockout]` | `set_repo_forge_desired` | `repo:forge_admin`; changes to trunk bypass lists and `allow_lockout` overrides are audited |
 | Diff | `GET .../forge/diff` | `combine repos forge diff <repo>` | `diff_repo_forge` | `repo:read` |
 | History | `GET .../forge/history` | `combine repos forge history <repo>` | `list_repo_forge_history` | `repo:read` |
 
@@ -120,16 +120,16 @@ The diff lists every managed field with status `match`, `differs`, `unknown` (th
 
 ## Policy
 
-The usual split between admins and super admins (Kaz, #combine#325):
+Admins manage every forge setting; nothing here is reserved for super admins (Kaz, #infrastructure#12245):
 
 - **`repo:forge_admin`** is a new capability, **admin-only by default**. A `"*"` capability grants it only in a rule for every repository and branch (`"repo": "*"` without `branches`), which is how administrators are configured; per-repository rules, such as a Lead's `"*"` on their project's repositories, must name it explicitly. Bootstrap admins hold it. Without a policy it requires a Combine administrator.
 - **Admins hold it.** The local seed (`internal/app/localseed`) creates the protected `admin` group (empty) with a rule granting `repo:forge_admin` on `*`, and the policy examples grant `"*"` on `*` to `group:admin`. Infrastructure sits in `admin`. Leads do not get it by default; a `policy:admin` holder may grant it per repository.
 - **It is privileged.** It counts in `isPrivileged`/`NamesPrivileged`, like `"*"`, `policy:*` and `agent-key:manage`: a delegated admin with only `policy:onboard` can neither add nor remove a rule that grants it, and the groups, teams and principals of such rules are protected.
-- **Super admins only.** A super admin is someone listed in the `super_admin` group (or configured as a bootstrap super admin) **and** signed in as a person with an unscoped credential (`Policy.IsSuperAdmin`). Being human grants nothing by itself, and neither does `admin` membership. Reserved for super admins:
-  - **changing the `bypass_actors` of a branch rule on a trunk**: a desired rule whose targets match the default branch or an upstream public branch (the branches the lockout guard treats as trunk, whether or not trunk pushes are allowed) and whose bypass list differs from the rule of the same name in the previous revision. An unset list and an empty one differ; removing the whole rule is not reserved;
+- **Guarded changes are audited.** Two changes need only `repo:forge_admin`, like any other, but are recorded:
+  - **changing the `bypass_actors` of a branch rule on a trunk**: a desired rule whose targets match the default branch or an upstream public branch (the branches the lockout guard treats as trunk, whether or not trunk pushes are allowed) and whose bypass list differs from the rule of the same name in the previous revision. An unset list and an empty one differ; removing the whole rule is not recorded;
   - **overriding the lockout guard** with `allow_lockout`.
 
-  Others get HTTP 403 with `ErrSuperAdminRequired` ("change requires super admin: ...") and nothing is stored. Each such attempt, refused or applied, is recorded in the super admin audit trail (`SuperAdminAuditStore`, `combine policy audit`) with the repository, the reason, the lockout it overrode and the new desired revision.
+  Each one is recorded as applied in the super admin audit trail (`SuperAdminAuditStore`, `combine policy audit`) with the repository, the reason, the lockout it overrode and the new desired revision.
 
 ## Drift report
 
