@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
+import { readForgeIssue, readForgeIssueList, readIssue, readIssueComment } from '../src/lib/answers';
 import { readForgeChecks, readForgeJobLog, readForgePR, readForgePRList, readPullRequest, readPullRequests } from '../src/lib/answers';
 
 describe('answers in wire form', () => {
@@ -21,6 +22,22 @@ describe('answers in wire form', () => {
     expect(pr.merged_at).toBeUndefined();
     expect(readPullRequests([{ number: '2' }, { number: 3 }]).map((p) => p.number)).toEqual([2, 3]);
     expect(readPullRequest({ number: '2' }).mergeable).toBeUndefined();
+  });
+
+  it('reads issues and their comments', () => {
+    expect(readIssue({ number: '4', title: 'T', status: 'in_progress', author: { username: 'alice' } })).toMatchObject({
+      number: 4,
+      body: '',
+      status: 'in_progress',
+      author: { id: '', username: 'alice' },
+      labels: [],
+    });
+    expect(readIssueComment({ id: '9', body: 'Hi' })).toMatchObject({ id: 9, body: 'Hi', author: { username: '' } });
+    expect(readForgeIssue({ number: '5', state: 'open', comments: [{ id: '1', author: 'octo' }] })).toMatchObject({
+      number: 5,
+      comments: [{ id: 1, author: 'octo', body: '' }],
+    });
+    expect(readForgeIssueList({})).toEqual({ issues: [], next_cursor: '' });
   });
 
   it('reads upstream pull requests', () => {

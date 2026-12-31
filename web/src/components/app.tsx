@@ -5,6 +5,7 @@ import { href, parseDeepLink, parseLocation, routePath, type DeepLinkDetail, typ
 import { Compare } from './compare';
 import { CommitView } from './commit';
 import { Home } from './home';
+import { IssueDetail, IssuesPage, UpstreamIssueDetail } from './issues';
 import { PullDetail } from './pull-detail';
 import { RepoOverview } from './repo-overview';
 import { ServerSettings } from './server-settings';
@@ -101,6 +102,15 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
               </Match>
               <Match when={route().kind === 'upstream-pull' && (route() as { repo: string; number: number })}>
                 {(r) => <UpstreamPull repo={r().repo} number={r().number} />}
+              </Match>
+              <Match when={route().kind === 'issues' && (route() as { repo: string })}>
+                {(r) => <IssuesPage repo={r().repo} />}
+              </Match>
+              <Match when={route().kind === 'issue' && (route() as { repo: string; number: number })}>
+                {(r) => <IssueDetail repo={r().repo} number={r().number} />}
+              </Match>
+              <Match when={route().kind === 'upstream-issue' && (route() as { repo: string; number: number })}>
+                {(r) => <UpstreamIssueDetail repo={r().repo} number={r().number} />}
               </Match>
               <Match when={route().kind === 'compare' && (route() as { repo: string })}>
                 {(r) => <Compare repo={r().repo} />}

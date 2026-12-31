@@ -78,6 +78,7 @@ export function MergeBar(props: {
   mergeLabel: string;
   mergeDisabled?: boolean;
   closeLabel: string;
+  onEdit: () => void;
   busy: boolean;
   onMerge: () => Promise<void>;
   onClose: () => Promise<void>;
@@ -143,6 +144,7 @@ export function MergeBar(props: {
       <OverflowMenu
         triggerRef={(el) => (menuButton = el)}
         actions={[
+          { value: 'edit', label: 'Edit details', disabled: props.busy, onSelect: () => props.onEdit() },
           { value: 'close', label: props.closeLabel, destructive: true, disabled: props.busy, onSelect: () => setConfirming('close') },
         ]}
       />

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { href, parseDeepLink, parseLocation, routePath } from '../src/lib/routes';
+import { parseInputs } from '../src/lib/workflow-inputs';
 import { pairChangedLines, wordDiff } from '../src/lib/worddiff';
 import { languageFor, renderLine } from '../src/lib/highlight';
 import {
@@ -15,6 +16,17 @@ import {
   viewedKey,
 } from '../src/lib/diff';
 import type { DiffFile, DiffHunk } from '../src/types';
+
+describe('workflow inputs', () => {
+  it('reads one key=value per line', () => {
+    expect(parseInputs('')).toBeUndefined();
+    expect(parseInputs('arch=arm64\r\n\n flags =-a=b c\nempty=')).toEqual({ arch: 'arm64', flags: '-a=b c', empty: '' });
+    expect(parseInputs('__proto__=x')).toEqual(JSON.parse('{"__proto__":"x"}'));
+    expect(() => parseInputs('a=1\nbroken')).toThrow('"broken" is not key=value');
+    expect(() => parseInputs('=1')).toThrow('"=1" is not key=value');
+    expect(() => parseInputs('a=1\na=2')).toThrow('a is given twice');
+  });
+});
 
 describe('routes', () => {
   it('parses every locked route, with and without a fort prefix', () => {
@@ -34,6 +46,14 @@ describe('routes', () => {
       route: { kind: 'compare', repo: 'a/b/c' },
       query: { base: 'main', head: 'feat/x', mode: 'two_dot' },
     });
+    for (const [path, route] of [
+      ['/combine/repos/org/repo/issues', { kind: 'issues', repo: 'org/repo' }],
+      ['/combine/repos/org/repo/issues/12', { kind: 'issue', repo: 'org/repo', number: 12 }],
+      ['/combine/repos/org/repo/upstream/issues/3', { kind: 'upstream-issue', repo: 'org/repo', number: 3 }],
+    ] as const) {
+      expect(parseLocation(path)?.route).toEqual(route);
+      expect(routePath(route)).toBe(path);
+    }
     expect(parseLocation('/combine/repos/org/repo/commits/abc123')?.route).toEqual({ kind: 'commit', repo: 'org/repo', sha: 'abc123' });
   });
 

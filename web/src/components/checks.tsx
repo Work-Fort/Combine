@@ -3,9 +3,11 @@ import { createMemo, createSignal, For, Show } from 'solid-js';
 import { api, APIError, qs, repoPath } from '../client';
 import { readForgeChecks, readForgeJobLog, type Wire } from '../lib/answers';
 import { createGet } from '../lib/resource';
+import { parseInputs } from '../lib/workflow-inputs';
 import type { ForgeCheck, ForgeChecks, ForgeJobLog } from '../types';
-import { OverflowMenu } from './action-bar';
-import { describeError, EmptyState, ErrorState, LoadingRows, Time } from './common';
+import { OverflowMenu, type OverflowAction } from './action-bar';
+import { EmptyState, ErrorState, LoadingRows, Time } from './common';
+import { FormDialog, TextAreaField, TextField } from './form-dialog';
 
 const STATE_COLOR: Record<string, 'success' | 'error' | 'warning' | 'default'> = {
   success: 'success',
@@ -20,25 +22,95 @@ function failed(c: ForgeCheck): boolean {
   return ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(c.state);
 }
 
-/** CI checks of a commit on the upstream forge, with logs and re-runs. */
-export function ChecksPanel(props: { repo: string; sha?: string }) {
+const NEW_RUN = { workflow: '', ref: undefined as string | undefined, inputs: '' };
+
+/** Starts a workflow by hand on the upstream forge. Without a ref it runs on the upstream's default branch. */
+function RunWorkflowDialog(props: { repo: string; branch?: string; open: boolean; onStarted: () => void; onClose: () => void }) {
+  const [draft, setDraft] = createSignal(NEW_RUN);
+  const patch = (p: Partial<typeof NEW_RUN>) => setDraft((d) => ({ ...d, ...p }));
+  const ref = () => draft().ref ?? props.branch ?? '';
+
+  const close = () => {
+    setDraft(NEW_RUN);
+    props.onClose();
+  };
+  const submit = async () => {
+    const inputs = parseInputs(draft().inputs);
+    await api.post(`/repos/${repoPath(props.repo)}/ci/workflows/${encodeURIComponent(draft().workflow.trim())}/dispatch`, {
+      ref: ref().trim() || undefined,
+      inputs,
+    });
+    close();
+    props.onStarted();
+  };
+
+  return (
+    <FormDialog open={props.open} title="Run a workflow" submitLabel="Start workflow" onSubmit={submit} onClose={close}>
+      <TextField label="Workflow file" required placeholder="check.yml" value={draft().workflow} onInput={(workflow) => patch({ workflow })} />
+      <TextField label="Branch or tag" value={ref()} onInput={(v) => patch({ ref: v })} />
+      <TextAreaField label="Inputs" placeholder="key=value" value={draft().inputs} onInput={(inputs) => patch({ inputs })} />
+    </FormDialog>
+  );
+}
+
+/** CI checks of a commit on the upstream forge, with logs, re-runs, cancelling and starting workflows on `branch`. */
+export function ChecksPanel(props: { repo: string; sha?: string; branch?: string }) {
   const [checks, { refetch }] = createGet<ForgeChecks>(
     () => (props.sha ? `/repos/${repoPath(props.repo)}/ci/checks${qs({ sha: props.sha })}` : null),
     readForgeChecks,
   );
   const [log, setLog] = createSignal<{ check: ForgeCheck; data?: ForgeJobLog; error?: unknown; full?: boolean } | null>(null);
-  const [rerun, setRerun] = createSignal<{ runId: number; state: 'busy' | 'done' | 'error'; message?: string } | null>(null);
+  /** The run that a re-run or cancel request is under way for. */
+  const [busyRun, setBusyRun] = createSignal<number | null>(null);
+  const [notice, setNotice] = createSignal<{ text: string } | { error: unknown } | null>(null);
+  const noticeError = () => {
+    const n = notice();
+    return n && 'error' in n ? n.error : undefined;
+  };
+  const noticeText = () => {
+    const n = notice();
+    return n && 'text' in n ? n.text : undefined;
+  };
+  const [starting, setStarting] = createSignal(false);
 
-  const failedRuns = createMemo(() => {
+  const runsWith = (match: (c: ForgeCheck) => boolean) => {
     const ids = new Set<number>();
-    for (const c of checks()?.checks ?? []) if (failed(c) && c.run_id) ids.add(c.run_id);
+    for (const c of checks()?.checks ?? []) if (match(c) && c.run_id) ids.add(c.run_id);
     return [...ids];
-  });
+  };
+  const failedRuns = createMemo(() => runsWith(failed));
+  const pendingRuns = createMemo(() => runsWith((c) => c.state === 'pending'));
 
-  // Two runs fit beside Refresh; with more, all but the first go in the overflow menu.
-  const inlineRuns = () => (failedRuns().length > 2 ? 1 : 2);
-  const rerunning = (runId: number) => rerun()?.runId === runId && rerun()?.state === 'busy';
-  const rerunLabel = (runId: number) => `Re-run failed jobs${failedRuns().length > 1 ? ` (run ${runId})` : ''}`;
+  type Action = OverflowAction & { color?: 'warning' | 'error' };
+  const runActions = createMemo<Action[]>(() => {
+    const label = (text: string, runs: number[], id: number) => `${text}${runs.length > 1 ? ` (run ${id})` : ''}`;
+    return [
+      ...failedRuns().map((id) => ({
+        value: `rerun-${id}`,
+        label: label('Re-run failed jobs', failedRuns(), id),
+        color: 'warning' as const,
+        disabled: busyRun() === id,
+        onSelect: () => void rerunFailed(id),
+      })),
+      ...pendingRuns().map((id) => ({
+        value: `cancel-${id}`,
+        label: label('Cancel run', pendingRuns(), id),
+        color: 'error' as const,
+        destructive: true,
+        disabled: busyRun() === id,
+        onSelect: () => void cancelRun(id),
+      })),
+    ];
+  });
+  const start: Action = { value: 'start', label: 'Run workflow', onSelect: () => setStarting(true) };
+  // Two actions fit beside Refresh and the menu; with more, all but the first go in the menu.
+  // Starting a workflow is one of the two only while nothing has failed.
+  const inline = createMemo<Action[]>(() => {
+    const runs = runActions();
+    if (!failedRuns().length && runs.length < 2) return [...runs, start];
+    return runs.slice(0, runs.length > 2 ? 1 : 2);
+  });
+  const overflow = () => [...runActions(), start].filter((a) => !inline().some((i) => i.value === a.value));
 
   // 400/404/424 mean no upstream forge (or no CI) is configured for the repo.
   const notConfigured = () => {
@@ -61,18 +133,30 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
     }
   }
 
-  async function rerunFailed(runId: number) {
-    setRerun({ runId, state: 'busy' });
+  async function changeRun(runId: number, change: () => Promise<string>) {
+    setBusyRun(runId);
+    setNotice(null);
     try {
-      const res = await api.post<{ reruns: number; max_reruns: number }>(
-        `/repos/${repoPath(props.repo)}/ci/runs/${runId}/rerun-failed`,
-      );
-      setRerun({ runId, state: 'done', message: `Re-run requested (${res.reruns} of ${res.max_reruns}).` });
+      setNotice({ text: await change() });
       void refetch();
-    } catch (err) {
-      setRerun({ runId, state: 'error', message: describeError(err).detail });
+    } catch (error) {
+      setNotice({ error });
+    } finally {
+      setBusyRun(null);
     }
   }
+
+  const rerunFailed = (runId: number) =>
+    changeRun(runId, async () => {
+      const res = await api.post<{ reruns: number; max_reruns: number }>(`/repos/${repoPath(props.repo)}/ci/runs/${runId}/rerun-failed`);
+      return `Re-run requested (${res.reruns} of ${res.max_reruns}).`;
+    });
+
+  const cancelRun = (runId: number) =>
+    changeRun(runId, async () => {
+      await api.post(`/repos/${repoPath(props.repo)}/ci/runs/${runId}/cancel`);
+      return 'Cancellation requested.';
+    });
 
   return (
     <section class="cmb-checks" aria-label="CI checks">
@@ -101,35 +185,38 @@ export function ChecksPanel(props: { repo: string; sha?: string }) {
                 <span class="cmb-bad">{c().summary.failed} failed</span> · {c().summary.pending} pending
               </span>
               <void-spacer />
-              <For each={failedRuns().slice(0, inlineRuns())}>
-                {(runId) => (
-                  <void-button size="sm" color="warning" disabled={rerunning(runId)} onClick={() => void rerunFailed(runId)}>
-                    {rerunLabel(runId)}
+              <For each={inline()} keyed={(a: Action) => a.value}>
+                {(a) => (
+                  <void-button size="sm" color={a().color ?? 'default'} disabled={a().disabled} onClick={() => a().onSelect()}>
+                    {a().label}
                   </void-button>
                 )}
               </For>
               <void-button size="sm" variant="ghost" onClick={() => void refetch()}>
                 Refresh
               </void-button>
-              <Show when={failedRuns().length > inlineRuns()}>
-                <OverflowMenu
-                  size="sm"
-                  actions={failedRuns()
-                    .slice(inlineRuns())
-                    .map((runId) => ({
-                      value: String(runId),
-                      label: rerunLabel(runId),
-                      disabled: rerunning(runId),
-                      onSelect: () => void rerunFailed(runId),
-                    }))}
-                />
+              <Show when={overflow().length}>
+                <OverflowMenu size="sm" actions={overflow()} />
               </Show>
             </void-toolbar>
-            <Show when={rerun()?.message}>
-              <void-alert color={rerun()?.state === 'error' ? 'error' : 'success'}>
-                <void-alert-description>{rerun()!.message}</void-alert-description>
+            <Show when={noticeError()}>
+              <ErrorState error={noticeError()} />
+            </Show>
+            <Show when={noticeText()}>
+              <void-alert color="success" role="status">
+                <void-alert-description>{noticeText()}</void-alert-description>
               </void-alert>
             </Show>
+            <RunWorkflowDialog
+              repo={props.repo}
+              branch={props.branch}
+              open={starting()}
+              onStarted={() => {
+                setNotice({ text: 'Workflow run started.' });
+                void refetch();
+              }}
+              onClose={() => setStarting(false)}
+            />
             <Show when={c().checks.length} fallback={<EmptyState title="No checks have run for this commit yet." />}>
               <void-table hoverable compact aria-label="Checks" stack="48rem">
                 <table>

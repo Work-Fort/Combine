@@ -34,6 +34,11 @@ const SHOTS: { name: string; path: string; full?: boolean; width?: number; compo
   { name: 'compare', path: '/combine/repos/combine/compare?base=master&head=feat%2Fcombine-ui', full: true },
   { name: 'upstream-pr', path: '/combine/repos/combine/upstream/pulls/42?tab=files' },
   { name: 'upstream-pr-overview', path: '/combine/repos/combine/upstream/pulls/42', full: true },
+  ...[390, 1440].flatMap((width) => [
+    { name: `issues-${width}`, path: '/combine/repos/combine/issues', full: true, width },
+    { name: `issue-${width}`, path: '/combine/repos/combine/issues/14', full: true, width },
+    { name: `upstream-issue-${width}`, path: '/combine/repos/combine/upstream/issues/61', full: true, width },
+  ]),
   { name: 'commit', path: '/combine/repos/combine/commits/a1b2c3d' },
 ];
 

@@ -117,12 +117,18 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await page.keyboard.press('ArrowRight');
           await expect(more).toBeFocused();
 
+          // Edit details comes first, and the destructive action last.
+          const edit = page.getByRole('menuitem', { name: 'Edit details', exact: true });
           await page.keyboard.press('Enter');
+          await expect(edit).toBeFocused();
+          await page.keyboard.press('ArrowDown');
           await expect(item).toBeFocused();
           await page.keyboard.press('Escape');
           await expect(item).toBeHidden();
           await expect(more).toBeFocused();
 
+          await page.keyboard.press('ArrowDown');
+          await expect(edit).toBeFocused();
           await page.keyboard.press('ArrowDown');
           await expect(item).toBeFocused();
           await page.keyboard.press('Enter');
@@ -132,6 +138,8 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await expect(more).toBeFocused();
 
           await page.keyboard.press('Enter');
+          await expect(edit).toBeFocused();
+          await page.keyboard.press('ArrowDown');
           await expect(item).toBeFocused();
           await page.keyboard.press('Enter');
           await expect(button(page, 'Cancel')).toBeFocused();
@@ -156,6 +164,9 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           '/combine/repos/combine/commits/a1b2c3d',
           `${PULL}?tab=files`,
           `${PULL}?tab=checks`,
+          '/combine/repos/combine/issues',
+          '/combine/repos/combine/issues/14',
+          '/combine/repos/combine/upstream/issues/61',
           '/combine/settings',
         ]) {
           await page.goto(path);
@@ -187,7 +198,8 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
         await expect(button(page, 'Re-run failed jobs (run 1)')).toBeVisible();
         await expectMaxFour(page);
         await page.locator('.cmb-checks').getByRole('button', { name: 'More actions' }).click();
-        await expect(page.getByRole('menuitem')).toHaveCount(4);
+        // The other four re-runs, and Run workflow.
+        await expect(page.getByRole('menuitem')).toHaveCount(5);
         await page.getByRole('menuitem', { name: 'Re-run failed jobs (run 4)' }).click();
         await expect(page.getByText('Re-run requested (1 of 3).')).toBeVisible();
         expect(state.reruns).toBe(1);

@@ -7,6 +7,9 @@
 //   /combine/repos/<repo>
 //   /combine/repos/<repo>/pulls/<n>
 //   /combine/repos/<repo>/upstream/pulls/<n>
+//   /combine/repos/<repo>/issues?status=
+//   /combine/repos/<repo>/issues/<n>
+//   /combine/repos/<repo>/upstream/issues/<n>
 //   /combine/repos/<repo>/compare?base=&head=&mode=
 //   /combine/repos/<repo>/commits/<sha>
 //
@@ -19,6 +22,9 @@ export type Route =
   | { kind: 'repo'; repo: string }
   | { kind: 'pull'; repo: string; number: number }
   | { kind: 'upstream-pull'; repo: string; number: number }
+  | { kind: 'issues'; repo: string }
+  | { kind: 'issue'; repo: string; number: number }
+  | { kind: 'upstream-issue'; repo: string; number: number }
   | { kind: 'compare'; repo: string }
   | { kind: 'commit'; repo: string; sha: string }
   | { kind: 'not-found'; path: string };
@@ -93,6 +99,15 @@ function matchRoute(path: string): Route {
   if ((m = rest.match(/^(.+)\/pulls\/(\d+)$/))) {
     return { kind: 'pull', repo: decodeSegments(m[1]), number: Number(m[2]) };
   }
+  if ((m = rest.match(/^(.+)\/upstream\/issues\/(\d+)$/))) {
+    return { kind: 'upstream-issue', repo: decodeSegments(m[1]), number: Number(m[2]) };
+  }
+  if ((m = rest.match(/^(.+)\/issues\/(\d+)$/))) {
+    return { kind: 'issue', repo: decodeSegments(m[1]), number: Number(m[2]) };
+  }
+  if ((m = rest.match(/^(.+)\/issues$/))) {
+    return { kind: 'issues', repo: decodeSegments(m[1]) };
+  }
   if ((m = rest.match(/^(.+)\/compare$/))) {
     return { kind: 'compare', repo: decodeSegments(m[1]) };
   }
@@ -125,6 +140,12 @@ export function routePath(route: Route): string {
       return `/combine/repos/${encodeSegments(route.repo)}/pulls/${route.number}`;
     case 'upstream-pull':
       return `/combine/repos/${encodeSegments(route.repo)}/upstream/pulls/${route.number}`;
+    case 'issues':
+      return `/combine/repos/${encodeSegments(route.repo)}/issues`;
+    case 'issue':
+      return `/combine/repos/${encodeSegments(route.repo)}/issues/${route.number}`;
+    case 'upstream-issue':
+      return `/combine/repos/${encodeSegments(route.repo)}/upstream/issues/${route.number}`;
     case 'compare':
       return `/combine/repos/${encodeSegments(route.repo)}/compare`;
     case 'commit':
