@@ -19,7 +19,7 @@ import { createGet, createResource } from '../lib/resource';
 import type { Route } from '../lib/routes';
 import type { ForgeIssue, ForgeIssueComment, ForgeIssueList, Issue, IssueComment, Repo } from '../types';
 import { OverflowMenu } from './action-bar';
-import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, SUBMIT_KEYS, Time } from './common';
+import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, SUBMIT_KEYS, Time } from './common';
 import { FormDialog, TextAreaField, TextField } from './form-dialog';
 
 type Filter = 'open' | 'closed';
@@ -54,7 +54,7 @@ function IssueRow(props: { to: Route; number: number; title: string; status: str
           {props.author} · <Time iso={props.updated} />
         </span>
       </void-row-text>
-      <PullStatusBadge status={props.status.replace('_', ' ')} />
+      <PullState status={props.status.replace('_', ' ')} />
     </void-row>
   );
 }
@@ -114,7 +114,7 @@ export function IssuesPage(props: { repo: string }) {
   const [creating, setCreating] = createSignal(false);
 
   return (
-    <void-page width="wide">
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current="Issues" />
       <void-page-head>
         <span data-void-type="label">{props.repo}</span>
@@ -359,7 +359,7 @@ function IssueBody(props: {
           {props.link}
         </void-page-head>
         <div class="cmb-inline cmb-wrap">
-          <PullStatusBadge status={props.issue.status.replace('_', ' ')} />
+          <PullState status={props.issue.status.replace('_', ' ')} />
           <For each={props.issue.labels}>{(l) => <void-badge variant="outline">{l}</void-badge>}</For>
           <strong>{props.issue.author}</strong>
           <span class="cmb-muted">
@@ -466,7 +466,7 @@ export function IssueDetail(props: { repo: string; number: number }) {
   const commentViews = createMemo(() => comments()?.map((c) => ({ ...c, author: c.author.username })));
 
   return (
-    <void-page width="wide">
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current={`Issue #${props.number}`} />
       <Show when={issue.loading && !issue()}>
         <LoadingRows rows={4} />
@@ -513,7 +513,7 @@ export function UpstreamIssueDetail(props: { repo: string; number: number }) {
   const [issue, { refetch, mutate }] = createGet<ForgeIssue>(base, readForgeIssue);
 
   return (
-    <void-page width="wide">
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} current={`Upstream issue #${props.number}`} />
       <Show when={issue.loading && !issue()}>
         <LoadingRows rows={4} />

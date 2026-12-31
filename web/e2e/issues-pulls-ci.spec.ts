@@ -17,7 +17,7 @@ const EXACT = { exact: true } as const;
 const button = (page: Page, name: string) => page.getByRole('button', { name, ...EXACT });
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name, ...EXACT });
 const openDialog = (page: Page) => page.locator('void-dialog[open]');
-const status = (page: Page) => page.locator('.cmb-pr-header void-badge').first();
+const status = (page: Page) => page.locator('.cmb-pr-header void-state').first();
 
 /** No action bar has more than four controls, and the page isn't widened. */
 async function expectBars(page: Page) {

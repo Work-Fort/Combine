@@ -8,7 +8,7 @@ import { createGet } from '../lib/resource';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
 import { MergeBar, OverflowMenu } from './action-bar';
 import { ChecksPanel } from './checks';
-import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
+import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullState, Sha, SUBMIT_KEYS, TabCount, Time } from './common';
 import { DiffViewer } from './diff-viewer';
 import { EditPullDialog, type PullChanges } from './pull-dialogs';
 
@@ -59,7 +59,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
                 </void-actions>
               </void-page-head>
               <div class="cmb-inline cmb-wrap">
-                <PullStatusBadge status={status()} draft={p().draft && status() === 'open'} />
+                <PullState status={status()} draft={p().draft && status() === 'open'} />
                 <span>
                   <strong>{p().author}</strong> wants to merge <code>{p().head_repo ? `${p().head_repo}:` : ''}{p().source_branch}</code> into{' '}
                   <code>{p().target_branch}</code>
@@ -87,7 +87,10 @@ export function UpstreamPull(props: { repo: string; number: number }) {
             <void-tabs value={tab()} ref={listen('void-change', (e: Event) => nav.setQuery({ tab: eventValue(e), file: null, side: null, line: null }))}>
               <void-tabs-list>
                 <void-tabs-trigger value="overview">Overview</void-tabs-trigger>
-                <void-tabs-trigger value="files">Files changed{diff() ? ` (${diff()!.total_files || diff()!.files.length})` : ''}</void-tabs-trigger>
+                <void-tabs-trigger value="files">
+                  Files changed
+                  <TabCount value={diff() && (diff()!.total_files || diff()!.files.length)} />
+                </void-tabs-trigger>
                 <void-tabs-trigger value="checks">Checks</void-tabs-trigger>
               </void-tabs-list>
               <void-tabs-content value="overview">

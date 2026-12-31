@@ -101,11 +101,21 @@ const STATUS_COLOR: Record<string, 'success' | 'info' | 'error' | 'default'> = {
   closed: 'error',
 };
 
-export function PullStatusBadge(props: { status: PullStatus | string; draft?: boolean }) {
+export function PullState(props: { status: PullStatus | string; draft?: boolean }) {
   return (
-    <void-badge color={props.draft ? 'default' : (STATUS_COLOR[props.status] ?? 'default')} variant="outline">
+    <void-state color={props.draft ? 'default' : (STATUS_COLOR[props.status] ?? 'default')}>
       {props.draft ? 'draft' : props.status}
-    </void-badge>
+    </void-state>
+  );
+}
+
+/** The total at the end of a tab's label, once it is known. */
+export function TabCount(props: { value?: number }) {
+  return (
+    <Show when={props.value !== undefined}>
+      {' '}
+      <span class="cmb-count">{props.value}</span>
+    </Show>
   );
 }
 
