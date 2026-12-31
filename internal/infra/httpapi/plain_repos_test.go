@@ -155,9 +155,9 @@ func upstreamFromRepo(r *domain.Repo, states []*domain.UpstreamPollState) upstre
 }
 
 func TestRepoAnswersStayPlain(t *testing.T) {
-	samePlainFor(t, repoToResponse, repoToProto, &domain.Repo{})
+	samePlainFor(t, repoToResponse, showRepo(t.Context()), &domain.Repo{})
 	// The sync mode is only sent with an upstream.
-	samePlainFor(t, repoToResponse, repoToProto, &domain.Repo{UpstreamSyncMode: "auto", UpstreamPublicTags: []string{}})
+	samePlainFor(t, repoToResponse, showRepo(t.Context()), &domain.Repo{UpstreamSyncMode: "auto", UpstreamPublicTags: []string{}})
 	for _, states := range [][]*domain.UpstreamPollState{nil, {{}}, {filled[*domain.UpstreamPollState]()}} {
 		samePlainFor(t, func(r *domain.Repo) upstreamStatusResponse { return upstreamFromRepo(r, states) },
 			func(r *domain.Repo) *combinev1.RepoUpstream { return upstreamToProto(r, states) }, &domain.Repo{})
@@ -166,7 +166,7 @@ func TestRepoAnswersStayPlain(t *testing.T) {
 	samePlainFor(t, same, unpublishToProto, &backend.UnpublishResult{})
 	repo, sync := filled[*domain.Repo](), filled[*backend.SyncResult]()
 	samePlain(t, map[string]any{"repo": repoToResponse(repo), "sync": sync},
-		&combinev1.ImportRepoResponse{Repo: repoToProto(repo), Sync: syncToProto(sync)})
+		&combinev1.ImportRepoResponse{Repo: repoToProto(t.Context(), repo), Sync: syncToProto(sync)})
 	samePlain(t, map[string]any{"error": "e", "sync": sync}, &combinev1.SyncUpstreamConflict{Error: "e", Sync: syncToProto(sync)})
 }
 

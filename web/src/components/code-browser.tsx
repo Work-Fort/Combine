@@ -5,7 +5,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { tokenClass, tokenize, type HighlightToken } from '@voidable/highlight/tokenize';
-import { api, APIError, apiURL, getAPIBase, qs, repoPath } from '../client';
+import { api, APIError, apiURL, qs, repoPath } from '../client';
 import {
   downloadURL,
   fileKey,
@@ -78,7 +78,7 @@ export function PathLinks(props: { repo: string; gitRef?: string; path: string; 
   );
 }
 
-export function CodeBrowser(props: { repo: string; branches?: Branch[]; tags?: Tag[]; defaultBranch: string }) {
+export function CodeBrowser(props: { repo: string; cloneURL?: string; branches?: Branch[]; tags?: Tag[]; defaultBranch: string }) {
   const nav = useNav();
   const wide = createMediaQuery(WIDE_QUERY);
   const ref = () => nav.loc().query.ref ?? '';
@@ -158,7 +158,7 @@ export function CodeBrowser(props: { repo: string; branches?: Branch[]; tags?: T
   );
 
   return (
-    <Show when={!empty()} fallback={<EmptyRepository repo={props.repo} branch={props.defaultBranch} />}>
+    <Show when={!empty()} fallback={<EmptyRepository repo={props.repo} cloneURL={props.cloneURL} branch={props.defaultBranch} />}>
       <div class="cmb-code-browser">
         <div class="cmb-code-side">
           {refSelect()}
@@ -603,13 +603,10 @@ function CodeLines(props: { path: string; lines: string[]; still?: boolean }) {
 }
 
 /** How to push the first commit. */
-function EmptyRepository(props: { repo: string; branch: string }) {
-  const nav = useNav();
-  // Only Combine's own page is on the host that serves Git. Inside a fort the address isn't known.
-  const url = () => (nav.fort() || getAPIBase() ? '<repository URL>' : `${window.location.origin}/${repoPath(props.repo)}.git`);
+function EmptyRepository(props: { repo: string; cloneURL?: string; branch: string }) {
   const commands = () =>
     [
-      `git clone ${url()}`,
+      `git clone ${props.cloneURL ?? '<repository URL>'}`,
       `cd ${props.repo.split('/').pop()}`,
       '# Add your files to this folder',
       'git add .',

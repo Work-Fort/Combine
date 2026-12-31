@@ -1259,6 +1259,9 @@ func (c *Config) Server() domain.ServerSettings {
 		Verbose: IsVerbose(),
 	}
 	s.Stats.ListenAddr = c.Stats.ListenAddr
+	if !c.SSH.Enabled {
+		s.SSH.PublicURL = "" // nothing listens there
+	}
 	return s
 }
 

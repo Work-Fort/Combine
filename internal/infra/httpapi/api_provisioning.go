@@ -73,7 +73,7 @@ func handleProvisionRepo(w http.ResponseWriter, r *http.Request) {
 		req.Repo = &combinev1.CreateRepoRequest{}
 	}
 	caller := delegatingCaller(r)
-	resp, refused := provisioning.FromContext(r.Context()).CreateRepo(r.Context(), caller, &req, repoToProto)
+	resp, refused := provisioning.FromContext(r.Context()).CreateRepo(r.Context(), caller, &req, showRepo(r.Context()))
 	writeProvisioned(w, r, http.StatusCreated, resp, refused)
 }
 
@@ -82,7 +82,7 @@ func handleStartImport(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) {
 		return
 	}
-	resp, refused := provisioning.FromContext(r.Context()).StartImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	resp, refused := provisioning.FromContext(r.Context()).StartImport(r.Context(), delegatingCaller(r), &req, showRepo(r.Context()))
 	writeProvisioned(w, r, http.StatusAccepted, resp, refused)
 }
 
@@ -91,7 +91,7 @@ func handleGetImport(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "operation_id", req.GetOperationId()) {
 		return
 	}
-	resp, refused := provisioning.FromContext(r.Context()).GetImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	resp, refused := provisioning.FromContext(r.Context()).GetImport(r.Context(), delegatingCaller(r), &req, showRepo(r.Context()))
 	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
 
@@ -100,7 +100,7 @@ func handleCancelImport(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "operation_id", req.GetOperationId()) {
 		return
 	}
-	resp, refused := provisioning.FromContext(r.Context()).CancelImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	resp, refused := provisioning.FromContext(r.Context()).CancelImport(r.Context(), delegatingCaller(r), &req, showRepo(r.Context()))
 	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
 
@@ -109,7 +109,7 @@ func handleResumeImport(w http.ResponseWriter, r *http.Request) {
 	if !readDelegatedBody(w, r, &req) || !samePathID(w, r, "operation_id", req.GetOperationId()) {
 		return
 	}
-	resp, refused := provisioning.FromContext(r.Context()).ResumeImport(r.Context(), delegatingCaller(r), &req, repoToProto)
+	resp, refused := provisioning.FromContext(r.Context()).ResumeImport(r.Context(), delegatingCaller(r), &req, showRepo(r.Context()))
 	writeProvisioned(w, r, http.StatusOK, resp, refused)
 }
 
