@@ -24,6 +24,7 @@ func TestCrossRepoPRsAndBrowseCLI(t *testing.T) {
 		{Path: "big.txt", Status: "modified", Additions: 9000, IsTruncated: true},
 	}}
 	commits := wireText(t, &combinev1.ListRepoCommitsResponse{Ref: "main", Page: 2, Limit: 1, HasMore: true, Commits: []*combinev1.RepoCommit{commit}})
+	paths := wireText(t, &combinev1.ListRepoPathsResponse{Ref: "main", CommitSha: sha, Paths: []string{"README.md", "docs/a b.md"}, Truncated: true})
 	oneCommit := wireText(t, &combinev1.GetRepoCommitResponse{Commit: commit, Diff: diff})
 	compare := wireText(t, &combinev1.CompareRefsResponse{
 		BaseRef: "main", HeadRef: "feat/x", Mode: "three_dot", BaseSha: "aaa", HeadSha: sha, TotalCommits: 300, Commits: []*combinev1.RepoCommit{commit}, Diff: diff,
@@ -54,6 +55,11 @@ func TestCrossRepoPRsAndBrowseCLI(t *testing.T) {
 		{
 			cmd: NewReposCmd, args: "commits org/app --path docs/a.md --limit 1", answer: commits,
 			path: "/api/v1/repos/org/app/commits", query: "limit=1&path=docs%2Fa.md", want: "Fix it",
+		},
+		{cmd: NewReposCmd, args: "paths org/app", answer: paths, path: "/api/v1/repos/org/app/paths", want: "README.md docs/a b.md only the first 2 files are listed"},
+		{
+			cmd: NewReposCmd, args: "paths org/app --ref feat/x --query A&b --limit 2", answer: `{"ref":"feat/x","paths":["a&b"]}`,
+			path: "/api/v1/repos/org/app/paths", query: "limit=2&q=A%26b&ref=feat%2Fx", want: "a&b", not: "only the first",
 		},
 		{
 			cmd: NewReposCmd, args: "commit org/app " + sha, answer: oneCommit, path: "/api/v1/repos/org/app/commits/" + sha,
@@ -98,6 +104,7 @@ func TestCrossRepoPRsAndBrowseCLI(t *testing.T) {
 	}{
 		{NewPRsCmd, "list org/app --query x", "--query can't be used with <repo>"},
 		{NewPRsCmd, "list --page 0", "--page must be a positive integer"},
+		{NewReposCmd, "paths org/app --limit 0", "--limit must be a positive integer"},
 		{NewReposCmd, "commits org/app --limit 0", "--limit must be a positive integer"},
 		{NewReposCmd, "commit org/app abc --full", "--full needs --path"},
 		{NewReposCmd, "compare org/app", `"head" not set`},

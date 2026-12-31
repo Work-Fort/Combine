@@ -271,6 +271,71 @@ func readBlobLines(rd io.Reader, start, end int) (*domain.BlobLines, error) {
 	}
 }
 
+// FindPaths returns the paths of up to limit files in the whole tree of commit, and whether
+// there are more. Unless query is empty, only paths that contain it, ignoring case, count.
+func (r *Repository) FindPaths(ctx context.Context, commit, query string, limit int) (paths []string, more bool, err error) {
+	if !validRev(commit) {
+		return nil, false, domain.ErrRevisionNotExist
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Not --name-only, which doesn't tell files from submodules.
+	cmd := r.command(runCtx, "ls-tree", "-r", "-z", "--full-tree", commit)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, false, fmt.Errorf("ls-tree: %w", err)
+	}
+	paths, more, rerr := readPaths(stdout, strings.ToLower(query), limit)
+	if more || rerr != nil {
+		cancel() // the rest isn't needed
+		_ = cmd.Wait()
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		return paths, more, rerr
+	}
+	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		if exitCode(err) == 128 {
+			return nil, false, domain.ErrRevisionNotExist
+		}
+		return nil, false, fmt.Errorf("ls-tree: %w", err)
+	}
+	return paths, false, nil
+}
+
+// readPaths reads the output of git ls-tree -z up to the first match after limit.
+// query is in lower case.
+func readPaths(rd io.Reader, query string, limit int) (paths []string, more bool, err error) {
+	br := bufio.NewReader(rd)
+	for {
+		entry, err := br.ReadString(0)
+		if errors.Is(err, io.EOF) {
+			return paths, false, nil // an unfinished entry means that Git failed
+		}
+		if err != nil {
+			return nil, false, fmt.Errorf("ls-tree: %w", err)
+		}
+		info, path, _ := strings.Cut(strings.TrimSuffix(entry, "\x00"), "\t")
+		fields := strings.Fields(info) // mode, type and ID
+		if len(fields) != 3 {
+			return nil, false, errors.New("ls-tree: unknown output")
+		}
+		if fields[1] != "blob" || !strings.Contains(strings.ToLower(path), query) {
+			continue
+		}
+		if len(paths) == limit {
+			return paths, true, nil
+		}
+		paths = append(paths, path)
+	}
+}
+
 // ListRefs returns the refs under prefix (e.g. "refs/heads/") sorted by
 // name, without the prefix. Annotated tags are peeled to their commit.
 func (r *Repository) ListRefs(ctx context.Context, prefix string) ([]domain.RefInfo, error) {

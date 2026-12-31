@@ -307,6 +307,68 @@ func TestListCommitsFilteredByPath(t *testing.T) {
 	a.expect(403, "boss", "GET", "/repos/org/app/commits?path=lines.txt", "", "forbidden")
 }
 
+func TestListRepoPathsWholeRepoSearch(t *testing.T) {
+	a := newBrowseAPI(t)
+
+	// An empty repository has no files, and no commit that a ref could name.
+	if body := a.expect(200, "bot", "GET", "/repos/org/other/paths", "", ""); !strings.Contains(body, `"paths":[]`) || !strings.Contains(body, `"truncated":false`) {
+		t.Errorf("empty repository = %s", body)
+	}
+	a.expect(404, "bot", "GET", "/repos/org/other/paths?ref=main", "", "ref_not_found")
+
+	c1, c2 := a.seed()
+	for _, name := range []string{"src/deep/er/Find Me.GO", "src/deep/tab\tline\n\"é\".txt", "src/main.go", "Ünï/x.md"} {
+		if err := os.MkdirAll(filepath.Join(a.work, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeWorkFile(t, a.work, name, "x\n")
+	}
+	runGit(t, a.work, "add", "-A")
+	// A submodule isn't a file.
+	runGit(t, a.work, "update-index", "--add", "--cacheinfo", "160000,"+c1+",src/module")
+	runGit(t, a.work, "commit", "-q", "-m", "nested")
+	c3 := runGit(t, a.work, "rev-parse", "HEAD")
+	runGit(t, a.work, "push", "-q", a.bare("org/app"), "feat")
+
+	odd := "src/deep/tab\tline\n\"é\".txt"
+	all := []string{"README.md", "lines.txt", "logo.bin", "new.txt", "src/deep/er/Find Me.GO", odd, "src/main.go", "Ünï/x.md"}
+	for _, tc := range []struct {
+		query, ref, sha string
+		truncated       bool
+		want            []string
+	}{
+		{"", "main", c1, false, []string{"README.md", "lines.txt", "logo.bin"}},
+		{"?ref=v1&q=LOGO", "v1", c1, false, []string{"logo.bin"}},
+		{"?ref=" + c2, c2, c2, false, []string{"README.md", "lines.txt", "logo.bin", "new.txt"}},
+		{"?ref=feat", "feat", c3, false, all},
+		{"?ref=feat&limit=100000", "feat", c3, false, all},
+		{"?ref=feat&q=find+me.go", "feat", c3, false, []string{"src/deep/er/Find Me.GO"}},
+		{"?ref=feat&q=DEEP/", "feat", c3, false, []string{"src/deep/er/Find Me.GO", odd}},
+		{"?ref=feat&q=%C3%BCn%C3%8F", "feat", c3, false, []string{"Ünï/x.md"}},
+		{"?ref=feat&q=*.go", "feat", c3, false, []string{}},
+		{"?ref=feat&q=module", "feat", c3, false, []string{}},
+		{"?ref=feat&limit=2", "feat", c3, true, all[:2]},
+		{"?ref=feat&q=.go&limit=1", "feat", c3, true, []string{"src/deep/er/Find Me.GO"}},
+		{"?ref=feat&q=.go&limit=2", "feat", c3, false, []string{"src/deep/er/Find Me.GO", "src/main.go"}},
+	} {
+		var got combinev1.ListRepoPathsResponse
+		if err := wire.Unmarshal([]byte(a.expect(200, "ops", "GET", "/repos/org/app/paths"+tc.query, "", "")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Ref != tc.ref || got.CommitSha != tc.sha || got.Truncated != tc.truncated || !slices.Equal(got.Paths, tc.want) {
+			t.Errorf("%q = %v; want ref %s at %s, truncated %v, %q", tc.query, &got, tc.ref, tc.sha, tc.truncated, tc.want)
+		}
+	}
+
+	a.expect(403, "boss", "GET", "/repos/org/app/paths", "", "forbidden")
+	a.expect(403, "ops", "GET", "/repos/org/other/paths", "", "forbidden")
+	a.expect(404, "bot", "GET", "/repos/org/none/paths", "", "not_found")
+	a.expect(404, "ops", "GET", "/repos/org/app/paths?ref=nope", "", "ref_not_found")
+	for _, query := range []string{"limit=0", "limit=x", "q=%zz"} {
+		a.expect(400, "ops", "GET", "/repos/org/app/paths?"+query, "", "invalid_request")
+	}
+}
+
 func TestPullRequestDiffAPI(t *testing.T) {
 	a := newBrowseAPI(t)
 	c1, c2 := a.seed()

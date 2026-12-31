@@ -65,6 +65,7 @@ upstream pull request diffs (`domain.StructuredDiff`):
 | `GET /repos/{repo}/blobs/lines?ref=&path=&start=&end=` | `repo:read` | At most 500 lines; `ref` defaults to the default branch. |
 | `GET /repos/{repo}/branches` | `repo:read` | `[{name, sha, is_default}]` |
 | `GET /repos/{repo}/tags` | `repo:read` | `[{name, sha}]`, annotated tags peeled. |
+| `GET /repos/{repo}/paths?ref=&q=&limit=` | `repo:read` | `{ref, commit_sha, paths, truncated}`: the files in all folders, without submodules. `q` keeps the paths that contain it (case-insensitive); limit 500, max 5000; `truncated` when more files match. |
 | `GET /repos/{repo}/commits?ref=&path=&page=&limit=` | `repo:read` | `{ref, page, limit, has_more, commits}`; limit 30, max 100. With `path`, only commits that changed this file or folder. |
 | `GET /repos/{repo}/commits/{sha}` | `repo:read` | `{commit, diff}` against the first parent or the empty tree. |
 | `GET /repos/{repo}/compare?base=&head=&mode=` | `repo:read` | `base` defaults to the default branch, `mode` to `three_dot` (422 `no_merge_base` without common history); lists up to 250 commits plus `total_commits`. |

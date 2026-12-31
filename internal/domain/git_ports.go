@@ -80,6 +80,10 @@ type GitRepository interface {
 	// BlobLines returns the lines start to end (from 1, inclusive) of a file, or
 	// ErrFileNotFound or ErrNotBlob.
 	BlobLines(ctx context.Context, commit, path string, start, end int) (*BlobLines, error)
+	// FindPaths returns the paths of up to limit files of a commit, in Git's order, and
+	// whether there are more. Unless query is empty, only paths that contain it count,
+	// in any case. Submodules aren't files.
+	FindPaths(ctx context.Context, commit, query string, limit int) (paths []string, more bool, err error)
 
 	// IsMergeable reports whether head merges into base without conflicts.
 	IsMergeable(ctx context.Context, base, head string) (bool, error)
