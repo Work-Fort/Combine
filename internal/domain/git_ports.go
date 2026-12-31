@@ -61,9 +61,10 @@ type GitRepository interface {
 	// MergeBaseOf returns the merge base of two commits, or "" if there is none.
 	MergeBaseOf(ctx context.Context, a, b string) (string, error)
 	// CommitLog returns up to limit commits reachable from revs after the first
-	// skip, newest first. "^rev" excludes what is reachable from rev.
-	CommitLog(ctx context.Context, revs []string, skip, limit int) ([]CommitInfo, error)
-	// CountRevs counts the commits that CommitLog lists without a limit.
+	// skip, newest first. "^rev" excludes what is reachable from rev. Unless path is
+	// empty, only commits that changed this file or directory count.
+	CommitLog(ctx context.Context, revs []string, path string, skip, limit int) ([]CommitInfo, error)
+	// CountRevs counts the commits that CommitLog lists without a path and a limit.
 	CountRevs(ctx context.Context, revs []string) (int, error)
 	LatestCommitTime() (time.Time, error)
 

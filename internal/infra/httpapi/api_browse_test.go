@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +248,63 @@ func TestBrowseAPI(t *testing.T) {
 	a.expect(400, "ops", "GET", "/repos/org/app/blobs/lines?path=lines.txt&start=5&end=2", "", "end must not")
 	a.expect(404, "ops", "GET", "/repos/org/app/blobs/lines?path=missing.txt", "", "path_not_found")
 	a.expect(403, "boss", "GET", "/repos/org/app/blobs/lines?path=lines.txt", "", "forbidden")
+}
+
+func TestListCommitsFilteredByPath(t *testing.T) {
+	a := newBrowseAPI(t)
+	c1, c2 := a.seed()
+	if err := os.Mkdir(filepath.Join(a.work, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(name, content string) string {
+		writeWorkFile(t, a.work, name, content)
+		runGit(t, a.work, "add", "-A")
+		runGit(t, a.work, "commit", "-q", "-m", name)
+		return runGit(t, a.work, "rev-parse", "HEAD")
+	}
+	d1 := commit("docs/a.md", "a\n")
+	d2 := commit("docs/b.md", "b\n")
+	star := commit("*.txt", "a name that is also a pattern\n")
+	commit("last.md", "last\n")
+	runGit(t, a.work, "push", "-q", a.bare("org/app"), "feat")
+
+	for _, tc := range []struct {
+		query string
+		more  bool
+		want  []string
+	}{
+		{"path=lines.txt", false, []string{c2, c1}},
+		{"path=lines.txt&limit=1", true, []string{c2}},
+		{"path=lines.txt&limit=1&page=2", false, []string{c1}},
+		{"path=lines.txt&limit=1&page=3", false, nil},
+		{"path=README.md&limit=1", false, []string{c1}},
+		{"path=docs", false, []string{d2, d1}},
+		{"path=docs/", false, []string{d2, d1}},
+		{"path=docs/a.md", false, []string{d1}},
+		{"path=*.txt", false, []string{star}},
+		{"path=:(exclude)docs", false, nil},
+		{"path=nope", false, nil},
+	} {
+		var got commitListResponse
+		a.getJSON("ops", "/repos/org/app/commits?ref=feat&"+tc.query, &got)
+		var shas []string
+		for _, c := range got.Commits {
+			shas = append(shas, c.SHA)
+		}
+		if !slices.Equal(shas, tc.want) || got.HasMore != tc.more || got.Ref != "feat" {
+			t.Errorf("%s = %v, more %v, ref %q; want %v, more %v", tc.query, shas, got.HasMore, got.Ref, tc.want, tc.more)
+		}
+	}
+	// The ref counts too: main doesn't have the change of feat.
+	var main commitListResponse
+	a.getJSON("ops", "/repos/org/app/commits?ref=main&path=lines.txt", &main)
+	if len(main.Commits) != 1 || main.Commits[0].SHA != c1 {
+		t.Errorf("main = %+v", main)
+	}
+	for _, path := range []string{"/", "/etc/passwd", "../x", "docs/../README.md", "docs/..", "./docs", "docs//a.md", "docs//", "a%00b", "a%0Ab", "a%1Bb", "a%7Fb", "%zz"} {
+		a.expect(400, "ops", "GET", "/repos/org/app/commits?ref=feat&path="+path, "", "invalid_request")
+	}
+	a.expect(403, "boss", "GET", "/repos/org/app/commits?path=lines.txt", "", "forbidden")
 }
 
 func TestPullRequestDiffAPI(t *testing.T) {

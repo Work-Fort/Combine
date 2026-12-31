@@ -26,15 +26,8 @@ import (
 // answer has the same form, also without a sign-in, so they have their own middleware. They
 // come before the other repository routes, whose names are greedy.
 func registerRevisionReadRoutes(router *mux.Router, httpAuth *HTTPAuth) {
-	handle := func(path string, h func(*http.Request, *revisions.Service, url.Values) (proto.Message, error), params ...string) {
-		router.Handle("/api/v1/repos/{repo:.+}/revisions/"+path, httpAuth.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			m, err := readRevision(r, h, params)
-			if err != nil {
-				refuseRevisionRead(w, r, err)
-				return
-			}
-			answerRevisionRead(w, r, http.StatusOK, m)
-		}), func(w http.ResponseWriter, r *http.Request, status int, _ string) {
+	route := func(path string, serve http.HandlerFunc) {
+		router.Handle("/api/v1/repos/{repo:.+}/revisions/"+path, httpAuth.middleware(serve, func(w http.ResponseWriter, r *http.Request, status int, _ string) {
 			switch status {
 			case http.StatusInternalServerError:
 				refuseRevisionRead(w, r, errors.New("cannot check the credential"))
@@ -45,9 +38,20 @@ func registerRevisionReadRoutes(router *mux.Router, httpAuth *HTTPAuth) {
 			}
 		})).Methods(http.MethodGet)
 	}
+	handle := func(path string, h func(*http.Request, *revisions.Service, url.Values) (proto.Message, error), params ...string) {
+		route(path, func(w http.ResponseWriter, r *http.Request) {
+			m, err := readRevision(r, h, params)
+			if err != nil {
+				refuseRevisionRead(w, r, err)
+				return
+			}
+			answerRevisionRead(w, r, http.StatusOK, m)
+		})
+	}
 	handle("resolve", handleResolveRevision, "ref")
 	handle("{commit_sha:[^/]+}/tree", handleListRevisionTree, "repo_id", "path", "path_bytes", "limit", "page_token")
 	handle("{commit_sha:[^/]+}/file", handleReadRevisionFile, "repo_id", "path", "path_bytes", "offset_bytes", "max_bytes")
+	route("{commit_sha:[^/]+}/download", handleDownloadRevisionFile)
 }
 
 // RevisionAccess says what the policy now gives the caller of ctx for a repository. It is
@@ -70,21 +74,30 @@ func RevisionAccess(ctx context.Context, repo string) (revisions.Access, error) 
 }
 
 func readRevision(r *http.Request, h func(*http.Request, *revisions.Service, url.Values) (proto.Message, error), params []string) (proto.Message, error) {
+	service, q, err := revisionCall(r, params)
+	if err != nil {
+		return nil, err
+	}
+	return h(r, service, q)
+}
+
+// revisionCall returns the service and the query, which may only have params.
+func revisionCall(r *http.Request, params []string) (*revisions.Service, url.Values, error) {
 	service := revisions.FromContext(r.Context())
 	if service == nil {
-		return nil, errors.New("revision reads are not set up")
+		return nil, nil, errors.New("revision reads are not set up")
 	}
 	// Not r.URL.Query, which leaves out what it can't read.
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, domain.ErrRevisionRequest
+		return nil, nil, domain.ErrRevisionRequest
 	}
 	for name, values := range q {
 		if !slices.Contains(params, name) || len(values) != 1 || !utf8.ValidString(values[0]) {
-			return nil, domain.ErrRevisionRequest
+			return nil, nil, domain.ErrRevisionRequest
 		}
 	}
-	return h(r, service, q)
+	return service, q, nil
 }
 
 // revisionRepo returns the name of the repository to act on. A name that can't be one of a

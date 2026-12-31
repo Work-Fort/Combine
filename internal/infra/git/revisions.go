@@ -277,6 +277,34 @@ func (g Revisions) ReadFile(ctx context.Context, repo, commit, path string, offs
 	return out, nil
 }
 
+// StreamFile implements domain.RevisionReader.
+func (g Revisions) StreamFile(ctx context.Context, repo, commit, path string, lim domain.RevisionLimits, send func(domain.RevisionFile) error) error {
+	if !domain.ValidRevisionPath([]byte(path)) {
+		return domain.ErrRevisionRequest
+	}
+	return g.at(ctx, repo, commit, path, lim, func(w *revisionWalk, _ string, e rawEntry) error {
+		if !e.mode.Regular() {
+			return domain.ErrNotBlob
+		}
+		// Before Git starts to load the file.
+		size, err := w.o.blobSize(e.id)
+		if err != nil {
+			return err
+		}
+		if size > lim.Download {
+			return domain.ErrRevisionLimit
+		}
+		if _, _, _, err := w.o.ask("contents", e.id); err != nil {
+			return err
+		}
+		// As in window: without more commands, Git ends if the file is too short.
+		if err := w.o.in.Close(); err != nil {
+			return err
+		}
+		return send(domain.RevisionFile{ID: e.id, Size: size, Content: io.LimitReader(w.o.out, size)})
+	})
+}
+
 // window returns n bytes of a blob and whether its start looks binary. It reads no further
 // than it must, so the reader can't be used any more.
 func (o *objectReader) window(id string, offset, n int64) (content []byte, isBinary bool, err error) {

@@ -689,16 +689,18 @@ func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 
 func newReposCommitsCmd(opts *cliOptions) *cobra.Command {
 	var (
-		ref         string
+		ref, path   string
 		page, limit int
 	)
 	cmd := &cobra.Command{
 		Use:   "commits <repo>",
 		Short: "List commits of a branch, tag or commit",
+		Long:  "List commits of a branch, tag or commit. With --path, only list the commits that changed that file or folder.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			q := url.Values{}
 			setQuery(q, "ref", ref)
+			setQuery(q, "path", path)
 			if err := setPageQuery(c, q, page, limit); err != nil {
 				return err
 			}
@@ -724,6 +726,7 @@ func newReposCommitsCmd(opts *cliOptions) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&ref, "ref", "", "Branch, tag or commit SHA (default: the default branch)")
+	cmd.Flags().StringVar(&path, "path", "", "Only commits that changed this file or folder")
 	cmd.Flags().IntVar(&page, "page", 1, "Page, from 1")
 	cmd.Flags().IntVar(&limit, "limit", 30, "Commits per page, at most 100")
 	return cmd

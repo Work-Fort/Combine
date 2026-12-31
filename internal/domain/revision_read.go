@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 )
@@ -42,10 +43,15 @@ type RevisionLimits struct {
 	Entries int
 	// Bytes are those of a file from its start to the end of the window.
 	Bytes int64
+	// Download is the size of the largest file that is sent as a whole.
+	Download int64
 }
 
-// DefaultRevisionLimits are those of the contract.
-func DefaultRevisionLimits() RevisionLimits { return RevisionLimits{Entries: 100000, Bytes: 16 << 20} }
+// DefaultRevisionLimits are those of the contract. It has none for downloads: theirs is the
+// size up to which Git may store a file as a difference, and then loads it as a whole.
+func DefaultRevisionLimits() RevisionLimits {
+	return RevisionLimits{Entries: 100000, Bytes: 16 << 20, Download: 512 << 20}
+}
 
 // RevisionPageSize returns how many entries a page has if limit was asked for.
 func RevisionPageSize(limit int) int {
@@ -150,6 +156,14 @@ type RevisionFileWindow struct {
 	Binary bool
 }
 
+// RevisionFile is a whole file while it is read.
+type RevisionFile struct {
+	ID   string
+	Size int64
+	// Content has Size bytes, or fewer if reading fails.
+	Content io.Reader
+}
+
 // RevisionReader is the port for reading commits of the hosted repositories by ID. repo is
 // a name in GitRepositories. It knows nothing of callers: whoever uses it checks their
 // access before each call.
@@ -170,4 +184,7 @@ type RevisionReader interface {
 	ReadTree(ctx context.Context, repo, commit, dir string, skip, n int, lim RevisionLimits) (*RevisionTreePage, error)
 	// ReadFile returns the window of a regular file that RevisionLimits.Window allows.
 	ReadFile(ctx context.Context, repo, commit, path string, offset int64, maxBytes int, lim RevisionLimits) (*RevisionFileWindow, error)
+	// StreamFile calls send once with a regular file of up to RevisionLimits.Download
+	// bytes, which can only be read until send returns. It returns the error of send.
+	StreamFile(ctx context.Context, repo, commit, path string, lim RevisionLimits, send func(RevisionFile) error) error
 }

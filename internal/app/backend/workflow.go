@@ -504,11 +504,11 @@ func (d *Backend) findMerge(ctx context.Context, r domain.GitRepository, pr *dom
 	if base == "" {
 		return "", nil
 	}
-	commits, err := r.CommitLog(ctx, []string{"refs/heads/" + pr.TargetBranch, "^" + base}, 0, 1000)
+	commits, err := r.CommitLog(ctx, []string{"refs/heads/" + pr.TargetBranch, "^" + base}, "", 0, 1000)
 	if err != nil {
 		return "", err
 	}
-	source, err := r.CommitLog(ctx, []string{pr.HeadSHA, "^" + base}, 0, 1)
+	source, err := r.CommitLog(ctx, []string{pr.HeadSHA, "^" + base}, "", 0, 1)
 	if err != nil {
 		return "", err
 	}
