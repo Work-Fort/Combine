@@ -104,13 +104,18 @@ func TestCommandManifest(t *testing.T) {
 	if m.GetVersion() != 1 || len(m.GetCommands()) != 2 {
 		t.Fatalf("manifest = %v, want version 1 with 2 commands", &m)
 	}
-	for i, want := range []struct{ name, placeholder, endpoint, route string }{
-		{"repo", "<repo>", "/api/v1/commands/repos/completions", "/repos/{arg}"},
-		{"pr", "<repo>#<number>", "/api/v1/commands/pulls/completions", "/?q={arg}"},
+	for i, want := range []struct{ name, description, usage, placeholder, endpoint, route string }{
+		{"repo", "Open a repository", "/repo repo", "repo", "/api/v1/commands/repos/completions", "/repos/{arg}"},
+		{"pr", "Open a pull request", "/pr repo#number", "repo#number", "/api/v1/commands/pulls/completions", "/?q={arg}"},
 	} {
 		c := m.GetCommands()[i]
-		if c.GetName() != want.name || c.GetArgPlaceholder() != want.placeholder || !c.GetRequiresArg() || c.GetDescription() == "" {
+		if c.GetName() != want.name || !c.GetRequiresArg() {
 			t.Errorf("command %d = %v, want %+v", i, c, want)
+		}
+		// The menu shows the app next to them, and the placeholder as it is.
+		if c.GetDescription() != want.description || c.GetUsage() != want.usage || c.GetArgPlaceholder() != want.placeholder {
+			t.Errorf("/%s texts = %q, %q, %q, want %q, %q, %q", want.name,
+				c.GetDescription(), c.GetUsage(), c.GetArgPlaceholder(), want.description, want.usage, want.placeholder)
 		}
 		if c.GetAction().GetKind() != "navigate" || c.GetAction().GetRoute() != want.route {
 			t.Errorf("/%s action = %v, want navigate to %s", want.name, c.GetAction(), want.route)
