@@ -21,6 +21,7 @@ import type { ForgeIssue, ForgeIssueComment, ForgeIssueList, Issue, IssueComment
 import { OverflowMenu } from './action-bar';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, SUBMIT_KEYS, Time } from './common';
 import { FormDialog, TextAreaField, TextField } from './form-dialog';
+import { Markdown } from './markdown';
 
 type Filter = 'open' | 'closed';
 
@@ -307,7 +308,6 @@ interface CommentView {
 
 /** An issue with its comments. The actions throw, and what they throw is shown. */
 function IssueBody(props: {
-  label: string;
   issue: IssueView;
   comments?: CommentView[];
   commentsError?: unknown;
@@ -352,9 +352,6 @@ function IssueBody(props: {
     <>
       <header class="cmb-pr-header">
         <void-page-head>
-          <span data-void-type="label">
-            {props.label} #{props.issue.number}
-          </span>
           <h1>{props.issue.title}</h1>
           {props.link}
         </void-page-head>
@@ -391,7 +388,7 @@ function IssueBody(props: {
       <void-panel variant="bordered">
         <void-panel-body>
           <Show when={props.issue.body.trim()} fallback={<p class="cmb-muted">No description provided.</p>}>
-            <div class="cmb-prose">{props.issue.body}</div>
+            <Markdown text={props.issue.body} />
           </Show>
         </void-panel-body>
       </void-panel>
@@ -407,7 +404,7 @@ function IssueBody(props: {
                   <li>
                     <void-panel variant="bordered">
                       <void-panel-header>
-                        <void-panel-title>
+                        <void-panel-title class="cmb-byline">
                           <strong>{c.author}</strong>{' '}
                           <span class="cmb-muted">
                             <Time iso={c.created_at} />
@@ -415,7 +412,7 @@ function IssueBody(props: {
                         </void-panel-title>
                       </void-panel-header>
                       <void-panel-body>
-                        <div class="cmb-prose">{c.body}</div>
+                        <Markdown text={c.body} compact />
                       </void-panel-body>
                     </void-panel>
                   </li>
@@ -478,7 +475,6 @@ export function IssueDetail(props: { repo: string; number: number }) {
         {(i) => (
           <>
             <IssueBody
-              label="Issue"
               issue={{ ...i(), author: i().author.username }}
               comments={commentViews()}
               commentsError={comments.error}
@@ -524,7 +520,6 @@ export function UpstreamIssueDetail(props: { repo: string; number: number }) {
       <Show when={issue()}>
         {(i) => (
           <IssueBody
-            label="Upstream issue"
             issue={{ ...i(), status: i().state }}
             comments={i().comments}
             link={

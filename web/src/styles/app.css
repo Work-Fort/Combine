@@ -87,10 +87,19 @@
   align-items: start;
 }
 
-.cmb-prose,
-.cmb-comment-body {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+/* Who wrote something and when: names and states, so not in the capitals of a panel's label. */
+.cmb-byline {
+  font-family: var(--void-type-body-family);
+  font-size: var(--void-type-body-size);
+  line-height: var(--void-type-body-leading);
+  font-weight: var(--void-type-body-weight);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--void-type-body-color);
+}
+
+.cmb-byline > void-state {
+  margin-inline: var(--void-space-1, 0.25rem);
 }
 
 .cmb-pre,
@@ -365,13 +374,6 @@ void-diff-empty {
 
 .cmb-pull-filters void-input {
   inline-size: min(100%, 20rem);
-}
-
-.cmb-attention {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--void-space-2, 0.5rem);
 }
 
 .cmb-setting-value {

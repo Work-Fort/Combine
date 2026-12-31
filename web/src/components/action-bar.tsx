@@ -51,7 +51,7 @@ export function OverflowMenu(props: { actions: OverflowAction[]; size?: 'sm' | '
 }
 
 /** Replaces the control that asked for confirmation; focus moves to Cancel. */
-function Confirm(props: { label: string; color: 'success' | 'error'; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+function Confirm(props: { label: string; color?: 'error'; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   let cancel: HTMLElement | undefined;
   onSettled(() => {
     // After the menu has given focus back to its trigger.
@@ -122,7 +122,6 @@ export function MergeBar(props: {
           fallback={
             <void-button
               variant="filled"
-              color="success"
               disabled={props.busy || props.mergeDisabled}
               ref={(el: HTMLElement) => (mergeButton = el)}
               onClick={() => setConfirming('merge')}
@@ -133,7 +132,6 @@ export function MergeBar(props: {
         >
           <Confirm
             label={props.busy ? 'Merging…' : 'Confirm merge'}
-            color="success"
             busy={props.busy}
             onConfirm={() => void props.onMerge().then(() => reset('merge'))}
             onCancel={() => reset('merge')}

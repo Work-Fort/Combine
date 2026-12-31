@@ -10,6 +10,7 @@ import { MergeBar, OverflowMenu } from './action-bar';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullState, Sha, SUBMIT_KEYS, TabCount, Time } from './common';
 import { DiffViewer } from './diff-viewer';
+import { Markdown } from './markdown';
 import { EditPullDialog, type PullChanges } from './pull-dialogs';
 
 const MERGE_METHODS = [
@@ -50,7 +51,6 @@ export function UpstreamPull(props: { repo: string; number: number }) {
           <>
             <header class="cmb-pr-header">
               <void-page-head>
-                <span data-void-type="label">Upstream pull request #{p().number}</span>
                 <h1>{p().title}</h1>
                 <void-actions>
                   <a href={p().url} target="_blank" rel="noopener">
@@ -99,7 +99,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
                     <void-panel variant="bordered">
                       <void-panel-body>
                         <Show when={p().body?.trim()} fallback={<p class="cmb-muted">No description provided.</p>}>
-                          <div class="cmb-prose">{p().body}</div>
+                          <Markdown text={p().body ?? ''} />
                         </Show>
                       </void-panel-body>
                     </void-panel>

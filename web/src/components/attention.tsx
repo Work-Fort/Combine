@@ -14,8 +14,6 @@ export interface Attention {
   active: () => boolean;
   /** Flow answered: the switch can be used. */
   ready: () => boolean;
-  /** Why the switch can't be used, if so. */
-  problem: () => FlowProblem | undefined;
   total: () => number;
   data: () => AttentionPage | undefined;
 }
@@ -70,7 +68,7 @@ export function createAttention(opts: {
   };
   const active = () => opts.wanted() && !problem();
 
-  return { active, ready: () => !!data() && !problem(), problem, total: () => data()?.total ?? 0, data };
+  return { active, ready: () => !!data() && !problem(), total: () => data()?.total ?? 0, data };
 }
 
 function TitleCell(props: { item: FlowItem }) {
@@ -118,7 +116,7 @@ function TitleCell(props: { item: FlowItem }) {
 function ActionCell(props: { kind?: string }) {
   const kinds = () => (props.kind === 'both' ? ['assigned', 'approval'] : props.kind ? [props.kind] : []);
   return (
-    <Show when={kinds().length} fallback={<span class="cmb-muted">—</span>}>
+    <Show when={kinds().length}>
       <div class="cmb-inline">
         <For each={kinds()}>
           {(k) => (
@@ -163,12 +161,12 @@ export function AttentionList(props: { page: AttentionPage | undefined; paginati
                         <TitleCell item={item} />
                       </td>
                       <td>
-                        <Show when={combineRepo(item.pr)} fallback={item.pr.repo || <span class="cmb-muted">—</span>}>
+                        <Show when={combineRepo(item.pr)} fallback={item.pr.repo}>
                           {(repo) => <Link to={{ kind: 'repo', repo: repo() }}>{repo()}</Link>}
                         </Show>
                       </td>
                       <td>
-                        <Show when={item.pr.state} fallback={<span class="cmb-muted">—</span>}>
+                        <Show when={item.pr.state}>
                           <PullState status={item.pr.state.toLowerCase()} />
                         </Show>
                       </td>

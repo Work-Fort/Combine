@@ -11,6 +11,7 @@ import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, Structur
 import { MergeBar, OverflowMenu } from './action-bar';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, SUBMIT_KEYS, TabCount, Time } from './common';
+import { Markdown } from './markdown';
 import { EditPullDialog } from './pull-dialogs';
 import { DiffViewer, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
 
@@ -254,7 +255,6 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
   return (
     <header class="cmb-pr-header">
       <void-page-head>
-        <span data-void-type="label">Pull request #{props.pr.number}</span>
         <h1>{props.pr.title}</h1>
       </void-page-head>
       <div class="cmb-inline cmb-wrap">
@@ -328,13 +328,13 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
     <void-stack gap="group">
       <void-panel variant="bordered">
         <void-panel-header>
-          <void-panel-title>
+          <void-panel-title class="cmb-byline">
             {props.pr.author?.username} · <Time iso={props.pr.created_at} />
           </void-panel-title>
         </void-panel-header>
         <void-panel-body>
           <Show when={props.pr.body?.trim()} fallback={<p class="cmb-muted">No description provided.</p>}>
-            <div class="cmb-prose">{props.pr.body}</div>
+            <Markdown text={props.pr.body ?? ''} />
           </Show>
         </void-panel-body>
       </void-panel>
@@ -350,7 +350,7 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
                   <li>
                     <void-panel variant="bordered">
                       <void-panel-header>
-                        <void-panel-title>
+                        <void-panel-title class="cmb-byline">
                           <strong>{r.author?.username}</strong>{' '}
                           <void-state color={r.state === 'approved' ? 'success' : r.state === 'changes_requested' ? 'warning' : 'default'}>
                             {r.state.replace('_', ' ')}
@@ -362,7 +362,7 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
                       </void-panel-header>
                       <void-panel-body>
                         <Show when={r.body?.trim()}>
-                          <div class="cmb-prose">{r.body}</div>
+                          <Markdown text={r.body ?? ''} compact />
                         </Show>
                         <Show when={r.comments?.length}>
                           <ul class="cmb-review-comments">
@@ -378,7 +378,7 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
                                     </code>{' '}
                                     <span class="cmb-muted">({c.side === 'left' ? 'old' : 'new'})</span>
                                   </Link>
-                                  <div class="cmb-comment-body">{c.body}</div>
+                                  <Markdown text={c.body} compact />
                                 </li>
                               )}
                             </For>

@@ -98,18 +98,17 @@ test('empty state', async ({ page }) => {
 });
 
 for (const c of [
-  { name: 'Flow down', opts: { status: 502 }, note: 'Flow is unavailable right now' },
-  { name: 'signed out', opts: { status: 401 }, note: 'Sign in again to see your Flow actions' },
-  { name: 'no access', opts: { status: 403 }, note: "You don't have access to Flow" },
-  { name: 'old Flow', opts: { old: true }, note: 'Needs Flow 0.81.0 or later' },
-  { name: 'standalone', opts: {}, note: 'Only available in a WorkFort fort with Flow', path: '/combine?attention=1' },
+  { name: 'Flow down', opts: { status: 502 } },
+  { name: 'signed out', opts: { status: 401 } },
+  { name: 'no access', opts: { status: 403 } },
+  { name: 'old Flow', opts: { old: true } },
+  { name: 'standalone', opts: {}, path: '/combine?attention=1' },
 ]) {
-  test(`${c.name}: the switch is disabled with a reason and the index works`, async ({ page }) => {
+  test(`${c.name}: the switch is hidden and the index works`, async ({ page }) => {
     const flow = await open(page, c.path ?? '/combine?fort=main&attention=1', c.opts);
-    await expect(toggle(page)).toBeDisabled();
-    await expect(toggle(page)).not.toBeChecked();
-    await expect(page.locator('#cmb-attention-note')).toHaveText(c.note);
     await expect(pulls(page)).toHaveCount(25);
+    await expect(toggle(page)).toHaveCount(0);
+    await expect(page.locator('.cmb-pull-filters')).not.toContainText(/Flow|attention/);
     await page.locator('void-segmented-control-item', { hasText: 'Merged' }).click();
     await expect(pulls(page)).toHaveCount(1);
     expect(flow.sockets).toHaveLength(0);

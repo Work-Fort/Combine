@@ -33,6 +33,7 @@ import { TREE_SIZE } from '../lib/preferences';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
 import { copyText, describeError, SUBMIT_KEYS, Time } from './common';
 import { DiffSplitter } from './diff-splitter';
+import { Markdown } from './markdown';
 
 export interface ThreadComment {
   id: number | string;
@@ -719,7 +720,7 @@ function Thread(props: {
                 <Time iso={c.created_at} />
               </span>
             </header>
-            <div class="cmb-comment-body">{c.body}</div>
+            <Markdown text={c.body} compact />
           </article>
         )}
       </For>
@@ -733,7 +734,7 @@ function Thread(props: {
                   <void-badge size="sm" color="caution">
                     Pending
                   </void-badge>
-                  <span class="cmb-muted">Draft — submitted with your review</span>
+                  <span class="cmb-muted">Draft, submitted with your review</span>
                   <void-spacer />
                   <void-button size="sm" variant="ghost" onClick={() => setEditing(d.id)}>
                     Edit
@@ -742,7 +743,7 @@ function Thread(props: {
                     Delete
                   </void-button>
                 </header>
-                <div class="cmb-comment-body">{d.body}</div>
+                <Markdown text={d.body} compact />
               </article>
             }
           >

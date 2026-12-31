@@ -2,7 +2,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { api, apiURL, qs } from '../client';
 import { eventValue, listen } from '../lib/events';
-import { FLOW_PROBLEM_TEXT } from '../lib/flow';
 import { useNav, type Query } from '../lib/nav';
 import { createGet, createResource } from '../lib/resource';
 import type { CIState, CurrentUser, Repo, RepoPullRequest, ReviewState } from '../types';
@@ -63,7 +62,7 @@ const CI_STATE: Partial<Record<CIState, { color: 'success' | 'error' | 'caution'
 /** The CI state of an open pull request's head on the upstream forge, as served by /pulls. */
 function CICell(props: { state?: CIState }) {
   return (
-    <Show when={props.state && CI_STATE[props.state]} fallback={<span class="cmb-muted">—</span>}>
+    <Show when={props.state && CI_STATE[props.state]}>
       {(s) => <void-state color={s().color}>{s().label}</void-state>}
     </Show>
   );
@@ -71,7 +70,7 @@ function CICell(props: { state?: CIState }) {
 
 function ReviewCell(props: { state?: ReviewState }) {
   return (
-    <Show when={props.state} fallback={<span class="cmb-muted">—</span>}>
+    <Show when={props.state}>
       <void-state color={props.state === 'approved' ? 'success' : props.state === 'changes_requested' ? 'warning' : 'default'}>
         {props.state === 'changes_requested' ? 'changes requested' : props.state}
       </void-state>
@@ -193,12 +192,12 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
             <For each={props.repos ?? []}>{(r) => <void-option value={r.name}>{r.name}</void-option>}</For>
           </void-combobox-content>
         </void-combobox>
-        <div class="cmb-attention">
+        {/* Without a Flow that answers there is nothing to switch on. */}
+        <Show when={attention.ready() || attention.active()}>
           <void-switch
             size="sm"
             checked={attention.active()}
             disabled={!attention.ready()}
-            aria-describedby={attention.problem() ? 'cmb-attention-note' : undefined}
             ref={listen('void-change', (e: Event) =>
               setFilter({ attention: (e as CustomEvent<{ checked: boolean }>).detail.checked ? '1' : null }),
             )}
@@ -210,14 +209,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
               </void-badge>
             </Show>
           </void-switch>
-          <Show when={attention.problem()}>
-            {(p) => (
-              <span id="cmb-attention-note" class="cmb-muted cmb-small">
-                {FLOW_PROBLEM_TEXT[p()]}
-              </span>
-            )}
-          </Show>
-        </div>
+        </Show>
         <void-spacer />
         <void-input
           type="search"
@@ -407,12 +399,12 @@ export function Home() {
                           </Show>
                         </td>
                         <td>
-                          <Show when={r.default_branch} fallback={<span class="cmb-muted">—</span>}>
+                          <Show when={r.default_branch}>
                             <code>{r.default_branch}</code>
                           </Show>
                         </td>
                         <td>
-                          <Show when={r.upstream_url} fallback={<span class="cmb-muted">—</span>}>
+                          <Show when={r.upstream_url}>
                             <div class="cmb-inline">
                               <UpstreamLink url={r.upstream_url} />
                               <SyncState repo={r} />
