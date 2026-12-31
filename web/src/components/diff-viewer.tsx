@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The diff & review workspace: a <void-splitter> with the changed-file
 // <void-tree> on the left and one <void-diff> per file on the right.
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { api, qs, repoPath } from '../client';
 import {
@@ -10,13 +10,11 @@ import {
   contextLines,
   expandRange,
   lineAnchors,
-  loadLayout,
   loadViewed,
   renderHunkLines,
-  saveLayout,
   saveViewed,
   spliceContext,
-  STATUS_COLOR,
+  splitPath,
   STATUS_LETTER,
   toSplitRows,
   treeOrder,
@@ -25,12 +23,15 @@ import {
   type RenderedLine,
   type TreeNode,
 } from '../lib/diff';
-import { eventValue, listen } from '../lib/events';
+import { createDiffView, type DiffView } from '../lib/diff-view';
+import { eventChecked, eventValue, listen } from '../lib/events';
 import { plural, stateLabel, truncatedFilesNotice } from '../lib/format';
 import { languageFor } from '../lib/highlight';
 import { useNav } from '../lib/nav';
 import { TREE_SIZE } from '../lib/preferences';
+import { findLine, trackReadingPlace } from '../lib/reading-place';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
+import { CHECK_ICON, Icon, OverflowMenu, type OverflowAction } from './action-bar';
 import { copyText, describeError, SUBMIT_KEYS, Time } from './common';
 import { DiffSplitter } from './diff-splitter';
 import { Markdown } from './markdown';
@@ -58,6 +59,8 @@ export interface Draft {
 export interface ReviewHooks {
   comments: ThreadComment[];
   drafts: Draft[];
+  /** New comments can be written. */
+  open: boolean;
   addDraft: (d: Omit<Draft, 'id'>) => void;
   updateDraft: (id: string, body: string) => void;
   removeDraft: (id: string) => void;
@@ -75,6 +78,25 @@ export interface DiffViewerProps {
   review?: ReviewHooks;
   /** localStorage key for the viewed-file progress (PRs only). */
   viewedKey?: string;
+  /** How the diff is shown, for a page that has the choices in a menu of its own. */
+  view?: DiffView;
+  /** The button that finishes a review, at the end of the bar. */
+  finish?: JSX.Element;
+  /**
+   * The page's actions, which a phone has in the bar's menu. A page that
+   * passes them has the menu of wider screens itself.
+   */
+  menu?: OverflowAction[];
+  menuRef?: (el: HTMLElement) => void;
+}
+
+const FILES_ICON = 'M4 6h16M4 12h16M4 18h10';
+const COMMENT_ICON = 'M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-4 3.5V17H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1';
+const COPY_ICON = 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1M16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3';
+
+/** The switch for long lines, as an item of a menu. */
+export function wrapAction(view: DiffView): OverflowAction {
+  return { value: 'wrap', label: 'Wrap lines', choice: 'toggle', checked: view.wrap(), onSelect: () => view.setWrap(!view.wrap()) };
 }
 
 const anchorKey = (path: string, side: Side, line: number) => `${path}\u0000${side}\u0000${line}`;
@@ -92,18 +114,27 @@ export function DiffViewer(props: DiffViewerProps) {
   const [fileErrors, setFileErrors] = createSignal<Map<string, string>>(new Map());
   const [busy, setBusy] = createSignal<Set<string>>(new Set());
   const [viewed, setViewed] = createSignal<Set<string>>(loadViewed(undefined));
-  const [storedLayout, setStoredLayout] = createSignal<DiffLayout>(loadLayout());
-  const [wrapPref, setWrap] = createSignal<boolean | null>(null);
-  // Split columns stay readable side by side only when long lines wrap.
-  const wrap = () => wrapPref() ?? layout() === 'split';
+  const view = untrack(() => props.view) ?? createDiffView(nav);
+  const { layout, wrap } = view;
   const [filter, setFilter] = createSignal('');
   const [composer, setComposer] = createSignal<{ path: string; side: Side; line: number } | null>(null);
+  const [filesOpen, setFilesOpen] = createSignal(false);
+  // What is being written, so that it stays when another layout draws the lines again.
+  const unsent = new Map<string, string>();
   let pane: HTMLElement | undefined;
 
-  const layout = createMemo<DiffLayout>(() => {
-    const v = q().view;
-    return v === 'split' || v === 'unified' ? v : storedLayout();
-  });
+  const place = trackReadingPlace(
+    () => pane,
+    () => (untrack(view.wide) ? (pane ?? null) : null),
+  );
+  onCleanup(place.dispose);
+  createEffect(
+    () => [layout(), wrap(), view.wide(), view.phone()] as const,
+    () => {
+      place.restore();
+    },
+    { defer: true },
+  );
 
   createEffect(
     () => props.viewedKey,
@@ -141,9 +172,13 @@ export function DiffViewer(props: DiffViewerProps) {
   const viewedCount = createMemo(() => files().filter((f) => viewed().has(f.path)).length);
 
   function setLayout(next: DiffLayout) {
-    setStoredLayout(next);
-    saveLayout(next);
-    nav.setQuery({ view: next }, { replace: true });
+    place.hold();
+    view.setLayout(next);
+  }
+
+  function setWrap(on: boolean) {
+    place.hold();
+    view.setWrap(on);
   }
 
   function toggleViewed(path: string, on: boolean) {
@@ -162,7 +197,10 @@ export function DiffViewer(props: DiffViewerProps) {
 
   function selectFile(path: string) {
     nav.setQuery({ file: path, side: null, line: null }, { replace: true });
-    scrollToFile(path);
+    if (!filesOpen()) return scrollToFile(path);
+    setFilesOpen(false);
+    // Once the drawer is gone, which locks the page and gives the focus back.
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToFile(path)));
   }
 
   function scrollToFile(path: string) {
@@ -248,10 +286,7 @@ export function DiffViewer(props: DiffViewerProps) {
           return;
         }
         const s = side === 'left' ? 'left' : 'right';
-        const target =
-          layout() === 'split'
-            ? el.querySelector(`void-diff-cell[side="${s}"][line="${n}"]`)?.closest('void-diff-row')
-            : el.querySelector(`void-diff-line[${s === 'left' ? 'old' : 'new'}="${n}"]`);
+        const target = findLine(el, s, n);
         if (target) {
           target.classList.add('cmb-anchor');
           target.scrollIntoView({ block: 'center' });
@@ -264,8 +299,36 @@ export function DiffViewer(props: DiffViewerProps) {
 
   const progress = () => (files().length ? Math.round((viewedCount() / files().length) * 100) : 0);
 
+  /** The filter and the tree of files: beside the code, or in a drawer where that is too narrow. */
+  const fileList = () => (
+    <>
+      <div class="cmb-tree-head">
+        <void-input
+          type="search"
+          placeholder="Filter files"
+          aria-label="Filter files"
+          value={untrack(filter)}
+          ref={listen('void-input', (e: Event) => setFilter(eventValue(e)))}
+        />
+      </div>
+      <void-tree
+        aria-label="Changed files"
+        value={q().file ?? ''}
+        ref={listen('void-select', (e: Event) => {
+          const v = (e as CustomEvent<{ value: string }>).detail.value;
+          if (v) selectFile(v);
+        }, { descendants: true })}
+      >
+        <TreeNodes nodes={filteredTree()} viewed={viewed()} commentCount={commentCount} />
+      </void-tree>
+      <Show when={!visibleFiles().length}>
+        <p class="cmb-muted cmb-pad">No files match “{filter()}”.</p>
+      </Show>
+    </>
+  );
+
   return (
-    <div class="cmb-diffview">
+    <div class={['cmb-diffview', { 'cmb-narrow': !view.wide(), 'cmb-phone': view.phone() }]}>
       <Show when={props.diff.truncated && props.diff.total_files > props.diff.files.length}>
         <void-alert color="warning">
           <void-alert-title>Large diff</void-alert-title>
@@ -277,30 +340,52 @@ export function DiffViewer(props: DiffViewerProps) {
       </Show>
 
       <void-toolbar class="cmb-diff-toolbar">
-        <span class="cmb-muted">
-          {plural(props.diff.total_files || files().length, 'file')} changed
-        </span>
-        <span class="cmb-add">+{totals().add}</span>
-        <span class="cmb-del">−{totals().del}</span>
-        <void-spacer />
-        <span class="cmb-switch">
-          <void-switch
-            size="sm"
-            checked={wrap()}
-            ref={listen('void-change', (e: Event) => setWrap((e as CustomEvent<{ checked: boolean }>).detail.checked))}
-          >
-            Wrap lines
-          </void-switch>
-        </span>
-        <void-segmented-control
-          aria-label="Diff layout"
-          size="sm"
-          value={layout()}
-          ref={listen('void-change', (e: Event) => setLayout(eventValue(e) === 'split' ? 'split' : 'unified'))}
+        <Show
+          when={view.wide()}
+          fallback={
+            <void-button class="cmb-files-button" aria-haspopup="dialog" onClick={() => setFilesOpen(true)}>
+              <Icon path={FILES_ICON} />
+              Files <span class="cmb-pill">{props.diff.total_files || files().length}</span>
+            </void-button>
+          }
         >
-          <void-segmented-control-item value="unified">Unified</void-segmented-control-item>
-          <void-segmented-control-item value="split">Split</void-segmented-control-item>
-        </void-segmented-control>
+          <strong>{plural(props.diff.total_files || files().length, 'file')}</strong>
+        </Show>
+        <Show when={view.wide() || !props.viewedKey}>
+          <span class="cmb-add">+{totals().add}</span>
+          <span class="cmb-del">−{totals().del}</span>
+        </Show>
+        <Show when={props.viewedKey}>
+          <Show when={!view.phone()}>
+            <void-progress class="cmb-viewed-progress" value={progress()} max={100} size="sm" color="success" aria-label="Files viewed" />
+          </Show>
+          <span class="cmb-muted cmb-viewed-count">
+            {viewedCount()} of {files().length} viewed
+          </span>
+        </Show>
+        <void-spacer />
+        <Show when={view.wide()}>
+          <span class="cmb-switch">
+            <void-switch size="sm" checked={wrap()} ref={listen('void-change', (e: Event) => setWrap(eventChecked(e)))}>
+              Wrap lines
+            </void-switch>
+          </span>
+        </Show>
+        <Show when={!view.phone()}>
+          <void-segmented-control
+            aria-label="Diff layout"
+            size="sm"
+            value={layout()}
+            ref={listen('void-change', (e: Event) => setLayout(eventValue(e) === 'split' ? 'split' : 'unified'))}
+          >
+            <void-segmented-control-item value="split">Split</void-segmented-control-item>
+            <void-segmented-control-item value="unified">Unified</void-segmented-control-item>
+          </void-segmented-control>
+          {props.finish}
+        </Show>
+        <Show when={view.phone() || (!view.wide() && !props.menu)}>
+          <OverflowMenu triggerRef={props.menuRef} actions={[wrapAction({ ...view, setWrap }), ...(props.menu ?? [])]} />
+        </Show>
       </void-toolbar>
 
       <Show
@@ -314,40 +399,7 @@ export function DiffViewer(props: DiffViewerProps) {
       >
         <DiffSplitter>
           <void-splitter-item size={TREE_SIZE.initial} min={TREE_SIZE.min} max={TREE_SIZE.max} class="cmb-pane cmb-tree-pane">
-            <div class="cmb-tree-head">
-              <void-input
-                type="search"
-                size="sm"
-                placeholder="Filter files"
-                aria-label="Filter changed files"
-                ref={listen('void-input', (e: Event) => setFilter(eventValue(e)))}
-              />
-              <Show when={props.viewedKey}>
-                <div class="cmb-viewed-progress">
-                  <span>
-                    {viewedCount()} / {files().length} viewed
-                  </span>
-                  <void-progress value={progress()} max={100} size="sm" color="success" aria-label="Files viewed" />
-                </div>
-              </Show>
-            </div>
-            <void-tree
-              aria-label="Changed files"
-              value={q().file ?? ''}
-              ref={listen('void-select', (e: Event) => {
-                const v = (e as CustomEvent<{ value: string }>).detail.value;
-                if (v) selectFile(v);
-              }, { descendants: true })}
-            >
-              <TreeNodes
-                nodes={filteredTree()}
-                viewed={viewed()}
-                commentCount={commentCount}
-              />
-            </void-tree>
-            <Show when={!visibleFiles().length}>
-              <p class="cmb-muted cmb-pad">No files match “{filter()}”.</p>
-            </Show>
+            <Show when={view.wide()}>{fileList()}</Show>
           </void-splitter-item>
           <void-splitter-separator />
           <void-splitter-item min={40} class="cmb-pane cmb-files-pane" ref={(el: HTMLElement) => (pane = el)}>
@@ -356,10 +408,12 @@ export function DiffViewer(props: DiffViewerProps) {
                 <FileDiff
                   file={file}
                   layout={layout()}
+                  lineNumbers={!view.phone()}
+                  unsent={unsent}
                   wrap={wrap()}
                   viewed={viewed().has(file.path)}
                   showViewed={!!props.viewedKey}
-                  commentable={!!props.review}
+                  commentable={!!props.review?.open}
                   canExpand={!!props.headRef}
                   canLoadFull={!!props.loadFull}
                   busy={busy().has(file.path)}
@@ -378,6 +432,19 @@ export function DiffViewer(props: DiffViewerProps) {
             </For>
           </void-splitter-item>
         </DiffSplitter>
+        <Show when={!view.wide()}>
+          <void-drawer
+            side="start"
+            class="cmb-files-drawer"
+            open={filesOpen()}
+            ref={listen('void-close', () => {
+              if (filesOpen()) setFilesOpen(false);
+            })}
+          >
+            <void-drawer-title>Files</void-drawer-title>
+            <void-drawer-body>{fileList()}</void-drawer-body>
+          </void-drawer>
+        </Show>
       </Show>
     </div>
   );
@@ -404,18 +471,24 @@ function TreeNodes(props: { nodes: TreeNode[]; viewed: Set<string>; commentCount
                 <span class={`cmb-status cmb-status-${f().status}`} aria-label={f().status}>
                   {STATUS_LETTER[f().status]}
                 </span>{' '}
-                {node.name}
+                <span class="cmb-file-name">{node.name}</span>
               </void-tree-item-label>
               <void-tree-item-meta>
                 <Show when={props.commentCount(f().path) > 0}>
-                  <void-badge size="sm" color="info" aria-label={`${props.commentCount(f().path)} comments`}>
-                    💬 {props.commentCount(f().path)}
-                  </void-badge>
+                  <span class="cmb-comment-count" role="img" aria-label={plural(props.commentCount(f().path), 'comment')}>
+                    <Icon path={COMMENT_ICON} />
+                    {props.commentCount(f().path)}
+                  </span>
                 </Show>
-                <span class="cmb-add">+{f().additions}</span> <span class="cmb-del">−{f().deletions}</span>
+                <Show when={f().additions}>
+                  <span class="cmb-add">+{f().additions}</span>
+                </Show>
+                <Show when={f().deletions}>
+                  <span class="cmb-del">−{f().deletions}</span>
+                </Show>
                 <Show when={props.viewed.has(f().path)}>
-                  <span class="cmb-viewed-mark" aria-label="viewed">
-                    ✓
+                  <span class="cmb-viewed-mark" role="img" aria-label="Viewed">
+                    <Icon path={CHECK_ICON} />
                   </span>
                 </Show>
               </void-tree-item-meta>
@@ -430,6 +503,8 @@ function TreeNodes(props: { nodes: TreeNode[]; viewed: Set<string>; commentCount
 interface FileDiffProps {
   file: DiffFile;
   layout: DiffLayout;
+  lineNumbers: boolean;
+  unsent: Map<string, string>;
   wrap: boolean;
   viewed: boolean;
   showViewed: boolean;
@@ -504,6 +579,7 @@ function FileDiff(props: FileDiffProps) {
           line={line}
           data={threadAt(side, line)}
           review={props.review}
+          unsent={props.unsent}
           onClose={props.onCloseComposer}
         />
       </void-diff-thread>
@@ -551,7 +627,7 @@ function FileDiff(props: FileDiffProps) {
       layout={props.layout}
       // A property, so it also counts where Scope loaded a @voidable/ui without it.
       prop:language={languageFor(props.file.path)}
-      line-numbers
+      line-numbers={props.lineNumbers}
       wrap={props.wrap}
       collapsible
       open={!props.viewed}
@@ -570,23 +646,18 @@ function FileDiff(props: FileDiffProps) {
     >
       <void-diff-title>
         <Show when={props.file.old_path && props.file.old_path !== props.file.path}>
-          <span class="cmb-muted">{props.file.old_path} → </span>
+          <span class="cmb-dir">{props.file.old_path} → </span>
         </Show>
-        <span class="cmb-diff-path">{props.file.path}</span>
+        <span class="cmb-diff-path" title={props.file.path}>
+          <span class="cmb-dir">{splitPath(props.file.path).dir}</span>
+          <strong>{splitPath(props.file.path).name}</strong>
+        </span>
       </void-diff-title>
       <void-diff-actions>
-        <void-badge size="sm" color={STATUS_COLOR[props.file.status]} variant="outline">
-          {props.file.status}
-        </void-badge>
         <span class="cmb-add">+{props.file.additions}</span>
         <span class="cmb-del">−{props.file.deletions}</span>
-        <void-button
-          size="sm"
-          variant="ghost"
-          aria-label={`Copy path ${props.file.path}`}
-          onClick={copyPath}
-        >
-          {copyResult() ?? 'Copy path'}
+        <void-button size="sm" variant="ghost" aria-label="Copy path" title={copyResult() ?? 'Copy path'} onClick={copyPath}>
+          <Icon path={copyResult() === 'Copied' ? CHECK_ICON : COPY_ICON} />
         </void-button>
         {/* The button's name stays the same, so the result is announced here. */}
         <span class="cmb-sr-only" role="status">
@@ -701,8 +772,14 @@ function Thread(props: {
   line: number;
   data: { comments: ThreadComment[]; drafts: Draft[]; composing: boolean };
   review?: ReviewHooks;
+  unsent: Map<string, string>;
   onClose: () => void;
 }) {
+  const key = () => anchorKey(props.path, props.side, props.line);
+  const close = () => {
+    props.unsent.delete(key());
+    props.onClose();
+  };
   const [editing, setEditing] = createSignal<string | null>(null);
   return (
     <div class="cmb-thread">
@@ -761,20 +838,21 @@ function Thread(props: {
       </For>
       <Show when={props.data.composing && props.review}>
         <Composer
-          initial=""
+          initial={untrack(() => props.unsent.get(key())) ?? ''}
           submitLabel="Comment"
+          onInput={(body) => props.unsent.set(key(), body)}
           onSubmit={(body) => {
             props.review!.addDraft({ path: props.path, side: props.side, line: props.line, body });
-            props.onClose();
+            close();
           }}
-          onCancel={props.onClose}
+          onCancel={close}
         />
       </Show>
     </div>
   );
 }
 
-function Composer(props: { initial: string; submitLabel: string; onSubmit: (body: string) => void; onCancel: () => void }) {
+function Composer(props: { initial: string; submitLabel: string; onInput?: (body: string) => void; onSubmit: (body: string) => void; onCancel: () => void }) {
   const [body, setBody] = createSignal(props.initial);
   let input: HTMLElement | undefined;
   onSettled(() => {
@@ -790,7 +868,10 @@ function Composer(props: { initial: string; submitLabel: string; onSubmit: (body
       prop:keys={SUBMIT_KEYS}
       ref={[
         (el: HTMLElement) => (input = el),
-        listen('void-input', (e: Event) => setBody(eventValue(e))),
+        listen('void-input', (e: Event) => {
+          setBody(eventValue(e));
+          props.onInput?.(eventValue(e));
+        }),
         listen('void-submit', (e: Event) => {
           e.preventDefault();
           if (body().trim()) props.onSubmit(body().trim());

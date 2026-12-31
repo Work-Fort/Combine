@@ -3,20 +3,26 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { api, qs, repoPath } from '../client';
 import { readPullRequest, type Wire } from '../lib/answers';
 import { viewedKey } from '../lib/diff';
+import { createDiffView } from '../lib/diff-view';
 import { eventValue, listen } from '../lib/events';
-import { firstLine, plural, stateLabel } from '../lib/format';
+import { firstLine, stateLabel } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
-import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
-import { MergeBar, OverflowMenu } from './action-bar';
+import { PULL_TABS, pullTab } from '../lib/routes';
+import type { Commit, DiffFile, PullRequest, Repo, Review, StructuredDiff } from '../types';
+import { BottomBar, createPullActions, MergeBar, OverflowMenu, pullMenu, type OverflowAction, type PullActions } from './action-bar';
 import { ChecksPanel } from './checks';
-import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, SUBMIT_KEYS, TabCount, Time } from './common';
+import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, TabCount, Time } from './common';
 import { Markdown } from './markdown';
 import { EditPullDialog } from './pull-dialogs';
-import { DiffViewer, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
+import { DiffViewer, wrapAction, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
+import { createReview, FinishReview, FinishReviewButton, ReviewForm, Submitted, type ReviewModel } from './review';
 
-const TABS = ['overview', 'commits', 'files', 'checks'] as const;
-type Tab = (typeof TABS)[number];
+const VERDICTS = [
+  { value: 'approved', label: 'Approve' },
+  { value: 'changes_requested', label: 'Request changes' },
+  { value: 'commented', label: 'Comment' },
+];
 
 function draftsKey(repo: string, n: number) {
   return `combine:drafts:${repo}:${n}`;
@@ -49,11 +55,11 @@ export function PullDetail(props: { repo: string; number: number }) {
   const [commits] = createGet<Commit[]>(() => `${base()}/commits`);
   const [diff, { refetch: refetchDiff }] = createGet<StructuredDiff>(() => `${base()}/diff${qs({ format: 'json' })}`);
 
-  const tab = createMemo<Tab>(() => {
-    const q = nav.loc().query;
-    if (q.tab && (TABS as readonly string[]).includes(q.tab)) return q.tab as Tab;
-    return q.file ? 'files' : 'overview';
-  });
+  const tab = createMemo(() => pullTab(PULL_TABS, nav.loc().query));
+  const view = createDiffView(nav);
+  const isOpen = () => pr()?.status === 'open';
+  /** A phone has the buttons for a review and a merge at the end of the screen, below the code. */
+  const buttonsBelow = () => isOpen() && tab() === 'files' && view.phone();
 
   const [drafts, setDrafts] = createSignal<Draft[]>([]);
   createEffect(
@@ -73,7 +79,10 @@ export function PullDetail(props: { repo: string; number: number }) {
     ),
   );
 
-  const review: ReviewHooks = {
+  const threads: ReviewHooks = {
+    get open() {
+      return isOpen();
+    },
     get comments() {
       return comments();
     },
@@ -84,6 +93,78 @@ export function PullDetail(props: { repo: string; number: number }) {
     updateDraft: (id, body) => updateDrafts(drafts().map((d) => (d.id === id ? { ...d, body } : d))),
     removeDraft: (id) => updateDrafts(drafts().filter((d) => d.id !== id)),
   };
+
+  const review = createReview({
+    verdicts: VERDICTS,
+    verdict: 'commented',
+    comments: () => drafts().length,
+    complete: (verdict, body) => verdict !== 'commented' || body !== '' || drafts().length > 0,
+    async send(verdict, body) {
+      await api.post(`${base()}/reviews`, {
+        state: verdict,
+        body: body || undefined,
+        comments: drafts().map((d) => ({ path: d.path, side: d.side, line: d.line, body: d.body })),
+      });
+      updateDrafts([]);
+      void refetchReviews();
+    },
+    texts: {
+      summary: 'Review summary',
+      verdict: 'Review verdict',
+      placeholder: 'Leave a review summary (optional)',
+      submitted: 'Review submitted.',
+    },
+  });
+  const [finishing, setFinishing] = createSignal(false);
+
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<unknown>(null);
+  const [editing, setEditing] = createSignal(false);
+  const changed = (next: PullRequest) => {
+    setPR(next);
+    void refetchDiff();
+  };
+  /** Runs a change of the pull request, and shows why when it fails. */
+  async function run(change: () => Promise<Wire<PullRequest>>) {
+    setBusy(true);
+    setError(null);
+    try {
+      changed(readPullRequest(await change()));
+      nav.pullsChanged();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const setStatus = (status: 'open' | 'closed') => run(() => api.patch<Wire<PullRequest>>(base(), { status }));
+  const methods = createMemo(() => {
+    const r = repo();
+    const on = MERGE_METHODS.filter((m) =>
+      m.value === 'merge' ? (r?.allow_merge_commit ?? true) : m.value === 'squash' ? (r?.allow_squash_merge ?? true) : (r?.allow_rebase_merge ?? true),
+    );
+    return on.length ? on : MERGE_METHODS;
+  });
+  const actions = createPullActions({
+    methodLabel: 'Merge method',
+    mergeLabel: 'Merge pull request',
+    closeLabel: 'Close pull request',
+    methods,
+    blocked: () => (pr()?.mergeable === false ? 'Merge conflicts must be resolved before merging.' : undefined),
+    busy,
+    merge: (method) =>
+      run(() =>
+        api.post<Wire<PullRequest>>(`${base()}/merge`, {
+          merge_method: method,
+          // The commit that is shown, so that a later push isn't merged unseen.
+          expected_head_sha: pr()?.head_sha || undefined,
+        }),
+      ),
+    close: () => setStatus('closed'),
+    edit: () => setEditing(true),
+  });
+  /** Between a phone and a wide screen the bar of the diff has no room for this. */
+  const viewMenu = () => (tab() === 'files' && !view.wide() && !view.phone() ? [wrapAction(view)] : []);
 
   const loadFull = async (path: string): Promise<DiffFile | undefined> => {
     const d = await api.get<StructuredDiff>(`${base()}/diff${qs({ format: 'json', path, full: 'true' })}`);
@@ -103,14 +184,23 @@ export function PullDetail(props: { repo: string; number: number }) {
         {(p) => (
           <>
             <PullHeader
-              repo={props.repo}
               pr={p()}
-              repoInfo={repo()}
-              base={base()}
-              onChange={(next) => {
-                setPR(next);
-                void refetchDiff();
-              }}
+              actions={buttonsBelow() ? undefined : actions}
+              wide={view.wide()}
+              menu={viewMenu()}
+              busy={busy()}
+              onReopen={() => void setStatus('open')}
+              onEdit={() => setEditing(true)}
+            />
+            <Show when={error() && !buttonsBelow()}>
+              <ErrorState error={error()} />
+            </Show>
+            <EditPullDialog
+              open={editing()}
+              title={p().title}
+              body={p().body}
+              onSave={async (changes) => changed(readPullRequest(await api.patch<Wire<PullRequest>>(base(), changes)))}
+              onClose={() => setEditing(false)}
             />
             <void-tabs value={tab()} ref={listen('void-change', (e: Event) => nav.setQuery({ tab: eventValue(e), file: null, side: null, line: null }))}>
               <void-tabs-list>
@@ -127,7 +217,7 @@ export function PullDetail(props: { repo: string; number: number }) {
               </void-tabs-list>
               <void-tabs-content value="overview">
                 <Show when={tab() === 'overview'}>
-                  <Overview repo={props.repo} pr={p()} reviews={reviews()} reviewsError={reviews.error} />
+                  <Overview repo={props.repo} pr={p()} reviews={reviews()} reviewsError={reviews.error} review={isOpen() ? review : undefined} />
                 </Show>
               </void-tabs-content>
               <void-tabs-content value="commits">
@@ -165,6 +255,10 @@ export function PullDetail(props: { repo: string; number: number }) {
                   <Show when={diff.error}>
                     <ErrorState error={diff.error} onRetry={() => void refetchDiff()} />
                   </Show>
+                  <Show when={!buttonsBelow()}>
+                    <Submitted review={review} />
+                  </Show>
+                  <FinishReview review={review} open={finishing()} onClose={() => setFinishing(false)} />
                   <Show when={diff()} fallback={<Show when={!diff.error}><LoadingRows rows={6} /></Show>}>
                     {(d) => (
                       <DiffViewer
@@ -173,8 +267,16 @@ export function PullDetail(props: { repo: string; number: number }) {
                         headRef={d().head_sha || p().head_sha}
                         baseRef={d().base_sha || p().base_sha}
                         loadFull={loadFull}
-                        review={review}
-                        viewedKey={viewedKey(props.repo, props.number, d().head_sha || p().head_sha || '')}
+                        review={threads}
+                        viewedKey={isOpen() ? viewedKey(props.repo, props.number, d().head_sha || p().head_sha || '') : undefined}
+                        view={view}
+                        finish={
+                          <Show when={isOpen()}>
+                            <FinishReviewButton review={review} onOpen={() => setFinishing(true)} />
+                          </Show>
+                        }
+                        menu={buttonsBelow() ? pullMenu(actions, true) : []}
+                        menuRef={actions.menuRef}
                       />
                     )}
                   </Show>
@@ -186,15 +288,17 @@ export function PullDetail(props: { repo: string; number: number }) {
                 </Show>
               </void-tabs-content>
             </void-tabs>
-            <Show when={tab() === 'files' || tab() === 'overview'}>
-              <ReviewBar
-                base={base()}
-                drafts={drafts()}
-                onSubmitted={() => {
-                  updateDrafts([]);
-                  void refetchReviews();
-                }}
-              />
+            <Show when={buttonsBelow()}>
+              <BottomBar
+                actions={actions}
+                result={
+                  <Show when={error()} fallback={<Submitted review={review} />}>
+                    <ErrorState error={error()} />
+                  </Show>
+                }
+              >
+                <FinishReviewButton review={review} onOpen={() => setFinishing(true)} />
+              </BottomBar>
             </Show>
           </>
         )}
@@ -209,121 +313,67 @@ const MERGE_METHODS = [
   { value: 'rebase', label: 'Rebase and merge' },
 ] as const;
 
-function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; base: string; onChange: (pr: PullRequest) => void }) {
-  const methods = createMemo(() => {
-    const r = props.repoInfo;
-    const on = MERGE_METHODS.filter((m) =>
-      m.value === 'merge' ? (r?.allow_merge_commit ?? true) : m.value === 'squash' ? (r?.allow_squash_merge ?? true) : (r?.allow_rebase_merge ?? true),
-    );
-    return on.length ? on : MERGE_METHODS;
-  });
-  const [method, setMethod] = createSignal('');
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<unknown>(null);
-  const [editing, setEditing] = createSignal(false);
-  const chosen = () => method() || methods()[0].value;
-
-  async function merge() {
-    setBusy(true);
-    setError(null);
-    try {
-      const next = readPullRequest(await api.post<Wire<PullRequest>>(`${props.base}/merge`, {
-        merge_method: chosen(),
-        // The commit that is shown, so that a later push isn't merged unseen.
-        expected_head_sha: props.pr.head_sha || undefined,
-      }));
-      props.onChange(next);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function setStatus(status: 'open' | 'closed') {
-    setBusy(true);
-    setError(null);
-    try {
-      props.onChange(readPullRequest(await api.patch<Wire<PullRequest>>(props.base, { status })));
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function PullHeader(props: {
+  pr: PullRequest;
+  /** What an open pull request offers here; not set where the buttons are below the code. */
+  actions?: PullActions;
+  wide: boolean;
+  menu: OverflowAction[];
+  busy: boolean;
+  onReopen: () => void;
+  onEdit: () => void;
+}) {
   return (
     <header class="cmb-pr-header">
-      <void-page-head>
+      <void-page-head flush>
         <h1>{props.pr.title}</h1>
+        <Show when={props.pr.status === 'open' && props.actions}>{(actions) => <MergeBar actions={actions()} wide={props.wide} menu={props.menu} />}</Show>
+        <Show when={props.pr.status !== 'open'}>
+          <void-toolbar>
+            <Show when={props.pr.status === 'closed'}>
+              <void-button variant="filled" disabled={props.busy} onClick={() => props.onReopen()}>
+                Reopen pull request
+              </void-button>
+            </Show>
+            <OverflowMenu actions={[...props.menu, { value: 'edit', label: 'Edit details', disabled: props.busy, onSelect: () => props.onEdit() }]} />
+          </void-toolbar>
+        </Show>
       </void-page-head>
-      <div class="cmb-inline cmb-wrap">
-        <PullState status={props.pr.status} />
-        <span>
-          <strong>{props.pr.author?.username}</strong> wants to merge <code>{props.pr.source_branch}</code> into{' '}
-          <code>{props.pr.target_branch}</code>
-        </span>
-        <span class="cmb-muted">
-          opened <Time iso={props.pr.created_at} />
-        </span>
-        <Show when={props.pr.status === 'merged'}>
-          <span class="cmb-muted">
-            · merged by {props.pr.merged_by?.username ?? 'unknown'} <Time iso={props.pr.merged_at} />
-            {props.pr.merge_method ? ` (${props.pr.merge_method})` : ''}
+      <div class="cmb-pr-facts">
+        <div class="cmb-inline cmb-wrap">
+          <PullState status={props.pr.status} />
+          <span>
+            <strong>{props.pr.author?.username}</strong> wants to merge <code>{props.pr.source_branch}</code> into{' '}
+            <code>{props.pr.target_branch}</code>
           </span>
-        </Show>
-      </div>
-      <div class="cmb-inline cmb-wrap cmb-shas">
-        <Sha sha={props.pr.base_sha} label="base" />
-        <Sha sha={props.pr.head_sha} label="head" />
-        <Sha sha={props.pr.merge_base_sha} label="merge base" />
-      </div>
-      <Show when={error()}>
-        <ErrorState error={error()} />
-      </Show>
-      <Show when={props.pr.status === 'open'}>
-        <Show when={props.pr.mergeable === false}>
-          <void-alert color="warning">
-            <void-alert-description>Merge conflicts must be resolved before merging.</void-alert-description>
-          </void-alert>
-        </Show>
-        <MergeBar
-          methodLabel="Merge method"
-          methods={methods()}
-          method={chosen()}
-          onMethod={setMethod}
-          mergeLabel="Merge pull request"
-          mergeDisabled={props.pr.mergeable === false}
-          closeLabel="Close pull request"
-          onEdit={() => setEditing(true)}
-          busy={busy()}
-          onMerge={merge}
-          onClose={() => setStatus('closed')}
-        />
-      </Show>
-      <Show when={props.pr.status !== 'open'}>
-        <void-toolbar>
-          <Show when={props.pr.status === 'closed'}>
-            <void-button variant="filled" disabled={busy()} onClick={() => void setStatus('open')}>
-              Reopen pull request
-            </void-button>
+          <span class="cmb-muted">
+            opened <Time iso={props.pr.created_at} />
+          </span>
+          <Show when={props.pr.status === 'merged'}>
+            <span class="cmb-muted">
+              · merged by {props.pr.merged_by?.username ?? 'unknown'} <Time iso={props.pr.merged_at} />
+              {props.pr.merge_method ? ` (${props.pr.merge_method})` : ''}
+            </span>
           </Show>
-          <void-spacer />
-          <OverflowMenu actions={[{ value: 'edit', label: 'Edit details', disabled: busy(), onSelect: () => setEditing(true) }]} />
-        </void-toolbar>
+        </div>
+        <div class="cmb-inline cmb-wrap cmb-shas">
+          <Sha sha={props.pr.base_sha} label="base" />
+          <Sha sha={props.pr.head_sha} label="head" />
+          <Sha sha={props.pr.merge_base_sha} label="merge base" />
+        </div>
+      </div>
+      <Show when={props.pr.status === 'open' && props.actions?.blocked()}>
+        {(why) => (
+          <void-alert color="warning">
+            <void-alert-description>{why()}</void-alert-description>
+          </void-alert>
+        )}
       </Show>
-      <EditPullDialog
-        open={editing()}
-        title={props.pr.title}
-        body={props.pr.body}
-        onSave={async (changes) => props.onChange(readPullRequest(await api.patch<Wire<PullRequest>>(props.base, changes)))}
-        onClose={() => setEditing(false)}
-      />
     </header>
   );
 }
 
-function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; reviewsError?: unknown }) {
+function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; reviewsError?: unknown; review?: ReviewModel }) {
   return (
     <void-stack gap="stack">
       <void-panel variant="bordered">
@@ -393,91 +443,7 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
           </Show>
         )}
       </Show>
+      <Show when={props.review}>{(review) => <ReviewForm review={review()} label="Submit review" />}</Show>
     </void-stack>
-  );
-}
-
-function ReviewBar(props: { base: string; drafts: Draft[]; onSubmitted: () => void }) {
-  const [body, setBody] = createSignal('');
-  const [state, setState] = createSignal<ReviewState>('commented');
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-  const [done, setDone] = createSignal(false);
-  let textarea: (HTMLElement & { value: string }) | undefined;
-
-  async function submit() {
-    setBusy(true);
-    setError(null);
-    setDone(false);
-    try {
-      await api.post(`${props.base}/reviews`, {
-        state: state(),
-        body: body().trim() || undefined,
-        comments: props.drafts.map((d) => ({ path: d.path, side: d.side, line: d.line, body: d.body })),
-      });
-      setBody('');
-      if (textarea) textarea.value = '';
-      setDone(true);
-      props.onSubmitted();
-    } catch (err) {
-      setError(describeError(err).detail || 'Could not submit the review.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const canSubmit = () => !busy() && (state() !== 'commented' || body().trim() !== '' || props.drafts.length > 0);
-
-  return (
-    <void-panel variant="elevated" class="cmb-review-bar" aria-label="Submit review">
-      <void-panel-body>
-        <void-compose-input
-          aria-label="Review summary"
-          placeholder="Leave a review summary (optional)"
-          rows={1}
-          max-rows={8}
-          allow-empty={canSubmit()}
-          sending={busy()}
-          prop:keys={SUBMIT_KEYS}
-          ref={[
-            (el: HTMLElement) => (textarea = el as HTMLElement & { value: string }),
-            listen('void-input', (e: Event) => setBody(eventValue(e))),
-            listen('void-submit', (e: Event) => {
-              e.preventDefault();
-              if (canSubmit()) void submit();
-            }),
-          ]}
-        >
-          <void-compose-input-actions>
-            <void-select size="sm">
-              <select aria-label="Review verdict" value={state()} onChange={(e) => setState(e.currentTarget.value as ReviewState)}>
-                <option value="commented">Comment</option>
-                <option value="approved">Approve</option>
-                <option value="changes_requested">Request changes</option>
-              </select>
-            </void-select>
-            <void-button variant="filled" size="sm" type="submit" disabled={!canSubmit()}>
-              {busy() ? 'Submitting…' : 'Submit review'}
-              <Show when={props.drafts.length}>
-                {' '}
-                <void-badge size="sm" color="caution">
-                  {plural(props.drafts.length, 'comment')}
-                </void-badge>
-              </Show>
-            </void-button>
-          </void-compose-input-actions>
-        </void-compose-input>
-        <Show when={error()}>
-          <void-alert color="error">
-            <void-alert-description>{error()}</void-alert-description>
-          </void-alert>
-        </Show>
-        <Show when={done() && !error()}>
-          <void-alert color="success">
-            <void-alert-description>Review submitted.</void-alert-description>
-          </void-alert>
-        </Show>
-      </void-panel-body>
-    </void-panel>
   );
 }

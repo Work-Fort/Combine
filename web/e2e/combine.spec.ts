@@ -212,7 +212,7 @@ test('repo overview shows PRs, upstream PRs, refs, commits and compares refs', a
 });
 
 test('PR files: layout toggle, tree selection, viewed progress', async ({ page }) => {
-  await open(page, `${PR}?tab=files`);
+  await open(page, `${PR}?tab=files&view=unified`);
   const health = diffFor(page, HEALTH);
   await expect(health).toHaveAttribute('layout', 'unified');
   await expect(health.locator('void-diff-line[kind="add"][new="13"]')).toContainText('uiName');
@@ -220,7 +220,8 @@ test('PR files: layout toggle, tree selection, viewed progress', async ({ page }
   await expect(health.locator('.void-tok-keyword', { hasText: 'func' }).first()).toBeVisible();
 
   await page.locator('void-segmented-control-item', { hasText: 'Split' }).click();
-  await expect(page).toHaveURL(/view=split/);
+  // The choice is remembered, and the link's view no longer counts.
+  await expect(page).not.toHaveURL(/view=/);
   await expect(health).toHaveAttribute('layout', 'split');
   await expect(health.locator('void-diff-row void-diff-cell[side="right"][line="13"]')).toContainText('uiName');
 
@@ -228,12 +229,12 @@ test('PR files: layout toggle, tree selection, viewed progress', async ({ page }
   await expect(page).toHaveURL(/file=web%2Fsrc%2Flib%2Froutes\.ts/);
   await expect(diffFor(page, 'web/src/lib/routes.ts')).toBeInViewport();
 
-  await expect(page.getByText('0 / 6 viewed')).toBeVisible();
+  await expect(page.getByText('0 of 6 viewed')).toBeVisible();
   await health.locator('void-diff-actions void-checkbox').click();
-  await expect(page.getByText('1 / 6 viewed')).toBeVisible();
+  await expect(page.getByText('1 of 6 viewed')).toBeVisible();
   await expect(health).not.toHaveAttribute('open', '');
   await page.reload();
-  await expect(page.getByText('1 / 6 viewed')).toBeVisible();
+  await expect(page.getByText('1 of 6 viewed')).toBeVisible();
 });
 
 test('PR files: hunk expansion and truncated full load', async ({ page }) => {
@@ -288,11 +289,14 @@ test('PR review: existing threads, draft inline comments and submit', async ({ p
   await health.locator('void-diff-thread[data-side="left"][data-line="14"] void-compose-input textarea').fill('Dropping the 267 status is right.');
   await health.locator('void-button', { hasText: /^\s*Comment\s*$/  }).click();
 
-  await expect(page.locator('.cmb-review-bar')).toContainText('2 comments');
-  await page.getByLabel('Review verdict').selectOption('approved');
-  await page.locator('.cmb-review-bar void-compose-input textarea').fill('LGTM');
-  await page.locator('.cmb-review-bar void-button', { hasText: 'Submit review' }).click();
-  await expect(page.locator('.cmb-review-bar')).toContainText('Review submitted.');
+  await page.getByRole('button', { name: 'Finish review 2' }).click();
+  const dialog = page.locator('void-dialog[open]');
+  await expect(dialog).toContainText('2 comments');
+  await dialog.getByRole('radio', { name: 'Approve' }).click();
+  await dialog.getByRole('textbox', { name: 'Review summary' }).fill('LGTM');
+  await dialog.getByRole('button', { name: 'Submit review' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Review submitted.')).toBeVisible();
 
   expect(state.submitted).toEqual([
     {
@@ -314,7 +318,7 @@ test('PR overview links inline comments to the files tab anchor', async ({ page 
   await expect(page.getByText('Nice start. One naming nit inline.')).toBeVisible();
   await page.getByRole('link', { name: /health\.go:13/ }).click();
   await expect(page).toHaveURL(/tab=files&file=internal%2Finfra%2Fhttpapi%2Fhealth\.go&side=right&line=13/);
-  await expect(diffFor(page, HEALTH).locator('void-diff-line.cmb-anchor[new="13"]')).toBeVisible();
+  await expect(diffFor(page, HEALTH).locator('void-diff-row.cmb-anchor void-diff-cell[side="right"][line="13"]')).toBeVisible();
 });
 
 test('PR merge flow and commits tab', async ({ page }) => {

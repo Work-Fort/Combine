@@ -7,8 +7,8 @@ import { createState, installMockAPI } from './mock-api';
 const PULL = '/combine/repos/combine/pulls/7';
 const UPSTREAM = '/combine/repos/combine/upstream/pulls/42';
 const VIEWPORTS = [
-  { name: 'desktop', width: 1440, height: 900 },
-  { name: 'mobile', width: 390, height: 844 },
+  { name: 'desktop', width: 1440, height: 900, wide: true },
+  { name: 'mobile', width: 390, height: 844, wide: false },
 ];
 
 const ROWS =
@@ -67,7 +67,7 @@ async function expectMenuAtEnd(page: Page) {
 }
 
 test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
-  for (const { name, ...viewport } of VIEWPORTS) {
+  for (const { name, wide, ...viewport } of VIEWPORTS) {
     test.describe(name, () => {
       test.use({ viewport });
 
@@ -79,13 +79,13 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await installMockAPI(page);
           await page.goto(view.path);
           await expect(button(page, view.merge)).toBeVisible();
-          expect(await barCount(page)).toBe(3);
+          expect(await barCount(page)).toBe(wide ? 3 : 2);
           await expectMenuAtEnd(page);
           await expectMaxFour(page);
 
           await button(page, view.merge).click();
           await expect(button(page, 'Confirm merge')).toBeVisible();
-          expect(await barCount(page)).toBe(4);
+          expect(await barCount(page)).toBe(wide ? 4 : 3);
           await expectMenuAtEnd(page);
           await expectMaxFour(page);
           await button(page, 'Cancel').click();
@@ -111,15 +111,23 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           const item = page.getByRole('menuitem', { name: view.close, exact: true });
 
           // Tab enters the toolbar, and the arrow keys move along it.
-          await bar(page).locator('select').focus();
-          await page.keyboard.press('Tab');
+          if (wide) {
+            await bar(page).locator('select').focus();
+            await page.keyboard.press('Tab');
+          } else await button(page, view.merge).focus();
           await expect(button(page, view.merge)).toBeFocused();
           await page.keyboard.press('ArrowRight');
           await expect(more).toBeFocused();
 
-          // Edit details comes first, and the destructive action last.
+          // Edit details comes first, after the merge methods where they are in the menu, and the destructive action last.
           const edit = page.getByRole('menuitem', { name: 'Edit details', exact: true });
+          const toEdit = async () => {
+            if (wide) return;
+            await expect(page.getByRole('menuitemradio').first()).toBeFocused();
+            for (let i = await page.getByRole('menuitemradio').count(); i > 0; i--) await page.keyboard.press('ArrowDown');
+          };
           await page.keyboard.press('Enter');
+          await toEdit();
           await expect(edit).toBeFocused();
           await page.keyboard.press('ArrowDown');
           await expect(item).toBeFocused();
@@ -128,6 +136,7 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await expect(more).toBeFocused();
 
           await page.keyboard.press('ArrowDown');
+          await toEdit();
           await expect(edit).toBeFocused();
           await page.keyboard.press('ArrowDown');
           await expect(item).toBeFocused();
@@ -138,6 +147,7 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await expect(more).toBeFocused();
 
           await page.keyboard.press('Enter');
+          await toEdit();
           await expect(edit).toBeFocused();
           await page.keyboard.press('ArrowDown');
           await expect(item).toBeFocused();

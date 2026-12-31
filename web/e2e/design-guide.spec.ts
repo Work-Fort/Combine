@@ -260,10 +260,10 @@ test.describe('TestDesignGuidePolishPassThree', () => {
     }
   });
 
-  test('on a wide screen the review composer stays in view', async ({ page }) => {
+  test('on a wide screen the review composer ends the page too', async ({ page }) => {
     await installMockAPI(page);
     await page.goto(PULL);
-    await expect(page.locator('.cmb-review-bar')).toHaveCSS('position', 'sticky');
+    await expect(page.locator('.cmb-review-bar')).toHaveCSS('position', 'static');
   });
 
   for (const { name, path, expected } of [
@@ -326,7 +326,7 @@ test.describe('TestDesignGuidePolishPassThree', () => {
   test('the private badge is gray', async ({ page }) => {
     await installMockAPI(page);
     await page.goto('/combine/repositories');
-    const badge = page.locator('void-badge', { hasText: /^private$/ }).first();
+    const badge = page.locator('void-badge', { hasText: /^Private$/ }).first();
     await expect(badge).toBeVisible();
     await useAurora(page);
     // Resolves theme colours to RGB, whatever notation the theme uses.

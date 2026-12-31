@@ -30,6 +30,72 @@
   display: none;
 }
 
+/* Beside code the sidebar has only its icons. The labels stay the names of the
+   links, and show next to them on hover and focus. */
+@media (width > 48rem) {
+  void-shell[nav='side'] > .cmb-rail {
+    align-items: center;
+    inline-size: 4rem;
+    padding-inline: 0.5rem;
+    /* The labels are over the page. */
+    z-index: 5;
+  }
+
+  void-shell[nav='side'] > .cmb-rail > void-brand {
+    justify-content: center;
+    min-block-size: var(--void-control-height);
+    padding-inline: 0;
+  }
+
+  .cmb-rail > void-nav-links {
+    align-self: stretch;
+  }
+
+  void-shell[nav='side'] > .cmb-rail > void-nav-links > a {
+    position: relative;
+    justify-content: center;
+    min-block-size: 2.75rem;
+    padding-inline: 0;
+  }
+
+  /* Fixed, so that the sidebar doesn't cut it off. Its height is where it is in the link. */
+  .cmb-rail .cmb-nav-label {
+    position: fixed;
+    inset-inline-start: 4.25rem;
+    padding: var(--void-space-1, 0.25rem) var(--void-space-2, 0.5rem);
+    background: var(--void-float-surface);
+    border: var(--void-control-border-width) solid var(--void-float-border);
+    border-radius: var(--void-radius-md);
+    color: var(--void-color-text);
+    font-size: 0.875rem;
+    font-weight: normal;
+    letter-spacing: normal;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .cmb-rail :is(a:hover, a:focus-visible, void-brand:hover) > .cmb-nav-label {
+    opacity: 1;
+  }
+
+  /* A dot: there is something, and how much is one click away. */
+  .cmb-rail .cmb-count {
+    position: absolute;
+    inset-block-start: 0.5rem;
+    inset-inline-end: 0.625rem;
+    inline-size: 0.375rem;
+    block-size: 0.375rem;
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--void-color-text-muted);
+    color: transparent;
+  }
+
+  .cmb-rail .cmb-count[data-count='0'] {
+    display: none;
+  }
+}
+
 /* The sidebar is a bar on a narrow screen: its links are a column that the menu button opens. */
 @media (width <= 48rem) {
   .cmb-sidebar > .cmb-menu-button {
@@ -57,6 +123,23 @@
     min-block-size: 2.75rem;
     /* The links don't scroll here, so this would scroll the page to the current one. */
     scroll-initial-target: none;
+  }
+}
+
+/* "14 days ago" moves to the next line as a whole. */
+.cmb-shell time {
+  white-space: nowrap;
+}
+
+/* The filters are as far from the title's line as boxes are from each other. */
+void-page.cmb-index {
+  gap: 1.5rem;
+}
+
+/* A stacked table leaves out the label of a cell without a value. */
+@media (width <= 48rem) {
+  .cmb-shell td[data-empty] {
+    display: none;
   }
 }
 
@@ -130,6 +213,10 @@
 /* The commits of a comparison, at the size of the text around them. */
 .cmb-shas {
   font-size: 0.875rem;
+}
+
+.cmb-pr-facts > .cmb-shas {
+  gap: var(--void-space-2, 0.5rem) var(--void-space-4, 1rem);
 }
 
 .cmb-shas .cmb-sha {
@@ -223,15 +310,33 @@ void-page.cmb-pull,
   gap: var(--void-space-2, 0.5rem);
 }
 
-/* Wide enough for the longest merge method. */
-.cmb-merge > void-select {
-  flex: 0 1 15rem;
+/* The title at the start, what to do with the pull request at the end. */
+.cmb-pr-header > void-page-head > void-toolbar {
+  grid-area: 1 / 2;
+  align-self: start;
+  flex-wrap: nowrap;
+  margin: 0;
 }
 
-/* On a phone the method has its own line, so the menu stays at the end of the buttons' line. */
-@media (width <= 30rem) {
-  .cmb-merge > void-select {
-    flex: 1 1 100%;
+.cmb-pr-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--void-space-2, 0.5rem) var(--void-space-6, 1.5rem);
+}
+
+/* Wide enough for the longest merge method. */
+.cmb-merge > void-select {
+  flex: 0 0 15rem;
+}
+
+/* On a phone the buttons have a line of their own below the title. */
+@media (width <= 640px) {
+  .cmb-pr-header > void-page-head > void-toolbar {
+    grid-area: auto / 1 / auto / -1;
+    justify-content: space-between;
+    margin-block-start: var(--void-space-3, 0.75rem);
   }
 }
 
@@ -256,19 +361,6 @@ void-page.cmb-pull,
   border-inline-start: 2px solid var(--void-color-border-strong);
 }
 
-.cmb-review-bar {
-  position: sticky;
-  inset-block-end: var(--void-space-2, 0.5rem);
-  z-index: 3;
-}
-
-/* A phone has no room for a bar over the reviews: there it ends the page. */
-@media (width <= 48rem) {
-  .cmb-review-bar {
-    position: static;
-  }
-}
-
 /* Diff workspace */
 .cmb-diffview {
   display: flex;
@@ -278,13 +370,51 @@ void-page.cmb-pull,
 }
 
 .cmb-diff-toolbar {
-  flex-wrap: wrap;
+  gap: var(--void-space-3, 0.75rem);
+  min-block-size: 2.75rem;
+}
+
+.cmb-diff-toolbar .cmb-viewed-progress {
+  flex: 0 1 9.5rem;
+  margin-inline-start: var(--void-space-3, 0.75rem);
+}
+
+.cmb-viewed-count {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A number inside a button. */
+.cmb-pill {
+  display: inline-grid;
+  place-content: center;
+  min-inline-size: 1.5rem;
+  block-size: 1.5rem;
+  margin-inline-start: var(--void-space-1, 0.25rem);
+  padding-inline: 0.375rem;
+  border-radius: 0.75rem;
+  background: var(--void-color-bg-hover);
+  font-size: 0.875em;
+  font-variant-numeric: tabular-nums;
 }
 
 .cmb-diff-splitter {
   block-size: max(30rem, calc(100vh - 14rem));
-  border: var(--void-rule-frame);
-  border-radius: var(--void-container-radius);
+}
+
+/* The files stand beside the code without a box. */
+.cmb-diff-splitter > void-splitter-separator {
+  background: none;
+}
+
+/* Too narrow for two columns: the files are in a drawer, and the page scrolls the code. */
+.cmb-narrow .cmb-diff-splitter {
+  display: block;
+  block-size: auto;
+}
+
+.cmb-narrow .cmb-diff-splitter > :is(.cmb-tree-pane, void-splitter-separator) {
+  display: none;
 }
 
 .cmb-pane {
@@ -293,29 +423,41 @@ void-page.cmb-pull,
 }
 
 .cmb-tree-pane {
-  background: var(--void-color-bg-secondary);
+  padding-inline-end: var(--void-space-3, 0.75rem);
 }
 
 .cmb-tree-head {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  display: grid;
-  gap: var(--void-space-2, 0.5rem);
-  padding: var(--void-space-2, 0.5rem);
-  background: var(--void-color-bg-secondary);
-  border-block-end: var(--void-rule-head);
+  padding-block-end: var(--void-space-3, 0.75rem);
+  background: var(--void-color-bg);
 }
 
-.cmb-viewed-progress {
-  display: grid;
-  gap: var(--void-space-1, 0.25rem);
-  font-size: 0.8125em;
-  color: var(--void-color-text-muted);
+:is(.cmb-tree-pane, .cmb-files-drawer) void-tree {
+  --void-tree-item-height: 2.5rem;
+  font-size: 0.9375rem;
 }
 
-.cmb-tree-pane void-tree {
-  padding: var(--void-space-1, 0.25rem);
+/* In the drawer the filter scrolls with the list. */
+.cmb-files-drawer .cmb-tree-head {
+  position: static;
+  background: none;
+}
+
+/* The check mark of the chosen item ends its line. */
+.cmb-shell void-dropdown-menu-item > .cmb-icon {
+  margin-inline-start: auto;
+}
+
+/* A finger needs larger rows than a mouse. */
+.cmb-files-drawer void-tree {
+  --void-tree-item-height: 2.75rem;
+}
+
+.cmb-file-name {
+  color: var(--void-color-text);
+  font-weight: 500;
 }
 
 .cmb-status {
@@ -342,36 +484,114 @@ void-page.cmb-pull,
   color: var(--void-color-info);
 }
 
-void-tree-item.cmb-viewed > void-tree-item-label {
+.cmb-viewed .cmb-file-name {
   color: var(--void-color-text-muted);
 }
 
+/* A file that was read needs no numbers. */
+.cmb-viewed > void-tree-item-meta > :is(.cmb-add, .cmb-del) {
+  display: none;
+}
+
 .cmb-viewed-mark {
+  display: inline-flex;
   color: var(--void-color-success);
+}
+
+.cmb-comment-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--void-space-1, 0.25rem);
+  color: var(--void-color-text-secondary);
 }
 
 void-tree-item-meta {
   display: inline-flex;
   align-items: center;
-  gap: var(--void-space-1, 0.25rem);
-  font-size: 0.8125em;
+  gap: var(--void-space-2, 0.5rem);
+  padding-inline-end: var(--void-space-2, 0.5rem);
+  font-size: 0.875rem;
 }
 
 .cmb-files-pane {
   display: flex;
   flex-direction: column;
   gap: var(--void-space-3, 0.75rem);
-  padding: var(--void-space-2, 0.5rem);
+  padding-inline-start: var(--void-space-3, 0.75rem);
+}
+
+.cmb-narrow .cmb-files-pane {
+  overflow: visible;
+  padding: 0;
 }
 
 .cmb-files-pane > void-diff {
   flex: none;
+  /* "!=" and "<=" are two characters, and a review shows both. */
+  font-variant-ligatures: none;
 }
 
-void-diff-actions {
-  display: inline-flex;
-  align-items: center;
+.cmb-files-pane void-diff-title {
+  align-content: center;
+  min-block-size: 2.75rem;
+  font-size: 0.875rem;
+}
+
+.cmb-diff-path > strong {
+  color: var(--void-color-text);
+  font-weight: 700;
+}
+
+.cmb-dir {
+  color: var(--void-color-text-muted);
+}
+
+.cmb-files-pane void-diff-actions {
+  flex-wrap: nowrap;
+  gap: var(--void-space-3, 0.75rem);
+  font-size: 0.875rem;
+}
+
+/* A phone shows the file's name, and has the folder in the list of files. */
+.cmb-phone .cmb-dir {
+  display: none;
+}
+
+.cmb-phone void-diff {
+  --void-diff-padding: 0.5rem;
+}
+
+/* On a phone the last thing on the page, and always in view: it has its own space below the code. */
+.cmb-bottom-bar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 4;
+  display: grid;
   gap: var(--void-space-2, 0.5rem);
+  margin-inline: calc(-1 * var(--void-gutter));
+  padding: var(--void-space-3, 0.75rem) var(--void-gutter);
+  padding-block-end: max(var(--void-space-3, 0.75rem), env(safe-area-inset-bottom));
+  background: var(--void-color-bg);
+  border-block-start: var(--void-rule);
+}
+
+.cmb-pull:has(> .cmb-bottom-bar) {
+  padding-block-end: 0;
+}
+
+.cmb-bottom-bar > p {
+  margin: 0;
+}
+
+.cmb-bottom-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-bottom-buttons > void-button {
+  min-block-size: 2.75rem;
+  padding-inline: var(--void-space-2, 0.5rem);
 }
 
 .cmb-sr-only {
@@ -385,13 +605,13 @@ void-diff-actions {
 
 void-diff-expand {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--void-space-3, 0.75rem);
 }
 
 void-diff-expand button {
   font: inherit;
-  font-size: 0.8125em;
+  font-size: 0.875rem;
   color: var(--void-color-text-secondary);
   background: none;
   border: 0;

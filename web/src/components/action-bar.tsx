@@ -2,6 +2,7 @@
 // Action rows keep at most four controls on a line, at every width: one or two
 // primary ones, and the rest in an overflow menu.
 import { createSignal, For, onSettled, Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { listen } from '../lib/events';
 
 export interface OverflowAction {
@@ -10,7 +11,44 @@ export interface OverflowAction {
   /** Drawn in the error colour and listed after every other action. */
   destructive?: boolean;
   disabled?: boolean;
+  /** Set on a choice: `one` of several, or `toggle` for on or off. */
+  choice?: 'one' | 'toggle';
+  /** The choice is on, which a check mark shows. */
+  checked?: boolean;
   onSelect: () => void;
+}
+
+/** An outline icon of 24 by 24. */
+export function Icon(props: { path: string }) {
+  return (
+    <svg class="cmb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d={props.path} />
+    </svg>
+  );
+}
+
+export const CHECK_ICON = 'M5 12.5l4.5 4.5L19 7.5';
+
+function MenuItem(props: { action: OverflowAction }) {
+  let item: HTMLElement | undefined;
+  onSettled(() => {
+    // The element makes itself a plain menu item when it is connected.
+    if (props.action.choice) item?.setAttribute('role', props.action.choice === 'one' ? 'menuitemradio' : 'menuitemcheckbox');
+  });
+  return (
+    <void-dropdown-menu-item
+      value={props.action.value}
+      destructive={props.action.destructive}
+      disabled={props.action.disabled}
+      aria-checked={props.action.choice ? (props.action.checked ? 'true' : 'false') : undefined}
+      ref={(el: HTMLElement) => (item = el)}
+    >
+      {props.action.label}
+      <Show when={props.action.checked}>
+        <Icon path={CHECK_ICON} />
+      </Show>
+    </void-dropdown-menu-item>
+  );
 }
 
 /** The three-dot button at the end of an action row, and its menu. */
@@ -40,9 +78,7 @@ export function OverflowMenu(props: { actions: OverflowAction[]; size?: 'sm' | '
       <void-dropdown-menu-content>
         <For each={ordered()} keyed={(a: OverflowAction) => a.value}>
           {(a) => (
-            <void-dropdown-menu-item value={a().value} destructive={a().destructive} disabled={a().disabled}>
-              {a().label}
-            </void-dropdown-menu-item>
+            <MenuItem action={a()} />
           )}
         </For>
       </void-dropdown-menu-content>
@@ -69,83 +105,165 @@ function Confirm(props: { label: string; color?: 'error'; busy: boolean; onConfi
   );
 }
 
-/** The merge and close actions of an open pull request, each with a confirmation step. */
-export function MergeBar(props: {
+export interface MergeMethod {
+  value: string;
+  label: string;
+}
+
+/**
+ * The actions of an open pull request. The page owns them, so that the merge
+ * method and an open confirmation stay when another screen size puts the
+ * buttons somewhere else.
+ */
+export interface PullActions {
   methodLabel: string;
-  methods: readonly { value: string; label: string }[];
-  method: string;
-  onMethod: (method: string) => void;
   mergeLabel: string;
-  mergeDisabled?: boolean;
   closeLabel: string;
-  onEdit: () => void;
-  busy: boolean;
-  onMerge: () => Promise<void>;
-  onClose: () => Promise<void>;
-}) {
+  methods: () => readonly MergeMethod[];
+  method: () => string;
+  setMethod: (method: string) => void;
+  /** Why the pull request can't be merged now, when that is known. */
+  blocked: () => string | undefined;
+  mergeDisabled: () => boolean;
+  busy: () => boolean;
+  confirming: () => 'merge' | 'close' | null;
+  confirm: (what: 'merge' | 'close') => void;
+  /** Leaves the confirmation and gives focus back to the control that started it. */
+  reset: () => void;
+  merge: () => void;
+  close: () => void;
+  edit: () => void;
+  mergeRef: (el: HTMLElement) => void;
+  menuRef: (el: HTMLElement) => void;
+}
+
+export function createPullActions(
+  spec: Pick<PullActions, 'methodLabel' | 'mergeLabel' | 'closeLabel' | 'methods' | 'blocked' | 'busy' | 'edit'> & {
+    mergeDisabled?: () => boolean;
+    merge: (method: string) => Promise<void>;
+    close: () => Promise<void>;
+  },
+): PullActions {
+  const [chosen, setMethod] = createSignal('');
   const [confirming, setConfirming] = createSignal<'merge' | 'close' | null>(null);
-  let bar: HTMLElement | undefined;
   let mergeButton: HTMLElement | undefined;
   let menuButton: HTMLElement | undefined;
 
-  /** Leaves the confirmation and gives focus back to the control that started it. */
-  const reset = (from: 'merge' | 'close') => {
+  const method = () => spec.methods().find((m) => m.value === chosen())?.value ?? spec.methods()[0].value;
+  const finish = (from: 'merge' | 'close' | null) => {
     setConfirming(null);
     requestAnimationFrame(() => {
+      // Only when the button that had focus is gone.
       const active = document.activeElement;
-      if (active && active !== document.body && !bar?.contains(active)) return;
+      if (active && active !== document.body) return;
       (from === 'merge' ? mergeButton : menuButton)?.focus();
     });
   };
+  return {
+    ...spec,
+    method,
+    setMethod,
+    mergeDisabled: () => !!spec.blocked() || !!spec.mergeDisabled?.(),
+    confirming,
+    confirm: (what) => setConfirming(what),
+    reset: () => finish(confirming()),
+    merge: () => void spec.merge(method()).then(() => finish('merge')),
+    close: () => void spec.close().then(() => finish('close')),
+    mergeRef: (el) => (mergeButton = el),
+    menuRef: (el) => (menuButton = el),
+  };
+}
 
+/** What the overflow menu of an open pull request has; with the merge methods where there is no room for a select. */
+export function pullMenu(actions: PullActions, withMethods: boolean): OverflowAction[] {
+  const busy = actions.busy();
+  return [
+    ...(withMethods
+      ? actions.methods().map((m) => ({
+          value: `method-${m.value}`,
+          label: m.label,
+          choice: 'one' as const,
+          checked: m.value === actions.method(),
+          disabled: busy,
+          onSelect: () => actions.setMethod(m.value),
+        }))
+      : []),
+    { value: 'edit', label: 'Edit details', disabled: busy, onSelect: actions.edit },
+    { value: 'close', label: actions.closeLabel, destructive: true, disabled: busy, onSelect: () => actions.confirm('close') },
+  ];
+}
+
+/** The merge button, or the confirmation of a merge or close. */
+function MergeButtons(props: { actions: PullActions }) {
   return (
-    <void-toolbar class="cmb-merge" ref={(el: HTMLElement) => (bar = el)}>
+    <Show
+      when={props.actions.confirming()}
+      fallback={
+        <void-button
+          variant="filled"
+          disabled={props.actions.busy() || props.actions.mergeDisabled()}
+          title={props.actions.blocked()}
+          ref={(el: HTMLElement) => props.actions.mergeRef(el)}
+          onClick={() => props.actions.confirm('merge')}
+        >
+          {props.actions.mergeLabel}
+        </void-button>
+      }
+    >
       <Show
-        when={confirming() !== 'close'}
-        fallback={
-          <Confirm
-            label="Confirm close"
-            color="error"
-            busy={props.busy}
-            onConfirm={() => void props.onClose().then(() => reset('close'))}
-            onCancel={() => reset('close')}
-          />
-        }
+        when={props.actions.confirming() === 'merge'}
+        fallback={<Confirm label="Confirm close" color="error" busy={props.actions.busy()} onConfirm={props.actions.close} onCancel={props.actions.reset} />}
       >
+        <Confirm
+          label={props.actions.busy() ? 'Merging…' : 'Confirm merge'}
+          busy={props.actions.busy()}
+          onConfirm={props.actions.merge}
+          onCancel={props.actions.reset}
+        />
+      </Show>
+    </Show>
+  );
+}
+
+/** The actions in the head of an open pull request, each with a confirmation step. */
+export function MergeBar(props: { actions: PullActions; wide: boolean; menu?: OverflowAction[] }) {
+  return (
+    <void-toolbar class="cmb-merge">
+      <Show when={props.wide && props.actions.confirming() !== 'close'}>
         <void-select>
-          <select aria-label={props.methodLabel} value={props.method} disabled={props.busy} onChange={(e) => props.onMethod(e.currentTarget.value)}>
-            <For each={props.methods}>{(m) => <option value={m.value}>{m.label}</option>}</For>
+          <select
+            aria-label={props.actions.methodLabel}
+            value={props.actions.method()}
+            disabled={props.actions.busy()}
+            onChange={(e) => props.actions.setMethod(e.currentTarget.value)}
+          >
+            <For each={props.actions.methods()}>{(m) => <option value={m.value}>{m.label}</option>}</For>
           </select>
         </void-select>
-        <Show
-          when={confirming() === 'merge'}
-          fallback={
-            <void-button
-              variant="filled"
-              disabled={props.busy || props.mergeDisabled}
-              ref={(el: HTMLElement) => (mergeButton = el)}
-              onClick={() => setConfirming('merge')}
-            >
-              {props.mergeLabel}
-            </void-button>
-          }
-        >
-          <Confirm
-            label={props.busy ? 'Merging…' : 'Confirm merge'}
-            busy={props.busy}
-            onConfirm={() => void props.onMerge().then(() => reset('merge'))}
-            onCancel={() => reset('merge')}
-          />
-        </Show>
       </Show>
-      <void-spacer />
-      <OverflowMenu
-        triggerRef={(el) => (menuButton = el)}
-        actions={[
-          { value: 'edit', label: 'Edit details', disabled: props.busy, onSelect: () => props.onEdit() },
-          { value: 'close', label: props.closeLabel, destructive: true, disabled: props.busy, onSelect: () => setConfirming('close') },
-        ]}
-      />
+      <MergeButtons actions={props.actions} />
+      <OverflowMenu triggerRef={props.actions.menuRef} actions={[...(props.menu ?? []), ...pullMenu(props.actions, !props.wide)]} />
     </void-toolbar>
+  );
+}
+
+/** On a phone, the two steps of a review side by side at the end of the screen, in space of their own. */
+export function BottomBar(props: {
+  actions: PullActions;
+  /** What came of the last action: the head of the page is out of view here. */
+  result: JSX.Element;
+  children: JSX.Element;
+}) {
+  return (
+    <div class="cmb-bottom-bar" role="group">
+      {props.result}
+      <Show when={props.actions.blocked()}>
+        <p class="cmb-muted cmb-small">{props.actions.blocked()}</p>
+      </Show>
+      <div class="cmb-bottom-buttons">
+        <Show when={!props.actions.confirming()}>{props.children}</Show>
+        <MergeButtons actions={props.actions} />
+      </div>
+    </div>
   );
 }

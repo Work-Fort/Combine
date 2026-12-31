@@ -129,7 +129,7 @@ export function PullsPage(props: { repos: Repo[] | undefined }) {
   );
 
   return (
-    <void-page width="full">
+    <void-page width="full" class="cmb-index">
       <void-page-head>
         <h1>Pull requests</h1>
       </void-page-head>
@@ -243,10 +243,10 @@ export function PullsPage(props: { repos: Repo[] | undefined }) {
                             <td>
                               <PullState status={pr().status} />
                             </td>
-                            <td>
+                            <td data-empty={pr().ci_state && CI_STATE[pr().ci_state!] ? undefined : ''}>
                               <CICell state={pr().ci_state} />
                             </td>
-                            <td>
+                            <td data-empty={pr().review_state ? undefined : ''}>
                               <ReviewCell state={pr().review_state} />
                             </td>
                             <td>
