@@ -29,8 +29,10 @@ async function openFiles(page: Page, clipboard: Clipboard) {
   await installMockAPI(page);
   await page.goto('/combine/repos/combine/pulls/7?tab=files');
   const diff = page.locator(`void-diff[data-path="${PATH}"]`);
-  const button = diff.getByRole('button', { name: `Copy path ${PATH}` });
-  await expect(button).toHaveText('Copy path');
+  const button = diff.getByRole('button', { name: 'Copy path', exact: true });
+  // Only an icon: the name is for screen readers and the tooltip.
+  await expect(button).toHaveText('');
+  await expect(button).toHaveAttribute('title', 'Copy path');
   return { diff, button, status: diff.locator('void-diff-actions').getByRole('status') };
 }
 
@@ -43,7 +45,7 @@ for (const [clipboard, result] of [
     const { button, status } = await openFiles(page, clipboard);
     await expect(status).toHaveText('');
     await button.click();
-    await expect(button).toHaveText(result);
+    await expect(button).toHaveAttribute('title', result);
     await expect(status).toHaveText(result);
     const calls = await page.evaluate(() => {
       const w = window as unknown as { __copied: string[]; __active: boolean[] };
@@ -51,7 +53,7 @@ for (const [clipboard, result] of [
     });
     expect(calls.copied).toEqual(clipboard === 'works' ? [PATH] : []);
     expect(calls.active).toEqual(clipboard === 'missing' ? [] : [true]);
-    await expect(button).toHaveText('Copy path');
+    await expect(button).toHaveAttribute('title', 'Copy path');
     await expect(status).toHaveText('');
   });
 }

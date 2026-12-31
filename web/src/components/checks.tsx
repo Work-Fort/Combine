@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { api, APIError, qs, repoPath } from '../client';
 import { readForgeChecks, readForgeJobLog, type Wire } from '../lib/answers';
 import { stateLabel } from '../lib/format';
@@ -54,12 +54,21 @@ function RunWorkflowDialog(props: { repo: string; branch?: string; open: boolean
   );
 }
 
+/**
+ * The CI checks of a commit, which a pull request shows beside its merge
+ * button too. Without a commit they aren't loaded.
+ */
+export function createChecks(repo: () => string, sha: () => string | undefined) {
+  return createGet<ForgeChecks>(() => (sha() ? `/repos/${repoPath(repo())}/ci/checks${qs({ sha: sha() })}` : null), readForgeChecks);
+}
+
 /** CI checks of a commit on the upstream forge, with logs, re-runs, cancelling and starting workflows on `branch`. */
-export function ChecksPanel(props: { repo: string; sha?: string; branch?: string }) {
-  const [checks, { refetch }] = createGet<ForgeChecks>(
-    () => (props.sha ? `/repos/${repoPath(props.repo)}/ci/checks${qs({ sha: props.sha })}` : null),
-    readForgeChecks,
-  );
+export function ChecksPanel(props: { repo: string; sha?: string; branch?: string; source: ReturnType<typeof createChecks> }) {
+  const [checks, { refetch }] = untrack(() => props.source);
+  onSettled(() => {
+    // The page may have loaded them a while ago.
+    if (checks() && !checks.loading) void refetch();
+  });
   const [log, setLog] = createSignal<{ check: ForgeCheck; data?: ForgeJobLog; error?: unknown; full?: boolean } | null>(null);
   /** The run that a re-run or cancel request is under way for. */
   const [busyRun, setBusyRun] = createSignal<number | null>(null);

@@ -36,7 +36,7 @@ async function openWith(page: Page, files: DiffFile[]) {
   await page.route(/\/api\/v1\/repos\/combine\/pulls\/7\/diff/, (route) =>
     route.fulfill({ json: { ...prDiff(), truncated: false, total_files: files.length, files } }),
   );
-  await page.goto(PR);
+  await page.goto(`${PR}&view=unified`);
 }
 
 test('colours unified, split and expanded lines from the page’s own origin', async ({ page }) => {

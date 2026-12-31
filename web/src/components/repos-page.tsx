@@ -51,7 +51,7 @@ export function ReposPage(props: { repos: Resource<Repo[]>; onRetry: () => void 
   });
 
   return (
-    <void-page width="full">
+    <void-page width="full" class="cmb-index">
       <void-page-head>
         <h1>Repositories</h1>
         <void-actions>
@@ -92,6 +92,7 @@ export function ReposPage(props: { repos: Resource<Repo[]>; onRetry: () => void 
                     <th data-stack="title">Name</th>
                     <th>Default branch</th>
                     <th>Upstream</th>
+                    <th>Sync</th>
                     <th>Updated</th>
                   </tr>
                 </thead>
@@ -106,25 +107,23 @@ export function ReposPage(props: { repos: Resource<Repo[]>; onRetry: () => void 
                           <Show when={r.private}>
                             {' '}
                             <void-badge size="sm" variant="outline" class="cmb-neutral">
-                              private
+                              Private
                             </void-badge>
                           </Show>
                           <Show when={r.description}>
                             <div class="cmb-muted cmb-small">{r.description}</div>
                           </Show>
                         </td>
-                        <td>
+                        <td data-empty={r.default_branch ? undefined : ''}>
                           <Show when={r.default_branch}>
                             <code>{r.default_branch}</code>
                           </Show>
                         </td>
-                        <td>
-                          <Show when={r.upstream_url}>
-                            <div class="cmb-inline">
-                              <UpstreamLink url={r.upstream_url} />
-                              <SyncState repo={r} />
-                            </div>
-                          </Show>
+                        <td data-empty={r.upstream_url ? undefined : ''}>
+                          <UpstreamLink url={r.upstream_url} />
+                        </td>
+                        <td data-empty={r.upstream_url ? undefined : ''}>
+                          <SyncState repo={r} />
                         </td>
                         <td>
                           <Time iso={r.updated_at} />

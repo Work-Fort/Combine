@@ -13,6 +13,8 @@ export interface Nav {
   go: (route: Route, query?: Query, opts?: { replace?: boolean }) => void;
   /** Merges `patch` into the current query; null/'' removes a key. */
   setQuery: (patch: Query, opts?: { replace?: boolean }) => void;
+  /** A pull request was merged, closed or reopened: the sidebar counts again. */
+  pullsChanged: () => void;
   /** The browser href of a route, for <a href>. */
   href: (route: Route, query?: Query) => string;
 }

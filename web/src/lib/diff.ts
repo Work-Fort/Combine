@@ -183,13 +183,6 @@ export const STATUS_LETTER: Record<FileStatus, string> = {
   renamed: 'R',
 };
 
-export const STATUS_COLOR: Record<FileStatus, 'success' | 'warning' | 'error' | 'info'> = {
-  added: 'success',
-  modified: 'warning',
-  deleted: 'error',
-  renamed: 'info',
-};
-
 export interface TreeNode {
   /** Display name (directories with a single child directory are joined). */
   name: string;
@@ -241,6 +234,12 @@ export function treeOrder(nodes: TreeNode[]): DiffFile[] {
   return out;
 }
 
+/** A path as its folder, with the slash at the end, and the file's name. */
+export function splitPath(path: string): { dir: string; name: string } {
+  const at = path.lastIndexOf('/') + 1;
+  return { dir: path.slice(0, at), name: path.slice(at) };
+}
+
 /** localStorage key of a PR's viewed files (repo + PR + head commit). */
 export function viewedKey(repo: string, pr: number | string, headSha: string): string {
   return `combine:viewed:${repo}:${pr}:${headSha}`;
@@ -267,19 +266,25 @@ export function saveViewed(key: string | undefined, viewed: Set<string>): void {
 }
 
 export type DiffLayout = 'unified' | 'split';
-const LAYOUT_KEY = 'combine:diff-layout';
+/** Wide and narrow screens each keep their own layout. */
+export type DiffWidth = 'wide' | 'narrow';
+const DEFAULT_LAYOUT: Record<DiffWidth, DiffLayout> = { wide: 'split', narrow: 'unified' };
 
-export function loadLayout(): DiffLayout {
+/** localStorage key of the layout chosen on screens of this width. */
+export const layoutKey = (width: DiffWidth) => `combine:diff-layout:${width}`;
+
+export function loadLayout(width: DiffWidth): DiffLayout {
   try {
-    return localStorage.getItem(LAYOUT_KEY) === 'split' ? 'split' : 'unified';
+    const v = localStorage.getItem(layoutKey(width));
+    return v === 'split' || v === 'unified' ? v : DEFAULT_LAYOUT[width];
   } catch {
-    return 'unified';
+    return DEFAULT_LAYOUT[width];
   }
 }
 
-export function saveLayout(layout: DiffLayout): void {
+export function saveLayout(width: DiffWidth, layout: DiffLayout): void {
   try {
-    localStorage.setItem(LAYOUT_KEY, layout);
+    localStorage.setItem(layoutKey(width), layout);
   } catch {
     // Ignore.
   }

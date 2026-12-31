@@ -3,6 +3,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import { listen } from '../lib/events';
 import { useNav, type Query } from '../lib/nav';
 import type { Location, Route } from '../lib/routes';
+import { Icon } from './action-bar';
 import { Link } from './common';
 
 type Section = 'pulls' | 'repos' | 'keys' | 'server';
@@ -26,14 +27,6 @@ const NAV: Entry[] = [
 /** The git-branch icon Combine has in the app launcher. */
 const COMBINE_ICON = 'M7 16a2 2 0 1 0 0 4a2 2 0 0 0 0-4M7 4a2 2 0 1 0 0 4a2 2 0 0 0 0-4M17 4a2 2 0 1 0 0 4a2 2 0 0 0 0-4M7 8v8M7 12h8a2 2 0 0 0 2-2V8';
 
-function Icon(props: { path: string }) {
-  return (
-    <svg class="cmb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d={props.path} />
-    </svg>
-  );
-}
-
 /** The section a location belongs to; none when there is no such page. */
 function sectionOf(loc: Location, admin: boolean): Section | undefined {
   switch (loc.route.kind) {
@@ -50,8 +43,12 @@ function sectionOf(loc: Location, admin: boolean): Section | undefined {
   }
 }
 
-/** The app's navigation. On a narrow screen it is a bar, and the menu button opens its links. */
-export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean }) {
+/**
+ * The app's navigation. On a narrow screen it is a bar, and the menu button
+ * opens its links. As a rail it has only the icons: the labels are still
+ * their names, and show beside them on hover and focus.
+ */
+export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean; rail?: boolean }) {
   const nav = useNav();
   const [open, setOpen] = createSignal(false);
   createEffect(nav.loc, () => {
@@ -60,11 +57,17 @@ export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean 
 
   let menu: HTMLElement | undefined;
   const count = (s: Section) => (s === 'pulls' ? props.pulls : s === 'repos' ? props.repos : undefined);
+  const number = (s: Section) => (
+    <Show when={count(s) !== undefined}>
+      {' '}
+      <span class="cmb-count">{count(s)}</span>
+    </Show>
+  );
   const current = () => sectionOf(nav.loc(), props.admin);
 
   return (
     <void-sidebar
-      class={['cmb-sidebar', { 'cmb-sidebar-open': open() }]}
+      class={['cmb-sidebar', { 'cmb-sidebar-open': open(), 'cmb-rail': !!props.rail }]}
       ref={listen(
         'keydown',
         (e: KeyboardEvent) => {
@@ -77,7 +80,7 @@ export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean 
     >
       <void-brand>
         <Icon path={COMBINE_ICON} />
-        Combine
+        <span class="cmb-nav-label">Combine</span>
       </void-brand>
       <void-hamburger
         class="cmb-menu-button"
@@ -91,11 +94,12 @@ export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean 
           {(n) => (
             <Link to={n.to} query={n.query} aria-current={current() === n.section ? 'page' : undefined}>
               <Icon path={n.icon} />
-              {n.label}
-              <Show when={count(n.section) !== undefined}>
-                {' '}
-                <span class="cmb-count">{count(n.section)}</span>
-              </Show>
+              {/* In a rail the count is part of the label that shows on hover and focus. */}
+              <span class="cmb-nav-label">
+                {n.label}
+                <Show when={props.rail}>{number(n.section)}</Show>
+              </span>
+              <Show when={!props.rail}>{number(n.section)}</Show>
             </Link>
           )}
         </For>

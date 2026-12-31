@@ -186,3 +186,26 @@ export function href(fort: string | undefined, route: Route, query: Record<strin
 export function sameRoute(a: Route, b: Route): boolean {
   return routePath(a) === routePath(b);
 }
+
+/** Whether a location shows a diff, which gets the width of the sidebar's labels. */
+export function showsDiff({ route, query }: Location): boolean {
+  switch (route.kind) {
+    case 'compare':
+    case 'commit':
+      return true;
+    case 'pull':
+      return pullTab(PULL_TABS, query) === 'files';
+    case 'upstream-pull':
+      return pullTab(UPSTREAM_PULL_TABS, query) === 'files';
+    default:
+      return false;
+  }
+}
+
+export const PULL_TABS = ['overview', 'commits', 'files', 'checks'] as const;
+export const UPSTREAM_PULL_TABS = ['overview', 'files', 'checks'] as const;
+
+/** The open tab of a pull request. A link to a file opens the files. */
+export function pullTab<T extends string>(tabs: readonly T[], query: Location['query']): T | 'files' | 'overview' {
+  return tabs.find((t) => t === query.tab) ?? (query.file ? 'files' : 'overview');
+}

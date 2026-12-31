@@ -61,7 +61,7 @@ test.describe('TestCombineSidebarAndSplitPages', () => {
         await expect(heading(page, 'Repositories')).toBeVisible();
         await expectSelected(page, 'Repositories');
         await expect(table(page, 'Repositories').locator('tbody tr')).toHaveCount(3);
-        await expect(table(page, 'Repositories').locator('thead th')).toHaveText(['Name', 'Default branch', 'Upstream', 'Updated']);
+        await expect(table(page, 'Repositories').locator('thead th')).toHaveText(['Name', 'Default branch', 'Upstream', 'Sync', 'Updated']);
         await expect(table(page, 'Pull requests')).toHaveCount(0);
         await expect(link(page, 'Repositories').locator('.cmb-count')).toHaveText('3');
         await expect(page.getByRole('searchbox', { name: 'Filter repositories' })).toBeVisible();
