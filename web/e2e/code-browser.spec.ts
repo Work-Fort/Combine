@@ -42,6 +42,52 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
     await expect(page.getByRole('searchbox', { name: 'Find a file' })).toBeInViewport();
   });
 
+  test('a phone has one line of facts, and the others in the menu', async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await context.route('https://github.com/**', (route) => route.fulfill({ contentType: 'text/html', body: 'upstream' }));
+    const state = await open(page);
+    const facts = page.locator('.cmb-repo-facts');
+    await expect(facts).toHaveText(/^\s*Public\s*Synced \d+ \w+ ago\s*$/);
+    await expect(facts.locator('void-state')).toHaveAttribute('color', 'success');
+    expect((await facts.boundingBox())!.height).toBeLessThanOrEqual(32);
+    expect((await page.locator('.cmb-file').boundingBox())!.y).toBeLessThan(500);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await expect(page.getByRole('menuitem', { name: /^Updated / })).toHaveAttribute('aria-disabled', 'true');
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('menuitem', { name: 'Open upstream' }).click();
+    await expect(await popup).toHaveURL('https://github.com/Work-Fort/Combine');
+
+    // Never synced to a known time, and a failure: both as on a wide screen.
+    const repo = state.repos[0] as Record<string, unknown>;
+    repo.upstream_last_sync_at = undefined;
+    await page.reload();
+    await expect(facts).toHaveText(/^\s*Public\s*Sync ok\s*$/);
+    Object.assign(repo, { upstream_last_sync_at: new Date().toISOString(), upstream_last_sync_status: 'error', upstream_last_sync_error: 'authentication failed' });
+    await page.reload();
+    await expect(facts).toHaveText(/^\s*Public\s*Sync error\s*$/);
+    await expect(facts.locator('void-state')).toHaveAttribute('title', 'authentication failed');
+  });
+
+  test('the issues are counted after the page is there, and more than a page of them as 50+', async ({ page }) => {
+    await installMockAPI(page);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let pageThere: boolean | undefined;
+    await page.route('**/repos/combine/upstream/issues?*', async (route) => {
+      pageThere ??= await page.locator('.cmb-code-browser').isVisible();
+      await held;
+      const issues = Array.from({ length: 50 }, (_, i) => ({ number: i + 1, title: `Issue ${i + 1}`, state: 'open', author: 'octo-contrib' }));
+      await route.fulfill({ json: { repo: 'combine', upstream: 'Work-Fort/Combine', issues, next_cursor: 'next' } });
+    });
+    await page.goto(at(SYNCER));
+    await expect(line(page, 2)).toContainText('package sync');
+    const tab = page.getByRole('tab', { name: 'Issues' });
+    await expect(tab).toHaveText(/^Issues\s*$/);
+    answer();
+    await expect(tab).toHaveText(/^Issues\s+50\+$/);
+    expect(pageThere).toBe(true);
+  });
+
   for (const { name, ...viewport } of VIEWPORTS) {
     const wide = viewport.width >= 1000;
     /** Shows the folders, which narrow screens have in a drawer. */
@@ -177,6 +223,13 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
         await expect(treeItem(page, DEEP_FILE)).toBeVisible();
         await page.getByRole('searchbox', { name: 'Find a file' }).fill('nothing-like-this');
         await expect(page.getByText('No files match “nothing-like-this”.')).toBeVisible();
+        await expect(page.getByText(/^Showing the first/)).toHaveCount(0);
+
+        const paths = Array.from({ length: 500 }, (_, i) => `internal/generated/part_${i}.go`);
+        await page.route('**/repos/combine/paths?*', (route) => route.fulfill({ json: { ref: MASTER_SHA, commit_sha: MASTER_SHA, paths, truncated: true } }));
+        await page.getByRole('searchbox', { name: 'Find a file' }).fill('part');
+        await expect(page.getByText('Showing the first 500 matches. Type more to find your file.', { exact: true })).toBeInViewport();
+        await expect(page.locator('void-tree-item')).toHaveCount(500);
       });
 
       test('shows pictures, and says why another file is not shown', async ({ page }) => {
@@ -273,10 +326,14 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
         }
         const head = page.locator('void-page-head');
         await expect(head.getByRole('button', { name: 'Sync now' })).toBeVisible();
-        await expect(page.locator('.cmb-repo-facts')).toContainText('Sync ok');
-        await expect(page.locator('.cmb-repo-facts').getByRole('link')).toHaveAttribute('href', 'https://github.com/Work-Fort/Combine');
+        const facts = page.locator('.cmb-repo-facts');
+        const actions = ['Repository settings', 'Webhooks', 'Delete repository'];
+        if (viewport.width > 600) {
+          await expect(facts).toHaveText(/^\s*Public\s+· Updated .+ ago\s*Sync ok\s*github\.com\/Work-Fort\/Combine ↗\s*\d+ \w+ ago\s*$/);
+          await expect(facts.getByRole('link')).toHaveAttribute('href', 'https://github.com/Work-Fort/Combine');
+        }
         await head.getByRole('button', { name: 'More actions' }).click();
-        await expect(page.getByRole('menuitem')).toHaveText(['Repository settings', 'Webhooks', 'Delete repository']);
+        await expect(page.getByRole('menuitem')).toHaveText(viewport.width > 600 ? actions : [/^\s*Updated .+ ago\s*$/, 'Open upstream', ...actions]);
       });
 
       test('Code opens again at the file that was open', async ({ page }) => {

@@ -10,6 +10,8 @@ import type { Nav } from './nav';
 export const WIDE_QUERY = '(width >= 1000px)';
 /** Too narrow for split and for line numbers. */
 export const PHONE_QUERY = '(width <= 640px)';
+/** The head of a repository has room for one line of facts. */
+export const COMPACT_QUERY = '(width <= 600px)';
 
 /** Whether a media query matches, kept up to date. */
 export function createMediaQuery(query: string): () => boolean {

@@ -140,7 +140,7 @@ export function Pagination(props: { total: number; pageSize: number; page: numbe
 }
 
 /** The total at the end of a tab's label, once it is known. */
-export function TabCount(props: { value?: number }) {
+export function TabCount(props: { value?: number | string }) {
   return (
     <Show when={props.value !== undefined}>
       {' '}

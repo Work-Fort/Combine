@@ -134,7 +134,7 @@ test.describe('TestRepoLifecycleMFEParity', () => {
         await page.goto(REPO);
         await expectBar(page, ['Sync now', 'More actions']);
         await actions(page).getByRole('button', { name: 'More actions' }).click();
-        await expect(page.getByRole('menuitem')).toHaveText(['Repository settings', 'Webhooks', 'Delete repository']);
+        await expect(page.getByRole('menuitem')).toHaveText([...(name === 'mobile' ? [/^\s*Updated /, 'Open upstream'] : []), 'Repository settings', 'Webhooks', 'Delete repository']);
         await expect(page.locator('void-dropdown-menu-item').last()).toHaveAttribute('destructive', '');
         await page.getByRole('menuitem', { name: 'Delete repository' }).click();
 

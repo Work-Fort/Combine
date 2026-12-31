@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import { api, qs, repoPath } from '../client';
 import { readForgePRList, readPullRequests } from '../lib/answers';
 import { eventValue, listen } from '../lib/events';
-import { firstLine } from '../lib/format';
+import { createMediaQuery, COMPACT_QUERY } from '../lib/diff-view';
+import { firstLine, relativeTime } from '../lib/format';
 import { useNav, type Query } from '../lib/nav';
 import { createGet, type Resource } from '../lib/resource';
 import { repoTab } from '../lib/routes';
 import type { Branch, Commit, CommitList, ForgePRList, PullRequest, Repo, Tag } from '../types';
-import { OverflowMenu } from './action-bar';
+import { OverflowMenu, type OverflowAction } from './action-bar';
 import { CodeBrowser, PathLinks } from './code-browser';
 import { ContainerImages } from './container-images';
 import { EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, TabCount, Time } from './common';
-import { SyncState, UpstreamLink } from './repos-page';
+import { SyncState, UpstreamLink, upstreamPage } from './repos-page';
 import { createIssueCount, IssuesTab } from './issues';
 import { NewPullDialog } from './pull-dialogs';
 import { RefSelect } from './ref-select';
@@ -42,7 +43,15 @@ export function RepoOverview(props: { repo: string }) {
     if (!hasUpstream()) return own.length;
     return upstream() && own.length + upstream()!.pull_requests.length;
   };
-  const issueCount = createIssueCount(() => props.repo, hasUpstream);
+  // The forge may take long to list its issues, so the page and its code go first.
+  const [painted, setPainted] = createSignal(false);
+  createEffect(
+    () => !!repo(),
+    (loaded) => {
+      if (loaded) requestAnimationFrame(() => setTimeout(() => setPainted(true)));
+    },
+  );
+  const issueCount = createIssueCount(() => props.repo, hasUpstream, painted);
   const refCount = () => branches() && tags() && branches()!.length + tags()!.length;
 
   const tab = () => repoTab(nav.loc().query);
@@ -53,6 +62,17 @@ export function RepoOverview(props: { repo: string }) {
     const { ref, path: at, line } = nav.loc().query;
     if (tab() === 'code') codePlace = { ref, path: at, line };
     nav.go({ kind: 'repo', repo: props.repo }, next === 'code' ? codePlace : { tab: next, ref: next === 'commits' ? ref : null });
+  };
+
+  // On a phone the head has one line of facts, and the menu has the others.
+  const compact = createMediaQuery(COMPACT_QUERY);
+  const movedFacts = (r: Repo): OverflowAction[] => {
+    if (!compact()) return [];
+    const page = upstreamPage(r.upstream_url);
+    return [
+      { value: 'updated', label: `Updated ${relativeTime(r.updated_at)}`, group: 'facts', disabled: true, onSelect: () => {} },
+      ...(page ? [{ value: 'upstream', label: 'Open upstream', onSelect: () => void window.open(page, '_blank', 'noopener') }] : []),
+    ];
   };
 
   const [dialog, setDialog] = createSignal<'settings' | 'delete' | 'pull' | null>(null);
@@ -117,6 +137,7 @@ export function RepoOverview(props: { repo: string }) {
                   </Show>
                   <OverflowMenu
                     actions={[
+                      ...movedFacts(r()),
                       { value: 'settings', label: 'Repository settings', onSelect: () => setDialog('settings') },
                       { value: 'webhooks', label: 'Webhooks', onSelect: () => nav.go({ kind: 'webhooks', repo: props.repo }) },
                       { value: 'delete', label: 'Delete repository', destructive: true, onSelect: () => setDialog('delete') },
@@ -126,15 +147,19 @@ export function RepoOverview(props: { repo: string }) {
               </void-page-head>
               <div class="cmb-repo-facts">
                 <span class="cmb-muted">
-                  {r().private ? 'Private' : 'Public'} · Updated <Time iso={r().updated_at} />
+                  {r().private ? 'Private' : 'Public'}
+                  <Show when={!compact()}>
+                    {' '}
+                    · Updated <Time iso={r().updated_at} />
+                  </Show>
                 </span>
                 <Show when={r().upstream_url}>
                   <span class="cmb-inline">
-                    <SyncState repo={r()} />
-                    <UpstreamLink url={r().upstream_url} />
-                    <Show when={r().upstream_last_sync_at}>
+                    <SyncState repo={r()} withTime={compact()} />
+                    <Show when={!compact()}>
+                      <UpstreamLink url={r().upstream_url} />
                       <span class="cmb-muted">
-                        synced <Time iso={r().upstream_last_sync_at} />
+                        <Time iso={r().upstream_last_sync_at} />
                       </span>
                     </Show>
                   </span>

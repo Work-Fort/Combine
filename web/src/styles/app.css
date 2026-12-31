@@ -328,7 +328,7 @@ void-page.cmb-pull,
   }
 
   /* On a line of its own, so that the menu stays at the end of the buttons'. */
-  .cmb-merge > void-state {
+  .cmb-merge > .cmb-failure {
     flex: 1 0 100%;
   }
 }
@@ -392,7 +392,12 @@ void-page.cmb-pull,
 }
 
 .cmb-diff-splitter {
-  block-size: max(30rem, calc(100vh - 14rem));
+  block-size: max(30rem, calc(100vh - 9.5rem));
+}
+
+/* The code is the last thing on the page, and goes to the end of the window. */
+void-page:has(.cmb-diffview:not(.cmb-narrow) > .cmb-diff-splitter) {
+  padding-block-end: 0;
 }
 
 /* The files stand beside the code without a box. */
@@ -498,11 +503,12 @@ void-page.cmb-pull,
   color: var(--void-color-text-secondary);
 }
 
+/* Next to a long name, which ends with an ellipsis. */
 void-tree-item-meta {
   display: inline-flex;
   align-items: center;
   gap: var(--void-space-2, 0.5rem);
-  padding-inline-end: var(--void-space-2, 0.5rem);
+  padding-inline: var(--void-space-1, 0.25rem) var(--void-space-2, 0.5rem);
   font-size: 0.875rem;
 }
 
@@ -837,6 +843,19 @@ void-diff-empty {
   max-inline-size: 20rem;
 }
 
+.cmb-failure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--void-gap-tight, 0.5rem);
+}
+
+.cmb-failure > svg {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  color: var(--void-color-error);
+}
+
 /* Repository */
 void-page.cmb-repo {
   gap: 1.5rem;
@@ -854,6 +873,14 @@ void-page.cmb-repo {
   justify-content: space-between;
   gap: var(--void-space-2, 0.5rem) var(--void-space-6, 1.5rem);
   font-size: 0.9375rem;
+}
+
+/* One line, next to each other. */
+@media (width <= 600px) {
+  .cmb-repo-facts {
+    justify-content: start;
+    column-gap: var(--void-space-4, 1rem);
+  }
 }
 
 /* The branch at the top of the folders, the open file next to them. */
@@ -928,6 +955,14 @@ void-page.cmb-repo {
 
 :is(.cmb-code-side, .cmb-code-drawer) void-tree-item[selected] > void-tree-item-label > .cmb-icon {
   color: var(--void-item-border-selected);
+}
+
+/* The list is long when this shows, so it is above it. */
+.cmb-found-more {
+  margin: 0;
+  padding: 0 var(--void-space-2, 0.5rem) var(--void-space-2, 0.5rem);
+  color: var(--void-color-text-secondary);
+  font-size: 0.875rem;
 }
 
 /* Where a found file is, on one line. */

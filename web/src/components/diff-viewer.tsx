@@ -784,7 +784,7 @@ function Thread(props: {
             fallback={
               <article class="cmb-comment cmb-draft">
                 <header>
-                  <void-state color="warning">Pending</void-state>
+                  <void-state color="caution">Pending</void-state>
                   <span class="cmb-muted">Draft, submitted with your review</span>
                   <void-spacer />
                   <void-button size="sm" variant="ghost" onClick={() => setEditing(d.id)}>

@@ -30,10 +30,10 @@ const PAGE_SIZE = 50;
 const emptyTitle = (filter: Filter) => (filter === 'closed' ? 'No closed issues' : 'No open issues');
 
 /** The issues of a repository. Those in progress are open too, though the API lists them apart. */
-function createIssues(repo: () => string, filter: () => Filter) {
+function createIssues(repo: () => string, filter: () => Filter, ready = () => true) {
   const path = (status: string) => `/repos/${repoPath(repo())}/issues${qs({ status })}`;
   return createResource(
-    () => (filter() === 'closed' ? [path('closed')] : [path('open'), path('in_progress')]),
+    () => ready() && (filter() === 'closed' ? [path('closed')] : [path('open'), path('in_progress')]),
     async (paths: string[]) => {
       const lists = await Promise.all(paths.map(async (p) => readIssues((await api.get<Wire<Issue>[] | null>(p)) ?? [])));
       return lists.flat().sort((a, b) => b.number - a.number);
@@ -80,13 +80,14 @@ function IssueRows(props: { repo: string; issues: Issue[] }) {
 const upstreamIssuesPath = (repo: string, filter: Filter, cursor?: string) =>
   `/repos/${repoPath(repo)}/upstream/issues${qs({ state: filter, limit: PAGE_SIZE, cursor })}`;
 
-/** How many issues are open, here and upstream; undefined while that isn't known, or if upstream has more than a page. */
-export function createIssueCount(repo: () => string, upstream: () => boolean | undefined): () => number | undefined {
-  const [own] = createIssues(repo, () => 'open');
-  const [theirs] = createGet<ForgeIssueList>(() => (upstream() ? upstreamIssuesPath(repo(), 'open') : null), readForgeIssueList);
+/** How many issues are open, here and upstream; undefined while that isn't known, and `50+` if upstream has more than a page. Asks once `ready`. */
+export function createIssueCount(repo: () => string, upstream: () => boolean | undefined, ready: () => boolean): () => number | string | undefined {
+  const [own] = createIssues(repo, () => 'open', ready);
+  const [theirs] = createGet<ForgeIssueList>(() => (ready() && upstream() ? upstreamIssuesPath(repo(), 'open') : null), readForgeIssueList);
   return () => {
     const list = theirs();
-    if (!own() || upstream() === undefined || (upstream() && (!list || list.next_cursor))) return undefined;
+    if (upstream() && list?.next_cursor) return `${PAGE_SIZE}+`;
+    if (!own() || upstream() === undefined || (upstream() && !list)) return undefined;
     return own()!.length + (upstream() ? list!.issues.length : 0);
   };
 }

@@ -7,27 +7,33 @@ import { OverflowMenu } from './action-bar';
 import { EmptyState, ErrorState, Link, LoadingRows, Time } from './common';
 import { NewRepoDialog } from './repo-dialogs';
 
-export function SyncState(props: { repo: Repo }) {
+/** How the last sync went; with `withTime` a good one says when it was. */
+export function SyncState(props: { repo: Repo; withTime?: boolean }) {
   const status = () => props.repo.upstream_last_sync_status;
   const color = () => (status() === 'ok' || status() === 'success' ? 'success' : status() === 'error' || status() === 'failed' ? 'error' : 'default');
   return (
     <Show when={props.repo.upstream_url}>
       <void-state color={color()} title={props.repo.upstream_last_sync_error || undefined}>
-        {status() ? `Sync ${status()}` : 'Not synced'}
+        <Show when={props.withTime && color() === 'success' && props.repo.upstream_last_sync_at} fallback={status() ? `Sync ${status()}` : 'Not synced'}>
+          <span>
+            Synced <Time iso={props.repo.upstream_last_sync_at} />
+          </span>
+        </Show>
       </void-state>
     </Show>
   );
 }
 
+/** The web page of an upstream repository; empty if its URL doesn't tell. */
+export function upstreamPage(url = ''): string {
+  const m = url.match(/^git@([^:]+):(.+?)(\.git)?$/);
+  if (m) return `https://${m[1]}/${m[2]}`;
+  return /^https?:\/\//.test(url) ? url.replace(/\.git$/, '') : '';
+}
+
 /** A browser link to an upstream repository, or its URL as text. */
 export function UpstreamLink(props: { url?: string }) {
-  const web = () => {
-    const u = props.url ?? '';
-    const m = u.match(/^git@([^:]+):(.+?)(\.git)?$/);
-    if (m) return `https://${m[1]}/${m[2]}`;
-    if (/^https?:\/\//.test(u)) return u.replace(/\.git$/, '');
-    return '';
-  };
+  const web = () => upstreamPage(props.url);
   return (
     <Show when={props.url}>
       <Show when={web()} fallback={<code>{props.url}</code>}>

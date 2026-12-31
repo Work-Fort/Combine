@@ -317,6 +317,11 @@ function Found(props: { rev: Revision; text: string; path: string; onSelect: (pa
       <Show when={found()}>
         {(list) => (
           <Show when={list().paths.length} fallback={<p class="cmb-muted cmb-pad">No files match “{props.text}”.</p>}>
+            <Show when={list().truncated}>
+              <p class="cmb-found-more" role="status">
+                Showing the first {list().paths.length} matches. Type more to find your file.
+              </p>
+            </Show>
             <void-tree class="cmb-found" aria-label="Find a file" value={props.path} ref={selected((p) => props.onSelect(p))}>
               <For each={list().paths}>
                 {(p) => (
