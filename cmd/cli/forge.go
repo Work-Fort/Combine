@@ -90,13 +90,12 @@ The file has two optional keys; fields left out are not managed:
 
 Rules that would stop Combine publishing (pull requests, approvals or status checks
 required on a branch Combine pushes to) are refused unless bypass_actors lists
-Combine's identity from the forge_publish_identity setting.
+Combine's identity from the forge_publish_identity setting, or --allow-lockout
+overrides the guard.
 
-Super admins only (people listed in the super_admin policy group, signed in
-as themselves): changing the bypass_actors of a rule on a trunk branch (the
-default branch and the upstream public branches), and --allow-lockout, which
-stores rules the guard refuses. Both are recorded in the super admin audit
-trail (combine policy audit).`,
+Overriding the guard and changing the bypass_actors of a rule on a trunk branch
+(the default branch and the upstream public branches) also need only
+repo:forge_admin. Both are recorded in the audit trail (combine policy audit).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			client, err := opts.client()
@@ -154,7 +153,7 @@ trail (combine policy audit).`,
 	}
 	cmd.Flags().StringVar(&setFile, "set-file", "", "Store the desired settings from this YAML or JSON `file` (- for stdin)")
 	cmd.Flags().StringVar(&note, "note", "", "Note recorded with the new revision")
-	cmd.Flags().BoolVar(&allowLockout, "allow-lockout", false, "Store branch rules even if they would lock Combine out (super admins only, audited)")
+	cmd.Flags().BoolVar(&allowLockout, "allow-lockout", false, "Store branch rules even if they would lock Combine out (needs repo:forge_admin; overrides are recorded in combine policy audit)")
 	return cmd
 }
 

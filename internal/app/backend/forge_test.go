@@ -69,16 +69,17 @@ func TestForgeDriftSweep(t *testing.T) {
 	}
 }
 
-// Changing a trunk rule's bypass list and overriding the lockout guard are
-// for super admins; both are audited, refused or applied, on every store.
-func TestSetForgeDesiredSuperAdminOnly(t *testing.T) {
+// TestSetForgeDesiredAdminBypassAndLockoutOverride: callers who are not super
+// admins may change the bypass actors of trunk rules and override the lockout
+// guard; both are audited, on every store.
+func TestSetForgeDesiredAdminBypassAndLockoutOverride(t *testing.T) {
 	eachStore(t, func(t *testing.T, st domain.Store) {
 		ctx := t.Context()
 		f := fake.New()
 		f.Put(domain.ForgeRepoRef{Host: domain.ForgeHostGitHub, Owner: "acme", Name: "app"}, forgetest.FixtureSettings(), forgetest.FixtureRules())
 		dp := t.TempDir()
 		be := New(ctx, st, BackendConfig{Ports: testports.New(dp), Forge: f, UpstreamAllowPrivate: true}, log.Default())
-		repo := "sa/app-" + uuid.NewString()[:8]
+		repo := "guard/app-" + uuid.NewString()[:8]
 		if err := st.CreateRepo(ctx, &domain.Repo{Name: repo, UpstreamURL: "https://github.com/acme/app", UpstreamAllowTrunkPush: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -91,46 +92,51 @@ func TestSetForgeDesiredSuperAdminOnly(t *testing.T) {
 			return domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{r}}
 		}
 		team := domain.ForgeBypassActor{Type: "team", ID: "9"}
-		admin := ForgeDesiredChange{Settings: trunk(team), CreatedBy: "adm", ActorID: "sub-adm", Action: "test"}
-		if _, err := be.SetForgeDesired(ctx, repo, admin); !errors.Is(err, domain.ErrSuperAdminRequired) {
-			t.Fatalf("admin bypass change: %v", err)
+		change := ForgeDesiredChange{Settings: trunk(team), CreatedBy: "adm", ActorID: "sub-adm", Action: "test"}
+		if d, err := be.SetForgeDesired(ctx, repo, change); err != nil || d.Revision != 1 {
+			t.Fatalf("bypass change: %+v, %v", d, err)
 		}
-		boss := admin
-		boss.CreatedBy, boss.ActorID, boss.SuperAdmin = "boss", "sub-boss", true
-		if d, err := be.SetForgeDesired(ctx, repo, boss); err != nil || d.Revision != 1 {
-			t.Fatalf("super admin bypass change: %+v, %v", d, err)
-		}
-		// Unchanged bypass lists are not reserved.
-		if d, err := be.SetForgeDesired(ctx, repo, admin); err != nil || d.Revision != 2 {
-			t.Fatalf("admin keeping the bypass list: %+v, %v", d, err)
+		// Neither an unchanged bypass list nor an allow_lockout that overrides
+		// nothing is audited.
+		change.AllowLockout = true
+		if d, err := be.SetForgeDesired(ctx, repo, change); err != nil || d.Revision != 2 {
+			t.Fatalf("keeping the bypass list: %+v, %v", d, err)
 		}
 
-		// A lockout, refused unless a super admin overrides it.
-		locked := domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{{Name: "pr", Targets: []string{"main"}, RequirePullRequest: &yes}}}
-		admin.Settings, boss.Settings = locked, locked
-		if _, err := be.SetForgeDesired(ctx, repo, admin); !errors.Is(err, domain.ErrForgeLockout) {
-			t.Fatalf("admin lockout: %v", err)
+		// A lockout is refused unless the caller overrides the guard.
+		change.Settings = domain.ForgeDesiredSettings{BranchRules: []domain.ForgeBranchRule{{Name: "pr", Targets: []string{"main"}, RequirePullRequest: &yes}}}
+		change.AllowLockout = false
+		_, err := be.SetForgeDesired(ctx, repo, change)
+		if !errors.Is(err, domain.ErrForgeLockout) || !strings.Contains(err.Error(), "override the guard with allow_lockout") || strings.Contains(err.Error(), "super admin") {
+			t.Fatalf("lockout: %v", err)
 		}
-		admin.AllowLockout, boss.AllowLockout = true, true
-		if _, err := be.SetForgeDesired(ctx, repo, admin); !errors.Is(err, domain.ErrSuperAdminRequired) {
-			t.Fatalf("admin override: %v", err)
-		}
-		if d, err := be.SetForgeDesired(ctx, repo, boss); err != nil || d.Revision != 3 {
-			t.Fatalf("super admin override: %+v, %v", d, err)
+		change.AllowLockout = true
+		if d, err := be.SetForgeDesired(ctx, repo, change); err != nil || d.Revision != 3 {
+			t.Fatalf("lockout override: %+v, %v", d, err)
 		}
 
 		records, err := st.ListSuperAdminAudit(ctx, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := map[string]int{}
+		var bypass, override, total int
 		for _, a := range records {
-			if strings.Contains(a.Detail, repo) {
-				got[a.ActorID+" "+a.Result]++
+			if !strings.Contains(a.Detail, repo) {
+				continue
+			}
+			total++
+			if a.ActorID != "sub-adm" || a.Result != domain.SuperAdminAuditApplied {
+				t.Errorf("audit record = %+v", a)
+			}
+			if strings.Contains(a.Detail, `bypass_actors of trunk branch rule "trunk"`) && strings.Contains(a.Detail, "desired revision 1") {
+				bypass++
+			}
+			if strings.Contains(a.Detail, "overriding the lockout guard (allow_lockout)") && strings.Contains(a.Detail, "desired revision 3") {
+				override++
 			}
 		}
-		if got["sub-adm refused"] != 2 || got["sub-boss applied"] != 2 || len(got) != 2 {
-			t.Errorf("audit = %v", got)
+		if total != 2 || bypass != 1 || override != 1 {
+			t.Errorf("audit: %d records, %d bypass, %d override: %+v", total, bypass, override, records)
 		}
 	})
 }

@@ -180,8 +180,8 @@ A later migration, for SQLite and Postgres with the next free number, adds to
 
 | Column | Type | Meaning |
 |---|---|---|
-| `allow_lockout` | boolean, not null, default false | a super admin approved the lockouts of this revision |
-| `allow_lockout_by` | text, not null, default `''` | the ID of that super admin |
+| `allow_lockout` | boolean, not null, default false | a holder of `repo:forge_admin` approved the lockouts of this revision |
+| `allow_lockout_by` | text, not null, default `''` | the ID of that person or agent |
 
 - Existing revisions get `false`, also those that were stored with an override. Someone
   who still wants that stores a new revision.
@@ -378,7 +378,7 @@ message ReconcileForgeApplyResponse {
 // Additions to messages of forge.proto, once the migration exists.
 //
 // message ForgeDesired {
-//   // A super admin approved that this revision locks Combine out.
+//   // A holder of repo:forge_admin approved that this revision locks Combine out.
 //   bool allow_lockout = 7;
 //   string allow_lockout_by = 8;
 // }

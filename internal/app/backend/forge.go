@@ -266,19 +266,17 @@ type ForgeDesiredChange struct {
 	// ActorID, AuthMethod and Action describe the request for the super admin
 	// audit trail.
 	ActorID, AuthMethod, Action string
-	// SuperAdmin is set when the caller is a super admin (policy.IsSuperAdmin).
-	SuperAdmin bool
-	// AllowLockout stores branch rules that fail the lockout guard. Only
-	// super admins may set it.
+	// AllowLockout stores branch rules that fail the lockout guard. Using it
+	// to override the guard is audited.
 	AllowLockout bool
 }
 
 // SetForgeDesired validates the settings and stores them as a new revision.
 // It refuses branch rules that would lock Combine out of the branches it
-// publishes to unless a super admin overrides the guard, and lets only super
-// admins change the bypass actors of rules on a trunk branch. Both are
-// recorded in the super admin audit trail, refused or applied. Nothing is
-// written to the forge.
+// publishes to unless AllowLockout overrides the guard. Overriding it and
+// changing the bypass actors of rules on a trunk branch are recorded in the
+// super admin audit trail. The caller must have checked repo:forge_admin.
+// Nothing is written to the forge.
 func (d *Backend) SetForgeDesired(ctx context.Context, name string, change ForgeDesiredChange) (*ForgeDesired, error) {
 	settings := change.Settings
 	if err := domain.ValidateForgeDesired(&settings); err != nil {
@@ -295,13 +293,13 @@ func (d *Backend) SetForgeDesired(ctx context.Context, name string, change Forge
 	if err != nil {
 		return nil, err
 	}
-	var reserved []string
+	var guarded []string
 	lockout := domain.CheckForgeLockout(settings.BranchRules, target)
-	switch {
-	case lockout != nil && !change.AllowLockout:
-		return nil, fmt.Errorf("%w (a super admin may override the guard with allow_lockout)", lockout)
-	case change.AllowLockout && (lockout != nil || !change.SuperAdmin):
-		reserved = append(reserved, "overriding the lockout guard (allow_lockout)")
+	if lockout != nil {
+		if !change.AllowLockout {
+			return nil, fmt.Errorf("%w (override the guard with allow_lockout)", lockout)
+		}
+		guarded = append(guarded, "overriding the lockout guard (allow_lockout)")
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -309,7 +307,6 @@ func (d *Backend) SetForgeDesired(ctx context.Context, name string, change Forge
 	}
 
 	rev := &domain.ForgeDesiredRevision{RepoID: repo.ID, SettingsJSON: string(data), CreatedBy: change.CreatedBy, Note: change.Note}
-	var refused error
 	for attempt := 0; ; attempt++ {
 		var detail string
 		err := d.store.Transaction(ctx, func(tx domain.Store) error {
@@ -328,7 +325,7 @@ func (d *Backend) SetForgeDesired(ctx context.Context, name string, change Forge
 				}
 				prev = old.BranchRules
 			}
-			reasons := reserved
+			reasons := guarded
 			if names := domain.TrunkBypassChanges(prev, settings.BranchRules, target); len(names) > 0 {
 				reasons = append(slices.Clip(reasons), fmt.Sprintf("changing the bypass_actors of trunk branch rule %q", strings.Join(names, `", "`)))
 			}
@@ -336,10 +333,6 @@ func (d *Backend) SetForgeDesired(ctx context.Context, name string, change Forge
 				return tx.CreateForgeDesiredRevision(ctx, stamp(rev))
 			}
 			detail = fmt.Sprintf("forge settings of %s: %s", repo.Name, strings.Join(reasons, "; "))
-			if !change.SuperAdmin {
-				refused = fmt.Errorf("%w: %s", domain.ErrSuperAdminRequired, strings.Join(reasons, "; "))
-				return refused
-			}
 			if lockout != nil {
 				detail += " (" + lockout.Error() + ")"
 			}
@@ -348,16 +341,9 @@ func (d *Backend) SetForgeDesired(ctx context.Context, name string, change Forge
 			}
 			return tx.CreateSuperAdminAudit(ctx, d.forgeAudit(change, domain.SuperAdminAuditApplied, fmt.Sprintf("%s, desired revision %d", detail, rev.Revision)))
 		})
-		if refused != nil {
-			if aerr := d.store.CreateSuperAdminAudit(ctx, d.forgeAudit(change, domain.SuperAdminAuditRefused, detail)); aerr != nil {
-				d.logger.Error("failed to audit refused forge settings change", "err", aerr)
-			}
-			d.logger.Warn("refused forge settings change", "repo", repo.Name, "by", change.CreatedBy, "reason", detail)
-			return nil, refused
-		}
 		if err == nil {
 			if detail != "" {
-				d.logger.Warn("super admin changed reserved forge settings", "repo", repo.Name, "by", change.CreatedBy, "reason", detail)
+				d.logger.Warn("changed guarded forge settings", "repo", repo.Name, "by", change.CreatedBy, "reason", detail)
 			}
 			break
 		}

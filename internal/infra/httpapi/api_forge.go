@@ -55,8 +55,6 @@ func writeForgeError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	case errors.Is(err, domain.ErrInvalidForgeSettings), errors.Is(err, backend.ErrUpstreamValidation):
 		status = http.StatusBadRequest
-	case errors.Is(err, domain.ErrSuperAdminRequired):
-		status = http.StatusForbidden
 	case errors.Is(err, domain.ErrForgeLockout):
 		status = http.StatusUnprocessableEntity
 	case errors.Is(err, domain.ErrForgeRepoNotFound):
@@ -157,9 +155,6 @@ func handleSetForgeDesired(w http.ResponseWriter, r *http.Request) {
 	}
 	if id, ok := domain.CallerFromContext(ctx); ok {
 		change.CreatedBy, change.ActorID, change.AuthMethod = id.CanonicalName(), id.Subject, id.AuthMethod
-		// Only people listed in super_admin, signed in as themselves, are
-		// super admins; being human or an admin is not enough.
-		change.SuperAdmin = policy.ActiveFromContext(ctx).IsSuperAdmin(policy.CallerOf(id))
 	} else if id := domain.IdentityFromContext(ctx); id != nil {
 		change.CreatedBy = id.Username
 	}
