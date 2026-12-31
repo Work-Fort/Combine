@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/automaxprocs/maxprocs"
 
+	"github.com/Work-Fort/Combine/cmd/cli"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/infra/version"
 )
@@ -94,8 +95,9 @@ func init() {
 		NewServeCmd(), // alias for daemon, for backward compat with E2E tests
 		NewAppStateCmd(),
 		NewCredentialHelperCmd(),
+		cli.NewSetupGrantsCmd(),
 	)
-	// admin and hook commands are added in main.go
+	// admin, hook and the other API client commands are added in main.go
 
 	rootCmd.CompletionOptions.HiddenDefaultCmd = true
 

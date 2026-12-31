@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -37,13 +38,26 @@ func NewPRsCmd() *cobra.Command {
 }
 
 func newPRsListCmd(opts *cliOptions) *cobra.Command {
-	var status string
+	var (
+		status, repo, query string
+		page, limit         int
+	)
 
 	listCmd := &cobra.Command{
-		Use:   "list <repo>",
-		Short: "List pull requests in a repository",
-		Args:  cobra.ExactArgs(1),
+		Use:   "list [repo]",
+		Short: "List pull requests in one repository or in all of them",
+		Long: "List the pull requests of a repository. Without <repo>, list those of every repository you can read, open ones by default; " +
+			"--repo, --query, --page and --limit work only there.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return listAllPRs(c, opts, status, repo, query, page, limit)
+			}
+			for _, f := range []string{"repo", "query", "page", "limit"} {
+				if c.Flags().Changed(f) {
+					return fmt.Errorf("--%s can't be used with <repo>", f)
+				}
+			}
 			reqPath := apiclient.RepoPath(args[0]) + "/pulls"
 			if status != "" {
 				q := url.Values{}
@@ -71,8 +85,54 @@ func newPRsListCmd(opts *cliOptions) *cobra.Command {
 			return tw.Flush()
 		},
 	}
-	listCmd.Flags().StringVar(&status, "status", "", "Filter by status (open, closed, merged)")
+	listCmd.Flags().StringVar(&status, "status", "", "Filter by status (open, closed, merged; without <repo> also all)")
+	listCmd.Flags().StringVar(&repo, "repo", "", "Without <repo>: only this repository")
+	listCmd.Flags().StringVar(&query, "query", "", "Without <repo>: only pull requests that match this text")
+	listCmd.Flags().IntVar(&page, "page", 1, "Without <repo>: page, from 1")
+	listCmd.Flags().IntVar(&limit, "limit", defaultPRPage, "Without <repo>: pull requests per page, at most 200")
 	return listCmd
+}
+
+// Page sizes of GET /api/v1/pulls.
+const (
+	defaultPRPage = 50
+	maxPRPage     = 200
+)
+
+// listAllPRs lists pull requests across repositories.
+func listAllPRs(c *cobra.Command, opts *cliOptions, status, repo, query string, page, limit int) error {
+	q := url.Values{}
+	setQuery(q, "status", status)
+	setQuery(q, "repo", repo)
+	setQuery(q, "q", query)
+	if err := setPageQuery(c, q, page, limit); err != nil {
+		return err
+	}
+	client, err := opts.client()
+	if err != nil {
+		return err
+	}
+	var items messageList[*combinev1.PullRequest]
+	raw, err := client.DoJSON(c.Context(), http.MethodGet, withQuery("/api/v1/pulls", q), nil, &items)
+	if err != nil {
+		return err
+	}
+	if opts.jsonOut {
+		return writeJSONBytes(c.OutOrStdout(), raw)
+	}
+	tw := newTabWriter(c.OutOrStdout())
+	_, _ = fmt.Fprintln(tw, "REPO\tNUMBER\tSTATUS\tHEAD -> BASE\tAUTHOR\tREVIEW\tCI\tTITLE")
+	for _, pr := range items {
+		_, _ = fmt.Fprintf(tw, "%s\t#%d\t%s\t%s -> %s\t%s\t%s\t%s\t%s\n", pr.Repo, pr.Number, pr.Status, pr.SourceBranch, pr.TargetBranch,
+			pr.Author.GetUsername(), cmp.Or(pr.ReviewState, "-"), cmp.Or(pr.CiState, "-"), oneLine(pr.Title, 60))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if len(items) >= min(limit, maxPRPage) {
+		_, _ = fmt.Fprintf(c.ErrOrStderr(), "there may be more pull requests: --page %d\n", page+1)
+	}
+	return nil
 }
 
 func newPRsGetCmd(opts *cliOptions) *cobra.Command {

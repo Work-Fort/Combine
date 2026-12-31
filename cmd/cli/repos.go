@@ -3,7 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -36,6 +39,9 @@ func NewReposCmd() *cobra.Command {
 		newReposUnpublishCmd(opts),
 		newReposEventsCmd(opts),
 		newReposForgeCmd(opts),
+		newReposCommitsCmd(opts),
+		newReposCommitCmd(opts),
+		newReposCompareCmd(opts),
 	)
 	return reposCmd
 }
@@ -679,4 +685,215 @@ func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 	eventsCmd.Flags().Int64Var(&after, "after", 0, "Only events with a higher sequence number")
 	eventsCmd.Flags().IntVar(&limit, "limit", 100, "Maximum number of events (1-500)")
 	return eventsCmd
+}
+
+func newReposCommitsCmd(opts *cliOptions) *cobra.Command {
+	var (
+		ref         string
+		page, limit int
+	)
+	cmd := &cobra.Command{
+		Use:   "commits <repo>",
+		Short: "List commits of a branch, tag or commit",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			q := url.Values{}
+			setQuery(q, "ref", ref)
+			if err := setPageQuery(c, q, page, limit); err != nil {
+				return err
+			}
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			var resp combinev1.ListRepoCommitsResponse
+			raw, err := client.DoJSON(c.Context(), http.MethodGet, withQuery(apiclient.RepoPath(args[0])+"/commits", q), nil, &resp)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			if err := showCommits(c.OutOrStdout(), resp.GetCommits()); err != nil {
+				return err
+			}
+			if resp.GetHasMore() {
+				_, _ = fmt.Fprintf(c.ErrOrStderr(), "more commits: --page %d\n", resp.GetPage()+1)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&ref, "ref", "", "Branch, tag or commit SHA (default: the default branch)")
+	cmd.Flags().IntVar(&page, "page", 1, "Page, from 1")
+	cmd.Flags().IntVar(&limit, "limit", 30, "Commits per page, at most 100")
+	return cmd
+}
+
+func newReposCommitCmd(opts *cliOptions) *cobra.Command {
+	var diff diffFlags
+	cmd := &cobra.Command{
+		Use:   "commit <repo> <sha>",
+		Short: "Show a commit and the files it changed",
+		Long:  "Show a commit and the files it changed. With --path, also print the changed lines of that file.",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			q := url.Values{}
+			if err := diff.setQuery(q); err != nil {
+				return err
+			}
+			if strings.TrimSpace(args[1]) == "" {
+				return fmt.Errorf("the commit SHA is empty")
+			}
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			var resp combinev1.GetRepoCommitResponse
+			reqPath := withQuery(apiclient.RepoPath(args[0])+"/commits/"+url.PathEscape(args[1]), q)
+			raw, err := client.DoJSON(c.Context(), http.MethodGet, reqPath, nil, &resp)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			commit := resp.GetCommit()
+			if _, err := fmt.Fprintf(c.OutOrStdout(), "commit %s\nauthor: %s <%s>\ndate:   %s\n\n%s\n\n",
+				commit.GetSha(), commit.GetAuthor(), commit.GetAuthorEmail(), formatTime(commit.GetDate()), strings.TrimSpace(commit.GetMessage())); err != nil {
+				return err
+			}
+			return showDiff(c.OutOrStdout(), resp.GetDiff(), diff.path)
+		},
+	}
+	diff.bind(cmd)
+	return cmd
+}
+
+func newReposCompareCmd(opts *cliOptions) *cobra.Command {
+	var (
+		base, head, mode string
+		diff             diffFlags
+	)
+	cmd := &cobra.Command{
+		Use:   "compare <repo>",
+		Short: "Compare two branches, tags or commits",
+		Long:  "List the commits and changed files between two branches, tags or commits. With --path, also print the changed lines of that file.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			if mode != "three_dot" && mode != "two_dot" {
+				return fmt.Errorf("invalid --mode %q (expected three_dot or two_dot)", mode)
+			}
+			q := url.Values{"head": {head}, "mode": {mode}}
+			setQuery(q, "base", base)
+			if err := diff.setQuery(q); err != nil {
+				return err
+			}
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			var resp combinev1.CompareRefsResponse
+			raw, err := client.DoJSON(c.Context(), http.MethodGet, withQuery(apiclient.RepoPath(args[0])+"/compare", q), nil, &resp)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			out := c.OutOrStdout()
+			if _, err := fmt.Fprintf(out, "%s (%s) -> %s (%s), %s: %d commit(s)\n\n", resp.GetBaseRef(), shortSHA(resp.GetBaseSha()),
+				resp.GetHeadRef(), shortSHA(resp.GetHeadSha()), resp.GetMode(), resp.GetTotalCommits()); err != nil {
+				return err
+			}
+			if err := showCommits(out, resp.GetCommits()); err != nil {
+				return err
+			}
+			if shown := len(resp.GetCommits()); shown < int(resp.GetTotalCommits()) {
+				_, _ = fmt.Fprintf(out, "only the newest %d commits are listed\n", shown)
+			}
+			_, _ = fmt.Fprintln(out)
+			return showDiff(out, resp.GetDiff(), diff.path)
+		},
+	}
+	cmd.Flags().StringVar(&head, "head", "", "Branch, tag or commit with the changes (required)")
+	cmd.Flags().StringVar(&base, "base", "", "Branch, tag or commit to compare with (default: the default branch)")
+	cmd.Flags().StringVar(&mode, "mode", "three_dot", "three_dot (changes since the merge base) or two_dot (direct difference)")
+	diff.bind(cmd)
+	requireFlags(cmd, "head")
+	return cmd
+}
+
+// diffFlags are the flags that choose how much of a diff to get.
+type diffFlags struct {
+	path string
+	full bool
+}
+
+func (f *diffFlags) bind(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&f.path, "path", "", "Only this file, with its changed lines")
+	cmd.Flags().BoolVar(&f.full, "full", false, "Don't cut a large file's diff short (needs --path)")
+}
+
+func (f *diffFlags) setQuery(q url.Values) error {
+	if f.full && f.path == "" {
+		return fmt.Errorf("--full needs --path")
+	}
+	setQuery(q, "path", f.path)
+	if f.full {
+		q.Set("full", "true")
+	}
+	return nil
+}
+
+func showCommits(w io.Writer, commits []*combinev1.RepoCommit) error {
+	tw := newTabWriter(w)
+	_, _ = fmt.Fprintln(tw, "SHA\tDATE\tAUTHOR\tMESSAGE")
+	for _, it := range commits {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", shortSHA(it.GetSha()), formatTime(it.GetDate()), it.GetAuthor(), oneLine(it.GetMessage(), 70))
+	}
+	return tw.Flush()
+}
+
+// showDiff lists the changed files, and the changed lines when path names one file.
+func showDiff(w io.Writer, diff *combinev1.RepoDiff, path string) error {
+	tw := newTabWriter(w)
+	_, _ = fmt.Fprintln(tw, "STATUS\tADD\tDEL\tFILE")
+	for _, f := range diff.GetFiles() {
+		name := f.GetPath()
+		if f.GetOldPath() != "" && f.GetOldPath() != name {
+			name = f.GetOldPath() + " -> " + name
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t+%d\t-%d\t%s\n", f.GetStatus(), f.GetAdditions(), f.GetDeletions(), name)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if shown := len(diff.GetFiles()); path == "" && shown < int(diff.GetTotalFiles()) {
+		_, _ = fmt.Fprintf(w, "only %d of %d changed files are listed\n", shown, diff.GetTotalFiles())
+	}
+	if path == "" {
+		return nil
+	}
+	marks := map[string]string{"add": "+", "del": "-"}
+	for _, f := range diff.GetFiles() {
+		switch {
+		case f.GetIsBinary():
+			_, _ = fmt.Fprintf(w, "\n%s is a binary file\n", f.GetPath())
+		case f.GetIsTruncated():
+			_, _ = fmt.Fprintf(w, "\n%s: the diff is too large to show; try --full\n", f.GetPath())
+		}
+		for _, h := range f.GetHunks() {
+			_, _ = fmt.Fprintf(w, "\n%s\n", h.GetHeader())
+			for _, l := range h.GetLines() {
+				mark, ok := marks[l.GetType()]
+				if !ok {
+					mark = " "
+				}
+				if _, err := fmt.Fprintf(w, "%s%s\n", mark, l.GetContent()); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
