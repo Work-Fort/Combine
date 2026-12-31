@@ -10,6 +10,7 @@
 //   /combine/repos/<repo>/issues?status=
 //   /combine/repos/<repo>/issues/<n>
 //   /combine/repos/<repo>/upstream/issues/<n>
+//   /combine/repos/<repo>/webhooks
 //   /combine/repos/<repo>/compare?base=&head=&mode=
 //   /combine/repos/<repo>/commits/<sha>
 //
@@ -25,6 +26,7 @@ export type Route =
   | { kind: 'issues'; repo: string }
   | { kind: 'issue'; repo: string; number: number }
   | { kind: 'upstream-issue'; repo: string; number: number }
+  | { kind: 'webhooks'; repo: string }
   | { kind: 'compare'; repo: string }
   | { kind: 'commit'; repo: string; sha: string }
   | { kind: 'not-found'; path: string };
@@ -108,6 +110,9 @@ function matchRoute(path: string): Route {
   if ((m = rest.match(/^(.+)\/issues$/))) {
     return { kind: 'issues', repo: decodeSegments(m[1]) };
   }
+  if ((m = rest.match(/^(.+)\/webhooks$/))) {
+    return { kind: 'webhooks', repo: decodeSegments(m[1]) };
+  }
   if ((m = rest.match(/^(.+)\/compare$/))) {
     return { kind: 'compare', repo: decodeSegments(m[1]) };
   }
@@ -146,6 +151,8 @@ export function routePath(route: Route): string {
       return `/combine/repos/${encodeSegments(route.repo)}/issues/${route.number}`;
     case 'upstream-issue':
       return `/combine/repos/${encodeSegments(route.repo)}/upstream/issues/${route.number}`;
+    case 'webhooks':
+      return `/combine/repos/${encodeSegments(route.repo)}/webhooks`;
     case 'compare':
       return `/combine/repos/${encodeSegments(route.repo)}/compare`;
     case 'commit':

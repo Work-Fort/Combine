@@ -40,6 +40,18 @@
   overflow-wrap: anywhere;
 }
 
+/* The states and menus of webhooks line up at the end of their rows. */
+.cmb-webhooks void-row-text {
+  flex: 1 1 0;
+  max-inline-size: none;
+}
+
+/* Long webhook URLs and event lists break instead of widening the page. */
+.cmb-webhook-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .cmb-wrap {
   display: flex;
   flex-wrap: wrap;

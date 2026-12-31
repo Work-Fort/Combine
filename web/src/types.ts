@@ -364,3 +364,31 @@ export interface BuildReceipt {
   digest: string;
   verified_at?: string;
 }
+
+/** A webhook of a repository (RepoWebhook). */
+export interface Webhook {
+  id: number;
+  url: string;
+  events: string[];
+  content_type: string;
+  format: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The outcome of sending one delivery again. The receiver may have refused it. */
+export interface RedeliverResult {
+  success: boolean;
+  /** HTTP status of the receiver, 0 without an answer. */
+  response_status: number;
+  error: string;
+}
+
+/** What became of the failed deliveries that were sent again. */
+export interface RedeliverFailedResult {
+  sent: number;
+  failed: number;
+  /** Left for another call. */
+  remaining: number;
+}
