@@ -128,6 +128,8 @@ test('pages seen before show their data at once while it is fetched again', asyn
   await expect(rows).toHaveCount(25);
   await rows.first().getByRole('link', { name: 'combine', exact: true }).click();
   await expect(heading('combine')).toBeVisible();
+  await expect(page.locator('.cmb-readme')).toBeVisible();
+  await expect(page.locator('.cmb-last-commit')).toContainText('combine-dev');
   await expect(page.locator('.cmb-loading')).toHaveCount(0);
 
   // From here on the API does not answer.
@@ -140,7 +142,8 @@ test('pages seen before show their data at once while it is fetched again', asyn
   await expect(page.locator('.cmb-loading')).toHaveCount(0);
   await page.goForward();
   await expect(heading('combine')).toBeVisible();
-  await expect(page.getByRole('link', { name: /#42 fix\(httpapi\)/ })).toBeVisible();
+  await expect(page.locator('.cmb-readme')).toBeVisible();
+  await expect(page.locator('.cmb-last-commit')).toContainText('combine-dev');
   await expect(page.locator('.cmb-loading')).toHaveCount(0);
   expect(held).toBeGreaterThan(0);
 });
@@ -198,12 +201,14 @@ test('multi-segment repository names route to the overview', async ({ page }) =>
 });
 
 test('repo overview shows PRs, upstream PRs, refs, commits and compares refs', async ({ page }) => {
-  await open(page, '/combine/repos/combine');
+  await open(page, '/combine/repos/combine?tab=pulls');
   await expect(page.getByRole('heading', { level: 1, name: 'combine' })).toBeVisible();
   await expect(page.getByRole('link', { name: /#42 fix\(httpapi\)/ })).toBeVisible();
-  await expect(page.getByText('feat/combine-ui').first()).toBeVisible();
-  await expect(page.locator('void-row', { hasText: 'v0.21.0' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Commits' }).click();
   await expect(page.getByRole('link', { name: 'feat(ui): scaffold the SolidJS 2 MFE' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Branches and tags' }).click();
+  await expect(page.locator('void-row', { hasText: 'feat/combine-ui' })).toBeVisible();
+  await expect(page.locator('void-row', { hasText: 'v0.21.0' })).toBeVisible();
 
   await page.getByLabel('Head', { exact: true }).selectOption('feat/combine-ui');
   await page.locator('void-button', { hasText: 'Compare' }).click();

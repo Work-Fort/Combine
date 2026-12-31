@@ -328,7 +328,7 @@ void-page.cmb-pull,
   }
 
   /* On a line of its own, so that the menu stays at the end of the buttons'. */
-  .cmb-merge > void-state {
+  .cmb-merge > .cmb-failure {
     flex: 1 0 100%;
   }
 }
@@ -392,7 +392,12 @@ void-page.cmb-pull,
 }
 
 .cmb-diff-splitter {
-  block-size: max(30rem, calc(100vh - 14rem));
+  block-size: max(30rem, calc(100vh - 9.5rem));
+}
+
+/* The code is the last thing on the page, and goes to the end of the window. */
+void-page:has(.cmb-diffview:not(.cmb-narrow) > .cmb-diff-splitter) {
+  padding-block-end: 0;
 }
 
 /* The files stand beside the code without a box. */
@@ -498,11 +503,12 @@ void-page.cmb-pull,
   color: var(--void-color-text-secondary);
 }
 
+/* Next to a long name, which ends with an ellipsis. */
 void-tree-item-meta {
   display: inline-flex;
   align-items: center;
   gap: var(--void-space-2, 0.5rem);
-  padding-inline-end: var(--void-space-2, 0.5rem);
+  padding-inline: var(--void-space-1, 0.25rem) var(--void-space-2, 0.5rem);
   font-size: 0.875rem;
 }
 
@@ -835,4 +841,396 @@ void-diff-empty {
 
 .cmb-principal {
   max-inline-size: 20rem;
+}
+
+.cmb-failure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--void-gap-tight, 0.5rem);
+}
+
+.cmb-failure > svg {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  color: var(--void-color-error);
+}
+
+/* Repository */
+void-page.cmb-repo {
+  gap: 1.5rem;
+}
+
+.cmb-repo-header {
+  display: grid;
+  gap: var(--void-space-2, 0.5rem);
+}
+
+.cmb-repo-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--void-space-2, 0.5rem) var(--void-space-6, 1.5rem);
+  font-size: 0.9375rem;
+}
+
+/* One line, next to each other. */
+@media (width <= 600px) {
+  .cmb-repo-facts {
+    justify-content: start;
+    column-gap: var(--void-space-4, 1rem);
+  }
+}
+
+/* The branch at the top of the folders, the open file next to them. */
+.cmb-code-browser {
+  display: grid;
+  gap: var(--void-space-3, 0.75rem);
+  min-inline-size: 0;
+}
+
+.cmb-code-side,
+.cmb-code-main {
+  display: grid;
+  gap: var(--void-space-3, 0.75rem);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+/* The drawer's button is next to the branch. */
+@media (width < 1000px) {
+  .cmb-code-side {
+    grid-template-columns: minmax(0, 20rem) auto;
+    justify-content: start;
+  }
+}
+
+/* The folders stay in view and scroll by themselves, below the branch and the search. */
+@media (width >= 1000px) {
+  .cmb-code-browser {
+    grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
+    gap: var(--void-space-6, 1.5rem);
+    align-items: start;
+  }
+
+  .cmb-code-side {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    inset-block-start: 0;
+    max-block-size: 100vh;
+    margin-block-start: calc(-1 * var(--void-space-3, 0.75rem));
+    padding-block: var(--void-space-3, 0.75rem);
+  }
+
+  .cmb-code-side > :not(.cmb-code-files) {
+    flex: none;
+  }
+
+  .cmb-code-side > .cmb-code-files {
+    min-block-size: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+}
+
+:is(.cmb-code-side, .cmb-code-drawer) void-tree {
+  --void-tree-item-height: 2.375rem;
+  min-inline-size: 0;
+  font-size: 0.9375rem;
+}
+
+.cmb-code-drawer void-tree {
+  --void-tree-item-height: 2.75rem;
+  margin-block-start: var(--void-space-3, 0.75rem);
+}
+
+:is(.cmb-code-side, .cmb-code-drawer) void-tree-item-label > .cmb-icon {
+  display: inline-block;
+  margin-inline-end: var(--void-space-2, 0.5rem);
+  color: var(--void-color-text-muted);
+  vertical-align: -0.25em;
+}
+
+:is(.cmb-code-side, .cmb-code-drawer) void-tree-item[selected] > void-tree-item-label > .cmb-icon {
+  color: var(--void-item-border-selected);
+}
+
+/* The list is long when this shows, so it is above it. */
+.cmb-found-more {
+  margin: 0;
+  padding: 0 var(--void-space-2, 0.5rem) var(--void-space-2, 0.5rem);
+  color: var(--void-color-text-secondary);
+  font-size: 0.875rem;
+}
+
+/* Where a found file is, on one line. */
+.cmb-found void-tree-item-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmb-last-commit,
+.cmb-file {
+  min-inline-size: 0;
+  background: var(--void-container-surface);
+  border: var(--void-container-border-width) solid var(--void-container-border);
+  border-radius: var(--void-radius-lg, var(--void-radius-md));
+}
+
+/* As high before the commit is known as after it. */
+.cmb-last-commit {
+  display: grid;
+  grid-template: 'avatar text when history' 1fr / auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 var(--void-space-3, 0.75rem);
+  block-size: 3.25rem;
+  padding-inline: var(--void-space-4, 1rem);
+}
+
+.cmb-last-commit > void-avatar {
+  grid-area: avatar;
+}
+
+.cmb-last-commit-text {
+  grid-area: text;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmb-last-commit-text > a {
+  text-decoration: none;
+}
+
+.cmb-last-commit-text > a:hover {
+  text-decoration: underline;
+}
+
+.cmb-last-commit-when {
+  grid-area: when;
+  color: var(--void-color-text-muted);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.cmb-last-commit-when > .cmb-sha {
+  margin-inline-end: var(--void-space-2, 0.5rem);
+  font-size: inherit;
+}
+
+.cmb-last-commit-history {
+  grid-area: history;
+  padding-inline-start: var(--void-space-3, 0.75rem);
+  border-inline-start: var(--void-rule);
+  font-weight: 500;
+}
+
+@media (width <= 640px) {
+  .cmb-last-commit {
+    grid-template: 'avatar text history' auto 'avatar when history' auto / auto minmax(0, 1fr) auto;
+    align-content: center;
+    block-size: 4.25rem;
+  }
+}
+
+.cmb-file {
+  overflow: clip;
+}
+
+.cmb-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--void-space-2, 0.5rem) var(--void-space-4, 1rem);
+  min-block-size: 3rem;
+  padding: var(--void-space-1, 0.25rem) var(--void-space-2, 0.5rem) var(--void-space-1, 0.25rem) var(--void-space-4, 1rem);
+  border-block-end: var(--void-rule);
+}
+
+.cmb-path {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cmb-path a {
+  color: var(--void-color-text-secondary);
+  text-decoration: none;
+}
+
+.cmb-path a:hover {
+  text-decoration: underline;
+}
+
+.cmb-path strong {
+  color: var(--void-color-text);
+}
+
+.cmb-file-facts {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--void-space-1, 0.25rem);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmb-file-facts > .cmb-muted {
+  margin-inline-end: var(--void-space-2, 0.5rem);
+}
+
+@media (width <= 640px) {
+  .cmb-file-head {
+    flex-wrap: wrap;
+  }
+
+  .cmb-file-facts {
+    margin-inline-start: auto;
+  }
+}
+
+.cmb-code {
+  overflow-x: auto;
+  padding-block: var(--void-space-3, 0.75rem);
+  font-family: var(--void-font-mono);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  tab-size: 4;
+  /* "!=" and "<=" are two characters. */
+  font-variant-ligatures: none;
+}
+
+.cmb-code-lines {
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+
+.cmb-line {
+  display: flex;
+  scroll-margin-block: 4rem;
+}
+
+.cmb-line > code {
+  flex: 1;
+  min-block-size: 1.6em;
+  padding-inline-end: var(--void-space-4, 1rem);
+  font: inherit;
+  white-space: pre;
+}
+
+/* The number stays in view while the code scrolls sideways, and isn't copied with it. */
+.cmb-line > .cmb-line-number {
+  position: sticky;
+  inset-inline-start: 0;
+  flex: none;
+  box-sizing: content-box;
+  inline-size: calc(var(--cmb-digits) * 1ch);
+  padding-inline: var(--void-space-4, 1rem);
+  background: var(--void-container-surface);
+  color: var(--void-color-text-muted);
+  text-align: end;
+  text-decoration: none;
+  user-select: none;
+}
+
+.cmb-line > .cmb-line-number:hover {
+  color: var(--void-color-text);
+}
+
+.cmb-line-selected,
+.cmb-line-selected > .cmb-line-number {
+  background: var(--void-color-bg-hover);
+}
+
+.cmb-line-selected {
+  box-shadow: inset 2px 0 var(--void-item-border-selected);
+}
+
+.cmb-line-selected > .cmb-line-number {
+  box-shadow: inherit;
+  color: var(--void-color-text);
+}
+
+.cmb-readme {
+  padding: var(--void-space-4, 1rem) var(--void-space-6, 1.5rem) var(--void-space-6, 1.5rem);
+}
+
+.cmb-picture {
+  display: grid;
+  place-items: center;
+  padding: var(--void-space-6, 1.5rem);
+}
+
+.cmb-picture > img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.cmb-file-notice {
+  display: grid;
+  justify-items: center;
+  gap: var(--void-space-4, 1rem);
+  padding: var(--void-space-8, 2rem) var(--void-space-4, 1rem);
+  text-align: center;
+}
+
+.cmb-file-notice > p {
+  margin: 0;
+}
+
+.cmb-folder {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmb-folder > li {
+  display: flex;
+  align-items: center;
+  gap: var(--void-space-3, 0.75rem);
+  min-block-size: 2.75rem;
+  padding-inline: var(--void-space-4, 1rem);
+}
+
+.cmb-folder > li + li {
+  border-block-start: var(--void-rule);
+}
+
+.cmb-folder .cmb-icon {
+  color: var(--void-color-text-muted);
+}
+
+.cmb-folder a {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cmb-empty-repo {
+  display: grid;
+  gap: var(--void-space-4, 1rem);
+}
+
+.cmb-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--void-space-2, 0.5rem) var(--void-space-4, 1rem);
+}
+
+.cmb-history-head > void-select {
+  flex: 0 1 17rem;
+}
+
+.cmb-history-head > h2,
+[data-image-repo] > h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.cmb-refs {
+  display: grid;
+  gap: 2rem;
 }

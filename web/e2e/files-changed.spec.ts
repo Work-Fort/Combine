@@ -352,11 +352,34 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
     await expect(label.locator('.cmb-count')).toHaveText('31');
   });
 
+  test('a long name in the file list ends with an ellipsis, away from the numbers', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('combine:diff-tree-size', '16'));
+    await open(page, WIDE);
+    const item = page.locator('.cmb-tree-pane void-tree-item[value="internal/domain/zz_generated.go"]');
+    const label = item.locator('void-tree-item-label');
+    await expect.poll(() => label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+    const gap = await item.evaluate((el) => {
+      const name = el.querySelector('void-tree-item-label')!;
+      const textEnd = name.getBoundingClientRect().right - parseFloat(getComputedStyle(name).paddingRight);
+      return el.querySelector('.cmb-add')!.getBoundingClientRect().left - textEnd;
+    });
+    expect(gap).toBeGreaterThanOrEqual(8);
+  });
+
+  test('scrolled down, the code goes to the end of the window', async ({ page }) => {
+    await open(page, WIDE);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const end = () => page.locator('.cmb-files-pane').evaluate((el) => Math.abs(window.innerHeight - el.getBoundingClientRect().bottom));
+    await expect.poll(end).toBeLessThanOrEqual(1);
+    await expect(toolbar(page)).toBeInViewport();
+  });
+
   test('a draft comment is a normal box with a state', async ({ page }) => {
     await open(page, WIDE);
     await addDraft(page, 17, 'Close the block on its own line.');
     const draft = health(page).locator('.cmb-draft');
-    await expect(draft.locator('void-state[color="warning"]')).toHaveText('Pending');
+    await expect(draft.locator('void-state[color="caution"]')).toHaveText('Pending');
     await expect(draft).toHaveCSS('border-top-style', 'solid');
   });
 
@@ -400,7 +423,11 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
   for (const [name, size] of [['wide', WIDE], ['portrait', PORTRAIT], ['phone', PHONE]] as const) {
     test(`${name}: failed checks are named at the merge button, which stays on`, async ({ page }) => {
       await open(page, size);
-      await expect(page.locator('void-state[color="error"]', { hasText: /^\s*1 check failed\s*$/ })).toBeVisible();
+      const failure = page.locator('.cmb-failure', { hasText: /^\s*1 check failed\s*$/ });
+      await expect(failure).toBeVisible();
+      // A triangle, not the dot of the other states.
+      await expect(failure.locator('svg')).toBeVisible();
+      await expect(page.locator('void-state', { hasText: /checks? failed/ })).toHaveCount(0);
       await expect(button(page, 'Merge pull request')).toBeEnabled();
       expect(await noSidewaysScroll(page)).toBe(true);
 

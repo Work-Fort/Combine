@@ -2,7 +2,10 @@
 // A stateful in-memory Combine API for Playwright (page.route). It serves the
 // same JSON shapes as internal/infra/httpapi.
 import type { Page, Route } from '@playwright/test';
+import { answerCode } from './mock-code';
 import type { DiffFile, DiffHunk, DiffLine, Review, StructuredDiff } from '../src/types';
+
+declare const Buffer: { from: (text: string, encoding: 'latin1') => never };
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const BASE = '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567';
@@ -409,7 +412,7 @@ export function createState() {
     { id: 3, url: 'https://hooks.example.test/deploy', events: ['push', 'pull_request_merged'], content_type: 'json', format: 'standard', active: true, created_at: '2026-12-01T10:00:00Z', updated_at: ago(5) },
     { id: 4, url: 'https://chat.example.test/a/long/path/for/a/room/that/does/not/fit/on/a/phone', events: ['issue_opened'], content_type: 'form', format: 'legacy', active: false, created_at: '2026-12-02T10:00:00Z', updated_at: ago(9) },
   ];
-  return { webhooks, webhookRequests: [] as { method: string; path: string; body?: unknown }[], refuseWebhooks: undefined as { status: number; error: string } | undefined, redeliverAnswer: undefined as unknown, issues, upstreamIssues, upstreamPR: upstreamPR() as Record<string, unknown>, changes: [] as { method: string; path: string; body?: unknown }[], refuseChange: undefined as { status: number; error: string } | undefined, repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, settings: undefined as MockSetting[] | undefined };
+  return { webhooks, webhookRequests: [] as { method: string; path: string; body?: unknown }[], refuseWebhooks: undefined as { status: number; error: string } | undefined, redeliverAnswer: undefined as unknown, issues, upstreamIssues, upstreamPR: upstreamPR() as Record<string, unknown>, changes: [] as { method: string; path: string; body?: unknown }[], refuseChange: undefined as { status: number; error: string } | undefined, repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, /** No repository has a commit. */ empty: false, settings: undefined as MockSetting[] | undefined };
 }
 
 export type MockState = ReturnType<typeof createState>;
@@ -703,6 +706,10 @@ export async function installMockAPI(page: Page, state: MockState = createState(
       return json(route, wire(state.pr), 201);
     }
     if ((m = p.match(/^\/repos\/(.+)\/pulls$/))) return json(route, wire(state.pr.status === 'open' ? [state.pr] : []));
+    const code = method === 'GET' ? answerCode(p, q, state.empty) : undefined;
+    if (code?.file) return route.fulfill({ contentType: code.file.contentType, body: Buffer.from(code.file.data, 'latin1') });
+    if (code) return json(route, code.body, code.status);
+    if (state.empty && /^\/repos\/.+\/(branches|tags)$/.test(p)) return json(route, []);
     if ((m = p.match(/^\/repos\/(.+)\/branches$/))) {
       return json(route, [
         { name: 'master', sha: BASE, is_default: true },

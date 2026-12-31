@@ -4,7 +4,7 @@ import { api, apiURL } from '../client';
 import { createGet, createResource } from '../lib/resource';
 import type { CurrentUser, Repo, RepoPullRequest } from '../types';
 import { NavContext, type Nav, type Query } from '../lib/nav';
-import { href, parseDeepLink, parseLocation, routePath, showsDiff, type DeepLinkDetail, type Location, type Route } from '../lib/routes';
+import { href, parseDeepLink, parseLocation, routePath, showsCode, type DeepLinkDetail, type Location, type Route } from '../lib/routes';
 import { Compare } from './compare';
 import { CommitView } from './commit';
 import { IssueDetail, IssuesPage, UpstreamIssueDetail } from './issues';
@@ -103,7 +103,7 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
   return (
     <NavContext value={nav}>
       <void-shell nav="side">
-        <Sidebar pulls={openPulls()?.total} repos={repos()?.length} admin={!!user()?.policy_admin} rail={showsDiff(loc())} />
+        <Sidebar pulls={openPulls()?.total} repos={repos()?.length} admin={!!user()?.policy_admin} rail={showsCode(loc())} />
         {/* Not a <main>: the host page has one around every app. */}
         <div class="cmb-shell">
           <Show when={!props.connected}>

@@ -161,6 +161,15 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
         });
       }
 
+      test('every tab of a repository keeps its rows to four controls', async ({ page }) => {
+        await installMockAPI(page);
+        for (const tab of ['code', 'pulls', 'issues', 'commits', 'refs', 'images']) {
+          await page.goto(`/combine/repos/combine?tab=${tab}`);
+          await page.waitForLoadState('networkidle');
+          await expectMaxFour(page);
+        }
+      });
+
       test('every other view keeps its rows to four controls', async ({ page }) => {
         const state = createState();
         state.settings = [
@@ -185,7 +194,7 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           await page.waitForLoadState('networkidle');
           await expectMaxFour(page);
         }
-        await page.goto('/combine/repos/combine');
+        await page.goto('/combine/repos/combine?tab=images');
         const tags = page.getByRole('list', { name: 'Tags' }).first().getByRole('listitem');
         await expect(tags).toHaveCount(2);
         const [first, second] = [(await tags.nth(0).boundingBox())!, (await tags.nth(1).boundingBox())!];

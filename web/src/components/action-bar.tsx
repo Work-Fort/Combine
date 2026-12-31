@@ -30,6 +30,18 @@ export function Icon(props: { path: string }) {
   );
 }
 
+/** What failed, in a few words. A triangle, because not everyone can tell a red dot from a green one. */
+export function Failure(props: { children: JSX.Element }) {
+  return (
+    <span class="cmb-failure">
+      <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 4 21.5 20.5H2.5z" />
+      </svg>
+      <span>{props.children}</span>
+    </span>
+  );
+}
+
 export const CHECK_ICON = 'M5 12.5l4.5 4.5L19 7.5';
 
 function MenuItem(props: { action: OverflowAction }) {
@@ -236,7 +248,7 @@ function MergeButtons(props: { actions: PullActions }) {
 function FailedChecks(props: { actions: PullActions }) {
   return (
     <Show when={props.actions.failedChecks()}>
-      {(n) => <void-state color="error">{plural(n(), 'check')} failed</void-state>}
+      {(n) => <Failure>{plural(n(), 'check')} failed</Failure>}
     </Show>
   );
 }

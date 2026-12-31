@@ -5,7 +5,7 @@
 //   /combine                 (the pull requests)
 //   /combine/repositories    (also /combine/repos)
 //   /combine/settings?tab=
-//   /combine/repos/<repo>
+//   /combine/repos/<repo>?tab=&ref=&path=&line=   (a path that ends in / is a folder)
 //   /combine/repos/<repo>/pulls/<n>
 //   /combine/repos/<repo>/upstream/pulls/<n>
 //   /combine/repos/<repo>/issues?status=
@@ -187,9 +187,12 @@ export function sameRoute(a: Route, b: Route): boolean {
   return routePath(a) === routePath(b);
 }
 
-/** Whether a location shows a diff, which gets the width of the sidebar's labels. */
-export function showsDiff({ route, query }: Location): boolean {
+/** Whether a location shows code, which gets the width of the sidebar's labels. */
+export function showsCode({ route, query }: Location): boolean {
   switch (route.kind) {
+    case 'repo':
+      // On all tabs, so that they stay in place when another one opens.
+      return true;
     case 'compare':
     case 'commit':
       return true;
@@ -208,4 +211,12 @@ export const UPSTREAM_PULL_TABS = ['overview', 'files', 'checks'] as const;
 /** The open tab of a pull request. A link to a file opens the files. */
 export function pullTab<T extends string>(tabs: readonly T[], query: Location['query']): T | 'files' | 'overview' {
   return tabs.find((t) => t === query.tab) ?? (query.file ? 'files' : 'overview');
+}
+
+export const REPO_TABS = ['code', 'pulls', 'issues', 'commits', 'refs', 'images'] as const;
+export type RepoTab = (typeof REPO_TABS)[number];
+
+/** The open tab of a repository. */
+export function repoTab(query: Location['query']): RepoTab {
+  return REPO_TABS.find((t) => t === query.tab) ?? 'code';
 }

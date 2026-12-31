@@ -72,7 +72,7 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
 
       test('creates a pull request and opens it', async ({ page }) => {
         const state = await installMockAPI(page);
-        await page.goto(REPO);
+        await page.goto(`${REPO}?tab=pulls`);
         await button(page, 'New pull request').click();
         await expect(page.getByRole('dialog', { name: 'Create a pull request' })).toBeVisible();
         const dialog = openDialog(page);
@@ -141,8 +141,7 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
       test('lists, creates, edits, comments on, closes and reopens issues', async ({ page }) => {
         const state = await installMockAPI(page);
         await page.goto(REPO);
-        await page.getByRole('link', { name: 'Issues', ...EXACT }).click();
-        await expect(heading(page, 'Issues')).toBeVisible();
+        await page.getByRole('tab', { name: /^Issues/ }).click();
         const list = page.locator('void-section[aria-label="Issues"]');
         // An issue in progress is still open.
         await expect(list.locator('void-row')).toHaveCount(2);
@@ -325,7 +324,7 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
           // The dialog keeps what was entered.
           await expect(openDialog(page).getByRole('button', { name: label })).toBeEnabled();
         };
-        await page.goto(REPO);
+        await page.goto(`${REPO}?tab=pulls`);
         await button(page, 'New pull request').click();
         await openDialog(page).getByLabel('Title').fill('T');
         await openDialog(page).getByLabel('Source branch').selectOption('orphan');
