@@ -203,10 +203,11 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 const COPY_ICON = 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1M16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3';
-/** How long the copy button shows whether the path was copied. */
+/** How long it shows whether the text was copied. */
 const COPY_RESULT_MS = 2000;
 
-export function CopyPathButton(props: { path: string }) {
+/** Copies text, and says for a moment whether that worked. */
+export function createCopy() {
   const [result, setResult] = createSignal<'Copied' | 'Copy failed' | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -214,18 +215,23 @@ export function CopyPathButton(props: { path: string }) {
     disposed = true;
     clearTimeout(timer);
   });
-  const copy = async () => {
+  const copy = async (text: string) => {
     // Nothing may be awaited before copyText: webviews only allow the
     // clipboard while the click is being handled.
-    const ok = await copyText(props.path);
+    const ok = await copyText(text);
     if (disposed) return;
     clearTimeout(timer);
     setResult(ok ? 'Copied' : 'Copy failed');
     timer = setTimeout(() => setResult(null), COPY_RESULT_MS);
   };
+  return [result, copy] as const;
+}
+
+export function CopyPathButton(props: { path: string }) {
+  const [result, copy] = createCopy();
   return (
     <>
-      <void-button size="sm" variant="ghost" aria-label="Copy path" title={result() ?? 'Copy path'} onClick={copy}>
+      <void-button size="sm" variant="ghost" aria-label="Copy path" title={result() ?? 'Copy path'} onClick={() => void copy(props.path)}>
         <Icon path={result() === 'Copied' ? CHECK_ICON : COPY_ICON} />
       </void-button>
       {/* The button's name stays the same, so the result is announced here. */}

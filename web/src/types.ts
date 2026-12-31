@@ -19,6 +19,9 @@ export interface Repo {
   created_at: string;
   updated_at: string;
   default_branch?: string;
+  /** The addresses to clone from. Older servers don't send them. */
+  http_url?: string;
+  ssh_url?: string;
 }
 
 /** The caller (GET /user), as far as the UI needs it. */

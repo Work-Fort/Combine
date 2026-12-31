@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The page of a repository: its files at a branch or tag, and the other tabs.
 import { expect, test, type Page } from '@playwright/test';
-import { createState, installMockAPI, type MockState } from './mock-api';
+import { cloneURL, createState, installMockAPI, type MockState } from './mock-api';
 import { DEEP_FILE, MASTER_SHA, SYNCER } from './mock-code';
 
 const REPO = '/combine/repos/combine';
@@ -341,7 +341,7 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
         const head = page.locator('void-page-head');
         await expect(head.getByRole('button', { name: 'Sync now' })).toBeVisible();
         const facts = page.locator('.cmb-repo-facts');
-        const actions = ['Repository settings', 'Webhooks', 'Delete repository'];
+        const actions = ['Copy clone address', 'Repository settings', 'Webhooks', 'Delete repository'];
         if (viewport.width > 600) {
           await expect(facts).toHaveText(/^\s*Public\s+· Updated .+ ago\s*Sync ok\s*github\.com\/Work-Fort\/Combine ↗\s*\d+ \w+ ago\s*$/);
           await expect(facts.getByRole('link')).toHaveAttribute('href', 'https://github.com/Work-Fort/Combine');
@@ -366,6 +366,72 @@ test.describe('TestRepositoryCodeBrowserMFE', () => {
         expect(query(page).path).toBe('docs/');
         await page.goto(at('no/such/file.go'));
         await expect(page.locator('.cmb-code-main').getByRole('alert')).toContainText('Not found');
+      });
+    });
+  }
+});
+
+test.describe('TestRepoCloneAddressMFE', () => {
+  const FORT = `${REPO}?fort=main`;
+  const SSH = 'ssh://git.example.test:23231/combine.git';
+
+  /** Opens the page with these addresses in the answer of the API. */
+  async function openWith(page: Page, path: string, addresses: { http_url?: string; ssh_url?: string }, clipboard: 'works' | 'refuses' = 'works') {
+    await page.addInitScript((mode) => {
+      const writeText = async (text: string) => {
+        if (mode === 'refuses') throw new Error('refused');
+        (window as unknown as { copied: string }).copied = text;
+      };
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText } });
+    }, clipboard);
+    const state = createState();
+    state.empty = true;
+    Object.assign(state.repos[0], { http_url: undefined, ssh_url: undefined, ...addresses });
+    await open(page, path, state);
+    await expect(page.getByRole('heading', { name: 'This repository is empty.' })).toBeVisible();
+  }
+  const commands = (page: Page) => page.locator('.cmb-empty-repo void-code');
+  const item = (page: Page) => page.getByRole('menuitem', { name: 'Copy clone address', exact: true });
+  const openMenu = (page: Page) => page.locator('void-page-head').getByRole('button', { name: 'More actions' }).click();
+  const result = (page: Page) => page.locator('void-page-head').getByRole('status');
+
+  for (const viewport of VIEWPORTS) {
+    test.describe(viewport.name, () => {
+      test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+      for (const c of [
+        { name: 'in a fort', path: FORT, addresses: { http_url: cloneURL('combine'), ssh_url: SSH }, want: cloneURL('combine') },
+        { name: 'in a fort, only SSH', path: FORT, addresses: { http_url: '', ssh_url: SSH }, want: SSH },
+        { name: 'standalone', path: REPO, addresses: { http_url: cloneURL('combine') }, want: cloneURL('combine') },
+        { name: 'standalone, older server', path: REPO, addresses: {}, want: null },
+      ]) {
+        test(`${c.name}: the push commands have the clone address, and the menu copies it`, async ({ page }) => {
+          await openWith(page, c.path, c.addresses);
+          const want = c.want ?? `${new URL(page.url()).origin}/combine.git`;
+          await expect(commands(page)).toContainText(`git clone ${want}\n`);
+          await expect(commands(page)).not.toContainText('<repository URL>');
+          await openMenu(page);
+          await item(page).click();
+          await expect(result(page)).toHaveText('Copied');
+          expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(want);
+          await expect(result(page)).toHaveText('');
+          await expectNoSidewaysScroll(page);
+        });
+      }
+
+      test('in a fort with an older server: no address to show or copy', async ({ page }) => {
+        await openWith(page, FORT, {});
+        await expect(commands(page)).toContainText('git clone <repository URL>');
+        await openMenu(page);
+        await expect(page.getByRole('menuitem', { name: 'Repository settings' })).toBeVisible();
+        await expect(item(page)).toHaveCount(0);
+      });
+
+      test('says when the browser refuses to copy', async ({ page }) => {
+        await openWith(page, FORT, { http_url: cloneURL('combine') }, 'refuses');
+        await openMenu(page);
+        await item(page).click();
+        await expect(result(page)).toHaveText('Copy failed');
       });
     });
   }

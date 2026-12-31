@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
-import { api, qs, repoPath } from '../client';
+import { api, getAPIBase, qs, repoPath } from '../client';
 import { readForgePRList, readPullRequests } from '../lib/answers';
 import { eventValue, listen } from '../lib/events';
 import { createMediaQuery, COMPACT_QUERY } from '../lib/diff-view';
@@ -12,7 +12,7 @@ import type { Branch, Commit, CommitList, ForgePRList, PullRequest, Repo, Tag } 
 import { OverflowMenu, type OverflowAction } from './action-bar';
 import { CodeBrowser, PathLinks } from './code-browser';
 import { ContainerImages } from './container-images';
-import { EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, TabCount, Time } from './common';
+import { createCopy, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, TabCount, Time } from './common';
 import { SyncState, UpstreamLink, upstreamPage } from './repos-page';
 import { createIssueCount, IssuesTab } from './issues';
 import { NewPullDialog } from './pull-dialogs';
@@ -73,6 +73,18 @@ export function RepoOverview(props: { repo: string }) {
       { value: 'updated', label: `Updated ${relativeTime(r.updated_at)}`, group: 'facts', disabled: true, onSelect: () => {} },
       ...(page ? [{ value: 'upstream', label: 'Open upstream', onSelect: () => void window.open(page, '_blank', 'noopener') }] : []),
     ];
+  };
+
+  const cloneURL = () => {
+    const known = repo()?.http_url || repo()?.ssh_url;
+    if (known) return known;
+    // An older server. Only Combine's own page is on the host that serves Git: inside a fort the address isn't known.
+    return nav.fort() || getAPIBase() ? undefined : `${window.location.origin}/${repoPath(props.repo)}.git`;
+  };
+  const [copied, copy] = createCopy();
+  const cloneAction = (): OverflowAction[] => {
+    const url = cloneURL();
+    return url ? [{ value: 'clone', label: 'Copy clone address', onSelect: () => void copy(url) }] : [];
   };
 
   const [dialog, setDialog] = createSignal<'settings' | 'delete' | 'pull' | null>(null);
@@ -138,11 +150,15 @@ export function RepoOverview(props: { repo: string }) {
                   <OverflowMenu
                     actions={[
                       ...movedFacts(r()),
+                      ...cloneAction(),
                       { value: 'settings', label: 'Repository settings', onSelect: () => setDialog('settings') },
                       { value: 'webhooks', label: 'Webhooks', onSelect: () => nav.go({ kind: 'webhooks', repo: props.repo }) },
                       { value: 'delete', label: 'Delete repository', destructive: true, onSelect: () => setDialog('delete') },
                     ]}
                   />
+                  <span class="cmb-sr-only" role="status">
+                    {copied()}
+                  </span>
                 </void-actions>
               </void-page-head>
               <div class="cmb-repo-facts">
@@ -213,7 +229,7 @@ export function RepoOverview(props: { repo: string }) {
                 <Show when={tab() === 'code'}>
                   {/* A sync may have brought new commits. */}
                   <For each={[syncs()]}>
-                    {() => <CodeBrowser repo={props.repo} branches={branches()} tags={tags()} defaultBranch={defaultBranch()} />}
+                    {() => <CodeBrowser repo={props.repo} cloneURL={cloneURL()} branches={branches()} tags={tags()} defaultBranch={defaultBranch()} />}
                   </For>
                 </Show>
               </void-tabs-content>

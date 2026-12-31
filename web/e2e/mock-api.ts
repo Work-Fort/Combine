@@ -315,6 +315,9 @@ interface MockWebhook {
   updated_at: string;
 }
 
+/** The clone address in the answers of the API. Not the host of the page, as in a fort. */
+export const cloneURL = (repo: string) => `https://git.example.test/${repo}.git`;
+
 export function createState() {
   const repos = [
     {
@@ -335,6 +338,8 @@ export function createState() {
       created_at: ago(2000),
       updated_at: ago(1),
       default_branch: 'master',
+      http_url: cloneURL('combine'),
+      ssh_url: 'ssh://git.example.test:23231/combine.git',
     },
     {
       name: 'org/tools',
@@ -350,6 +355,7 @@ export function createState() {
       created_at: ago(900),
       updated_at: ago(30),
       default_branch: 'main',
+      http_url: cloneURL('org/tools'),
     },
     {
       name: 'documentation',
@@ -572,7 +578,7 @@ export async function installMockAPI(page: Page, state: MockState = createState(
       if (method === 'POST' && p.endsWith('/sync')) return json(route, { repo: p.slice('/repos/'.length, -'/sync'.length) }, state.syncStatus);
       if (method === 'POST') {
         if (state.repos.some((x) => x.name === body?.name)) return json(route, { error: 'repository already exists' }, 409);
-        const repo = { ...state.repos[1], project_name: '', ...body, created_at: ago(0), updated_at: ago(0) } as (typeof state.repos)[number];
+        const repo = { ...state.repos[1], project_name: '', ...body, http_url: cloneURL(String(body?.name)), created_at: ago(0), updated_at: ago(0) } as (typeof state.repos)[number];
         state.repos.push(repo);
         return json(route, p === '/repos/import' ? { repo, sync: { repo: repo.name, upstream_url: repo.upstream_url } } : repo, 201);
       }

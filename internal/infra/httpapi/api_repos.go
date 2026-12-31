@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"charm.land/log/v2"
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
@@ -15,6 +16,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/backend"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/sanitize"
 )
 
 // upstreamOnlyField names a set field that needs upstream, if any.
@@ -38,7 +40,19 @@ func upstreamOnlyField(req *combinev1.CreateRepoRequest) string {
 	return ""
 }
 
-func repoToProto(r *domain.Repo) *combinev1.Repo {
+// cloneURL returns the address to clone a repository from below the public URL
+// base, or "" without one.
+func cloneURL(base, repo string) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimRight(base, "/") + "/" + sanitize.Repo(repo) + ".git"
+}
+
+// repoToProto returns r as the API shows it. The clone addresses are for people,
+// so they never name the mTLS listener, which needs a client certificate.
+func repoToProto(ctx context.Context, r *domain.Repo) *combinev1.Repo {
+	settings := domain.ServerSettingsFromContext(ctx)
 	out := &combinev1.Repo{
 		Name:                   r.Name,
 		Description:            r.Description,
@@ -66,11 +80,19 @@ func repoToProto(r *domain.Repo) *combinev1.Repo {
 		Id:                  repoID(r),
 		MergePolicy:         commonv1.MergePolicy(r.MergeCeiling),
 		MergePolicyRevision: r.MergeCeilingRevision,
+
+		HttpUrl: cloneURL(settings.HTTP.PublicURL, r.Name),
+		SshUrl:  cloneURL(settings.SSH.PublicURL, r.Name),
 	}
 	if r.UpstreamURL != "" {
 		out.UpstreamSyncMode = r.UpstreamSyncMode
 	}
 	return out
+}
+
+// showRepo is repoToProto for the services that answer with a repository.
+func showRepo(ctx context.Context) func(*domain.Repo) *combinev1.Repo {
+	return func(r *domain.Repo) *combinev1.Repo { return repoToProto(ctx, r) }
 }
 
 // RegisterRepoRoutes registers the repo CRUD and upstream sync REST API routes on the given router.
@@ -108,7 +130,7 @@ func handleListRepos(w http.ResponseWriter, r *http.Request) {
 		if !authorize(ctx, "repo:read", repo.Name, "") {
 			continue
 		}
-		rr := repoToProto(repo)
+		rr := repoToProto(ctx, repo)
 		rr.DefaultBranch = repoDefaultBranch(be, repo.Name)
 		resp = append(resp, rr)
 	}
@@ -153,7 +175,7 @@ func handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writePlain(w, r, http.StatusCreated, repoToProto(repo))
+	writePlain(w, r, http.StatusCreated, repoToProto(ctx, repo))
 }
 
 func writeCreateRepoError(w http.ResponseWriter, r *http.Request, err error) {
@@ -195,7 +217,7 @@ func createUpstreamRepo(w http.ResponseWriter, r *http.Request, be *backend.Back
 		writeCreateUpstreamError(w, r, err)
 		return
 	}
-	writePlain(w, r, http.StatusCreated, &combinev1.ImportRepoResponse{Repo: repoToProto(repo), Sync: syncToProto(syncRes)})
+	writePlain(w, r, http.StatusCreated, &combinev1.ImportRepoResponse{Repo: repoToProto(ctx, repo), Sync: syncToProto(syncRes)})
 }
 
 func writeCreateUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
@@ -231,7 +253,7 @@ func handleGetRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := repoToProto(repo)
+	resp := repoToProto(ctx, repo)
 	resp.DefaultBranch = repoDefaultBranch(be, repo.Name)
 	writePlain(w, r, http.StatusOK, resp)
 }
@@ -296,7 +318,7 @@ func handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writePlain(w, r, http.StatusOK, repoToProto(repo))
+	writePlain(w, r, http.StatusOK, repoToProto(ctx, repo))
 }
 
 func handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
@@ -442,7 +464,7 @@ func handleImportRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writePlain(w, r, http.StatusCreated, &combinev1.ImportRepoResponse{Repo: repoToProto(repo), Sync: syncToProto(syncRes)})
+	writePlain(w, r, http.StatusCreated, &combinev1.ImportRepoResponse{Repo: repoToProto(ctx, repo), Sync: syncToProto(syncRes)})
 }
 
 func handleGetRepoUpstream(w http.ResponseWriter, r *http.Request) {
