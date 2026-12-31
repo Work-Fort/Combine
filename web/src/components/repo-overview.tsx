@@ -150,7 +150,9 @@ export function RepoOverview(props: { repo: string }) {
                 <div>
                   <dt>Default branch</dt>
                   <dd>
-                    <code>{defaultBranch() || '—'}</code>
+                    <Show when={defaultBranch()}>
+                      <code>{defaultBranch()}</code>
+                    </Show>
                   </dd>
                 </div>
                 <div>

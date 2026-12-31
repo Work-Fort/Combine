@@ -105,13 +105,13 @@ test('PR index: CI states that are not known yet fill in without a reload, asked
   const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
   await expect(rows).toHaveCount(2);
   const ci = rows.first().locator('td').nth(3);
-  await expect(ci).toHaveText('—');
+  await expect(ci).toBeEmpty();
   await rows.first().evaluate((el) => ((el as HTMLElement & { kept?: boolean }).kept = true));
   expect(asked).toBe(1);
 
   await page.clock.runFor(5_000);
   await expect(ci).toHaveText('passing');
-  await expect(rows.nth(1).locator('td').nth(3)).toHaveText('—');
+  await expect(rows.nth(1).locator('td').nth(3)).toBeEmpty();
   // The badge filled in inside the same row.
   expect(await rows.first().evaluate((el) => (el as HTMLElement & { kept?: boolean }).kept)).toBe(true);
   await page.clock.runFor(60_000);
