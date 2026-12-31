@@ -35,7 +35,7 @@ var _ domain.WorkflowCommitTree = (*WorkflowTree)(nil)
 // commit is a full lowercase SHA-1. Anything else, also the name of a branch or the ID
 // of a tag, tree or blob, returns domain.ErrRevisionNotExist.
 func NewWorkflowTree(ctx context.Context, gitDir, commit string) (*WorkflowTree, error) {
-	if !fullSHA1(commit) {
+	if !domain.ValidCommitID(commit) {
 		return nil, domain.ErrRevisionNotExist
 	}
 	gitDir, err := filepath.Abs(gitDir)
@@ -65,10 +65,6 @@ func NewWorkflowTree(ctx context.Context, gitDir, commit string) (*WorkflowTree,
 		return nil, err
 	}
 	return t, nil
-}
-
-func fullSHA1(s string) bool {
-	return len(s) == 40 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 func checkBare(ctx context.Context, gitDir string) error {
@@ -254,19 +250,23 @@ var errObjectMissing = errors.New("object is missing")
 
 // objectReader asks one git cat-file process for objects by ID.
 type objectReader struct {
-	in  io.Writer
+	in  io.WriteCloser
 	out *bufio.Reader
 }
 
-// withObjects runs fn with an objectReader that ends with it. If ctx ended, that is the
-// error.
 func (t *WorkflowTree) withObjects(ctx context.Context, fn func(*objectReader) error) error {
+	return withObjects(ctx, t.gitDir, fn)
+}
+
+// withObjects runs fn with an objectReader that ends with it. If ctx ended, that is the
+// error. options are for Git, before the command.
+func withObjects(ctx context.Context, gitDir string, fn func(*objectReader) error, options ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := workflowTreeCommand(run, t.gitDir, "cat-file", "--batch-command")
+	cmd := workflowTreeCommand(run, gitDir, append(options, "cat-file", "--batch-command")...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 4096}
 	in, err := cmd.StdinPipe()
@@ -340,8 +340,12 @@ func (o *objectReader) endOfContents() error {
 	return nil
 }
 
+// errStopTree ends a tree early, without an error.
+var errStopTree = errors.New("stop reading the tree")
+
 // tree calls fn for each entry of a tree. git ls-tree isn't used because it changes
-// unusual modes such as 0100664. If fn fails, the reader can't be used any more.
+// unusual modes such as 0100664. If fn returns errStopTree, the other entries are skipped.
+// If it fails otherwise, the reader can't be used any more.
 func (o *objectReader) tree(id string, fn func(rawEntry) error) error {
 	_, kind, size, err := o.ask("contents", id)
 	if err != nil {
@@ -368,7 +372,12 @@ func (o *objectReader) tree(id string, fn func(rawEntry) error) error {
 		if !ok || err != nil {
 			return fmt.Errorf("tree %s has a malformed entry", id)
 		}
-		if err := fn(rawEntry{mode: domain.GitFileMode(bits), name: name, id: hex.EncodeToString(oid[:])}); err != nil {
+		if err := fn(rawEntry{mode: domain.GitFileMode(bits), name: name, id: hex.EncodeToString(oid[:])}); errors.Is(err, errStopTree) {
+			if _, err := io.Copy(io.Discard, body); err != nil {
+				return err
+			}
+			return o.endOfContents()
+		} else if err != nil {
 			return err
 		}
 	}

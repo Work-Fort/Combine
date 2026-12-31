@@ -14,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/receipts"
+	"github.com/Work-Fort/Combine/internal/app/revisions"
 	"github.com/Work-Fort/Combine/internal/app/transfers"
 	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -51,6 +52,7 @@ func TestContextHandlerPassesServices(t *testing.T) {
 		serviceInContext("workflow", &workflow.Service{}, workflow.WithContext, workflow.FromContext),
 		serviceInContext("receipts", receipts.New(receipts.Config{}), receipts.WithContext, receipts.FromContext),
 		serviceInContext("transfers", transfers.New(transfers.Config{}), transfers.WithContext, transfers.FromContext),
+		serviceInContext("revisions", revisions.New(revisions.Config{}), revisions.WithContext, revisions.FromContext),
 		serviceInContext("pushes", &provisioning.Pushes{}, provisioning.WithPushes, provisioning.PushesFromContext),
 		serviceInContext("HTTP auth", &HTTPAuth{}, WithHTTPAuthContext, httpAuthFromContext),
 	}

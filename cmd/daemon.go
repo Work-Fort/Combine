@@ -34,6 +34,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/principal"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/receipts"
+	"github.com/Work-Fort/Combine/internal/app/revisions"
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/app/transfers"
 	"github.com/Work-Fort/Combine/internal/app/workflow"
@@ -42,6 +43,7 @@ import (
 	infra "github.com/Work-Fort/Combine/internal/infra"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
 	"github.com/Work-Fort/Combine/internal/infra/cron"
+	"github.com/Work-Fort/Combine/internal/infra/git"
 	"github.com/Work-Fort/Combine/internal/infra/hive"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
 	"github.com/Work-Fort/Combine/internal/infra/jobs"
@@ -389,14 +391,18 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		return err
 	}
 	ctx = receipts.WithContext(ctx, builds)
-	revisions, err := newTransfers(cfg, store, be)
+	moves, err := newTransfers(cfg, store, be)
 	if err != nil {
 		return err
 	}
-	if err := revisions.Recover(ctx); err != nil {
+	if err := moves.Recover(ctx); err != nil {
 		logger.Error("cannot remove what was left of transfers that were cut off", "err", err)
 	}
-	ctx = transfers.WithContext(ctx, revisions)
+	ctx = transfers.WithContext(ctx, moves)
+	ctx = revisions.WithContext(ctx, revisions.New(revisions.Config{
+		Repos: store, Git: git.Revisions{Repos: git.NewRepositories(filepath.Join(cfg.DataPath, "repos"))},
+		Authorize: web.RevisionAccess, Limits: domain.DefaultRevisionLimits(),
+	}))
 	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
 		return policyProvider.Snapshot(ctx).Policy, nil
 	}))

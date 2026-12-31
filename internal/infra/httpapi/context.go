@@ -14,6 +14,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/app/provisioning"
 	"github.com/Work-Fort/Combine/internal/app/receipts"
+	"github.com/Work-Fort/Combine/internal/app/revisions"
 	"github.com/Work-Fort/Combine/internal/app/transfers"
 	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -37,7 +38,8 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 	actions := workflow.FromContext(ctx)
 	pushes := provisioning.PushesFromContext(ctx)
 	builds := receipts.FromContext(ctx)
-	revisions := transfers.FromContext(ctx)
+	moves := transfers.FromContext(ctx)
+	reads := revisions.FromContext(ctx)
 	healthChecks := health.FromContext(ctx)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,8 +82,11 @@ func NewContextHandler(ctx context.Context) func(http.Handler) http.Handler {
 			if builds != nil {
 				ctx = receipts.WithContext(ctx, builds)
 			}
-			if revisions != nil {
-				ctx = transfers.WithContext(ctx, revisions)
+			if moves != nil {
+				ctx = transfers.WithContext(ctx, moves)
+			}
+			if reads != nil {
+				ctx = revisions.WithContext(ctx, reads)
 			}
 			if healthChecks != nil {
 				ctx = health.WithContext(ctx, healthChecks)

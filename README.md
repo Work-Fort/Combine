@@ -632,6 +632,23 @@ factory:
 in `internal/app/receipts` when it starts one. Until then there are no records, so verifying
 answers `BUILD_NOT_FOUND` and the lists are empty.
 
+## Reading one exact revision
+
+Programs that read a few files, such as agents, can do it without a clone. They resolve a ref
+once and then read only that commit, by the repository's ID and the commit's. The contract
+is `workfort/combine/v1/revision_read.proto`. All routes need `repo:read`.
+
+| Route, below `/api/v1/repos/{repo}/revisions` | Answer |
+|-------|--------|
+| `GET /resolve?ref=` | the `repo_id`, `commit_sha` and `tree_sha` that a branch, tag or reachable commit is now |
+| `GET /{commit_sha}/tree?repo_id=&path=&limit=&page_token=` | one directory, 200 entries per page by default and 500 at most |
+| `GET /{commit_sha}/file?repo_id=&path=&offset_bytes=&max_bytes=` | bytes of one file, 64 KiB by default and 256 KiB at most |
+
+- Every call checks the permission again, and that a branch or tag still reaches the commit.
+  Otherwise it is `revision_not_found`, the same as for a commit that doesn't exist.
+- `path_bytes`, in base64url without padding, replaces `path` for names that aren't UTF-8.
+- One call reads at most 100,000 directory entries, and 16 MiB from the start of a file.
+
 ## Exact-revision transfers between Forts
 
 One Fort can offer the commits `base..head` of a repository to the Combine of another Fort,

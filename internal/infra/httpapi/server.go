@@ -43,6 +43,7 @@ func newRoutes(ctx context.Context, httpAuth *HTTPAuth, modules []module) *mux.R
 	if httpAuth != nil {
 		registerBuildReceiptRoutes(router, httpAuth)
 		registerRevisionTransferRoutes(router, httpAuth)
+		registerRevisionReadRoutes(router, httpAuth)
 		registerStorageUsageRoute(router, httpAuth)
 		api := router.PathPrefix("/api/v1").Subrouter()
 		api.Use(httpAuth.Middleware)

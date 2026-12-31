@@ -20,6 +20,11 @@ var audienceCapabilities = []string{
 	"repo:read", capRepoWrite, capRepoAdmin, CapRepoForgeAdmin, "pr:read", "pr:write", capPRMerge, "issue:read", "issue:write", capWebhookAdmin,
 }
 
+// RepoCapabilities returns the capabilities whose holder may know that a repository exists.
+func RepoCapabilities() []string {
+	return append(slices.Clone(audienceCapabilities), CapTransferOffer, CapTransferImport, CapTransferPromote)
+}
+
 // contentCapabilities are those of audienceCapabilities that show the files.
 var contentCapabilities = []string{"repo:read", capRepoWrite, capRepoAdmin}
 
