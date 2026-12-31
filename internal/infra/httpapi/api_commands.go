@@ -53,18 +53,18 @@ func commandManifest() *commonv1.SlashCommandManifest {
 		Commands: []*commonv1.SlashCommand{
 			{
 				Name:                "repo",
-				Description:         "Jump to a Combine repository",
-				Usage:               "/repo <repo>",
-				ArgPlaceholder:      "<repo>",
+				Description:         "Open a repository",
+				Usage:               "/repo repo",
+				ArgPlaceholder:      "repo",
 				RequiresArg:         true,
 				Action:              &commonv1.SlashCommandAction{Kind: "navigate", Route: "/repos/{arg}"},
 				CompletionsEndpoint: proto.String(repoCompletionsPath),
 			},
 			{
 				Name:           "pr",
-				Description:    "Jump to a Combine pull request",
-				Usage:          "/pr <repo>#<number>",
-				ArgPlaceholder: "<repo>#<number>",
+				Description:    "Open a pull request",
+				Usage:          "/pr repo#number",
+				ArgPlaceholder: "repo#number",
 				RequiresArg:    true,
 				// Every completion has its own route. This one searches, for
 				// readers that don't know completions.
