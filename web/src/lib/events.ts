@@ -32,3 +32,6 @@ export function eventValue(e: Event): string {
   if (detail && typeof detail === 'object' && 'value' in detail && typeof detail.value === 'string') return detail.value;
   return (e.target as HTMLInputElement | null)?.value ?? '';
 }
+
+/** The state of a void-checkbox or void-switch after its `void-change` event. */
+export const eventChecked = (e: Event): boolean => (e as CustomEvent<{ checked: boolean }>).detail.checked;

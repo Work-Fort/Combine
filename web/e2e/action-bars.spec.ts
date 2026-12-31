@@ -167,6 +167,7 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
           '/combine/repos/combine/issues',
           '/combine/repos/combine/issues/14',
           '/combine/repos/combine/upstream/issues/61',
+          '/combine/repos/combine/webhooks',
           '/combine/settings',
         ]) {
           await page.goto(path);

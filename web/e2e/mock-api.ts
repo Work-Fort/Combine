@@ -301,6 +301,17 @@ export interface MockIssue {
   [field: string]: unknown;
 }
 
+interface MockWebhook {
+  id: number;
+  url: string;
+  events: string[];
+  content_type: string;
+  format: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export function createState() {
   const repos = [
     {
@@ -394,7 +405,11 @@ export function createState() {
     { number: 61, title: 'Clone over HTTPS is slow', body: 'Takes a minute.', state: 'open', author: 'octo-contrib', url: 'https://github.com/Work-Fort/Combine/issues/61', created_at: ago(40), updated_at: ago(7), comments: [comment(5, 'combine-lead', 'Which version?')] },
     { number: 58, title: 'Typo in the README', body: '', state: 'closed', author: 'octo-contrib', url: 'https://github.com/Work-Fort/Combine/issues/58', created_at: ago(70), updated_at: ago(60), comments: [] },
   ];
-  return { issues, upstreamIssues, upstreamPR: upstreamPR() as Record<string, unknown>, changes: [] as { method: string; path: string; body?: unknown }[], refuseChange: undefined as { status: number; error: string } | undefined, repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, settings: undefined as MockSetting[] | undefined };
+  const webhooks: MockWebhook[] = [
+    { id: 3, url: 'https://hooks.example.test/deploy', events: ['push', 'pull_request_merged'], content_type: 'json', format: 'standard', active: true, created_at: '2026-12-01T10:00:00Z', updated_at: ago(5) },
+    { id: 4, url: 'https://chat.example.test/a/long/path/for/a/room/that/does/not/fit/on/a/phone', events: ['issue_opened'], content_type: 'form', format: 'legacy', active: false, created_at: '2026-12-02T10:00:00Z', updated_at: ago(9) },
+  ];
+  return { webhooks, webhookRequests: [] as { method: string; path: string; body?: unknown }[], refuseWebhooks: undefined as { status: number; error: string } | undefined, redeliverAnswer: undefined as unknown, issues, upstreamIssues, upstreamPR: upstreamPR() as Record<string, unknown>, changes: [] as { method: string; path: string; body?: unknown }[], refuseChange: undefined as { status: number; error: string } | undefined, repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, settings: undefined as MockSetting[] | undefined };
 }
 
 export type MockState = ReturnType<typeof createState>;
@@ -599,6 +614,26 @@ export async function installMockAPI(page: Page, state: MockState = createState(
       else if (method === 'PATCH') Object.assign(issue, body);
       // Only the answer for a single upstream issue has its comments.
       return json(route, wire({ ...issue, comments: up && method === 'GET' ? issue.comments : undefined }));
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/webhooks(?:\/(\d+)(\/deliveries(?:\/[^/]+)?\/redeliver)?)?$/))) {
+      const [, , id, redeliver] = m;
+      if (method !== 'GET') state.webhookRequests.push({ method, path: p + url.search, body: body ?? undefined });
+      if (state.refuseWebhooks) return json(route, { error: state.refuseWebhooks.error }, state.refuseWebhooks.status);
+      if (!id) {
+        if (method === 'GET') return json(route, wire(state.webhooks));
+        const created = { content_type: 'json', ...body, id: 5, created_at: ago(0), updated_at: ago(0) } as MockWebhook;
+        state.webhooks.push(created);
+        return json(route, wire(created), 201);
+      }
+      const i = state.webhooks.findIndex((w) => w.id === Number(id));
+      if (i < 0) return json(route, { error: 'webhook not found' }, 404);
+      if (redeliver) return json(route, state.redeliverAnswer ?? (redeliver === '/deliveries/redeliver' ? { sent: 2 } : { success: true, response_status: 200 }));
+      if (method === 'DELETE') {
+        state.webhooks.splice(i, 1);
+        return route.fulfill({ status: 204 });
+      }
+      if (method === 'PATCH') state.webhooks[i] = { ...state.webhooks[i], ...body };
+      return json(route, wire(state.webhooks[i]));
     }
     if (p === '/repos') return json(route, state.repos);
     if (p === '/user') return json(route, { username: 'combine-dev', policy_admin: !!state.settings });

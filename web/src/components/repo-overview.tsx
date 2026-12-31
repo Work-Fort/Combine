@@ -122,6 +122,7 @@ export function RepoOverview(props: { repo: string }) {
                 <OverflowMenu
                   actions={[
                     { value: 'settings', label: 'Repository settings', onSelect: () => setDialog('settings') },
+                    { value: 'webhooks', label: 'Webhooks', onSelect: () => nav.go({ kind: 'webhooks', repo: props.repo }) },
                     { value: 'delete', label: 'Delete repository', destructive: true, onSelect: () => setDialog('delete') },
                   ]}
                 />

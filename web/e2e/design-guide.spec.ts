@@ -16,6 +16,7 @@ test.describe('TestDesignGuideLayoutStatesAndTabCounts', () => {
     { name: 'home', path: '/combine', heading: 'Repositories' },
     { name: 'repository overview', path: REPO, heading: 'combine' },
     { name: 'issues', path: `${REPO}/issues`, heading: 'Issues' },
+    { name: 'webhooks', path: `${REPO}/webhooks`, heading: 'Webhooks' },
     { name: 'issue', path: `${REPO}/issues/14`, heading: undefined },
     { name: 'upstream issue', path: `${REPO}/upstream/issues/61`, heading: undefined },
     { name: 'server settings', path: '/combine/settings', heading: 'Server settings' },

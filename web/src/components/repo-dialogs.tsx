@@ -2,13 +2,11 @@
 // The dialogs that create, import, change and delete a repository.
 import { createSignal, For, Show } from 'solid-js';
 import { api, repoPath } from '../client';
-import { listen } from '../lib/events';
+import { eventChecked, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
 import { clearResourceCache } from '../lib/resource';
 import type { Repo } from '../types';
 import { FormDialog, TextField } from './form-dialog';
-
-const eventChecked = (e: Event) => (e as CustomEvent<{ checked: boolean }>).detail.checked;
 
 function PrivateSwitch(props: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (

@@ -10,6 +10,7 @@ import { PullDetail } from './pull-detail';
 import { RepoOverview } from './repo-overview';
 import { ServerSettings } from './server-settings';
 import { UpstreamPull } from './upstream-pull';
+import { WebhooksPage } from './webhooks';
 import { Link } from './common';
 // Colours every <void-diff>. Bundled here: Scope does not provide it.
 import '@voidable/highlight';
@@ -111,6 +112,9 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
               </Match>
               <Match when={route().kind === 'upstream-issue' && (route() as { repo: string; number: number })}>
                 {(r) => <UpstreamIssueDetail repo={r().repo} number={r().number} />}
+              </Match>
+              <Match when={route().kind === 'webhooks' && (route() as { repo: string })}>
+                {(r) => <WebhooksPage repo={r().repo} />}
               </Match>
               <Match when={route().kind === 'compare' && (route() as { repo: string })}>
                 {(r) => <Compare repo={r().repo} />}

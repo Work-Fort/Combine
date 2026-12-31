@@ -48,6 +48,7 @@ describe('routes', () => {
     });
     for (const [path, route] of [
       ['/combine/repos/org/repo/issues', { kind: 'issues', repo: 'org/repo' }],
+      ['/combine/repos/org/repo/webhooks', { kind: 'webhooks', repo: 'org/repo' }],
       ['/combine/repos/org/repo/issues/12', { kind: 'issue', repo: 'org/repo', number: 12 }],
       ['/combine/repos/org/repo/upstream/issues/3', { kind: 'upstream-issue', repo: 'org/repo', number: 3 }],
     ] as const) {

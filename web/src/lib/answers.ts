@@ -16,6 +16,9 @@ import type {
   Issue,
   IssueComment,
   PullRequest,
+  RedeliverFailedResult,
+  RedeliverResult,
+  Webhook,
 } from '../types';
 
 /** T as it may arrive: any field can be absent, and a number can be a string. */
@@ -156,3 +159,27 @@ export function readForgeJobLog(a: Wire<ForgeJobLog>): ForgeJobLog {
     truncated: a.truncated ?? false,
   };
 }
+
+export const readWebhooks = (a: Wire<Webhook>[]): Webhook[] =>
+  a.map((w) => ({
+    id: int(w.id),
+    url: w.url ?? '',
+    events: w.events ?? [],
+    content_type: w.content_type ?? '',
+    format: w.format ?? '',
+    active: w.active ?? false,
+    created_at: w.created_at ?? '',
+    updated_at: w.updated_at ?? '',
+  }));
+
+export const readRedeliverResult = (a: Wire<RedeliverResult>): RedeliverResult => ({
+  success: a.success ?? false,
+  response_status: int(a.response_status),
+  error: a.error ?? '',
+});
+
+export const readRedeliverFailedResult = (a: Wire<RedeliverFailedResult>): RedeliverFailedResult => ({
+  sent: int(a.sent),
+  failed: int(a.failed),
+  remaining: int(a.remaining),
+});
