@@ -8,8 +8,8 @@ import { createGet } from '../lib/resource';
 import type { Branch, CommitList, ForgePRList, PullRequest, Repo, Tag } from '../types';
 import { OverflowMenu } from './action-bar';
 import { ContainerImages } from './container-images';
-import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, Time } from './common';
-import { SyncBadge, UpstreamLink } from './home';
+import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, Time } from './common';
+import { SyncState, UpstreamLink } from './home';
 import { OpenIssues } from './issues';
 import { NewPullDialog } from './pull-dialogs';
 import { DeleteRepoDialog, RepoSettingsDialog } from './repo-dialogs';
@@ -96,7 +96,7 @@ export function RepoOverview(props: { repo: string }) {
   };
 
   return (
-    <void-page width="wide">
+    <void-page width="full">
       <Breadcrumbs repo={props.repo} />
       <Show when={repo.loading && !repo()}>
         <LoadingRows rows={4} />
@@ -161,7 +161,7 @@ export function RepoOverview(props: { repo: string }) {
                     <dt>Upstream</dt>
                     <dd class="cmb-inline">
                       <UpstreamLink url={r().upstream_url} />
-                      <SyncBadge repo={r()} />
+                      <SyncState repo={r()} />
                       <Show when={r().upstream_last_sync_at}>
                         <span class="cmb-muted cmb-small">
                           synced <Time iso={r().upstream_last_sync_at} />
@@ -206,7 +206,7 @@ export function RepoOverview(props: { repo: string }) {
                                   <Time iso={pr.updated_at} />
                                 </span>
                               </void-row-text>
-                              <PullStatusBadge status={pr.status} />
+                              <PullState status={pr.status} />
                             </void-row>
                           )}
                         </For>
@@ -242,7 +242,7 @@ export function RepoOverview(props: { repo: string }) {
                                     <code>{pr.source_branch}</code> → <code>{pr.target_branch}</code> · {pr.author}
                                   </span>
                                 </void-row-text>
-                                <PullStatusBadge status={pr.merged ? 'merged' : pr.state} draft={pr.draft} />
+                                <PullState status={pr.merged ? 'merged' : pr.state} draft={pr.draft} />
                               </void-row>
                             )}
                           </For>

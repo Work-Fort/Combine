@@ -711,9 +711,9 @@ function Thread(props: {
             <header>
               <strong>{c.author?.username ?? 'unknown'}</strong>
               <Show when={c.state && c.state !== 'commented'}>
-                <void-badge size="sm" color={c.state === 'approved' ? 'success' : 'warning'}>
+                <void-state color={c.state === 'approved' ? 'success' : 'warning'}>
                   {c.state === 'approved' ? 'approved' : 'changes requested'}
-                </void-badge>
+                </void-state>
               </Show>
               <span class="cmb-muted">
                 <Time iso={c.created_at} />

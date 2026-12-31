@@ -10,18 +10,12 @@ import { createGet } from '../lib/resource';
 import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
 import { MergeBar, OverflowMenu } from './action-bar';
 import { ChecksPanel } from './checks';
-import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
+import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, SUBMIT_KEYS, TabCount, Time } from './common';
 import { EditPullDialog } from './pull-dialogs';
 import { DiffViewer, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
 
 const TABS = ['overview', 'commits', 'files', 'checks'] as const;
 type Tab = (typeof TABS)[number];
-
-const REVIEW_LABEL: Record<ReviewState, string> = {
-  approved: 'approved',
-  changes_requested: 'requested changes',
-  commented: 'commented',
-};
 
 function draftsKey(repo: string, n: number) {
   return `combine:drafts:${repo}:${n}`;
@@ -120,9 +114,13 @@ export function PullDetail(props: { repo: string; number: number }) {
             <void-tabs value={tab()} ref={listen('void-change', (e: Event) => nav.setQuery({ tab: eventValue(e), file: null, side: null, line: null }))}>
               <void-tabs-list>
                 <void-tabs-trigger value="overview">Overview</void-tabs-trigger>
-                <void-tabs-trigger value="commits">Commits{commits() ? ` (${commits()!.length})` : ''}</void-tabs-trigger>
+                <void-tabs-trigger value="commits">
+                  Commits
+                  <TabCount value={commits()?.length} />
+                </void-tabs-trigger>
                 <void-tabs-trigger value="files">
-                  Files changed{diff() ? ` (${diff()!.total_files || diff()!.files.length})` : ''}
+                  Files changed
+                  <TabCount value={diff() && (diff()!.total_files || diff()!.files.length)} />
                 </void-tabs-trigger>
                 <void-tabs-trigger value="checks">Checks</void-tabs-trigger>
               </void-tabs-list>
@@ -260,7 +258,7 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
         <h1>{props.pr.title}</h1>
       </void-page-head>
       <div class="cmb-inline cmb-wrap">
-        <PullStatusBadge status={props.pr.status} />
+        <PullState status={props.pr.status} />
         <span>
           <strong>{props.pr.author?.username}</strong> wants to merge <code>{props.pr.source_branch}</code> into{' '}
           <code>{props.pr.target_branch}</code>
@@ -353,10 +351,10 @@ function Overview(props: { repo: string; pr: PullRequest; reviews?: Review[]; re
                     <void-panel variant="bordered">
                       <void-panel-header>
                         <void-panel-title>
-                          <strong>{r.author?.username}</strong> {REVIEW_LABEL[r.state] ?? r.state}{' '}
-                          <void-badge size="sm" color={r.state === 'approved' ? 'success' : r.state === 'changes_requested' ? 'warning' : 'default'}>
+                          <strong>{r.author?.username}</strong>{' '}
+                          <void-state color={r.state === 'approved' ? 'success' : r.state === 'changes_requested' ? 'warning' : 'default'}>
                             {r.state.replace('_', ' ')}
-                          </void-badge>{' '}
+                          </void-state>{' '}
                           <span class="cmb-muted">
                             <Time iso={r.created_at} />
                           </span>

@@ -239,9 +239,7 @@ export function ChecksPanel(props: { repo: string; sha?: string; branch?: string
                             </Show>
                           </td>
                           <td>
-                            <void-badge size="sm" color={STATE_COLOR[item().state] ?? 'default'}>
-                              {item().conclusion || item().state}
-                            </void-badge>
+                            <void-state color={STATE_COLOR[item().state] ?? 'default'}>{item().conclusion || item().state}</void-state>
                           </td>
                           <td>
                             <Time iso={item().completed_at ?? item().started_at} />

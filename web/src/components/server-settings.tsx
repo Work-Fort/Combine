@@ -160,7 +160,7 @@ export function ServerSettings() {
   const saved = (next: Setting) => mutate((list) => list && { ...list, settings: list.settings.map((s) => (s.key === next.key ? next : s)) });
 
   return (
-    <void-page width="wide">
+    <void-page width="full">
       <void-page-head>
         <span data-void-type="label">
           <Link to={{ kind: 'home' }}>Combine</Link>

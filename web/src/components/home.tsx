@@ -8,17 +8,17 @@ import { createGet, createResource } from '../lib/resource';
 import type { CIState, CurrentUser, Repo, RepoPullRequest, ReviewState } from '../types';
 import { OverflowMenu } from './action-bar';
 import { AttentionList, createAttention } from './attention';
-import { EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Time } from './common';
+import { EmptyState, ErrorState, Link, LoadingRows, PullState, Time } from './common';
 import { NewRepoDialog } from './repo-dialogs';
 
-export function SyncBadge(props: { repo: Repo }) {
+export function SyncState(props: { repo: Repo }) {
   const status = () => props.repo.upstream_last_sync_status;
   const color = () => (status() === 'ok' || status() === 'success' ? 'success' : status() === 'error' || status() === 'failed' ? 'error' : 'default');
   return (
     <Show when={props.repo.upstream_url}>
-      <void-badge size="sm" variant="outline" color={color()} title={props.repo.upstream_last_sync_error || undefined}>
+      <void-state color={color()} title={props.repo.upstream_last_sync_error || undefined}>
         {status() ? `sync ${status()}` : 'not synced'}
-      </void-badge>
+      </void-state>
     </Show>
   );
 }
@@ -54,7 +54,7 @@ const SEARCH_DEBOUNCE = 300;
 /** How long the index waits before it asks once more for CI states that were not known yet (ms). */
 export const CI_STATE_DELAY = 4000;
 
-const CI_BADGE: Partial<Record<CIState, { color: 'success' | 'error' | 'caution'; label: string }>> = {
+const CI_STATE: Partial<Record<CIState, { color: 'success' | 'error' | 'caution'; label: string }>> = {
   success: { color: 'success', label: 'passing' },
   failing: { color: 'error', label: 'failing' },
   pending: { color: 'caution', label: 'pending' },
@@ -63,12 +63,8 @@ const CI_BADGE: Partial<Record<CIState, { color: 'success' | 'error' | 'caution'
 /** The CI state of an open pull request's head on the upstream forge, as served by /pulls. */
 function CICell(props: { state?: CIState }) {
   return (
-    <Show when={props.state && CI_BADGE[props.state]} fallback={<span class="cmb-muted">—</span>}>
-      {(b) => (
-        <void-badge size="sm" variant="outline" color={b().color}>
-          {b().label}
-        </void-badge>
-      )}
+    <Show when={props.state && CI_STATE[props.state]} fallback={<span class="cmb-muted">—</span>}>
+      {(s) => <void-state color={s().color}>{s().label}</void-state>}
     </Show>
   );
 }
@@ -76,13 +72,9 @@ function CICell(props: { state?: CIState }) {
 function ReviewCell(props: { state?: ReviewState }) {
   return (
     <Show when={props.state} fallback={<span class="cmb-muted">—</span>}>
-      <void-badge
-        size="sm"
-        variant="outline"
-        color={props.state === 'approved' ? 'success' : props.state === 'changes_requested' ? 'warning' : 'default'}
-      >
+      <void-state color={props.state === 'approved' ? 'success' : props.state === 'changes_requested' ? 'warning' : 'default'}>
         {props.state === 'changes_requested' ? 'changes requested' : props.state}
-      </void-badge>
+      </void-state>
     </Show>
   );
 }
@@ -292,7 +284,7 @@ function PullIndex(props: { repos: Repo[] | undefined }) {
                             <Link to={{ kind: 'repo', repo: pr().repo }}>{pr().repo}</Link>
                           </td>
                           <td>
-                            <PullStatusBadge status={pr().status} />
+                            <PullState status={pr().status} />
                           </td>
                           <td>
                             <CICell state={pr().ci_state} />
@@ -332,7 +324,7 @@ export function Home() {
   });
 
   return (
-    <void-page width="wide">
+    <void-page width="full">
       <void-page-head>
         <span data-void-type="label">Combine</span>
         <h1>Repositories</h1>
@@ -412,7 +404,7 @@ export function Home() {
                           <Show when={r.upstream_url} fallback={<span class="cmb-muted">—</span>}>
                             <div class="cmb-inline">
                               <UpstreamLink url={r.upstream_url} />
-                              <SyncBadge repo={r} />
+                              <SyncState repo={r} />
                             </div>
                           </Show>
                         </td>

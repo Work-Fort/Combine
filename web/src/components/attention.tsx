@@ -7,7 +7,7 @@ import type { JSX } from '@solidjs/web';
 import { attentionLink, combineRepo, fetchAttention, flowBase, flowProblem, watchFlow, type AttentionPage, type FlowItem, type FlowProblem } from '../lib/flow';
 import { useNav } from '../lib/nav';
 import { createResource } from '../lib/resource';
-import { EmptyState, Link, LoadingRows, PullStatusBadge, Time } from './common';
+import { EmptyState, Link, LoadingRows, PullState, Time } from './common';
 
 export interface Attention {
   /** The switch is on and Flow can be used (or is still being asked). */
@@ -169,7 +169,7 @@ export function AttentionList(props: { page: AttentionPage | undefined; paginati
                       </td>
                       <td>
                         <Show when={item.pr.state} fallback={<span class="cmb-muted">—</span>}>
-                          <PullStatusBadge status={item.pr.state.toLowerCase()} />
+                          <PullState status={item.pr.state.toLowerCase()} />
                         </Show>
                       </td>
                       <td>

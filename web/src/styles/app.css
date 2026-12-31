@@ -16,6 +16,13 @@
   font-size: 0.875em;
 }
 
+/* A total after a tab's label: quieter than the label, also on the selected tab. */
+.cmb-count {
+  color: var(--void-color-text-muted);
+  font-size: 0.875em;
+  font-variant-numeric: tabular-nums;
+}
+
 .cmb-pad {
   padding: var(--void-space-3, 0.75rem);
 }
