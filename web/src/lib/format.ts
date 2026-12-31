@@ -34,6 +34,12 @@ export function firstLine(msg: string | undefined | null): string {
   return (msg ?? '').split('\n')[0];
 }
 
+/** A state as its label: `changes_requested` is "Changes requested". */
+export function stateLabel(state: string): string {
+  const words = state.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }

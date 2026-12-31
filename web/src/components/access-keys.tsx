@@ -6,6 +6,7 @@ import type { JSX } from '@solidjs/web';
 import { api, APIError, qs } from '../client';
 import { accessKeyState, CAPABILITIES, sortAccessKeys, type AccessKey, type SSHKey } from '../lib/admin';
 import { eventValue, listen } from '../lib/events';
+import { stateLabel } from '../lib/format';
 import { createGet, createResource, type Resource } from '../lib/resource';
 import type { CurrentUser } from '../types';
 import { copyText, EmptyState, ErrorState, LoadingRows, TabCount, Time } from './common';
@@ -187,7 +188,7 @@ function KeyRow(props: { item: AccessKey; onRevoke: () => void }) {
           </Show>
         </span>
       </void-row-text>
-      <void-state color={STATE_COLOR[state()]}>{state()}</void-state>
+      <void-state color={STATE_COLOR[state()]}>{stateLabel(state())}</void-state>
       <Show when={state() !== 'revoked'}>
         <void-button size="sm" onClick={() => props.onRevoke()}>
           Revoke

@@ -95,7 +95,7 @@ function CheckAccess() {
         <Show when={result()}>
           {(r) => (
             <>
-              <void-state color={r().allowed ? 'success' : 'error'}>{r().allowed ? 'allowed' : 'denied'}</void-state>
+              <void-state color={r().allowed ? 'success' : 'error'}>{r().allowed ? 'Allowed' : 'Denied'}</void-state>
               <Show when={r().super_admin}>
                 <span>super admin</span>
               </Show>
@@ -238,7 +238,7 @@ export function PolicySettings() {
                             {r().created_by} · <Time iso={r().created_at} />
                           </span>
                         </void-row-text>
-                        <Show when={r().revision !== p().revision} fallback={<void-state color="success">active</void-state>}>
+                        <Show when={r().revision !== p().revision} fallback={<void-state color="success">Active</void-state>}>
                           <OverflowMenu size="sm" actions={[{ value: 'rollback', label: 'Roll back', onSelect: () => setTarget(r()) }]} />
                         </Show>
                       </void-row>

@@ -26,7 +26,7 @@ import {
   type TreeNode,
 } from '../lib/diff';
 import { eventValue, listen } from '../lib/events';
-import { plural, truncatedFilesNotice } from '../lib/format';
+import { plural, stateLabel, truncatedFilesNotice } from '../lib/format';
 import { languageFor } from '../lib/highlight';
 import { useNav } from '../lib/nav';
 import { TREE_SIZE } from '../lib/preferences';
@@ -713,7 +713,7 @@ function Thread(props: {
               <strong>{c.author?.username ?? 'unknown'}</strong>
               <Show when={c.state && c.state !== 'commented'}>
                 <void-state color={c.state === 'approved' ? 'success' : 'warning'}>
-                  {c.state === 'approved' ? 'approved' : 'changes requested'}
+                  {stateLabel(c.state!)}
                 </void-state>
               </Show>
               <span class="cmb-muted">

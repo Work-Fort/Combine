@@ -15,6 +15,7 @@ import {
 import { eventChecked, listen } from '../lib/events';
 import { createGet } from '../lib/resource';
 import type { Wire } from '../lib/answers';
+import { stateLabel } from '../lib/format';
 import { OverflowMenu } from './action-bar';
 import { EmptyState, ErrorState, LoadingRows, TabCount, Time } from './common';
 import { FormDialog, TextField } from './form-dialog';
@@ -200,7 +201,7 @@ export function SetupGrants() {
                             </td>
                             <td>{rule().active_grant_count}</td>
                             <td>
-                              <void-state color={RULE_COLOR[rule().state] ?? 'default'}>{rule().state}</void-state>
+                              <void-state color={RULE_COLOR[rule().state] ?? 'default'}>{stateLabel(rule().state)}</void-state>
                               <Show when={rule().suspension_reason}>
                                 <div class="cmb-muted cmb-small">{rule().suspension_reason}</div>
                               </Show>
@@ -285,7 +286,7 @@ export function SetupGrants() {
                                 <Time iso={g().issued_at} />
                               </td>
                               <td>
-                                <void-state color={g().state === 'active' ? 'success' : 'default'}>{g().state}</void-state>
+                                <void-state color={g().state === 'active' ? 'success' : 'default'}>{stateLabel(g().state)}</void-state>
                               </td>
                               <td>
                                 <void-actions class="cmb-row-actions">

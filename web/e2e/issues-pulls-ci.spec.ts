@@ -146,7 +146,7 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
         const list = page.locator('void-section[aria-label="Issues"]');
         // An issue in progress is still open.
         await expect(list.locator('void-row')).toHaveCount(2);
-        await expect(list).toContainText('in progress');
+        await expect(list).toContainText('In progress');
         await expectBars(page);
         await page.getByRole('radio', { name: 'Closed' }).click();
         await expect(list.locator('void-row')).toHaveText([/#9 Sync stops after a restart/]);
@@ -161,7 +161,7 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
         await expect(heading(page, 'Something broke')).toBeVisible();
         await expect(page).toHaveURL(/\/issues\/15$/);
         await expect(page.getByText('No comments yet.', EXACT)).toBeVisible();
-        await expect(status(page)).toHaveText('open');
+        await expect(status(page)).toHaveText('Open');
         await expectBars(page);
 
         dialog = await choose(page, '.cmb-pr-header', 'Edit issue', 'Edit issue');
@@ -178,9 +178,9 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
         await expect(comment).toHaveValue('');
 
         await button(page, 'Close issue').click();
-        await expect(status(page)).toHaveText('closed');
+        await expect(status(page)).toHaveText('Closed');
         await button(page, 'Reopen issue').click();
-        await expect(status(page)).toHaveText('open');
+        await expect(status(page)).toHaveText('Open');
         await expect(button(page, 'Close issue')).toBeVisible();
 
         const path = '/repos/combine/issues/15';
@@ -207,11 +207,11 @@ test.describe('TestIssuesPRCreateAndCIActionsMFEParity', () => {
         await button(page, 'Post comment').click();
         await expect(comments.getByRole('listitem')).toHaveCount(2);
         await button(page, 'Close issue').click();
-        await expect(status(page)).toHaveText('closed');
+        await expect(status(page)).toHaveText('Closed');
         // The comments stay, though the answer to closing has none.
         await expect(comments.getByRole('listitem')).toHaveCount(2);
         await button(page, 'Reopen issue').click();
-        await expect(status(page)).toHaveText('open');
+        await expect(status(page)).toHaveText('Open');
 
         const path = '/repos/combine/upstream/issues/61';
         expect(state.changes).toEqual([
