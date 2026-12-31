@@ -41,7 +41,7 @@ test('an administrator changes the GitHub token files', async ({ page }) => {
 test('settings are refused without policy:admin', async ({ page }) => {
   await installMockAPI(page);
   await page.goto('/combine');
-  await expect(page.getByRole('heading', { name: 'All repositories' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Pull requests' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Server settings' })).toHaveCount(0);
   await page.goto('/combine/settings');
   await expect(page.getByText('Permission denied')).toBeVisible();

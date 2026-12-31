@@ -10,6 +10,8 @@ const FILES = '/combine/repos/combine/pulls/7?tab=files&view=unified&file=intern
 
 const SHOTS: { name: string; path: string; full?: boolean; width?: number; compose?: boolean; tree?: number; flow?: MockFlowOptions }[] = [
   { name: 'home', path: '/combine', full: true },
+  { name: 'repositories', path: '/combine/repositories', full: true },
+  { name: 'repositories-390', path: '/combine/repositories', full: true, width: 390 },
   { name: 'pr-index-1920', path: '/combine', full: true, width: 1920 },
   { name: 'pr-index-800', path: '/combine', full: true, width: 800 },
   { name: 'pr-index-390', path: '/combine', full: true, width: 390 },

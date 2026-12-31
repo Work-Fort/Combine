@@ -2,7 +2,8 @@
 // Combine route parsing and formatting.
 //
 // Routes (all optionally prefixed with /forts/<fort>):
-//   /combine
+//   /combine                 (the pull requests)
+//   /combine/repositories    (also /combine/repos)
 //   /combine/settings?tab=
 //   /combine/repos/<repo>
 //   /combine/repos/<repo>/pulls/<n>
@@ -19,6 +20,7 @@
 
 export type Route =
   | { kind: 'home' }
+  | { kind: 'repos' }
   | { kind: 'settings' }
   | { kind: 'repo'; repo: string }
   | { kind: 'pull'; repo: string; number: number }
@@ -90,6 +92,7 @@ export function parseLocation(raw: string | null | undefined): Location | null {
 
 function matchRoute(path: string): Route {
   if (path === '/combine') return { kind: 'home' };
+  if (path === '/combine/repositories' || path === '/combine/repos') return { kind: 'repos' };
   if (path === '/combine/settings') return { kind: 'settings' };
   const prefix = '/combine/repos/';
   if (!path.startsWith(prefix)) return { kind: 'not-found', path };
@@ -137,6 +140,8 @@ export function routePath(route: Route): string {
   switch (route.kind) {
     case 'home':
       return '/combine';
+    case 'repos':
+      return '/combine/repositories';
     case 'settings':
       return '/combine/settings';
     case 'repo':

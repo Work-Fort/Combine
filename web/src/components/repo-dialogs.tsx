@@ -105,7 +105,7 @@ export function RepoSettingsDialog(props: { repo: Repo; open: boolean; onSaved: 
   );
 }
 
-/** Deletes a repository once the user has typed its name; then goes home. */
+/** Deletes a repository once the user has typed its name; then goes to the list of repositories. */
 export function DeleteRepoDialog(props: { repo: string; open: boolean; onClose: () => void }) {
   const nav = useNav();
   const [typed, setTyped] = createSignal('');
@@ -119,7 +119,7 @@ export function DeleteRepoDialog(props: { repo: string; open: boolean; onClose: 
     // The remembered repository list still has this one.
     clearResourceCache();
     close();
-    nav.go({ kind: 'home' }, {}, { replace: true });
+    nav.go({ kind: 'repos' }, {}, { replace: true });
   };
 
   return (

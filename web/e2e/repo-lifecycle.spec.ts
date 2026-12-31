@@ -45,9 +45,9 @@ test.describe('TestRepoLifecycleMFEParity', () => {
     test.describe(name, () => {
       test.use({ viewport });
 
-      test('creates a repository from Home and opens it', async ({ page }) => {
+      test('creates a repository from Repositories and opens it', async ({ page }) => {
         const state = await installMockAPI(page);
-        await page.goto('/combine');
+        await page.goto('/combine/repositories');
         await expectBar(page, ['New repository', 'More actions']);
 
         await button(page, 'New repository').click();
@@ -72,9 +72,9 @@ test.describe('TestRepoLifecycleMFEParity', () => {
         await expectBar(page, ['More actions']);
       });
 
-      test('imports a repository from Home and opens it', async ({ page }) => {
+      test('imports a repository from Repositories and opens it', async ({ page }) => {
         const state = await installMockAPI(page);
-        await page.goto('/combine');
+        await page.goto('/combine/repositories');
         const dialog = await choose(page, 'Import repository');
         await expect(page.getByRole('dialog', { name: 'Import a repository' })).toBeVisible();
         await dialog.getByLabel('Repository name').fill('imported');
@@ -152,7 +152,7 @@ test.describe('TestRepoLifecycleMFEParity', () => {
         await typed.fill('combine');
         await confirm.click();
         await expect(heading(page, 'Repositories')).toBeVisible();
-        await expect(page).toHaveURL(/\/combine$/);
+        await expect(page).toHaveURL(/\/combine\/repositories$/);
         await expect(page.locator('void-table[aria-label="Repositories"] tbody tr')).toHaveCount(2);
         expect(state.repoRequests).toEqual([{ method: 'DELETE', path: '/repos/combine' }]);
         // The closed dialog left nothing over the page.
@@ -164,7 +164,7 @@ test.describe('TestRepoLifecycleMFEParity', () => {
         const state = createState();
         state.refuseRepoChange = { status: 403, error: 'forbidden' };
         await installMockAPI(page, state);
-        await page.goto('/combine');
+        await page.goto('/combine/repositories');
         await button(page, 'New repository').click();
         const dialog = openDialog(page);
         await dialog.getByLabel('Repository name').fill('mine');
@@ -223,7 +223,7 @@ test.describe('TestRepoLifecycleMFEParity', () => {
 
   test('a name that is taken is reported in the dialog', async ({ page }) => {
     await installMockAPI(page);
-    await page.goto('/combine');
+    await page.goto('/combine/repositories');
     await button(page, 'New repository').click();
     const dialog = openDialog(page);
     await dialog.getByLabel('Repository name').fill('combine');

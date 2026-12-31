@@ -159,6 +159,7 @@ test.describe('TestActionBarsMaxFourControlsAndOverflowMenu', () => {
         await installMockAPI(page, state);
         for (const path of [
           '/combine',
+          '/combine/repositories',
           '/combine/repos/combine',
           '/combine/repos/combine/compare?base=master&head=feat%2Fcombine-ui',
           '/combine/repos/combine/commits/a1b2c3d',

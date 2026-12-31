@@ -13,20 +13,21 @@ async function open(page: Page, path: string, state = createState()) {
 
 const diffFor = (page: Page, path: string) => page.locator(`void-diff[data-path="${path}"]`);
 
-test('home lists repositories and cross-repo pull requests', async ({ page }) => {
+test('cross-repo pull requests and repositories have a page each', async ({ page }) => {
   await open(page, '/combine');
   const repoTable = page.locator('void-table[aria-label="Repositories"]');
-  await expect(page.getByRole('heading', { level: 1, name: 'Repositories' })).toBeVisible();
-  await expect(repoTable.getByRole('link', { name: 'org/tools' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Pull requests' })).toBeVisible();
   await expect(page.getByRole('link', { name: /#7 feat\(ui\)/ })).toBeVisible();
-
-  await page.getByRole('searchbox', { name: 'Filter repositories' }).fill('doc');
-  await expect(repoTable.getByRole('link', { name: 'documentation', exact: true })).toBeVisible();
-  await expect(repoTable.getByRole('link', { name: 'org/tools', exact: true })).toHaveCount(0);
-
   await page.locator('void-segmented-control-item', { hasText: 'Merged' }).click();
   await expect(page).toHaveURL(/status=merged/);
   await expect(page.getByRole('link', { name: /#3 chore: bump golangci-lint/ })).toBeVisible();
+
+  await page.locator('void-sidebar').getByRole('link', { name: 'Repositories' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Repositories' })).toBeVisible();
+  await expect(repoTable.getByRole('link', { name: 'org/tools' })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Filter repositories' }).fill('doc');
+  await expect(repoTable.getByRole('link', { name: 'documentation', exact: true })).toBeVisible();
+  await expect(repoTable.getByRole('link', { name: 'org/tools', exact: true })).toHaveCount(0);
 });
 
 test('PR index: filters live in the URL, server pagination and empty states', async ({ page }) => {
@@ -87,6 +88,8 @@ test('PR index: CI states that are not known yet fill in without a reload, asked
   // Combine has not read any state yet; the one of #7 is known the second time, the others never.
   let asked = 0;
   await page.route('**/api/v1/pulls?**', async (route) => {
+    // The sidebar asks for the number of open ones only.
+    if (new URL(route.request().url()).searchParams.get('limit') === '1') return route.fallback();
     asked++;
     const known = asked > 1;
     const items = [7, 8].map((number) => ({
@@ -123,7 +126,7 @@ test('pages seen before show their data at once while it is fetched again', asyn
   const rows = page.locator('void-table[aria-label="Pull requests"] tbody tr');
   const heading = (name: string) => page.getByRole('heading', { level: 1, name });
   await expect(rows).toHaveCount(25);
-  await page.locator('void-table[aria-label="Repositories"]').getByRole('link', { name: 'combine', exact: true }).click();
+  await rows.first().getByRole('link', { name: 'combine', exact: true }).click();
   await expect(heading('combine')).toBeVisible();
   await expect(page.locator('.cmb-loading')).toHaveCount(0);
 
@@ -169,7 +172,8 @@ for (const width of [390, 800, 1440, 1920]) {
 }
 
 for (const { name, path, table } of [
-  { name: 'home page', path: '/combine', table: 'Repositories' },
+  { name: 'pull requests page', path: '/combine', table: 'Pull requests' },
+  { name: 'repositories page', path: '/combine/repositories', table: 'Repositories' },
   { name: 'PR checks tab', path: `${PR}?tab=checks`, table: 'Checks' },
 ]) {
   test(`${name}: no horizontal overflow at 390px`, async ({ page }) => {
@@ -185,7 +189,7 @@ for (const { name, path, table } of [
 }
 
 test('multi-segment repository names route to the overview', async ({ page }) => {
-  await open(page, '/combine');
+  await open(page, '/combine/repositories');
   await page.locator('void-table[aria-label="Repositories"]').getByRole('link', { name: 'org/tools' }).click();
   await expect(page).toHaveURL(/\/combine\/repos\/org\/tools$/);
   await expect(page.getByRole('heading', { level: 1, name: 'org/tools' })).toBeVisible();

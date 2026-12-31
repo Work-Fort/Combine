@@ -14,7 +14,8 @@ async function expectTabCount(page: Page, label: string, count: number) {
 
 test.describe('TestDesignGuideLayoutStatesAndTabCounts', () => {
   for (const { name, path, heading } of [
-    { name: 'home', path: '/combine', heading: 'Repositories' },
+    { name: 'home', path: '/combine', heading: 'Pull requests' },
+    { name: 'repositories', path: '/combine/repositories', heading: 'Repositories' },
     { name: 'repository overview', path: REPO, heading: 'combine' },
     { name: 'issues', path: `${REPO}/issues`, heading: 'Issues' },
     { name: 'webhooks', path: `${REPO}/webhooks`, heading: 'Webhooks' },
@@ -36,17 +37,21 @@ test.describe('TestDesignGuideLayoutStatesAndTabCounts', () => {
     });
   }
 
-  test('home shows sync, CI and review states as a dot and a word', async ({ page }) => {
+  test('the lists show sync, CI and review states as a dot and a word', async ({ page }) => {
     await installMockAPI(page);
-    await page.goto('/combine');
+    await page.goto('/combine/repositories');
 
     const repos = page.locator('void-table[aria-label="Repositories"]');
     await expect(repos.locator('void-state[color="success"]', { hasText: /^Sync ok$/ }).first()).toBeVisible();
     const failed = repos.locator('void-state[color="error"]', { hasText: /^Sync error$/ });
     await expect(failed.first()).toHaveAttribute('title', 'authentication failed');
+    await expect(repos.locator('void-badge', { hasText: /sync/ })).toHaveCount(0);
+
+    await page.goto('/combine');
 
     const pulls = page.locator('void-table[aria-label="Pull requests"]');
     const column = async (name: string) => {
+      await expect(pulls).toBeVisible();
       const heads = await pulls.locator('thead th').allTextContents();
       expect(heads).toContain(name);
       return pulls.locator(`tbody td:nth-child(${heads.indexOf(name) + 1})`);
@@ -55,7 +60,6 @@ test.describe('TestDesignGuideLayoutStatesAndTabCounts', () => {
     await expect((await column('Review')).locator('void-state[color="warning"]', { hasText: /^Changes requested$/ }).first()).toBeVisible();
     await expect((await column('Status')).locator('void-state', { hasText: /^Open$/ }).first()).toBeVisible();
     await expect(pulls.locator('void-badge')).toHaveCount(0);
-    await expect(repos.locator('void-badge', { hasText: /sync/ })).toHaveCount(0);
   });
 
   test('pull request tabs end with a count, without brackets', async ({ page }) => {
@@ -83,7 +87,8 @@ async function useAurora(page: Page) {
 
 test.describe('TestDesignGuidePolishPassTwo', () => {
   for (const { name, path, ready } of [
-    { name: 'home', path: '/combine', ready: 'void-table[aria-label="Repositories"] tbody tr' },
+    { name: 'home', path: '/combine', ready: 'void-table[aria-label="Pull requests"] tbody tr' },
+    { name: 'repositories', path: '/combine/repositories', ready: 'void-table[aria-label="Repositories"] tbody tr' },
     { name: 'home with Flow', path: '/combine?fort=main&attention=1', ready: 'void-table[aria-label="Pull requests that need my attention"] tbody tr' },
     { name: 'pull request', path: `${REPO}/pulls/7`, ready: 'ol[aria-label="Reviews"] li' },
     { name: 'repository overview', path: REPO, ready: 'void-description-list' },
@@ -210,7 +215,7 @@ test.describe('TestDesignGuidePolishPassTwo', () => {
       await installMockAPI(page);
       const fill = (el: Element) => getComputedStyle(el).backgroundColor;
       const create = page.locator('void-button', { hasText: 'New repository' });
-      await page.goto('/combine');
+      await page.goto('/combine/repositories');
       const plain = await create.evaluate(fill);
       await useAurora(page);
       await expect.poll(() => create.evaluate(fill)).not.toBe(plain);
@@ -262,7 +267,8 @@ test.describe('TestDesignGuidePolishPassThree', () => {
   });
 
   for (const { name, path, expected } of [
-    { name: 'home', path: '/combine', expected: ['Open', 'Passing', 'Failing', 'Pending', 'Changes requested', 'Sync ok', 'Sync error'] },
+    { name: 'home', path: '/combine', expected: ['Open', 'Passing', 'Failing', 'Pending', 'Changes requested'] },
+    { name: 'repositories', path: '/combine/repositories', expected: ['Sync ok', 'Sync error'] },
     { name: 'pull request', path: PULL, expected: ['Open', 'Changes requested'] },
     { name: 'checks', path: `${PULL}?tab=checks`, expected: ['Open'] },
     { name: 'issues', path: `${REPO}/issues`, expected: ['Open'] },
@@ -303,6 +309,7 @@ test.describe('TestDesignGuidePolishPassThree', () => {
     { name: 'home', path: '/combine', range: '1 to 25 of 31' },
     { name: 'the last page of home', path: '/combine?page=2', range: '26 to 31 of 31' },
     { name: 'home with Flow', path: '/combine?fort=main&attention=1', range: '1 to 25 of 31' },
+    { name: 'repositories', path: '/combine/repositories', range: undefined },
     { name: 'pull request', path: PULL, range: undefined },
   ]) {
     test(`${name} has no dash in its text`, async ({ page }) => {
@@ -310,7 +317,7 @@ test.describe('TestDesignGuidePolishPassThree', () => {
       await installMockFlow(page);
       await page.goto(path);
       if (range) await expect(page.locator('.cmb-pagination-range')).toHaveText(range);
-      else await expect(reviews(page).first()).toBeVisible();
+      else await expect(page.locator('ol[aria-label="Reviews"] > li, void-table[aria-label="Repositories"] tbody tr').first()).toBeVisible();
       await expect(page.locator('void-skeleton')).toHaveCount(0);
       expect(await page.locator('body').innerText()).not.toMatch(/[\u2013\u2014]/);
     });
@@ -318,7 +325,7 @@ test.describe('TestDesignGuidePolishPassThree', () => {
 
   test('the private badge is gray', async ({ page }) => {
     await installMockAPI(page);
-    await page.goto('/combine');
+    await page.goto('/combine/repositories');
     const badge = page.locator('void-badge', { hasText: /^private$/ }).first();
     await expect(badge).toBeVisible();
     await useAurora(page);
