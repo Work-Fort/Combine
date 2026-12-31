@@ -29,6 +29,9 @@ const (
 	maxCompareCommits = 250
 	// maxRepoPath bounds file paths in queries.
 	maxRepoPath = 4096
+	// defaultPaths and maxPaths bound the files of one path list.
+	defaultPaths = 500
+	maxPaths     = 5000
 )
 
 // registerBrowseRoutes registers the browsing routes. They must come before
@@ -36,6 +39,7 @@ const (
 func registerBrowseRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/branches", handleListBranches).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/tags", handleListTags).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/paths", handleListPaths).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/commits", handleListCommits).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/commits/{sha:[^/]+}", handleGetCommit).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/compare", handleCompare).Methods("GET")
@@ -237,6 +241,47 @@ func handleListCommits(w http.ResponseWriter, r *http.Request) {
 		commits, resp.HasMore = commits[:limit], true
 	}
 	resp.Commits = protoList(commits, commitToProto)
+	writePlain(w, r, http.StatusOK, resp)
+}
+
+// handleListPaths lists the files of the whole repository whose path contains ?q=.
+func handleListPaths(w http.ResponseWriter, r *http.Request) {
+	_, repo, ok := openBrowseRepo(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	// Not r.URL.Query, which leaves out what it can't read: the list would be of all files.
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid_request", "invalid query")
+		return
+	}
+	limit, ok := queryInt(w, r, "limit", defaultPaths, maxPaths)
+	if !ok {
+		return
+	}
+	ref := q.Get("ref")
+	explicit := ref != ""
+	if !explicit {
+		ref = repo.DefaultBranch()
+	}
+	resp := &combinev1.ListRepoPathsResponse{Ref: ref}
+	sha, err := repo.ResolveCommit(ctx, ref)
+	if err != nil {
+		if !explicit && errors.Is(err, domain.ErrRevisionNotExist) {
+			// An empty repository has no files yet.
+			writePlain(w, r, http.StatusOK, resp)
+			return
+		}
+		writeGitError(w, r, err, "ref")
+		return
+	}
+	resp.CommitSha = sha
+	if resp.Paths, resp.Truncated, err = repo.FindPaths(ctx, sha, q.Get("q"), limit); err != nil {
+		writeGitError(w, r, err, "ref")
+		return
+	}
 	writePlain(w, r, http.StatusOK, resp)
 }
 

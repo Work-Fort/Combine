@@ -39,6 +39,7 @@ func NewReposCmd() *cobra.Command {
 		newReposUnpublishCmd(opts),
 		newReposEventsCmd(opts),
 		newReposForgeCmd(opts),
+		newReposPathsCmd(opts),
 		newReposCommitsCmd(opts),
 		newReposCommitCmd(opts),
 		newReposCompareCmd(opts),
@@ -685,6 +686,52 @@ func newReposEventsCmd(opts *cliOptions) *cobra.Command {
 	eventsCmd.Flags().Int64Var(&after, "after", 0, "Only events with a higher sequence number")
 	eventsCmd.Flags().IntVar(&limit, "limit", 100, "Maximum number of events (1-500)")
 	return eventsCmd
+}
+
+func newReposPathsCmd(opts *cliOptions) *cobra.Command {
+	var (
+		ref, query string
+		limit      int
+	)
+	cmd := &cobra.Command{
+		Use:   "paths <repo>",
+		Short: "Find files by path in the whole repository",
+		Long:  "List the files of a branch, tag or commit, in all folders. With --query, only list the files whose path contains that text, in upper or lower case.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			q := url.Values{}
+			setQuery(q, "ref", ref)
+			setQuery(q, "q", query)
+			if err := setPageQuery(c, q, 0, limit); err != nil {
+				return err
+			}
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+			var resp combinev1.ListRepoPathsResponse
+			raw, err := client.DoJSON(c.Context(), http.MethodGet, withQuery(apiclient.RepoPath(args[0])+"/paths", q), nil, &resp)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOut {
+				return writeJSONBytes(c.OutOrStdout(), raw)
+			}
+			for _, path := range resp.GetPaths() {
+				if _, err := fmt.Fprintln(c.OutOrStdout(), path); err != nil {
+					return err
+				}
+			}
+			if resp.GetTruncated() {
+				_, _ = fmt.Fprintf(c.ErrOrStderr(), "only the first %d files are listed: use --query or a higher --limit\n", len(resp.GetPaths()))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&ref, "ref", "", "Branch, tag or commit SHA (default: the default branch)")
+	cmd.Flags().StringVar(&query, "query", "", "Only files whose path contains this text, in upper or lower case")
+	cmd.Flags().IntVar(&limit, "limit", 500, "Number of files, at most 5000")
+	return cmd
 }
 
 func newReposCommitsCmd(opts *cliOptions) *cobra.Command {
