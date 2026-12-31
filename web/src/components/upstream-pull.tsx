@@ -10,7 +10,7 @@ import { createGet } from '../lib/resource';
 import { pullTab, UPSTREAM_PULL_TABS } from '../lib/routes';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
 import { BottomBar, createPullActions, MergeBar, OverflowMenu, pullMenu } from './action-bar';
-import { ChecksPanel } from './checks';
+import { ChecksPanel, createChecks } from './checks';
 import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullState, Sha, TabCount, Time } from './common';
 import { DiffViewer, wrapAction } from './diff-viewer';
 import { Markdown } from './markdown';
@@ -43,7 +43,13 @@ export function UpstreamPull(props: { repo: string; number: number }) {
   const status = () => (pr()?.merged ? 'merged' : (pr()?.state ?? 'open'));
   const isOpen = () => status() === 'open';
   /** A phone has the buttons for a review and a merge at the end of the screen, below the code. */
-  const buttonsBelow = () => isOpen() && tab() === 'files' && view.phone();
+  const buttonsBelow = () => isOpen() && compact();
+  /** There the head is short too, so that the code starts near the top. */
+  const compact = () => tab() === 'files' && view.phone();
+  const checks = createChecks(
+    () => props.repo,
+    () => (tab() === 'checks' || isOpen() ? pr()?.head_sha : undefined),
+  );
 
   const [busy, setBusy] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
@@ -85,8 +91,13 @@ export function UpstreamPull(props: { repo: string; number: number }) {
     mergeLabel: 'Merge on upstream',
     closeLabel: 'Close pull request on upstream',
     methods: () => MERGE_METHODS,
-    blocked: () => (pr()?.mergeable === false ? 'Merge conflicts must be resolved before merging.' : undefined),
-    mergeDisabled: () => !!pr()?.draft,
+    blocked: () =>
+      pr()?.draft
+        ? 'This pull request is still a draft.'
+        : pr()?.mergeable === false
+          ? 'Merge conflicts must be resolved before merging.'
+          : undefined,
+    failedChecks: () => checks[0]()?.summary.failed ?? 0,
     busy,
     merge: (method) =>
       run(async () => {
@@ -152,24 +163,28 @@ export function UpstreamPull(props: { repo: string; number: number }) {
               <div class="cmb-pr-facts">
                 <div class="cmb-inline cmb-wrap">
                   <PullState status={status()} draft={p().draft && status() === 'open'} />
-                  <span>
-                    <strong>{p().author}</strong> wants to merge <code>{p().head_repo ? `${p().head_repo}:` : ''}{p().source_branch}</code> into{' '}
-                    <code>{p().target_branch}</code>
-                  </span>
-                  <Show when={p().created_at}>
-                    <span class="cmb-muted">
-                      opened <Time iso={p().created_at} />
+                  <Show when={!compact()} fallback={<strong>{p().author}</strong>}>
+                    <span>
+                      <strong>{p().author}</strong> wants to merge <code>{p().head_repo ? `${p().head_repo}:` : ''}{p().source_branch}</code> into{' '}
+                      <code>{p().target_branch}</code>
                     </span>
+                    <Show when={p().created_at}>
+                      <span class="cmb-muted">
+                        opened <Time iso={p().created_at} />
+                      </span>
+                    </Show>
                   </Show>
                 </div>
-                <div class="cmb-inline cmb-wrap cmb-shas">
-                  <Sha sha={p().base_sha} label="base" />
-                  <Sha sha={p().head_sha} label="head" />
-                  <Sha sha={p().merge_sha} label="merge" />
-                  <a href={p().url} target="_blank" rel="noopener">
-                    View on forge ↗
-                  </a>
-                </div>
+                <Show when={!compact()}>
+                  <div class="cmb-inline cmb-wrap cmb-shas">
+                    <Sha sha={p().base_sha} label="base" />
+                    <Sha sha={p().head_sha} label="head" />
+                    <Sha sha={p().merge_sha} label="merge" />
+                    <a href={p().url} target="_blank" rel="noopener">
+                      View on forge ↗
+                    </a>
+                  </div>
+                </Show>
               </div>
               <Show when={isOpen() && !buttonsBelow() && actions.blocked()}>
                 {(why) => (
@@ -247,7 +262,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
               </void-tabs-content>
               <void-tabs-content value="checks">
                 <Show when={tab() === 'checks'}>
-                  <ChecksPanel repo={props.repo} sha={p().head_sha} branch={ownBranch(p())} />
+                  <ChecksPanel repo={props.repo} sha={p().head_sha} branch={ownBranch(p())} source={checks} />
                 </Show>
               </void-tabs-content>
             </void-tabs>

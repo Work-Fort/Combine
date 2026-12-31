@@ -96,7 +96,7 @@ const COPY_ICON = 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1
 
 /** The switch for long lines, as an item of a menu. */
 export function wrapAction(view: DiffView): OverflowAction {
-  return { value: 'wrap', label: 'Wrap lines', choice: 'toggle', checked: view.wrap(), onSelect: () => view.setWrap(!view.wrap()) };
+  return { value: 'wrap', label: 'Wrap lines', group: 'view', choice: 'toggle', checked: view.wrap(), onSelect: () => view.setWrap(!view.wrap()) };
 }
 
 const anchorKey = (path: string, side: Side, line: number) => `${path}\u0000${side}\u0000${line}`;
@@ -654,8 +654,12 @@ function FileDiff(props: FileDiffProps) {
         </span>
       </void-diff-title>
       <void-diff-actions>
-        <span class="cmb-add">+{props.file.additions}</span>
-        <span class="cmb-del">−{props.file.deletions}</span>
+        <Show when={props.file.additions}>
+          <span class="cmb-add">+{props.file.additions}</span>
+        </Show>
+        <Show when={props.file.deletions}>
+          <span class="cmb-del">−{props.file.deletions}</span>
+        </Show>
         <void-button size="sm" variant="ghost" aria-label="Copy path" title={copyResult() ?? 'Copy path'} onClick={copyPath}>
           <Icon path={copyResult() === 'Copied' ? CHECK_ICON : COPY_ICON} />
         </void-button>
@@ -714,10 +718,8 @@ function Hunk(props: {
 }) {
   const lines = createMemo(() => renderHunkLines(props.hunk.lines));
   const rows = createMemo(() => (props.layout === 'split' ? toSplitRows(lines()) : []));
-  const header = () => props.hunk.header || `@@ -${props.hunk.old_start},${props.hunk.old_lines} +${props.hunk.new_start},${props.hunk.new_lines} @@`;
   return (
     <void-diff-hunk>
-      <void-diff-header>{header()}</void-diff-header>
       <Show
         when={props.layout === 'split'}
         fallback={
@@ -808,9 +810,7 @@ function Thread(props: {
             fallback={
               <article class="cmb-comment cmb-draft">
                 <header>
-                  <void-badge size="sm" color="caution">
-                    Pending
-                  </void-badge>
+                  <void-state color="warning">Pending</void-state>
                   <span class="cmb-muted">Draft, submitted with your review</span>
                   <void-spacer />
                   <void-button size="sm" variant="ghost" onClick={() => setEditing(d.id)}>

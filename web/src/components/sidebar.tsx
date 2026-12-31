@@ -57,6 +57,12 @@ export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean;
 
   let menu: HTMLElement | undefined;
   const count = (s: Section) => (s === 'pulls' ? props.pulls : s === 'repos' ? props.repos : undefined);
+  const number = (s: Section) => (
+    <Show when={count(s) !== undefined}>
+      {' '}
+      <span class="cmb-count">{count(s)}</span>
+    </Show>
+  );
   const current = () => sectionOf(nav.loc(), props.admin);
 
   return (
@@ -88,13 +94,12 @@ export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean;
           {(n) => (
             <Link to={n.to} query={n.query} aria-current={current() === n.section ? 'page' : undefined}>
               <Icon path={n.icon} />
-              <span class="cmb-nav-label">{n.label}</span>
-              <Show when={count(n.section) !== undefined}>
-                {' '}
-                <span class="cmb-count" data-count={String(count(n.section))}>
-                  {count(n.section)}
-                </span>
-              </Show>
+              {/* In a rail the count is part of the label that shows on hover and focus. */}
+              <span class="cmb-nav-label">
+                {n.label}
+                <Show when={props.rail}>{number(n.section)}</Show>
+              </span>
+              <Show when={!props.rail}>{number(n.section)}</Show>
             </Link>
           )}
         </For>

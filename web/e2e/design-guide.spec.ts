@@ -278,7 +278,7 @@ test.describe('TestDesignGuidePolishPassThree', () => {
       await installMockAPI(page);
       await page.goto(path);
       await expect.poll(() => stateLabels(page)).toEqual(expect.arrayContaining(expected));
-      for (const label of await stateLabels(page)) expect(label).toMatch(/^[A-Z][^_]*$/);
+      for (const label of await stateLabels(page)) expect(label).toMatch(/^([A-Z][^_]*|\d+ checks? failed)$/);
     });
   }
 

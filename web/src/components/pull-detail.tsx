@@ -11,7 +11,7 @@ import { createGet } from '../lib/resource';
 import { PULL_TABS, pullTab } from '../lib/routes';
 import type { Commit, DiffFile, PullRequest, Repo, Review, StructuredDiff } from '../types';
 import { BottomBar, createPullActions, MergeBar, OverflowMenu, pullMenu, type OverflowAction, type PullActions } from './action-bar';
-import { ChecksPanel } from './checks';
+import { ChecksPanel, createChecks } from './checks';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, TabCount, Time } from './common';
 import { Markdown } from './markdown';
 import { EditPullDialog } from './pull-dialogs';
@@ -59,7 +59,14 @@ export function PullDetail(props: { repo: string; number: number }) {
   const view = createDiffView(nav);
   const isOpen = () => pr()?.status === 'open';
   /** A phone has the buttons for a review and a merge at the end of the screen, below the code. */
-  const buttonsBelow = () => isOpen() && tab() === 'files' && view.phone();
+  const buttonsBelow = () => isOpen() && compact();
+  /** There the head is short too, so that the code starts near the top. */
+  const compact = () => tab() === 'files' && view.phone();
+  // Beside the merge button only where the repository has an upstream, whose CI it is.
+  const checks = createChecks(
+    () => props.repo,
+    () => (tab() === 'checks' || (isOpen() && repo()?.upstream_url) ? pr()?.head_sha : undefined),
+  );
 
   const [drafts, setDrafts] = createSignal<Draft[]>([]);
   createEffect(
@@ -151,6 +158,7 @@ export function PullDetail(props: { repo: string; number: number }) {
     closeLabel: 'Close pull request',
     methods,
     blocked: () => (pr()?.mergeable === false ? 'Merge conflicts must be resolved before merging.' : undefined),
+    failedChecks: () => checks[0]()?.summary.failed ?? 0,
     busy,
     merge: (method) =>
       run(() =>
@@ -187,6 +195,7 @@ export function PullDetail(props: { repo: string; number: number }) {
               pr={p()}
               actions={buttonsBelow() ? undefined : actions}
               wide={view.wide()}
+              compact={compact()}
               menu={viewMenu()}
               busy={busy()}
               onReopen={() => void setStatus('open')}
@@ -284,7 +293,7 @@ export function PullDetail(props: { repo: string; number: number }) {
               </void-tabs-content>
               <void-tabs-content value="checks">
                 <Show when={tab() === 'checks'}>
-                  <ChecksPanel repo={props.repo} sha={p().head_sha} branch={p().source_branch} />
+                  <ChecksPanel repo={props.repo} sha={p().head_sha} branch={p().source_branch} source={checks} />
                 </Show>
               </void-tabs-content>
             </void-tabs>
@@ -318,6 +327,8 @@ function PullHeader(props: {
   /** What an open pull request offers here; not set where the buttons are below the code. */
   actions?: PullActions;
   wide: boolean;
+  /** Only the title, the state and the author. */
+  compact: boolean;
   menu: OverflowAction[];
   busy: boolean;
   onReopen: () => void;
@@ -342,25 +353,29 @@ function PullHeader(props: {
       <div class="cmb-pr-facts">
         <div class="cmb-inline cmb-wrap">
           <PullState status={props.pr.status} />
-          <span>
-            <strong>{props.pr.author?.username}</strong> wants to merge <code>{props.pr.source_branch}</code> into{' '}
-            <code>{props.pr.target_branch}</code>
-          </span>
-          <span class="cmb-muted">
-            opened <Time iso={props.pr.created_at} />
-          </span>
-          <Show when={props.pr.status === 'merged'}>
-            <span class="cmb-muted">
-              · merged by {props.pr.merged_by?.username ?? 'unknown'} <Time iso={props.pr.merged_at} />
-              {props.pr.merge_method ? ` (${props.pr.merge_method})` : ''}
+          <Show when={!props.compact} fallback={<strong>{props.pr.author?.username}</strong>}>
+            <span>
+              <strong>{props.pr.author?.username}</strong> wants to merge <code>{props.pr.source_branch}</code> into{' '}
+              <code>{props.pr.target_branch}</code>
             </span>
+            <span class="cmb-muted">
+              opened <Time iso={props.pr.created_at} />
+            </span>
+            <Show when={props.pr.status === 'merged'}>
+              <span class="cmb-muted">
+                · merged by {props.pr.merged_by?.username ?? 'unknown'} <Time iso={props.pr.merged_at} />
+                {props.pr.merge_method ? ` (${props.pr.merge_method})` : ''}
+              </span>
+            </Show>
           </Show>
         </div>
-        <div class="cmb-inline cmb-wrap cmb-shas">
-          <Sha sha={props.pr.base_sha} label="base" />
-          <Sha sha={props.pr.head_sha} label="head" />
-          <Sha sha={props.pr.merge_base_sha} label="merge base" />
-        </div>
+        <Show when={!props.compact}>
+          <div class="cmb-inline cmb-wrap cmb-shas">
+            <Sha sha={props.pr.base_sha} label="base" />
+            <Sha sha={props.pr.head_sha} label="head" />
+            <Sha sha={props.pr.merge_base_sha} label="merge base" />
+          </div>
+        </Show>
       </div>
       <Show when={props.pr.status === 'open' && props.actions?.blocked()}>
         {(why) => (

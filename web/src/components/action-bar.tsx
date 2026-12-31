@@ -4,12 +4,15 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { listen } from '../lib/events';
+import { plural } from '../lib/format';
 
 export interface OverflowAction {
   value: string;
   label: string;
   /** Drawn in the error colour and listed after every other action. */
   destructive?: boolean;
+  /** A line separates it from actions next to it that have another group, or none. */
+  group?: string;
   disabled?: boolean;
   /** Set on a choice: `one` of several, or `toggle` for on or off. */
   choice?: 'one' | 'toggle';
@@ -77,8 +80,13 @@ export function OverflowMenu(props: { actions: OverflowAction[]; size?: 'sm' | '
       </void-dropdown-menu-trigger>
       <void-dropdown-menu-content>
         <For each={ordered()} keyed={(a: OverflowAction) => a.value}>
-          {(a) => (
-            <MenuItem action={a()} />
+          {(a, i) => (
+            <>
+              <Show when={i() > 0 && ordered()[i() - 1]?.group !== a().group}>
+                <void-dropdown-menu-separator />
+              </Show>
+              <MenuItem action={a()} />
+            </>
           )}
         </For>
       </void-dropdown-menu-content>
@@ -124,7 +132,8 @@ export interface PullActions {
   setMethod: (method: string) => void;
   /** Why the pull request can't be merged now, when that is known. */
   blocked: () => string | undefined;
-  mergeDisabled: () => boolean;
+  /** How many checks failed, when that is known. Merging stays possible: people decide themselves. */
+  failedChecks: () => number;
   busy: () => boolean;
   confirming: () => 'merge' | 'close' | null;
   confirm: (what: 'merge' | 'close') => void;
@@ -138,8 +147,7 @@ export interface PullActions {
 }
 
 export function createPullActions(
-  spec: Pick<PullActions, 'methodLabel' | 'mergeLabel' | 'closeLabel' | 'methods' | 'blocked' | 'busy' | 'edit'> & {
-    mergeDisabled?: () => boolean;
+  spec: Pick<PullActions, 'methodLabel' | 'mergeLabel' | 'closeLabel' | 'methods' | 'blocked' | 'failedChecks' | 'busy' | 'edit'> & {
     merge: (method: string) => Promise<void>;
     close: () => Promise<void>;
   },
@@ -163,7 +171,6 @@ export function createPullActions(
     ...spec,
     method,
     setMethod,
-    mergeDisabled: () => !!spec.blocked() || !!spec.mergeDisabled?.(),
     confirming,
     confirm: (what) => setConfirming(what),
     reset: () => finish(confirming()),
@@ -182,6 +189,7 @@ export function pullMenu(actions: PullActions, withMethods: boolean): OverflowAc
       ? actions.methods().map((m) => ({
           value: `method-${m.value}`,
           label: m.label,
+          group: 'method',
           choice: 'one' as const,
           checked: m.value === actions.method(),
           disabled: busy,
@@ -201,7 +209,7 @@ function MergeButtons(props: { actions: PullActions }) {
       fallback={
         <void-button
           variant="filled"
-          disabled={props.actions.busy() || props.actions.mergeDisabled()}
+          disabled={props.actions.busy() || !!props.actions.blocked()}
           title={props.actions.blocked()}
           ref={(el: HTMLElement) => props.actions.mergeRef(el)}
           onClick={() => props.actions.confirm('merge')}
@@ -225,10 +233,19 @@ function MergeButtons(props: { actions: PullActions }) {
   );
 }
 
+function FailedChecks(props: { actions: PullActions }) {
+  return (
+    <Show when={props.actions.failedChecks()}>
+      {(n) => <void-state color="error">{plural(n(), 'check')} failed</void-state>}
+    </Show>
+  );
+}
+
 /** The actions in the head of an open pull request, each with a confirmation step. */
 export function MergeBar(props: { actions: PullActions; wide: boolean; menu?: OverflowAction[] }) {
   return (
     <void-toolbar class="cmb-merge">
+      <FailedChecks actions={props.actions} />
       <Show when={props.wide && props.actions.confirming() !== 'close'}>
         <void-select>
           <select
@@ -260,6 +277,7 @@ export function BottomBar(props: {
       <Show when={props.actions.blocked()}>
         <p class="cmb-muted cmb-small">{props.actions.blocked()}</p>
       </Show>
+      <FailedChecks actions={props.actions} />
       <div class="cmb-bottom-buttons">
         <Show when={!props.actions.confirming()}>{props.children}</Show>
         <MergeButtons actions={props.actions} />

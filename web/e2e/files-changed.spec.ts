@@ -326,6 +326,105 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
     await expect(count).toHaveText('30');
   });
 
+  test('file headers have no zeros, and hunks no raw header', async ({ page }) => {
+    await open(page, WIDE);
+    const counts = (path: string) => page.locator(`void-diff[data-path="${path}"] void-diff-actions`).locator('.cmb-add, .cmb-del');
+    await expect(counts(HEALTH)).toHaveText(['+8', '−4']);
+    await expect(counts('docs/headless-ui.md')).toHaveText(['−3']);
+    await expect(counts('internal/app/backend/forge_ci.go')).toHaveCount(0);
+    for (const layout of ['Split', 'Unified']) {
+      await layoutItem(page, layout).click();
+      await expectLayout(page, layout === 'Split' ? 'split' : 'unified');
+      await expect(page.locator('.cmb-files-pane')).not.toContainText('@@');
+    }
+    await expect(health(page).getByRole('button', { name: 'Show 9 lines above' })).toBeVisible();
+  });
+
+  test('the icon sidebar has the counts in its labels', async ({ page }) => {
+    await open(page, WIDE);
+    const link = page.locator('void-sidebar').getByRole('link', { name: 'Pull requests 31', exact: true });
+    const label = link.locator('.cmb-nav-label');
+    // Nothing is drawn on the icon.
+    await expect(link.locator(':scope > *:not(svg, .cmb-nav-label)')).toHaveCount(0);
+    await expect(label).toHaveCSS('opacity', '0');
+    await link.hover();
+    await expect(label).toHaveCSS('opacity', '1');
+    await expect(label.locator('.cmb-count')).toHaveText('31');
+  });
+
+  test('a draft comment is a normal box with a state', async ({ page }) => {
+    await open(page, WIDE);
+    await addDraft(page, 17, 'Close the block on its own line.');
+    const draft = health(page).locator('.cmb-draft');
+    await expect(draft.locator('void-state[color="warning"]')).toHaveText('Pending');
+    await expect(draft).toHaveCSS('border-top-style', 'solid');
+  });
+
+  for (const [path, author, branch] of [
+    [PULL, 'combine-dev', 'feat/combine-ui'],
+    ['/combine/repos/combine/upstream/pulls/42', 'octo-contrib', 'fix/ui-hash'],
+  ]) {
+    test(`on a phone the files have a short head: ${path}`, async ({ page }) => {
+      await open(page, PHONE, `${path}?tab=files`);
+      const facts = page.locator('.cmb-pr-facts');
+      await expect(facts).toHaveText(new RegExp(`^\\s*Open\\s*${author}\\s*$`));
+      expect((await facts.boundingBox())!.height).toBeLessThanOrEqual(32);
+      await page.getByRole('tab', { name: 'Overview' }).click();
+      await expect(facts).toContainText(branch);
+      await expect(facts).toContainText('opened');
+      await expect(facts).toContainText('base');
+      // Only a phone needs the room.
+      await page.getByRole('tab', { name: 'Files changed' }).click();
+      await expect(facts).not.toContainText(branch);
+      await page.setViewportSize(PORTRAIT);
+      await expect(facts).toContainText(branch);
+    });
+  }
+
+  test('lines in the menu separate the view, the ways to merge and the rest', async ({ page }) => {
+    const menu = () =>
+      page.locator('void-dropdown-menu-content:visible').evaluate((el) => [...el.children].map((c) => (c.localName === 'void-dropdown-menu-separator' ? '-' : c.textContent!.trim())));
+    const merge = ['Create a merge commit', 'Squash and merge'];
+    await open(page, PHONE);
+    for (const size of [PHONE, PORTRAIT]) {
+      await page.setViewportSize(size);
+      await button(page, 'More actions').click();
+      await expect.poll(menu).toEqual(['Wrap lines', '-', ...merge, '-', 'Edit details', 'Close pull request']);
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewportSize(WIDE);
+    await button(page, 'More actions').click();
+    await expect.poll(menu).toEqual(['Edit details', 'Close pull request']);
+  });
+
+  for (const [name, size] of [['wide', WIDE], ['portrait', PORTRAIT], ['phone', PHONE]] as const) {
+    test(`${name}: failed checks are named at the merge button, which stays on`, async ({ page }) => {
+      await open(page, size);
+      await expect(page.locator('void-state[color="error"]', { hasText: /^\s*1 check failed\s*$/ })).toBeVisible();
+      await expect(button(page, 'Merge pull request')).toBeEnabled();
+      expect(await noSidewaysScroll(page)).toBe(true);
+
+      let failed = 2;
+      await page.route('**/ci/checks?*', (route) =>
+        route.fulfill({ json: { repo: 'combine', upstream: 'x', sha: 'x', summary: { total: 3, passed: 3 - failed, failed, pending: 0, other: 0 }, checks: [] } }),
+      );
+      await page.reload();
+      await expect(page.getByText('2 checks failed')).toBeVisible();
+      failed = 0;
+      await page.reload();
+      await expect(health(page)).toBeVisible();
+      await expect(page.getByText(/checks? failed/)).toHaveCount(0);
+    });
+
+    test(`${name}: a draft on the upstream can't be merged, and says why`, async ({ page }) => {
+      const state = createState();
+      state.upstreamPR.draft = true;
+      await open(page, size, '/combine/repos/combine/upstream/pulls/42?tab=files', state);
+      await expect(button(page, 'Merge on upstream')).toBeDisabled();
+      await expect(page.getByText('This pull request is still a draft.')).toBeVisible();
+    });
+  }
+
   test('lists: the filters are 24px below the title, and empty values have no label on a phone', async ({ page }) => {
     await installMockAPI(page);
     for (const size of [WIDE, PHONE]) {
