@@ -213,6 +213,54 @@ export interface ForgePRList {
   pull_requests: ForgePR[];
 }
 
+export type IssueStatus = 'open' | 'in_progress' | 'closed';
+
+export interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  status: IssueStatus;
+  author: IdentityRef;
+  labels: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IssueComment {
+  id: number;
+  author: IdentityRef;
+  body: string;
+  created_at: string;
+}
+
+/** An issue on the upstream forge. */
+export interface ForgeIssue {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  author: string;
+  labels: string[];
+  url: string;
+  created_at: string;
+  updated_at: string;
+  /** Only the answer for a single issue has them. */
+  comments: ForgeIssueComment[];
+}
+
+export interface ForgeIssueComment {
+  id: number;
+  author: string;
+  body: string;
+  created_at: string;
+}
+
+export interface ForgeIssueList {
+  issues: ForgeIssue[];
+  /** Empty on the last page. */
+  next_cursor: string;
+}
+
 export interface ForgeCheck {
   name: string;
   state: string;

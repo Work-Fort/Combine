@@ -289,6 +289,18 @@ export interface MockSetting {
   value_type: string;
 }
 
+/** An issue of Combine (status) or of the upstream (state), with its comments. */
+export interface MockIssue {
+  number: number;
+  title: string;
+  body: string;
+  status?: string;
+  state?: string;
+  author: unknown;
+  comments: unknown[];
+  [field: string]: unknown;
+}
+
 export function createState() {
   const repos = [
     {
@@ -371,7 +383,18 @@ export function createState() {
       created_at: ago(2),
     },
   ];
-  return { repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, settings: undefined as MockSetting[] | undefined };
+  const user = { id: 'u1', username: 'combine-dev' };
+  const comment = (id: number, author: unknown, body: string) => ({ id, author, body, created_at: ago(3) });
+  const issues: MockIssue[] = [
+    { number: 14, title: 'Log pane jumps to the top', body: 'Scroll down, then wait.', status: 'in_progress', author: user, labels: ['ui'], created_at: ago(9), updated_at: ago(2), comments: [comment(1, user, 'Seen on Firefox too.')] },
+    { number: 12, title: 'Show the size of each repository', body: '', status: 'open', author: user, created_at: ago(20), updated_at: ago(8), comments: [] },
+    { number: 9, title: 'Sync stops after a restart', body: '', status: 'closed', author: user, created_at: ago(90), updated_at: ago(50), comments: [] },
+  ];
+  const upstreamIssues: MockIssue[] = [
+    { number: 61, title: 'Clone over HTTPS is slow', body: 'Takes a minute.', state: 'open', author: 'octo-contrib', url: 'https://github.com/Work-Fort/Combine/issues/61', created_at: ago(40), updated_at: ago(7), comments: [comment(5, 'combine-lead', 'Which version?')] },
+    { number: 58, title: 'Typo in the README', body: '', state: 'closed', author: 'octo-contrib', url: 'https://github.com/Work-Fort/Combine/issues/58', created_at: ago(70), updated_at: ago(60), comments: [] },
+  ];
+  return { issues, upstreamIssues, upstreamPR: upstreamPR() as Record<string, unknown>, changes: [] as { method: string; path: string; body?: unknown }[], refuseChange: undefined as { status: number; error: string } | undefined, repos, pr, reviews, submitted: [] as unknown[], merged: [] as unknown[], reruns: 0, fullLoads: [] as string[], forbidClose: '', repoRequests: [] as { method: string; path: string; body?: unknown }[], refuseRepoChange: undefined as { status: number; error: string } | undefined, syncStatus: 200, settings: undefined as MockSetting[] | undefined };
 }
 
 export type MockState = ReturnType<typeof createState>;
@@ -546,6 +569,37 @@ export async function installMockAPI(page: Page, state: MockState = createState(
       state.repos[i] = { ...state.repos[i], ...known };
       return json(route, state.repos[i]);
     }
+    // Changes to issues and pull requests, and CI requests.
+    if (method !== 'GET' && /\/(issues(\/.+)?|pulls(\/\d+)?|upstream\/prs\/\d+|ci\/runs\/\d+\/cancel|ci\/workflows\/[^/]+\/dispatch)$/.test(p)) {
+      state.changes.push({ method, path: p, body: body ?? undefined });
+      if (state.refuseChange) return json(route, { error: state.refuseChange.error }, state.refuseChange.status);
+    }
+    if ((m = p.match(/^\/repos\/(.+?)(\/upstream)?\/issues(?:\/(\d+)(?:\/(comments|close|reopen))?)?$/))) {
+      const [, , up, number, action] = m;
+      const list = up ? state.upstreamIssues : state.issues;
+      const key = up ? 'state' : 'status';
+      if (!number) {
+        if (method === 'POST') {
+          const issue: MockIssue = { number: 15, title: '', body: '', status: 'open', author: { id: 'u1', username: 'combine-dev' }, created_at: ago(0), updated_at: ago(0), comments: [], ...body };
+          list.unshift(issue);
+          return json(route, wire({ ...issue, comments: undefined }), 201);
+        }
+        const found = list.filter((i) => !q.get(key) || i[key] === q.get(key)).map((i) => ({ ...i, comments: undefined }));
+        return json(route, wire(up ? { repo: 'combine', upstream: 'Work-Fort/Combine', issues: found } : found));
+      }
+      const issue = list.find((i) => i.number === Number(number));
+      if (!issue) return json(route, { error: 'issue not found' }, 404);
+      if (action === 'comments') {
+        if (method === 'GET') return json(route, wire(issue.comments));
+        const added = { id: 90 + issue.comments.length, author: up ? 'combine-bot' : { id: 'u1', username: 'combine-dev' }, body: body?.body, created_at: ago(0) };
+        issue.comments.push(added);
+        return json(route, wire(added), 201);
+      }
+      if (action) issue.state = action === 'close' ? 'closed' : 'open';
+      else if (method === 'PATCH') Object.assign(issue, body);
+      // Only the answer for a single upstream issue has its comments.
+      return json(route, wire({ ...issue, comments: up && method === 'GET' ? issue.comments : undefined }));
+    }
     if (p === '/repos') return json(route, state.repos);
     if (p === '/user') return json(route, { username: 'combine-dev', policy_admin: !!state.settings });
     if (p === '/settings') return state.settings ? json(route, { settings: state.settings }) : json(route, { error: 'forbidden', code: 'forbidden' }, 403);
@@ -605,9 +659,13 @@ export async function installMockAPI(page: Page, state: MockState = createState(
       return json(route, wire(state.pr));
     }
     if ((m = p.match(/^\/repos\/(.+)\/pulls\/(\d+)$/))) {
-      if (Number(m[2]) !== 7) return json(route, { error: 'pull request not found' }, 404);
-      if (method === 'PATCH') Object.assign(state.pr, { status: body?.status });
+      if (Number(m[2]) !== state.pr.number) return json(route, { error: 'pull request not found' }, 404);
+      if (method === 'PATCH') Object.assign(state.pr, body);
       return json(route, wire(state.pr));
+    }
+    if (method === 'POST' && /^\/repos\/.+\/pulls$/.test(p)) {
+      Object.assign(state.pr, { ...body, number: 8, status: 'open' });
+      return json(route, wire(state.pr), 201);
     }
     if ((m = p.match(/^\/repos\/(.+)\/pulls$/))) return json(route, wire(state.pr.status === 'open' ? [state.pr] : []));
     if ((m = p.match(/^\/repos\/(.+)\/branches$/))) {
@@ -659,12 +717,18 @@ export async function installMockAPI(page: Page, state: MockState = createState(
     if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)\/(review|merge|close)$/))) {
       if (m[3] === 'close' && state.forbidClose) return json(route, { error: state.forbidClose }, 403);
       if (m[3] === 'merge') return json(route, wire({ sha: HEAD, merged: true, message: 'Pull Request successfully merged' }));
-      if (m[3] === 'close') return json(route, wire({ ...upstreamPR(), state: 'closed' }));
+      if (m[3] === 'close') return json(route, wire({ ...state.upstreamPR, state: 'closed' }));
       return json(route, wire({ id: 5, state: body?.event, body: body?.body }));
     }
-    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)$/))) return json(route, wire(upstreamPR()));
+    if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs\/(\d+)$/))) {
+      if (method === 'PATCH') {
+        const { base, ...rest } = body ?? {};
+        Object.assign(state.upstreamPR, rest, base ? { target_branch: base } : {});
+      }
+      return json(route, wire(state.upstreamPR));
+    }
     if ((m = p.match(/^\/repos\/(.+)\/upstream\/prs$/))) {
-      return json(route, wire({ repo: m[1], upstream: 'Work-Fort/Combine', state: 'open', pull_requests: [upstreamPR()] }));
+      return json(route, wire({ repo: m[1], upstream: 'Work-Fort/Combine', state: 'open', pull_requests: [state.upstreamPR] }));
     }
     if ((m = p.match(/^\/repos\/(.+)\/ci\/checks$/))) {
       if (m[1] !== 'combine') return json(route, { error: 'repository has no upstream' }, 400);
@@ -690,6 +754,10 @@ export async function installMockAPI(page: Page, state: MockState = createState(
         excerpt: ['--- FAIL: TestHealth (0.41s)', '    combine_test.go:127: GET /ui/health: status 267, want 503'],
         truncated: false,
       }));
+    }
+    if ((m = p.match(/^\/repos\/(.+)\/ci\/runs\/(\d+)\/cancel$/))) return json(route, { repo: m[1], run_id: Number(m[2]), force: false }, 202);
+    if ((m = p.match(/^\/repos\/(.+)\/ci\/workflows\/([^/]+)\/dispatch$/))) {
+      return json(route, { repo: m[1], workflow: m[2], ref: body?.ref ?? 'master', run_id: 901 }, 202);
     }
     if ((m = p.match(/^\/repos\/(.+)\/ci\/runs\/(\d+)\/rerun-failed$/))) {
       state.reruns++;

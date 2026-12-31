@@ -3,7 +3,20 @@
 // repo_api.proto): 64-bit integers are strings, and empty strings, zeros,
 // false and empty lists are left out. They give the shapes of ../types, and
 // read plain JSON with numbers too.
-import type { ForgeCheck, ForgeChecks, ForgeJobLog, ForgePR, ForgePRList, IdentityRef, PullRequest } from '../types';
+import type {
+  ForgeCheck,
+  ForgeChecks,
+  ForgeIssue,
+  ForgeIssueComment,
+  ForgeIssueList,
+  ForgeJobLog,
+  ForgePR,
+  ForgePRList,
+  IdentityRef,
+  Issue,
+  IssueComment,
+  PullRequest,
+} from '../types';
 
 /** T as it may arrive: any field can be absent, and a number can be a string. */
 export type Wire<T> = T extends number
@@ -62,6 +75,50 @@ export function readForgePRList(a: Wire<ForgePRList>): ForgePRList {
     state: a.state ?? '',
     pull_requests: (a.pull_requests ?? []).map(readForgePR),
   };
+}
+
+export function readIssue(a: Wire<Issue>): Issue {
+  return {
+    number: int(a.number),
+    title: a.title ?? '',
+    body: a.body ?? '',
+    status: a.status ?? 'open',
+    author: user(a.author),
+    labels: a.labels ?? [],
+    created_at: a.created_at ?? '',
+    updated_at: a.updated_at ?? '',
+  };
+}
+
+export const readIssues = (a: Wire<Issue>[]): Issue[] => a.map(readIssue);
+
+export function readIssueComment(a: Wire<IssueComment>): IssueComment {
+  return { id: int(a.id), author: user(a.author), body: a.body ?? '', created_at: a.created_at ?? '' };
+}
+
+export const readIssueComments = (a: Wire<IssueComment>[]): IssueComment[] => a.map(readIssueComment);
+
+export function readForgeIssueComment(a: Wire<ForgeIssueComment>): ForgeIssueComment {
+  return { id: int(a.id), author: a.author ?? '', body: a.body ?? '', created_at: a.created_at ?? '' };
+}
+
+export function readForgeIssue(a: Wire<ForgeIssue>): ForgeIssue {
+  return {
+    number: int(a.number),
+    title: a.title ?? '',
+    body: a.body ?? '',
+    state: a.state ?? '',
+    author: a.author ?? '',
+    labels: a.labels ?? [],
+    url: a.url ?? '',
+    created_at: a.created_at ?? '',
+    updated_at: a.updated_at ?? '',
+    comments: (a.comments ?? []).map(readForgeIssueComment),
+  };
+}
+
+export function readForgeIssueList(a: Wire<ForgeIssueList>): ForgeIssueList {
+  return { issues: (a.issues ?? []).map(readForgeIssue), next_cursor: a.next_cursor ?? '' };
 }
 
 function readForgeCheck(a: Wire<ForgeCheck>): ForgeCheck {

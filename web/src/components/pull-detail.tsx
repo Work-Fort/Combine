@@ -8,9 +8,10 @@ import { firstLine, plural } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { Commit, DiffFile, PullRequest, Repo, Review, ReviewState, StructuredDiff } from '../types';
-import { MergeBar } from './action-bar';
+import { MergeBar, OverflowMenu } from './action-bar';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
+import { EditPullDialog } from './pull-dialogs';
 import { DiffViewer, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
 
 const TABS = ['overview', 'commits', 'files', 'checks'] as const;
@@ -182,7 +183,7 @@ export function PullDetail(props: { repo: string; number: number }) {
               </void-tabs-content>
               <void-tabs-content value="checks">
                 <Show when={tab() === 'checks'}>
-                  <ChecksPanel repo={props.repo} sha={p().head_sha} />
+                  <ChecksPanel repo={props.repo} sha={p().head_sha} branch={p().source_branch} />
                 </Show>
               </void-tabs-content>
             </void-tabs>
@@ -220,6 +221,7 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
   const [method, setMethod] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const [editing, setEditing] = createSignal(false);
   const chosen = () => method() || methods()[0].value;
 
   async function merge() {
@@ -295,18 +297,30 @@ function PullHeader(props: { repo: string; pr: PullRequest; repoInfo?: Repo; bas
           mergeLabel="Merge pull request"
           mergeDisabled={props.pr.mergeable === false}
           closeLabel="Close pull request"
+          onEdit={() => setEditing(true)}
           busy={busy()}
           onMerge={merge}
           onClose={() => setStatus('closed')}
         />
       </Show>
-      <Show when={props.pr.status === 'closed'}>
+      <Show when={props.pr.status !== 'open'}>
         <void-toolbar>
-          <void-button variant="filled" disabled={busy()} onClick={() => void setStatus('open')}>
-            Reopen pull request
-          </void-button>
+          <Show when={props.pr.status === 'closed'}>
+            <void-button variant="filled" disabled={busy()} onClick={() => void setStatus('open')}>
+              Reopen pull request
+            </void-button>
+          </Show>
+          <void-spacer />
+          <OverflowMenu actions={[{ value: 'edit', label: 'Edit details', disabled: busy(), onSelect: () => setEditing(true) }]} />
         </void-toolbar>
       </Show>
+      <EditPullDialog
+        open={editing()}
+        title={props.pr.title}
+        body={props.pr.body}
+        onSave={async (changes) => props.onChange(readPullRequest(await api.patch<Wire<PullRequest>>(props.base, changes)))}
+        onClose={() => setEditing(false)}
+      />
     </header>
   );
 }

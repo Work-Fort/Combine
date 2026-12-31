@@ -6,10 +6,11 @@ import { eventValue, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
-import { MergeBar } from './action-bar';
+import { MergeBar, OverflowMenu } from './action-bar';
 import { ChecksPanel } from './checks';
 import { Breadcrumbs, describeError, ErrorState, LoadingRows, PullStatusBadge, Sha, SUBMIT_KEYS, Time } from './common';
 import { DiffViewer } from './diff-viewer';
+import { EditPullDialog, type PullChanges } from './pull-dialogs';
 
 const MERGE_METHODS = [
   { value: 'squash', label: 'Squash and merge' },
@@ -80,6 +81,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
                 open={status() === 'open'}
                 onChange={(next) => mutate(next)}
                 onReviewed={() => void refetch()}
+                onRetargeted={() => void refetchDiff()}
               />
             </header>
             <void-tabs value={tab()} ref={listen('void-change', (e: Event) => nav.setQuery({ tab: eventValue(e), file: null, side: null, line: null }))}>
@@ -114,7 +116,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
               </void-tabs-content>
               <void-tabs-content value="checks">
                 <Show when={tab() === 'checks'}>
-                  <ChecksPanel repo={props.repo} sha={p().head_sha} />
+                  <ChecksPanel repo={props.repo} sha={p().head_sha} branch={ownBranch(p())} />
                 </Show>
               </void-tabs-content>
             </void-tabs>
@@ -125,11 +127,24 @@ export function UpstreamPull(props: { repo: string; number: number }) {
   );
 }
 
-function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onChange: (pr: ForgePR) => void; onReviewed: () => void }) {
+/** The source branch, unless it is in a fork: workflows run on branches of the upstream itself. */
+function ownBranch(pr: ForgePR): string | undefined {
+  return pr.head_repo && pr.url.toLowerCase().includes(`/${pr.head_repo.toLowerCase()}/`) ? pr.source_branch : undefined;
+}
+
+function UpstreamActions(props: {
+  base: string;
+  pr: ForgePR;
+  open: boolean;
+  onChange: (pr: ForgePR) => void;
+  onReviewed: () => void;
+  onRetargeted: () => void;
+}) {
   const [event, setEvent] = createSignal('COMMENT');
   const [body, setBody] = createSignal('');
   const [method, setMethod] = createSignal('squash');
   const [busy, setBusy] = createSignal(false);
+  const [editing, setEditing] = createSignal(false);
   const [msg, setMsg] = createSignal<{ ok: boolean; text: string } | null>(null);
   let textarea: (HTMLElement & { value: string }) | undefined;
 
@@ -168,6 +183,11 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
       props.onChange(readForgePR(await api.post<Wire<ForgePR>>(`${props.base}/close`, {})));
       setMsg({ ok: true, text: 'Closed upstream.' });
     });
+
+  const save = async (changes: PullChanges) => {
+    props.onChange(readForgePR(await api.patch<Wire<ForgePR>>(props.base, changes)));
+    if (changes.base) props.onRetargeted();
+  };
 
   return (
     <void-stack gap="inside">
@@ -219,11 +239,26 @@ function UpstreamActions(props: { base: string; pr: ForgePR; open: boolean; onCh
           mergeLabel="Merge on upstream"
           mergeDisabled={props.pr.mergeable === false || props.pr.draft}
           closeLabel="Close pull request on upstream"
+          onEdit={() => setEditing(true)}
           busy={busy()}
           onMerge={merge}
           onClose={close}
         />
       </Show>
+      <Show when={!props.open}>
+        <void-toolbar>
+          <void-spacer />
+          <OverflowMenu actions={[{ value: 'edit', label: 'Edit details', disabled: busy(), onSelect: () => setEditing(true) }]} />
+        </void-toolbar>
+      </Show>
+      <EditPullDialog
+        open={editing()}
+        title={props.pr.title}
+        body={props.pr.body}
+        base={props.open ? props.pr.target_branch : undefined}
+        onSave={save}
+        onClose={() => setEditing(false)}
+      />
     </void-stack>
   );
 }

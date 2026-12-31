@@ -10,6 +10,8 @@ import { OverflowMenu } from './action-bar';
 import { ContainerImages } from './container-images';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullStatusBadge, Sha, Time } from './common';
 import { SyncBadge, UpstreamLink } from './home';
+import { OpenIssues } from './issues';
+import { NewPullDialog } from './pull-dialogs';
 import { DeleteRepoDialog, RepoSettingsDialog } from './repo-dialogs';
 
 export function RefSelect(props: {
@@ -65,7 +67,7 @@ export function RepoOverview(props: { repo: string }) {
   const [head, setHead] = createSignal('');
   const defaultBranch = createMemo(() => repo()?.default_branch ?? branches()?.find((b) => b.is_default)?.name ?? '');
 
-  const [dialog, setDialog] = createSignal<'settings' | 'delete' | null>(null);
+  const [dialog, setDialog] = createSignal<'settings' | 'delete' | 'pull' | null>(null);
   const [syncing, setSyncing] = createSignal(false);
   const [syncResult, setSyncResult] = createSignal<{ status: number } | { error: unknown } | null>(null);
   const syncError = () => {
@@ -181,6 +183,9 @@ export function RepoOverview(props: { repo: string }) {
               <void-section>
                 <void-section-head>
                   <h2>Open pull requests</h2>
+                  <void-button size="sm" onClick={() => setDialog('pull')}>
+                    New pull request
+                  </void-button>
                 </void-section-head>
                 <Show when={pulls.error}>
                   <ErrorState error={pulls.error} />
@@ -247,6 +252,8 @@ export function RepoOverview(props: { repo: string }) {
                   </Show>
                 </void-section>
               </Show>
+
+              <OpenIssues repo={props.repo} />
 
               <void-section>
                 <void-section-head>
@@ -365,6 +372,13 @@ export function RepoOverview(props: { repo: string }) {
                 {(c) => <CommitRows repo={props.repo} commits={c().commits} />}
               </Show>
             </void-section>
+            <NewPullDialog
+              repo={props.repo}
+              branches={branches() ?? []}
+              defaultBranch={defaultBranch()}
+              open={dialog() === 'pull'}
+              onClose={() => setDialog(null)}
+            />
           </>
         )}
       </Show>
