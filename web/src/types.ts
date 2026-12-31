@@ -23,6 +23,7 @@ export interface Repo {
 
 /** The caller (GET /user), as far as the UI needs it. */
 export interface CurrentUser {
+  username?: string;
   /** The caller may manage the policy and the server settings. */
   policy_admin: boolean;
 }
