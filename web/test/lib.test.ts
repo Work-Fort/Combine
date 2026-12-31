@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { href, parseDeepLink, parseLocation, routePath } from '../src/lib/routes';
+import { href, parseDeepLink, parseLocation, repoTab, routePath } from '../src/lib/routes';
+import { findReadme, foldersAbove, sortEntries, toLines } from '../src/lib/code';
 import { parseInputs } from '../src/lib/workflow-inputs';
 import { pairChangedLines, wordDiff } from '../src/lib/worddiff';
 import { languageFor, renderLine } from '../src/lib/highlight';
@@ -213,5 +214,28 @@ describe('diff helpers', () => {
 
   it('keys viewed state by repo, PR and head commit', () => {
     expect(viewedKey('org/r', 3, 'abc')).toBe('combine:viewed:org/r:3:abc');
+  });
+});
+
+describe('code browser', () => {
+  it('knows the folders above a path', () => {
+    expect(foldersAbove('a/b/c.go')).toEqual(['a', 'a/b']);
+    expect(foldersAbove('c.go')).toEqual([]);
+  });
+  it('splits a file into lines', () => {
+    expect(toLines('a\r\nb\n')).toEqual(['a', 'b']);
+    expect(toLines('a\n\n')).toEqual(['a', '']);
+    expect(toLines('')).toEqual([]);
+  });
+  it('prefers the Markdown README, and lists folders first', () => {
+    const entry = (name: string, kind: 'file' | 'folder' = 'file') => ({ name, path: name, kind });
+    expect(findReadme([entry('README'), entry('readme.md')])?.name).toBe('readme.md');
+    expect(findReadme([entry('README.md', 'folder')])).toBeUndefined();
+    expect(sortEntries([entry('b_test'), entry('b.go'), entry('A'), entry('z', 'folder')]).map((e) => e.name)).toEqual(['z', 'A', 'b.go', 'b_test']);
+  });
+  it('opens a repository on Code', () => {
+    expect(repoTab({})).toBe('code');
+    expect(repoTab({ tab: 'nope' })).toBe('code');
+    expect(repoTab({ tab: 'refs' })).toBe('refs');
   });
 });

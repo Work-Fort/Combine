@@ -91,7 +91,8 @@ test.describe('TestDesignGuidePolishPassTwo', () => {
     { name: 'repositories', path: '/combine/repositories', ready: 'void-table[aria-label="Repositories"] tbody tr' },
     { name: 'home with Flow', path: '/combine?fort=main&attention=1', ready: 'void-table[aria-label="Pull requests that need my attention"] tbody tr' },
     { name: 'pull request', path: `${REPO}/pulls/7`, ready: 'ol[aria-label="Reviews"] li' },
-    { name: 'repository overview', path: REPO, ready: 'void-description-list' },
+    { name: 'repository overview', path: REPO, ready: '.cmb-readme' },
+    { name: 'repository branches', path: `${REPO}?tab=refs`, ready: 'void-row' },
   ]) {
     test(`${name} shows no em-dash`, async ({ page }) => {
       const state = createState();

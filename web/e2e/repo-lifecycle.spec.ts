@@ -113,7 +113,7 @@ test.describe('TestRepoLifecycleMFEParity', () => {
 
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(page.locator('void-page-head p')).toHaveText('Changed');
-        await expect(page.locator('void-description-list')).toContainText('Private');
+        await expect(page.locator('.cmb-repo-facts')).toContainText('Private');
         // Only what changed is sent.
         expect(state.repoRequests).toEqual([
           { method: 'PATCH', path: '/repos/combine', body: { description: 'Changed', private: true, allow_squash_merge: false, allow_rebase_merge: true } },

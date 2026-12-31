@@ -26,8 +26,6 @@ import { Markdown } from './markdown';
 type Filter = 'open' | 'closed';
 
 const PAGE_SIZE = 50;
-/** Open issues shown on the page of a repository. */
-const OVERVIEW_SIZE = 10;
 
 const emptyTitle = (filter: Filter) => (filter === 'closed' ? 'No closed issues' : 'No open issues');
 
@@ -79,41 +77,23 @@ function IssueRows(props: { repo: string; issues: Issue[] }) {
   );
 }
 
-/** The newest open issues, for the page of a repository. Its heading opens all issues. */
-export function OpenIssues(props: { repo: string }) {
-  const [issues] = createIssues(
-    () => props.repo,
-    () => 'open',
-  );
-  return (
-    <void-section>
-      <void-section-head>
-        <h2>
-          <Link to={{ kind: 'issues', repo: props.repo }}>Issues</Link>
-        </h2>
-      </void-section-head>
-      <Show when={issues.error}>
-        <ErrorState error={issues.error} />
-      </Show>
-      <Show when={issues()}>
-        {(list) => (
-          <Show when={list().length} fallback={<EmptyState title={emptyTitle('open')} />}>
-            <IssueRows repo={props.repo} issues={list().slice(0, OVERVIEW_SIZE)} />
-          </Show>
-        )}
-      </Show>
-    </void-section>
-  );
+const upstreamIssuesPath = (repo: string, filter: Filter, cursor?: string) =>
+  `/repos/${repoPath(repo)}/upstream/issues${qs({ state: filter, limit: PAGE_SIZE, cursor })}`;
+
+/** How many issues are open, here and upstream; undefined while that isn't known, or if upstream has more than a page. */
+export function createIssueCount(repo: () => string, upstream: () => boolean | undefined): () => number | undefined {
+  const [own] = createIssues(repo, () => 'open');
+  const [theirs] = createGet<ForgeIssueList>(() => (upstream() ? upstreamIssuesPath(repo(), 'open') : null), readForgeIssueList);
+  return () => {
+    const list = theirs();
+    if (!own() || upstream() === undefined || (upstream() && (!list || list.next_cursor))) return undefined;
+    return own()!.length + (upstream() ? list!.issues.length : 0);
+  };
 }
 
 export function IssuesPage(props: { repo: string }) {
-  const nav = useNav();
-  const filter = (): Filter => (nav.loc().query.status === 'closed' ? 'closed' : 'open');
-  const page = () => Math.max(1, Math.trunc(Number(nav.loc().query.page)) || 1);
   const [repo] = createGet<Repo>(() => `/repos/${repoPath(props.repo)}`);
-  const [issues, { refetch }] = createIssues(() => props.repo, filter);
   const [creating, setCreating] = createSignal(false);
-
   return (
     <void-page width="full">
       <Breadcrumbs repo={props.repo} current="Issues" />
@@ -126,18 +106,50 @@ export function IssuesPage(props: { repo: string }) {
           </void-button>
         </void-actions>
       </void-page-head>
-      <IssueDialog
-        heading="Create an issue"
-        submitLabel="Create issue"
-        open={creating()}
-        title=""
-        body=""
-        onSave={async (d) => {
-          const created = readIssue(await api.post<Wire<Issue>>(`/repos/${repoPath(props.repo)}/issues`, d));
-          return () => nav.go({ kind: 'issue', repo: props.repo, number: created.number });
-        }}
-        onClose={() => setCreating(false)}
-      />
+      <NewIssueDialog repo={props.repo} open={creating()} onClose={() => setCreating(false)} />
+      <IssueLists repo={props.repo} upstream={!!repo()?.upstream_url} />
+    </void-page>
+  );
+}
+
+/** The issues as a tab of the repository's page. */
+export function IssuesTab(props: { repo: string; upstream: boolean }) {
+  const [creating, setCreating] = createSignal(false);
+  return (
+    <void-stack>
+      <NewIssueDialog repo={props.repo} open={creating()} onClose={() => setCreating(false)} />
+      <IssueLists repo={props.repo} upstream={props.upstream} create={() => setCreating(true)} />
+    </void-stack>
+  );
+}
+
+function NewIssueDialog(props: { repo: string; open: boolean; onClose: () => void }) {
+  const nav = useNav();
+  return (
+    <IssueDialog
+      heading="Create an issue"
+      submitLabel="Create issue"
+      open={props.open}
+      title=""
+      body=""
+      onSave={async (d) => {
+        const created = readIssue(await api.post<Wire<Issue>>(`/repos/${repoPath(props.repo)}/issues`, d));
+        return () => nav.go({ kind: 'issue', repo: props.repo, number: created.number });
+      }}
+      onClose={props.onClose}
+    />
+  );
+}
+
+/** The filter and the lists it is for; `create` adds a button at the end of the filter's line. */
+function IssueLists(props: { repo: string; upstream: boolean; create?: () => void }) {
+  const nav = useNav();
+  const filter = (): Filter => (nav.loc().query.status === 'closed' ? 'closed' : 'open');
+  const page = () => Math.max(1, Math.trunc(Number(nav.loc().query.page)) || 1);
+  const [issues, { refetch }] = createIssues(() => props.repo, filter);
+
+  return (
+    <>
       <void-toolbar>
         <void-segmented-control
           aria-label="Status"
@@ -148,6 +160,12 @@ export function IssuesPage(props: { repo: string }) {
           <void-segmented-control-item value="open">Open</void-segmented-control-item>
           <void-segmented-control-item value="closed">Closed</void-segmented-control-item>
         </void-segmented-control>
+        <Show when={props.create}>
+          <void-spacer />
+          <void-button variant="filled" onClick={() => props.create!()}>
+            New issue
+          </void-button>
+        </Show>
       </void-toolbar>
       <void-section aria-label="Issues">
         <Show when={issues.loading && !issues()}>
@@ -172,16 +190,16 @@ export function IssuesPage(props: { repo: string }) {
           )}
         </Show>
       </void-section>
-      <Show when={repo()?.upstream_url}>
+      <Show when={props.upstream}>
         {/* A new list per filter, so that no page of the other one is left. */}
         <For each={[filter()]}>{(f) => <UpstreamIssues repo={props.repo} filter={f} />}</For>
       </Show>
-    </void-page>
+    </>
   );
 }
 
 function UpstreamIssues(props: { repo: string; filter: Filter }) {
-  const path = (cursor?: string) => `/repos/${repoPath(props.repo)}/upstream/issues${qs({ state: props.filter, limit: PAGE_SIZE, cursor })}`;
+  const path = (cursor?: string) => upstreamIssuesPath(props.repo, props.filter, cursor);
   const [first, { refetch }] = createGet<ForgeIssueList>(() => path(), readForgeIssueList);
   const [more, setMore] = createSignal<ForgeIssueList | undefined>(undefined);
   const [loadingMore, setLoadingMore] = createSignal(false);

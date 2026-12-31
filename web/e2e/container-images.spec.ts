@@ -6,7 +6,7 @@ for (const width of [1280, 390]) {
   test(`container images at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await installMockAPI(page);
-    await page.goto('/combine/repos/combine');
+    await page.goto('/combine/repos/combine?tab=images');
     const section = page.getByRole('region', { name: 'Container images' }).or(page.locator('void-section[aria-label="Container images"]')).first();
     const built = section.locator(`[data-digest="${BUILT_DIGEST}"]`);
     await expect(built.getByText('verified build')).toBeVisible();

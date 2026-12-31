@@ -32,7 +32,7 @@ import { TREE_SIZE } from '../lib/preferences';
 import { findLine, trackReadingPlace } from '../lib/reading-place';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
 import { CHECK_ICON, Icon, OverflowMenu, type OverflowAction } from './action-bar';
-import { copyText, describeError, SUBMIT_KEYS, Time } from './common';
+import { CopyPathButton, describeError, SUBMIT_KEYS, Time } from './common';
 import { DiffSplitter } from './diff-splitter';
 import { Markdown } from './markdown';
 
@@ -92,7 +92,6 @@ export interface DiffViewerProps {
 
 const FILES_ICON = 'M4 6h16M4 12h16M4 18h10';
 const COMMENT_ICON = 'M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-4 3.5V17H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1';
-const COPY_ICON = 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1M16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3';
 
 /** The switch for long lines, as an item of a menu. */
 export function wrapAction(view: DiffView): OverflowAction {
@@ -524,26 +523,7 @@ interface FileDiffProps {
   onCloseComposer: () => void;
 }
 
-/** How long the copy button shows whether the path was copied. */
-const COPY_RESULT_MS = 2000;
-
 function FileDiff(props: FileDiffProps) {
-  const [copyResult, setCopyResult] = createSignal<'Copied' | 'Copy failed' | null>(null);
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  let disposed = false;
-  onCleanup(() => {
-    disposed = true;
-    clearTimeout(copyTimer);
-  });
-  const copyPath = async () => {
-    // Nothing may be awaited before copyText: webviews only allow the
-    // clipboard while the click is being handled.
-    const ok = await copyText(props.file.path);
-    if (disposed) return;
-    clearTimeout(copyTimer);
-    setCopyResult(ok ? 'Copied' : 'Copy failed');
-    copyTimer = setTimeout(() => setCopyResult(null), COPY_RESULT_MS);
-  };
   const hunks = () => props.file.hunks ?? [];
   const empty = createMemo(() => {
     const f = props.file;
@@ -660,13 +640,7 @@ function FileDiff(props: FileDiffProps) {
         <Show when={props.file.deletions}>
           <span class="cmb-del">−{props.file.deletions}</span>
         </Show>
-        <void-button size="sm" variant="ghost" aria-label="Copy path" title={copyResult() ?? 'Copy path'} onClick={copyPath}>
-          <Icon path={copyResult() === 'Copied' ? CHECK_ICON : COPY_ICON} />
-        </void-button>
-        {/* The button's name stays the same, so the result is announced here. */}
-        <span class="cmb-sr-only" role="status">
-          {copyResult()}
-        </span>
+        <CopyPathButton path={props.file.path} />
         <Show when={props.showViewed}>
           <void-checkbox
             size="sm"

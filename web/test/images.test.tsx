@@ -36,7 +36,7 @@ async function open(answers: Record<string, () => Promise<Response>>) {
   );
   el = document.createElement('div');
   document.body.append(el);
-  mount(el, { fort: 'main', apiBase: '', connected: true, route: '/combine/repos/org/app' });
+  mount(el, { fort: 'main', apiBase: '', connected: true, route: '/combine/repos/org/app?tab=images' });
   await new Promise((r) => setTimeout(r, 50));
 }
 

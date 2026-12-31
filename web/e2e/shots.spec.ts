@@ -25,7 +25,10 @@ const SHOTS: { name: string; path: string; full?: boolean; width?: number; compo
   ]),
   { name: 'pr-review-bar-1920', path: `${FILES}&side=right&line=13`, width: 1920 },
   { name: 'pr-inline-composer-1920', path: FILES, width: 1920, compose: true },
-  { name: 'repo-overview', path: '/combine/repos/combine', full: true },
+  ...[390, 900, 1440].flatMap((width) => [
+    { name: `repo-code-${width}`, path: '/combine/repos/combine?path=internal%2Fsync%2Fsyncer.go&line=19', width },
+    ...['code', 'pulls', 'issues', 'commits', 'refs', 'images'].map((tab) => ({ name: `repo-${tab}-tab-${width}`, path: `/combine/repos/combine?tab=${tab}`, full: true, width })),
+  ]),
   { name: 'pr-overview', path: '/combine/repos/combine/pulls/7' },
   { name: 'pr-files-unified', path: '/combine/repos/combine/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },
   { name: 'pr-files-split', path: '/combine/repos/combine/pulls/7?tab=files&view=split&file=internal%2Finfra%2Fhttpapi%2Fhealth.go&side=right&line=13' },

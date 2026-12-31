@@ -8,7 +8,8 @@ import { createGet } from '../lib/resource';
 import type { Branch, Compare as CompareResult, DiffFile, Repo, Tag } from '../types';
 import { Breadcrumbs, EmptyState, ErrorState, LoadingRows, Sha } from './common';
 import { DiffViewer } from './diff-viewer';
-import { CommitRows, RefSelect } from './repo-overview';
+import { RefSelect } from './ref-select';
+import { CommitRows } from './repo-overview';
 
 export function Compare(props: { repo: string }) {
   const nav = useNav();

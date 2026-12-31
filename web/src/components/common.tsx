@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Show } from 'solid-js';
+import { createSignal, onCleanup, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { APIError } from '../client';
 import { listen } from '../lib/events';
@@ -7,6 +7,7 @@ import { relativeTime, stateLabel } from '../lib/format';
 import { useNav, type Query } from '../lib/nav';
 import type { Route } from '../lib/routes';
 import type { PullStatus } from '../types';
+import { CHECK_ICON, Icon } from './action-bar';
 
 /** An in-app link: a real href (new tab works), pushState on plain clicks. */
 export function Link(props: { to: Route; query?: Query; class?: string; children: JSX.Element; 'aria-label'?: string; 'aria-current'?: 'page' }) {
@@ -199,6 +200,40 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+const COPY_ICON = 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1M16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3';
+/** How long the copy button shows whether the path was copied. */
+const COPY_RESULT_MS = 2000;
+
+export function CopyPathButton(props: { path: string }) {
+  const [result, setResult] = createSignal<'Copied' | 'Copy failed' | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(timer);
+  });
+  const copy = async () => {
+    // Nothing may be awaited before copyText: webviews only allow the
+    // clipboard while the click is being handled.
+    const ok = await copyText(props.path);
+    if (disposed) return;
+    clearTimeout(timer);
+    setResult(ok ? 'Copied' : 'Copy failed');
+    timer = setTimeout(() => setResult(null), COPY_RESULT_MS);
+  };
+  return (
+    <>
+      <void-button size="sm" variant="ghost" aria-label="Copy path" title={result() ?? 'Copy path'} onClick={copy}>
+        <Icon path={result() === 'Copied' ? CHECK_ICON : COPY_ICON} />
+      </void-button>
+      {/* The button's name stays the same, so the result is announced here. */}
+      <span class="cmb-sr-only" role="status">
+        {result()}
+      </span>
+    </>
+  );
 }
 
 /**

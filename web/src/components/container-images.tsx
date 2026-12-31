@@ -174,9 +174,9 @@ function ImageRepositoryImages(props: { repo: string; of: ImageRepository; recei
 
   return (
     <div data-image-repo={props.of.image_repo_id}>
-      <h3>
+      <h2>
         <code>{props.of.full_name}</code>
-      </h3>
+      </h2>
       <Show when={first.loading && !first()}>
         <LoadingRows rows={2} />
       </Show>
@@ -214,11 +214,8 @@ export function ContainerImages(props: { repo: string }) {
     (repo) => `build-receipts ${repo}`,
   );
   return (
-    <Show when={!signedOut()}>
+    <Show when={!signedOut()} fallback={<EmptyState title="No container images that you can see" />}>
       <void-section aria-label="Container images">
-        <void-section-head>
-          <h2>Container images</h2>
-        </void-section-head>
         <Show when={repositories.loading && !repositories()}>
           <LoadingRows rows={2} />
         </Show>
