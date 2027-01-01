@@ -15,7 +15,7 @@ describe('combine remote contract', () => {
   });
 
   it('exports the ServiceModule manifest', () => {
-    expect(manifest).toEqual({ name: 'combine', label: 'Combine', route: '/combine', display: 'menu' });
+    expect(manifest).toEqual({ name: 'combine', label: 'Assets', route: '/combine', display: 'menu' });
   });
 
   it('mounts with apiBase and route, follows deep links and unmounts cleanly', async () => {

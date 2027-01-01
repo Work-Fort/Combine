@@ -42,7 +42,7 @@ test.describe('TestCombineSidebarAndSplitPages', () => {
         await expect(table(page, 'Pull requests').locator('tbody tr')).toHaveCount(25);
         await expect(table(page, 'Repositories')).toHaveCount(0);
         await expectSelected(page, 'Pull requests');
-        await expect(sidebar(page).locator('void-brand')).toHaveText('Combine');
+        await expect(sidebar(page).locator('void-brand')).toHaveText('Assets');
         await expect(sidebar(page).locator('void-brand svg')).toBeVisible();
         await expect(link(page, 'Pull requests').locator('.cmb-count')).toHaveText('31');
         await expect(link(page, 'Repositories').locator('.cmb-count')).toHaveText('3');

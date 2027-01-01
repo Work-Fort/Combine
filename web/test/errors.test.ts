@@ -4,7 +4,7 @@ import { APIError, parseErrorBody } from '../src/client';
 import { describeError } from '../src/components/common';
 import { truncatedFilesNotice } from '../src/lib/format';
 
-const GENERIC = "You don't have access to this. Ask a Combine admin for access.";
+const GENERIC = "You don't have access to this. Ask an Assets admin for access.";
 
 describe('describeError 403', () => {
   it.each(['', 'forbidden', 'Forbidden', 'access denied', 'Permission Denied', 'FORBIDDEN.'])('keeps the friendly fallback for %j', (msg) => {
@@ -12,9 +12,9 @@ describe('describeError 403', () => {
   });
 
   it.each([
-    ['username belongs to another identity: "kazw"', 'username belongs to another identity: "kazw". Ask a Combine admin for help.'],
-    ['forbidden: needs repo:forge_admin', 'forbidden: needs repo:forge_admin. Ask a Combine admin for help.'],
-    ['write access required.', 'write access required. Ask a Combine admin for help.'],
+    ['username belongs to another identity: "kazw"', 'username belongs to another identity: "kazw". Ask an Assets admin for help.'],
+    ['forbidden: needs repo:forge_admin', 'forbidden: needs repo:forge_admin. Ask an Assets admin for help.'],
+    ['write access required.', 'write access required. Ask an Assets admin for help.'],
   ])('surfaces the specific reason %j', (msg, detail) => {
     const d = describeError(new APIError(403, msg));
     expect(d).toEqual({ title: 'Permission denied', detail });

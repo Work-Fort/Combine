@@ -127,7 +127,7 @@ test.describe('TestDesignGuidePolishPassTwo', () => {
     await page.goto('/combine');
     await expect(pulls.first()).toBeVisible();
     await expect(page.getByText('Needs my attention')).toHaveCount(0);
-    await expect(page.getByText('Only available in a WorkFort fort with Flow')).toHaveCount(0);
+    await expect(page.getByText('Only available in a WorkFort fort with Workflows')).toHaveCount(0);
 
     await page.goto('/combine?fort=main');
     await expect(pulls.first()).toBeVisible();

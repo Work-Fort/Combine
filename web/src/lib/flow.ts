@@ -33,11 +33,11 @@ export interface AttentionPage {
 export type FlowProblem = 'no-fort' | 'unavailable' | 'signed-out' | 'forbidden' | 'outdated';
 
 export const FLOW_PROBLEM_TEXT: Record<FlowProblem, string> = {
-  'no-fort': 'Only available in a WorkFort fort with Flow',
-  unavailable: 'Flow is unavailable right now',
-  'signed-out': 'Sign in again to see your Flow actions',
-  forbidden: "You don't have access to Flow",
-  outdated: 'Needs Flow 0.81.0 or later',
+  'no-fort': 'Only available in a WorkFort fort with Workflows',
+  unavailable: 'Workflows is unavailable right now',
+  'signed-out': 'Sign in again to see your Workflows actions',
+  forbidden: "You don't have access to Workflows",
+  outdated: 'Workflows needs to be updated before this can be shown',
 };
 
 export class FlowError extends Error {
