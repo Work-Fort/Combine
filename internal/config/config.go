@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -258,10 +259,17 @@ func staticSettings(cfg *Config) map[string]domain.StaticSetting {
 		out[s.setting] = domain.StaticSetting{Value: s.value, Source: source, Name: name}
 	}
 	if cfg.LocalMode {
-		out[domain.SettingWebBundleBudget] = domain.StaticSetting{Value: domain.LocalWebBundleBudget, Source: domain.SettingFromDefault}
-		out[domain.SettingAppStateBudget] = domain.StaticSetting{Value: domain.LocalAppStateBudget, Source: domain.SettingFromDefault}
+		maps.Copy(out, localModeSettings())
 	}
 	return out
+}
+
+// localModeSettings returns the defaults that differ in local mode.
+func localModeSettings() map[string]domain.StaticSetting {
+	return map[string]domain.StaticSetting{
+		domain.SettingWebBundleBudget: {Value: domain.LocalWebBundleBudget, Source: domain.SettingFromDefault},
+		domain.SettingAppStateBudget:  {Value: domain.LocalAppStateBudget, Source: domain.SettingFromDefault},
+	}
 }
 
 func envName(viperKey string) string {
@@ -654,6 +662,18 @@ type Config struct {
 	CredentialsMarkFile string
 
 	TestRun bool
+
+	// Executable is the program that git starts for hooks and forge credentials, if it
+	// isn't this one.
+	Executable string
+}
+
+// Program returns the path of the program that git starts for hooks and credentials.
+func (c *Config) Program() string {
+	if c != nil && c.Executable != "" {
+		return c.Executable
+	}
+	return binPath
 }
 
 // AppStateDir is the storage folder of app state. It can be a volume of
@@ -1024,17 +1044,15 @@ func getAdminKeysFromViper() []string {
 	return viper.GetStringSlice("initial_admin_keys")
 }
 
-// DefaultConfig returns a Config with default values, suitable for tests.
+// DefaultConfig returns a Config with the defaults of InitViper. It neither reads nor
+// changes viper, flags or the environment.
 func DefaultConfig() *Config {
-	dp := os.Getenv("COMBINE_DATA_PATH")
-	if dp == "" {
-		dp = "data"
-	}
-	if !filepath.IsAbs(dp) {
-		abs, _ := filepath.Abs(dp)
-		dp = abs
-	}
+	dp, _ := filepath.Abs("data")
+	return DefaultConfigAt(dp)
+}
 
+// DefaultConfigAt is DefaultConfig for another data path, which must be absolute.
+func DefaultConfigAt(dp string) *Config {
 	sshKeyPath := filepath.Join(dp, "ssh", "combine_host_ed25519")
 	sshClientKeyPath := filepath.Join(dp, "ssh", "combine_client_ed25519")
 
@@ -1085,7 +1103,11 @@ func DefaultConfig() *Config {
 			MaintenanceWorkers: 2,
 			UpstreamSync:       "@every 10m",
 		},
+		OIDC: OIDCConfig{
+			GroupsClaim: "groups",
+		},
 		Upstream: UpstreamConfig{
+			TokenDir:     filepath.Join(dp, "secrets"),
 			AllowedHosts: []string{"github.com"},
 		},
 	}
@@ -1141,7 +1163,7 @@ func parseBootstrapPrincipals(setting, want string, raw []string) ([]string, err
 // Environ returns the config as a list of environment variables.
 func (c *Config) Environ() []string {
 	envs := []string{
-		fmt.Sprintf("COMBINE_BIN_PATH=%s", binPath),
+		fmt.Sprintf("COMBINE_BIN_PATH=%s", c.Program()),
 	}
 	if c == nil {
 		return envs

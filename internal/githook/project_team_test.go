@@ -1,4 +1,4 @@
-package hook
+package githook
 
 import (
 	"errors"
@@ -27,7 +27,7 @@ func TestPreReceiveProjectTeam(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := domain.WithStoreContext(t.Context(), st)
-	doc, err := os.ReadFile("../../../docs/policy/team-access.hujson")
+	doc, err := os.ReadFile("../../docs/policy/team-access.hujson")
 	if err != nil {
 		t.Fatal(err)
 	}

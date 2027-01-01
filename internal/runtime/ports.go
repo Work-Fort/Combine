@@ -1,7 +1,6 @@
-package cmd
+package runtime
 
 import (
-	"context"
 	"path/filepath"
 
 	"github.com/charmbracelet/keygen"
@@ -15,13 +14,12 @@ import (
 	"github.com/Work-Fort/Combine/internal/infra/lfs"
 	"github.com/Work-Fort/Combine/internal/infra/outbound"
 	"github.com/Work-Fort/Combine/internal/infra/storage"
-	"github.com/Work-Fort/Combine/internal/infra/task"
 	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
 	"github.com/Work-Fort/Combine/internal/infra/webhook"
 )
 
 // corePorts creates the adapters that the core works with.
-func corePorts(ctx context.Context, cfg *config.Config, store domain.Store) domain.Ports {
+func corePorts(cfg *config.Config, store domain.Store, tasks domain.Tasks) domain.Ports {
 	reposDir := filepath.Join(cfg.DataPath, "repos")
 	repos := git.NewRepositories(reposDir)
 	return domain.Ports{
@@ -42,7 +40,7 @@ func corePorts(ctx context.Context, cfg *config.Config, store domain.Store) doma
 		Tokens:    tokenfile.Reader{},
 		LFS:       storage.LFS{Dir: filepath.Join(cfg.DataPath, "lfs")},
 		Webhooks:  webhooks(cfg, store),
-		Tasks:     task.NewManager(ctx),
+		Tasks:     tasks,
 	}
 }
 

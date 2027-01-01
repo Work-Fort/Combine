@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -27,12 +25,12 @@ func TestWebBundleUploaderMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := goose.DownTo(st.db, "migrations", 19); err != nil {
+	if err := migrateDownTo(st, 19); err != nil {
 		t.Fatal(err)
 	}
 	// Leave the schema complete for other tests, whatever happens here.
 	defer func() {
-		if err := goose.Up(st.db, "migrations"); err != nil {
+		if err := migrateUp(st); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -47,7 +45,7 @@ func TestWebBundleUploaderMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := goose.Up(st.db, "migrations"); err != nil {
+	if err := migrateUp(st); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,12 +96,12 @@ func TestWebBundleChannelKindMigration(t *testing.T) {
 	if _, err := st.db.ExecContext(t.Context(), "DELETE FROM web_bundle_visibility"); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.DownTo(st.db, "migrations", 28); err != nil {
+	if err := migrateDownTo(st, 28); err != nil {
 		t.Fatal(err)
 	}
 	// Leave the schema complete for other tests, whatever happens here.
 	defer func() {
-		if err := goose.Up(st.db, "migrations"); err != nil {
+		if err := migrateUp(st); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -114,7 +112,7 @@ func TestWebBundleChannelKindMigration(t *testing.T) {
 		('prj', 'app', 'live', 1, 'team', 's', 'n', 1), ('prj', 'app2', 'closed', 1, 'signed_in', 's', 'n', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.Up(st.db, "migrations"); err != nil {
+	if err := migrateUp(st); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []struct{ app, channel, visibility, kind string }{

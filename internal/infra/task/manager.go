@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/background"
 )
 
 // ErrNotFound is returned when a process is not found.
@@ -24,8 +25,9 @@ type Task struct {
 
 // Manager manages tasks.
 type Manager struct {
-	m   sync.Map
-	ctx context.Context
+	m       sync.Map
+	ctx     context.Context
+	running background.Group
 }
 
 var _ domain.Tasks = (*Manager)(nil)
@@ -74,6 +76,9 @@ func (m *Manager) Exists(id string) bool {
 	return ok
 }
 
+// Wait waits for the running tasks. The context of NewManager must have ended.
+func (m *Manager) Wait() { m.running.Wait() }
+
 // Run starts the task if it exists.
 // Otherwise, it waits for the process to finish.
 func (m *Manager) Run(id string, done chan<- error) {
@@ -100,9 +105,7 @@ func (m *Manager) Run(id string, done chan<- error) {
 	defer m.m.Delete(id)
 
 	errc := make(chan error, 1)
-	go func(ctx context.Context) {
-		errc <- p.fn(ctx)
-	}(p.ctx)
+	m.running.Go(func() { errc <- p.fn(p.ctx) })
 
 	select {
 	case <-m.ctx.Done():

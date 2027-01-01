@@ -296,7 +296,11 @@ func (h Webhooks) Send(ctx context.Context, payload domain.WebhookMessage) error
 	return nil
 }
 
+// repoURL returns the address of a repository, or nothing if the server has no such URL.
 func repoURL(publicURL, repo string) string {
+	if publicURL == "" {
+		return ""
+	}
 	return fmt.Sprintf("%s/%s.git", publicURL, sanitize.Repo(repo))
 }
 

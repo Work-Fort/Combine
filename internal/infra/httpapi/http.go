@@ -24,25 +24,41 @@ type HTTPServer struct {
 
 // NewHTTPServer creates a new HTTP server listening on settings.HTTP.ListenAddr.
 func NewHTTPServer(ctx context.Context, httpAuth *HTTPAuth) (*HTTPServer, error) {
-	return newHTTPServerAt(ctx, domain.ServerSettingsFromContext(ctx).HTTP.ListenAddr, nil, httpAuth), nil
+	return ServeHandler(ctx, NewRouter(ctx, httpAuth)), nil
+}
+
+// ServeHandler creates an HTTP server for a handler of NewRouter, listening on
+// settings.HTTP.ListenAddr.
+func ServeHandler(ctx context.Context, h http.Handler) *HTTPServer {
+	return newHTTPServerAt(ctx, domain.ServerSettingsFromContext(ctx).HTTP.ListenAddr, nil, h)
+}
+
+// NewMTLSHandler is NewRouter for a listener that requires and verifies client
+// certificates.
+func NewMTLSHandler(ctx context.Context, mtlsAuth *HTTPAuth) http.Handler {
+	return certexpiry.Refuse(markMTLSListener(NewRouter(ctx, mtlsAuth)))
 }
 
 // NewMTLSServer creates a dedicated TLS 1.3 mutual-TLS HTTP server listening on addr.
 // Its connections end when the certificates of their clients expire.
 func NewMTLSServer(ctx context.Context, addr string, tlsCfg *tls.Config, mtlsAuth *HTTPAuth) (*HTTPServer, error) {
-	s := newHTTPServerAt(ctx, addr, tlsCfg, mtlsAuth)
-	s.Server.Handler = certexpiry.Refuse(markMTLSListener(s.Server.Handler))
-	s.wrapListener = certexpiry.Listener
-	return s, nil
+	return ServeMTLSHandler(ctx, addr, tlsCfg, NewMTLSHandler(ctx, mtlsAuth)), nil
 }
 
-func newHTTPServerAt(ctx context.Context, addr string, tlsCfg *tls.Config, httpAuth *HTTPAuth) *HTTPServer {
+// ServeMTLSHandler is NewMTLSServer for a handler of NewMTLSHandler.
+func ServeMTLSHandler(ctx context.Context, addr string, tlsCfg *tls.Config, h http.Handler) *HTTPServer {
+	s := newHTTPServerAt(ctx, addr, tlsCfg, h)
+	s.wrapListener = certexpiry.Listener
+	return s
+}
+
+func newHTTPServerAt(ctx context.Context, addr string, tlsCfg *tls.Config, h http.Handler) *HTTPServer {
 	logger := log.FromContext(ctx)
 	return &HTTPServer{
 		ctx: ctx,
 		Server: &http.Server{
 			Addr:              addr,
-			Handler:           NewRouter(ctx, httpAuth),
+			Handler:           h,
 			TLSConfig:         tlsCfg,
 			ReadHeaderTimeout: time.Second * 10,
 			IdleTimeout:       time.Second * 10,

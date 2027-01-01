@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Work-Fort/Combine/cmd"
 	internalpolicy "github.com/Work-Fort/Combine/internal/app/policy"
+	"github.com/Work-Fort/Combine/internal/runtime"
 )
 
 // NewCmd creates the policy subcommand for validating and managing policy.
@@ -22,7 +22,7 @@ func NewCmd() *cobra.Command {
 		Short: "Validate a policy file, and run its tests and optionally those of a separate file",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(c *cobra.Command, args []string) error {
-			pol, err := cmd.LoadPolicyFile(args[0])
+			pol, err := runtime.LoadPolicyFile(args[0])
 			if err != nil {
 				return err
 			}

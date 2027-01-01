@@ -18,12 +18,18 @@ import (
 
 // EnsureClientKey makes the key that Combine uses as an SSH client, if there is
 // no file at path.
-func EnsureClientKey(path string) error {
+func EnsureClientKey(path string) error { return ensure("client", path) }
+
+// EnsureHostKey makes the host key, if there is no file at path. It also signs the
+// tokens for Git LFS, so a server without SSH needs it too.
+func EnsureHostKey(path string) error { return ensure("host", path) }
+
+func ensure(name, path string) error {
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if _, err := keygen.New(path, keygen.WithKeyType(keygen.Ed25519), keygen.WithWrite()); err != nil {
-		return fmt.Errorf("client ssh key: %w", err)
+		return fmt.Errorf("%s ssh key: %w", name, err)
 	}
 	return nil
 }

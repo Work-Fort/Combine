@@ -2,18 +2,12 @@ package cmd
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -23,42 +17,16 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/Work-Fort/Combine/internal/app/appaccess"
-	"github.com/Work-Fort/Combine/internal/app/backend"
-	"github.com/Work-Fort/Combine/internal/app/bundlesync"
-	"github.com/Work-Fort/Combine/internal/app/delegation"
-	"github.com/Work-Fort/Combine/internal/app/grants"
-	"github.com/Work-Fort/Combine/internal/app/health"
 	"github.com/Work-Fort/Combine/internal/app/localseed"
-	"github.com/Work-Fort/Combine/internal/app/policy"
-	"github.com/Work-Fort/Combine/internal/app/principal"
-	"github.com/Work-Fort/Combine/internal/app/provisioning"
-	"github.com/Work-Fort/Combine/internal/app/receipts"
-	"github.com/Work-Fort/Combine/internal/app/revisions"
-	"github.com/Work-Fort/Combine/internal/app/settings"
-	"github.com/Work-Fort/Combine/internal/app/transfers"
-	"github.com/Work-Fort/Combine/internal/app/workflow"
 	"github.com/Work-Fort/Combine/internal/config"
 	"github.com/Work-Fort/Combine/internal/domain"
-	infra "github.com/Work-Fort/Combine/internal/infra"
 	infraauth "github.com/Work-Fort/Combine/internal/infra/auth"
-	"github.com/Work-Fort/Combine/internal/infra/cron"
-	"github.com/Work-Fort/Combine/internal/infra/git"
-	"github.com/Work-Fort/Combine/internal/infra/hive"
 	web "github.com/Work-Fort/Combine/internal/infra/httpapi"
-	"github.com/Work-Fort/Combine/internal/infra/jobs"
-	"github.com/Work-Fort/Combine/internal/infra/policyfile"
-	"github.com/Work-Fort/Combine/internal/infra/seedfile"
 	sshsrv "github.com/Work-Fort/Combine/internal/infra/ssh"
 	"github.com/Work-Fort/Combine/internal/infra/sshkeys"
 	"github.com/Work-Fort/Combine/internal/infra/stats"
-	"github.com/Work-Fort/Combine/internal/infra/tokenfile"
-	"github.com/Work-Fort/Combine/internal/pure/sshkey"
+	"github.com/Work-Fort/Combine/internal/runtime"
 )
-
-// settingsWatchInterval is how often the daemon looks for settings changed by
-// other processes.
-const settingsWatchInterval = 5 * time.Second
 
 func addDaemonFlags(cmd *cobra.Command, syncHooksFlag *bool) {
 	cmd.Flags().BoolVar(syncHooksFlag, "sync-hooks", false, "Synchronize hooks for all repositories before starting")
@@ -153,141 +121,17 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		logger = log.Default()
 	}
 
-	if err := cfg.CheckLocalMode(); err != nil {
+	rt, err := runtime.New(ctx, cfg, logger, runtime.Options{SyncHooks: syncHooksFlag, MTLS: cfg.MTLS.Addr != ""})
+	if err != nil {
 		return err
 	}
-	if err := cfg.CheckWebhooks(); err != nil {
-		return err
-	}
-
-	// Ensure data directories exist
-	for _, dir := range []string{
-		cfg.DataPath,
-		filepath.Join(cfg.DataPath, "repos"),
-		filepath.Join(cfg.DataPath, "log"),
-		filepath.Join(cfg.DataPath, "hooks"),
-	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create directory %s: %w", dir, err)
+	// After the servers stopped.
+	defer func() {
+		if err := rt.Close(context.WithoutCancel(ctx)); err != nil {
+			logger.Warn("closing the server failed", "err", err)
 		}
-	}
-
-	// Generate update hook example if hooks dir is new
-	hookSample := filepath.Join(cfg.DataPath, "hooks", "update.sample")
-	if _, err := os.Stat(hookSample); os.IsNotExist(err) {
-		os.WriteFile(hookSample, []byte(updateHookExample), 0o744) //nolint: errcheck,gosec
-	}
-
-	// Open store
-	store, err := infra.Open(cfg.DB.DataSource)
-	if err != nil {
-		return fmt.Errorf("open store: %w", err)
-	}
-	defer store.Close()
-
-	ctx = domain.WithStoreContext(ctx, store)
-
-	// Before anything else is written, so that a failed import leaves nothing.
-	if cfg.LocalMode {
-		if err := setUpLocalMode(ctx, cfg, store, logger); err != nil {
-			return fmt.Errorf("local mode: %w", err)
-		}
-	}
-
-	// Ensure each config admin key has a corresponding identity in the DB so
-	// that LFS authenticate (which needs a real identity for JWT generation)
-	// can resolve it via store.GetIdentityByPublicKey.
-	if err := seedAdminKeyIdentities(ctx, cfg, store, logger); err != nil {
-		return fmt.Errorf("seed admin key identities: %w", err)
-	}
-
-	// Authorization policy: database revisions are authoritative; the
-	// HuJSON policy-file is only a fallback until one is imported.
-	latestPolicy, err := store.GetLatestPolicyRevisionNumber(ctx)
-	if err != nil {
-		return fmt.Errorf("read policy revision: %w", err)
-	}
-	var policyFileReloader *policy.Reloader
-	switch {
-	case cfg.PolicyFile != "" && latestPolicy > 0:
-		logger.Warn("--policy-file is deprecated and ignored: the database holds a policy", "revision", latestPolicy)
-	case cfg.PolicyFile != "":
-		logger.Warn("--policy-file is deprecated: import it with `combine policy import`", "path", cfg.PolicyFile)
-		file, ferr := policyfile.Watch(cfg.PolicyFile, 0)
-		if ferr != nil {
-			return fmt.Errorf("init policy reloader: %w", ferr)
-		}
-		policyFileReloader, err = policy.NewReloader(ctx, file)
-		if err != nil {
-			return fmt.Errorf("init policy reloader: %w", err)
-		}
-		defer policyFileReloader.Close()
-	}
-	if len(cfg.BootstrapAdmins) > 0 {
-		logger.Warn("--bootstrap-admin is deprecated: use --bootstrap-super-admin for human operators and policy rules for everyone else", "principals", cfg.BootstrapAdmins)
-	}
-	if len(cfg.BootstrapSuperAdmins) > 0 {
-		logger.Info("bootstrap super admins configured", "principals", cfg.BootstrapSuperAdmins)
-		if cfg.OIDC.Issuer == "" {
-			logger.Warn("--bootstrap-super-admin has no effect without --oidc-issuer: only an OIDC sign-in proves a caller is a person")
-		}
-	}
-	policyProvider := policy.NewProvider(store, policyFileReloader, policyBootstrap(cfg, ProjectLeads(cfg, store))).WithLookup(peopleLookup(store))
-	ctx = policy.WithProviderContext(ctx, policyProvider)
-
-	// Create backend
-	ports := corePorts(ctx, cfg, store)
-	ports.Policies = policyProvider
-	beCfg := backend.BackendConfig{
-		AdminKeys:            cfg.AdminKeys(),
-		Settings:             settings.New(store, cfg.StaticSettings, logger.WithPrefix("settings")).WithUpstreamTokenDir(cfg.Upstream.TokenDir, tokenfile.Reader{}),
-		Access:               cfg.Access,
-		UpstreamAllowedHosts: cfg.Upstream.AllowedHosts,
-		UpstreamAllowPrivate: cfg.Upstream.AllowPrivate,
-		UpstreamCACert:       cfg.Upstream.CACert,
-		LocalMode:            cfg.LocalMode,
-		ServiceURLs:          cfg.ServiceURLs(),
-		ForgeAdapters:        forgeAdapters(cfg.Upstream.GitHubAPIURL),
-		Ports:                ports,
-	}
-	be := backend.New(ctx, store, beCfg, logger.WithPrefix("backend"))
-	ctx = backend.WithContext(ctx, be)
-	be.WarmForgeCIStates()
-	if err := be.ReportAccessSettings(ctx); err != nil {
-		return err
-	}
-	if err := warnStaticSettings(ctx, cfg, be.Settings(), logger); err != nil {
-		return err
-	}
-
-	appOwner, err := localAppOwner(ctx, cfg, store, logger)
-	if err != nil {
-		return fmt.Errorf("local mode: %w", err)
-	}
-	ctx = appaccess.WithContext(ctx, appaccess.NewAccess(policyProvider, store, appOwner))
-	warnings, unknown, err := policyProvider.Snapshot(ctx).Policy.SuperAdminWarnings(ctx, store)
-	if err != nil {
-		return fmt.Errorf("check super admins: %w", err)
-	}
-	for _, msg := range warnings {
-		logger.Warn(msg)
-	}
-	if len(unknown) > 0 {
-		logger.Info("super admins that have not signed in yet; only OIDC subjects count, not usernames", "entries", unknown)
-	}
-
-	// Sync hooks if requested
-	if syncHooksFlag {
-		if err := be.InstallHooks(ctx); err != nil {
-			return fmt.Errorf("initialize hooks: %w", err)
-		}
-	}
-
-	// Cron jobs
-	sched := cron.NewScheduler(ctx)
-	schedules := jobs.NewSchedules(ctx, sched)
-	schedules.Apply()
-	be.Settings().OnChange(schedules.Apply)
+	}()
+	ctx = rt.Context()
 
 	// Create SSH server
 	var userCAs domain.SSHUserCAs
@@ -300,124 +144,9 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	if err != nil {
 		return fmt.Errorf("create ssh server: %w", err)
 	}
-	if err := sshkeys.EnsureClientKey(cfg.SSH.ClientKeyPath); err != nil {
-		return fmt.Errorf("create ssh server: %w", err)
-	}
-
-	// OIDC auth (optional — only enabled when oidc-issuer is configured)
-	var oidcValidator domain.TokenValidator
-	var oidcIssuer string
-	if cfg.OIDC.JWKSURL != "" && cfg.OIDC.Issuer == "" {
-		return errors.New("--oidc-jwks-url requires --oidc-issuer, which tokens must match")
-	}
-	if cfg.OIDC.Issuer != "" {
-		provider, oidcErr := infraauth.NewOIDCProvider(ctx, infraauth.OIDCConfig{
-			Issuer:      cfg.OIDC.Issuer,
-			JWKSURL:     cfg.OIDC.JWKSURL,
-			ClientID:    cfg.OIDC.ClientID,
-			Audiences:   cfg.OIDC.Audiences,
-			GroupsClaim: cfg.OIDC.GroupsClaim,
-			CACertPath:  cfg.OIDC.CACert,
-			CacheFile:   cfg.OIDC.JWKSCacheFile,
-		})
-		if oidcErr != nil {
-			return fmt.Errorf("init oidc auth: %w", oidcErr)
-		}
-		oidcValidator, oidcIssuer = provider, provider.Issuer()
-	}
-
-	// GET /v1/health checks; the background tasks below register theirs.
-	healthChecks := health.NewRegistry()
-	ctx = health.WithContext(ctx, healthChecks)
-
-	creds, stopCredentials := startCredentials(ctx, cfg, store, healthChecks, logger.WithPrefix("credentials"))
-	defer stopCredentials()
-
-	if cfg.AppStateEnabled {
-		if cfg.LocalMode {
-			if err := os.Mkdir(cfg.AppStateDir(), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-				return fmt.Errorf("create the app state folder: %w", err)
-			}
-		}
-		stateCtx, state, err := startAppState(ctx, cfg, be.Bundles(), be.Settings(), userNames{store}, be.StorageUsage(), healthChecks, logger.WithPrefix("app-state"))
-		if err != nil {
-			return fmt.Errorf("start app state: %w", err)
-		}
-		defer state.Close() //nolint: errcheck
-		ctx = stateCtx
-	}
-
-	// Calls that a service makes on behalf of someone else. They need Hive's teams,
-	// which are synced further below.
-	delegationCfg := delegation.Config{Policies: policyProvider, Store: store, Issuer: oidcIssuer, Leads: ProjectLeads(cfg, store)}
-	var hiveClient *hive.Client
-	var syncer *hive.Syncer
-	if cfg.Hive.URL != "" {
-		hiveClient, err = hive.NewClient(hiveConfig(cfg))
-		if err != nil {
-			return fmt.Errorf("configure hive team sync: %w", err)
-		}
-		syncer = hive.NewSyncer(hiveClient, store, logger.WithPrefix("hive-teams"))
-		delegationCfg.Refresh, delegationCfg.History = syncer.Refresh, syncer
-	}
-	gate := delegation.NewGate(delegationCfg)
-	ctx = delegation.WithContext(ctx, gate)
-	ctx = delegation.WithSetupGrants(ctx, delegation.NewSetupGrants(delegation.SetupGrantsConfig{
-		Policies: policyProvider, Store: store, History: delegationCfg.History,
-	}))
-	people := newGrants(cfg, store, creds, gate, be, oidcIssuer, logger.WithPrefix("grants"))
-	be.SetGrants(people)
-	ctx = grants.WithContext(ctx, people)
-	files := repoFiles(cfg)
-	provisioner := provisioning.New(provisioning.Config{
-		Gate: gate, Store: store, Files: files, Imports: imports(files, be, creds), Hooks: webhooks(cfg, store), Forget: be.Forget,
-		Grants: people, CheckSync: backend.ValidateUpstreamSync,
-		RefFormat: func(ctx context.Context) (string, error) {
-			return be.Settings().Usable(ctx, domain.SettingGitRefFormat)
-		},
-	})
-	if err := provisioner.Recover(ctx); err != nil {
-		// Repeating the calls that were cut off tries it again.
-		logger.Error("cannot undo what was left of calls that were cut off", "err", err)
-	}
-	ctx = provisioning.WithContext(ctx, provisioner)
-	actions, watchActions, err := newWorkflowActions(ctx, store, gate, people, be)
-	if err != nil {
-		return fmt.Errorf("read the open workflow actions: %w", err)
-	}
-	ctx = workflow.WithContext(ctx, actions)
-	builds, err := newReceipts(cfg, store)
-	if err != nil {
-		return err
-	}
-	ctx = receipts.WithContext(ctx, builds)
-	moves, err := newTransfers(cfg, store, be)
-	if err != nil {
-		return err
-	}
-	if err := moves.Recover(ctx); err != nil {
-		logger.Error("cannot remove what was left of transfers that were cut off", "err", err)
-	}
-	ctx = transfers.WithContext(ctx, moves)
-	ctx = revisions.WithContext(ctx, revisions.New(revisions.Config{
-		Repos: store, Git: git.Revisions{Repos: git.NewRepositories(filepath.Join(cfg.DataPath, "repos"))},
-		Authorize: web.RevisionAccess, Limits: domain.DefaultRevisionLimits(),
-	}))
-	ctx = provisioning.WithPushes(ctx, newPushes(cfg, store, func(ctx context.Context) (*policy.Policy, error) {
-		return policyProvider.Snapshot(ctx).Policy, nil
-	}))
-
-	mainAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
-		OIDCValidator: oidcValidator,
-		Store:         store,
-	})
-	defer mainAuth.Close()
 
 	// Create HTTP server
-	httpServer, err := web.NewHTTPServer(ctx, mainAuth)
-	if err != nil {
-		return fmt.Errorf("create http server: %w", err)
-	}
+	httpServer := web.ServeHandler(ctx, rt.Handler())
 
 	// Dedicated TLS 1.3 mTLS server (optional — enabled when mtls-addr is configured)
 	var mtlsReloader *infraauth.MTLSReloader
@@ -433,15 +162,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		if err != nil {
 			return fmt.Errorf("init mtls reloader: %w", err)
 		}
-		mtlsAuth := web.NewHTTPAuth(web.HTTPAuthOptions{
-			Store:         store,
-			MTLSOnly:      true,
-			MTLSSANSuffix: cfg.MTLS.SANSuffix,
-		})
-		mtlsServer, err = web.NewMTLSServer(ctx, cfg.MTLS.Addr, mtlsReloader.TLSConfig(), mtlsAuth)
-		if err != nil {
-			return fmt.Errorf("create mtls server: %w", err)
-		}
+		mtlsServer = web.ServeMTLSHandler(ctx, cfg.MTLS.Addr, mtlsReloader.TLSConfig(), rt.MTLSHandler())
 	}
 
 	// Create Stats server
@@ -481,86 +202,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 		}()
 	}
 
-	// Upstream event poller. Idle unless a repository enables upstream_events.
-	if poller, err := be.NewUpstreamPoller(); err != nil {
-		logger.Warn("upstream event polling unavailable", "err", err)
-	} else {
-		be.Settings().OnChange(poller.Wake)
-		healthChecks.Register("upstream-poller", poller.HealthCheck)
-		pollerCtx, stopPoller := context.WithCancel(ctx)
-		pollerDone := make(chan struct{})
-		go func() {
-			defer close(pollerDone)
-			poller.Run(pollerCtx)
-		}()
-		// Runs before the store closes.
-		defer func() {
-			stopPoller()
-			<-pollerDone
-		}()
-	}
-
-	// Hive team sync. Off until a Hive URL is configured.
-	if syncer != nil {
-		be.Settings().OnChange(syncer.Wake)
-		healthChecks.Register("hive-sync", syncer.HealthCheck)
-		bundleSyncer := bundlesync.New(hiveClient, store, logger.WithPrefix("hive-bundles"))
-		be.Settings().OnChange(bundleSyncer.Wake)
-		healthChecks.Register("hive-bundles", bundleSyncer.HealthCheck)
-		syncCtx, stopSync := context.WithCancel(ctx)
-		var syncs sync.WaitGroup
-		syncs.Go(func() { syncer.Run(syncCtx) })
-		syncs.Go(func() { bundleSyncer.Run(syncCtx) })
-		// Runs before the store closes.
-		defer func() {
-			stopSync()
-			syncs.Wait()
-		}()
-	}
-
-	// Drops abandoned web bundle uploads.
-	bundlesCtx, stopBundles := context.WithCancel(ctx)
-	bundlesDone := make(chan struct{})
-	go func() {
-		defer close(bundlesDone)
-		be.Bundles().Run(bundlesCtx)
-	}()
-	// Runs before the store closes.
-	defer func() {
-		stopBundles()
-		<-bundlesDone
-	}()
-
-	// Imports in the background, also those that the last stop cut off.
-	importsCtx, stopImports := context.WithCancel(ctx)
-	importsDone := make(chan struct{})
-	go func() {
-		defer close(importsDone)
-		provisioner.RunImports(importsCtx)
-	}()
-	// Runs before the store closes.
-	defer func() {
-		stopImports()
-		<-importsDone
-	}()
-
-	// Runs before the store and the credentials close.
-	defer watchGrants(ctx, people)()
-	defer watchActions()()
-
-	// Changes through the API apply at once; this catches those made by other
-	// processes.
-	watchCtx, stopWatch := context.WithCancel(ctx)
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		be.Settings().Watch(watchCtx, settingsWatchInterval)
-	}()
-	// Runs before the store closes.
-	defer func() {
-		stopWatch()
-		<-watchDone
-	}()
+	rt.Start()
 
 	// Start servers
 	lch := make(chan error, 1)
@@ -610,11 +252,6 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 			})
 		}
 
-		errg.Go(func() error {
-			sched.Start()
-			return nil
-		})
-
 		lch <- errg.Wait()
 	}()
 
@@ -637,7 +274,7 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 						logger.Error("failed to reload mTLS certificates", "err", err)
 					}
 				}
-				if err := policyProvider.Reload(); err != nil {
+				if err := rt.Reload(); err != nil {
 					logger.Error("failed to reload policy", "err", err)
 				}
 				continue
@@ -657,194 +294,6 @@ func runDaemon(ctx context.Context, syncHooksFlag bool) error {
 	}
 	shutdownGroup.Go(func() error { return sshServer.Shutdown(shutdownCtx) })
 	shutdownGroup.Go(func() error { return statsServer.Shutdown(shutdownCtx) })
-	shutdownGroup.Go(func() error {
-		sched.Stop()
-		return nil
-	})
 
 	return shutdownGroup.Wait()
-}
-
-// setUpLocalMode imports the seed on the first start, then fills in the sign-in
-// values in cfg that were not given explicitly.
-func setUpLocalMode(ctx context.Context, cfg *config.Config, store domain.Store, logger *log.Logger) error {
-	path := cfg.SeedFile
-	if path == "" {
-		path = localseed.DefaultPath
-	}
-	if err := localseed.Apply(ctx, store, seedfile.File(path), logger); err != nil {
-		return err
-	}
-	saved, err := domain.LoadLocalOIDC(ctx, store)
-	if err != nil {
-		return err
-	}
-	oidc := &cfg.OIDC
-	if oidc.Issuer == "" {
-		oidc.Issuer = saved.Issuer
-	}
-	if oidc.JWKSURL == "" {
-		oidc.JWKSURL = saved.JWKSURL
-	}
-	if oidc.ClientID == "" && len(oidc.Audiences) == 0 && saved.Audience != "" {
-		oidc.Audiences = []string{saved.Audience}
-	}
-	if oidc.Issuer == "" || oidc.JWKSURL == "" || (oidc.ClientID == "" && len(oidc.Audiences) == 0) {
-		return errors.New("an OIDC issuer, key URL and audience are required, from --oidc-issuer, --oidc-jwks-url and --oidc-audiences or the seed")
-	}
-	return nil
-}
-
-// localAppOwner returns the OIDC subject of the person who may open every app:
-// the owner of a local server without a Hive, which has no teams. It is empty
-// anywhere else, where only teams count and a missing Hive opens nothing.
-func localAppOwner(ctx context.Context, cfg *config.Config, store domain.PolicyStore, logger *log.Logger) (string, error) {
-	if !cfg.LocalMode || cfg.Hive.URL != "" {
-		return "", nil
-	}
-	owner, err := localseed.Owner(ctx, store)
-	if err == nil && owner == "" {
-		logger.Warn("nobody can open apps: the policy did not come from a seed file, and --hive-url is not set")
-	}
-	return owner, err
-}
-
-// warnStaticSettings warns about startup values of settings that live in the
-// database.
-func warnStaticSettings(ctx context.Context, cfg *config.Config, s *settings.Service, logger *log.Logger) error {
-	for _, key := range slices.Sorted(maps.Keys(cfg.StaticSettings)) {
-		static := cfg.StaticSettings[key]
-		if static.Source == domain.SettingFromDefault {
-			continue
-		}
-		set, err := s.Get(ctx, key)
-		if err != nil {
-			return err
-		}
-		if set.Source == domain.SettingFromDatabase {
-			logger.Warn(static.Name+" is deprecated and ignored: the database holds a value", "setting", key, "value", set.Value)
-			continue
-		}
-		logger.Warn(static.Name+" is deprecated: save it in the database with `combine settings set`", "setting", key, "value", static.Value)
-	}
-	return nil
-}
-
-// seedAdminKeyIdentities upserts a synthetic admin identity for each public key
-// listed in the config's initial_admin_keys. This allows LFSAuthenticate to
-// resolve a real identity for JWT generation even when the key has never been
-// registered through OIDC or the API.
-//
-// An identity made here for a key that is no longer listed loses its admin
-// mark, but keeps its key.
-func seedAdminKeyIdentities(ctx context.Context, cfg *config.Config, store domain.Store, logger *log.Logger) error {
-	listed := make(map[string]bool)
-	for _, pk := range cfg.AdminKeys() {
-		fp, err := sshkey.Fingerprint(pk)
-		if err != nil {
-			return fmt.Errorf("fingerprint of an admin key: %w", err)
-		}
-		// Strip "SHA256:" prefix to get a valid identifier segment
-		id := strings.TrimPrefix(fp, "SHA256:")
-		listed[id] = true
-		username := adminKeyUsername(id)
-		displayName := "Admin Key (" + id[:12] + ")"
-
-		identity, err := store.UpsertIdentity(ctx, id, username, displayName, "user")
-		if err != nil {
-			return fmt.Errorf("upsert admin key identity %s: %w", id[:12], err)
-		}
-		if err := store.SetIdentityAdmin(ctx, identity.ID, true); err != nil {
-			return fmt.Errorf("set admin flag for %s: %w", id[:12], err)
-		}
-		if err := store.AddIdentityPublicKey(ctx, identity.ID, pk, domain.Principal{}); err != nil &&
-			!errors.Is(err, domain.ErrAlreadyExists) {
-			return fmt.Errorf("register admin key %s: %w", id[:12], err)
-		}
-	}
-
-	identities, err := store.ListIdentities(ctx)
-	if err != nil {
-		return fmt.Errorf("list identities: %w", err)
-	}
-	for _, identity := range identities {
-		if !identity.IsAdmin || listed[identity.ID] || !isAdminKeyIdentity(identity) {
-			continue
-		}
-		if err := store.SetIdentityAdmin(ctx, identity.ID, false); err != nil {
-			return fmt.Errorf("clear admin flag for %s: %w", identity.Username, err)
-		}
-		logger.Info("removed the admin mark: the key is no longer in initial_admin_keys", "username", identity.Username)
-	}
-	return nil
-}
-
-// adminKeyUsername returns the username of the identity made for an admin key.
-// id is the key's SHA256 fingerprint without the "SHA256:" prefix.
-func adminKeyUsername(id string) string {
-	return "admin-key-" + id[:12]
-}
-
-// isAdminKeyIdentity reports whether seedAdminKeyIdentities made the identity:
-// its ID is a whole key fingerprint and its username comes from that ID.
-func isAdminKeyIdentity(identity *domain.Identity) bool {
-	sum, err := base64.RawStdEncoding.DecodeString(identity.ID)
-	return err == nil && len(sum) == sha256.Size && identity.Username == adminKeyUsername(identity.ID)
-}
-
-const updateHookExample = `#!/bin/sh
-#
-# An example hook script to echo information about the push
-# and send it to the client.
-#
-# To enable this hook, rename this file to "update" and make it executable.
-
-refname="$1"
-oldrev="$2"
-newrev="$3"
-
-# Safety check
-if [ -z "$GIT_DIR" ]; then
-        echo "Don't run this script from the command line." >&2
-        echo " (if you want, you could supply GIT_DIR then run" >&2
-        echo "  $0 <ref> <oldrev> <newrev>)" >&2
-        exit 1
-fi
-
-if [ -z "$refname" -o -z "$oldrev" -o -z "$newrev" ]; then
-        echo "usage: $0 <ref> <oldrev> <newrev>" >&2
-        exit 1
-fi
-
-# Check types
-# if $newrev is 0000...0000, it's a commit to delete a ref.
-zero=$(git hash-object --stdin </dev/null | tr '[0-9a-f]' '0')
-if [ "$newrev" = "$zero" ]; then
-        newrev_type=delete
-else
-        newrev_type=$(git cat-file -t $newrev)
-fi
-
-echo "Hi from Combine update hook!"
-echo
-echo "Repository: $COMBINE_REPO_NAME"
-echo "RefName: $refname"
-echo "Change Type: $newrev_type"
-echo "Old SHA1: $oldrev"
-echo "New SHA1: $newrev"
-
-exit 0
-`
-
-// peopleLookup connects the rules to the identities in store.
-func peopleLookup(store domain.Store) policy.Lookup {
-	return policy.Lookup{
-		People: func(ctx context.Context, p *policy.Policy, t *policy.Teams) (*policy.People, error) {
-			return principal.People(ctx, store, p, t)
-		},
-		Person: func(ctx context.Context, id string) (domain.Caller, error) {
-			return principal.Person(ctx, store, id)
-		},
-		In: peopleLookup,
-	}
 }

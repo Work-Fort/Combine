@@ -1,4 +1,4 @@
-package cmd
+package runtime
 
 import (
 	"github.com/Work-Fort/Combine/internal/domain"

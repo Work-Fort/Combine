@@ -241,7 +241,7 @@ func (d *Backend) ForgeCIStates(keys []ForgeCIStateKey) map[ForgeCIStateKey]stri
 // changed means the forge is known to have changed.
 func (d *Backend) refreshForgeCIState(k ForgeCIStateKey, changed bool) {
 	if d.ciStates.enqueue(k, changed) {
-		go func() {
+		d.running.Go(func() {
 			for {
 				k, ok := d.ciStates.next()
 				if !ok {
@@ -250,7 +250,7 @@ func (d *Backend) refreshForgeCIState(k ForgeCIStateKey, changed bool) {
 				d.readForgeCIState(k)
 				d.ciStates.finish(k)
 			}
-		}()
+		})
 	}
 }
 

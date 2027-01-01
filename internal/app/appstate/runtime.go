@@ -516,8 +516,8 @@ func (m *Module) sweep(ctx context.Context) error {
 }
 
 // Start cleans up now and then until Close.
-func (m *Module) Start() {
-	ctx, cancel := context.WithCancel(context.Background())
+func (m *Module) Start(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	m.stop = func() {
 		cancel()

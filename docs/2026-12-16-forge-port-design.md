@@ -40,7 +40,7 @@ Other port errors: `ErrForgeRepoNotFound` (the forge has no such repository, or 
 
 ### Providers
 
-`ForgeRepoFromURL` finds the repository an upstream URL names, and `ForgeRepoRef.Provider` its provider, from the web host. `cmd/forges.go` lists the adapters by provider (`ForgeAdapter`), and the backend uses the one of the repository. A repository whose provider has no adapter is refused. The backend gives adapters their connections, tokens and the check of the API host (`ForgeEnv`), so those rules are the same for every forge.
+`ForgeRepoFromURL` finds the repository an upstream URL names, and `ForgeRepoRef.Provider` its provider, from the web host. `internal/runtime/forges.go` lists the adapters by provider (`ForgeAdapter`), and the backend uses the one of the repository. A repository whose provider has no adapter is refused. The backend gives adapters their connections, tokens and the check of the API host (`ForgeEnv`), so those rules are the same for every forge.
 
 A test in `internal/domain` fails if the domain, the application or the HTTP API import the GitHub adapter.
 

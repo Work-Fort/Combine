@@ -1,8 +1,6 @@
-package cmd
+package runtime
 
 import (
-	"context"
-
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/app/backend"
@@ -23,19 +21,4 @@ func newGrants(cfg *config.Config, store domain.Store, creds *credentials.Servic
 		Store: store, Credentials: creds, Gate: gate, Leads: ProjectLeads(cfg, store), Forge: be.PersonForge, Public: be.PublicForge,
 		Git: credentialGit(cfg, logger), Network: be.GitNetwork, Origins: origins, Issuer: issuer,
 	})
-}
-
-// watchGrants ends the access that is over, in the background. It returns what stops
-// that.
-func watchGrants(ctx context.Context, g *grants.Service) func() {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		g.Watch(ctx)
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
 }
