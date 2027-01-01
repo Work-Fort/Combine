@@ -47,9 +47,9 @@ var sharedCapabilities = []sharedCapability{
 	{"repo:read", "Repositories", "Read repositories", "Clone and fetch repositories, browse their files and history, and see their upstream and CI status.", false, byRepo},
 	{"repo:write", "Repositories", "Push to repositories", "Push commits, and create, update or delete branches and tags. Also start, re-run and cancel CI. A branch limits all of this to matching branches, without tags, unless it is \"*\".", false, byRepoBranch},
 	{"repo:admin", "Repositories", "Administer repositories", "Create, change, rename and delete repositories, and manage how they sync with their upstream.", false, byRepo},
-	{CapRepoCreate, "Repositories", "Create repositories for a project", "Create a repository for a Hive project of one's own team. It gives no rights on repositories that exist, and none for the projects of other teams.", false, byRepo},
+	{CapRepoCreate, "Repositories", "Create repositories for a project", "Create a repository for a project of one's own team. It gives no rights on repositories that exist, and none for the projects of other teams.", false, byRepo},
 	{CapRepoForgeAdmin, "Repositories", "Manage forge settings", "Change a repository's settings on its upstream forge (GitHub), and create repositories there.", true, byRepo},
-	{CapBuildReceiptVerify, "Repositories", "Verify container builds", "Have Combine check a build of a repository and write a receipt for its container image. It also takes the right to read the repository, and to read the image in Factory.", true, byRepo},
+	{CapBuildReceiptVerify, "Repositories", "Verify container builds", "Check a build of a repository and write a receipt for its container image. It also takes the right to read the repository, and to read the image in Container Images.", true, byRepo},
 
 	{CapTransferOffer, "Repositories", "Offer revisions to another Fort", "Offer exact commits of a repository to another Fort, and see and revoke those offers. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, byRepo},
 	{CapTransferFetch, "Repositories", "Fetch offered revisions", "Fetch the commits that were offered to the one who asks. It gives no access to repositories. Only a rule that names this permission gives it; \"*\" and super admin status do not.", true, nil},
@@ -98,7 +98,7 @@ var sharedCapabilities = []sharedCapability{
 var sharedScopeKeys = []*policyv1.ScopeKey{
 	{
 		Key: scopeRepo, Label: "Repository", ValueSyntax: "glob",
-		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\". \"self\" stands for the repositories whose Hive project belongs to a team of the person or agent who asks; for a repository named self, write [s]elf. \"self:lead\" stands for the repositories whose Hive project the agent who asks is a Lead of; Hive is asked each time.",
+		Description: "Repository name pattern. \"*\" stands for any text, also with a \"/\". \"self\" stands for the repositories whose project belongs to a team of the person or agent who asks; for a repository named self, write [s]elf. \"self:lead\" stands for the repositories whose project the agent who asks is a Lead of; Teams is asked each time.",
 		Examples:    []string{"proto", "flow*", scopeSelf, scopeLead, "*"},
 	},
 	{
@@ -113,7 +113,7 @@ var sharedScopeKeys = []*policyv1.ScopeKey{
 	},
 	{
 		Key: scopeTeam, Label: "Team", ValueSyntax: "glob",
-		Description: "Hive team ID, written in full. Patterns are refused: permissions to act for others name each team.",
+		Description: "Team ID, written in full. Patterns are refused: permissions to act for others name each team.",
 		Examples:    []string{"tm_1"},
 	},
 }

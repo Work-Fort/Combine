@@ -24,7 +24,7 @@ import (
 
 const (
 	uiName    = "combine"
-	uiLabel   = "Combine"
+	uiLabel   = "Assets"
 	uiRoute   = "/combine"
 	uiDisplay = "menu"
 	uiIcon    = "git-branch"

@@ -30,7 +30,7 @@ export function unmount(el: HTMLElement) {
 
 export const manifest = {
   name: 'combine' as const,
-  label: 'Combine' as const,
+  label: 'Assets' as const,
   route: '/combine' as const,
   display: 'menu' as const,
 };

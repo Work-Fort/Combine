@@ -37,17 +37,17 @@ export function describeError(err: unknown): { title: string; detail: string } {
   if (err instanceof APIError) {
     switch (err.status) {
       case 0:
-        return { title: 'Combine is unreachable', detail: err.message };
+        return { title: 'Assets is unreachable', detail: err.message };
       case 401:
         return { title: 'Sign in required', detail: 'Your session has expired or you are not signed in.' };
       case 403: {
         const reason = err.message.trim();
         if (!reason || GENERIC_403.test(reason)) {
-          return { title: 'Permission denied', detail: "You don't have access to this. Ask a Combine admin for access." };
+          return { title: 'Permission denied', detail: "You don't have access to this. Ask an Assets admin for access." };
         }
         // Keep the server's specific reason verbatim (e.g. a username taken by
         // another identity, or the missing permission) so it is actionable.
-        return { title: 'Permission denied', detail: `${reason}${/[.!?]$/.test(reason) ? '' : '.'} Ask a Combine admin for help.` };
+        return { title: 'Permission denied', detail: `${reason}${/[.!?]$/.test(reason) ? '' : '.'} Ask an Assets admin for help.` };
       }
       case 404:
         return { title: 'Not found', detail: err.message || 'It may have been deleted or renamed.' };
@@ -175,7 +175,7 @@ export function Breadcrumbs(props: { repo?: string; current?: string }) {
     <void-breadcrumbs>
       <void-breadcrumbs-list>
         <void-breadcrumbs-item>
-          <Link to={{ kind: 'home' }}>Combine</Link>
+          <Link to={{ kind: 'home' }}>Assets</Link>
         </void-breadcrumbs-item>
         <Show when={props.repo}>
           <void-breadcrumbs-item aria-current={props.current ? undefined : 'page'}>

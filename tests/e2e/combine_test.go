@@ -171,7 +171,7 @@ func TestHealth(t *testing.T) {
 		t.Fatalf("unmarshal /ui/health response: %v", err)
 	}
 	for key, want := range map[string]string{
-		"name": "combine", "label": "Combine", "route": "/combine", "display": "menu", "status": wantStatus,
+		"name": "combine", "label": "Assets", "route": "/combine", "display": "menu", "status": wantStatus,
 	} {
 		if uiResp[key] != want {
 			t.Errorf("GET /ui/health: %s = %v, want %q", key, uiResp[key], want)

@@ -138,7 +138,7 @@ export function AttentionList(props: { page: AttentionPage | undefined; paginati
           when={res().items.length}
           fallback={
             <EmptyState title="Nothing needs your attention">
-              Pull requests that are assigned to you or wait for your approval in Flow appear here.
+              Pull requests that are assigned to you or wait for your approval in Workflows appear here.
             </EmptyState>
           }
         >

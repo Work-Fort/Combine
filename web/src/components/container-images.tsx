@@ -130,7 +130,7 @@ function ImageRow(props: { repo: string; image: ContainerImage; receipts?: Recei
           <void-collapsible>
             <void-collapsible-trigger>Unverified details from the uploader</void-collapsible-trigger>
             <void-collapsible-content>
-              <p class="cmb-muted cmb-small">Whoever pushed the image wrote these. Combine has not checked them.</p>
+              <p class="cmb-muted cmb-small">Whoever pushed the image wrote these. Assets has not checked them.</p>
               <dl class="cmb-claims cmb-small">
                 <For each={claims()}>
                   {([name, value]) => (

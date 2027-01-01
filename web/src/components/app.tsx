@@ -108,8 +108,8 @@ export function App(props: { connected: boolean; route?: string; fort?: string }
         <div class="cmb-shell">
           <Show when={!props.connected}>
             <void-banner color="warning">
-              <void-banner-title>Combine is unreachable</void-banner-title>
-              <void-banner-description>The Combine service is not connected. Data may be stale or fail to load.</void-banner-description>
+              <void-banner-title>Assets is unreachable</void-banner-title>
+              <void-banner-description>The Assets service is not connected. Data may be stale or fail to load.</void-banner-description>
             </void-banner>
           </Show>
           <For each={[pageKey()]}>

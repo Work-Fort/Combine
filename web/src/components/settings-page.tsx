@@ -26,7 +26,7 @@ export function SettingsPage() {
     <void-page width="full">
       <void-page-head>
         <span data-void-type="label">
-          <Link to={{ kind: 'home' }}>Combine</Link>
+          <Link to={{ kind: 'home' }}>Assets</Link>
         </span>
         <h1>{tab().label}</h1>
         <Show when={tab() === TABS[0]}>

@@ -407,7 +407,7 @@ test('a specific 403 reason is shown instead of the generic denial', async ({ pa
   await page.getByRole('menuitem', { name: 'Close pull request on upstream' }).click();
   await page.locator('void-button', { hasText: 'Confirm close' }).click();
   const alert = page.locator('void-alert[color="error"]');
-  await expect(alert).toContainText('username belongs to another identity: "kazw". Ask a Combine admin for help.');
+  await expect(alert).toContainText('username belongs to another identity: "kazw". Ask an Assets admin for help.');
   await expect(alert).not.toContainText("You don't have access");
 });
 

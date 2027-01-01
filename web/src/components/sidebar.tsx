@@ -80,7 +80,7 @@ export function Sidebar(props: { pulls?: number; repos?: number; admin: boolean;
     >
       <void-brand>
         <Icon path={COMBINE_ICON} />
-        <span class="cmb-nav-label">Combine</span>
+        <span class="cmb-nav-label">Assets</span>
       </void-brand>
       <void-hamburger
         class="cmb-menu-button"
