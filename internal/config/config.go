@@ -1053,7 +1053,6 @@ func DefaultConfig() *Config {
 
 // DefaultConfigAt is DefaultConfig for another data path, which must be absolute.
 func DefaultConfigAt(dp string) *Config {
-
 	sshKeyPath := filepath.Join(dp, "ssh", "combine_host_ed25519")
 	sshClientKeyPath := filepath.Join(dp, "ssh", "combine_client_ed25519")
 

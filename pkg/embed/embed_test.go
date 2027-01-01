@@ -32,6 +32,10 @@ func TestMain(m *testing.M) {
 	if code, ok := RunGitCommand(os.Args); ok {
 		os.Exit(code)
 	}
+	// Hooks that are built with the race detector wait for a second at the end otherwise.
+	if os.Getenv("GORACE") == "" {
+		_ = os.Setenv("GORACE", "atexit_sleep_ms=50")
+	}
 	os.Exit(m.Run())
 }
 
@@ -249,7 +253,7 @@ func TestEmbedPush(t *testing.T) {
 	}
 	m := start(t, t.Context(), cfg)
 	srv := httptest.NewServer(m.Handler())
-	defer srv.Close()
+	defer func() { srv.Close() }()
 	alice, bob := i.token(t, "alice"), i.token(t, "bob")
 	want(t, m.Handler(), "POST", "/api/v1/repos", alice, `{"name":"app"}`, http.StatusCreated)
 
@@ -281,12 +285,13 @@ func TestEmbedPush(t *testing.T) {
 	}
 
 	// A host that can't run hooks.
+	srv.Close()
 	closeModule(t, m)
 	hostRunsGitCommands.Store(false)
 	defer hostRunsGitCommands.Store(true)
 	cfg.LogOutput = io.Discard
 	m = start(t, t.Context(), cfg)
-	srv.Config.Handler = m.Handler()
+	srv = httptest.NewServer(m.Handler())
 	if out, err := push(alice, "unchecked"); err == nil {
 		t.Errorf("a push without hooks got through:\n%s", out)
 	}
@@ -303,6 +308,8 @@ func TestEmbedCancelAndRestart(t *testing.T) {
 	want(t, m.Handler(), "POST", "/api/v1/repos", alice, `{"name":"kept"}`, http.StatusCreated)
 	cancel()
 	waitForWorkers(t)
+	// Without time to wait, this only begins to close.
+	_ = m.Close(ctx)
 	closeModule(t, m)
 	closeModule(t, m)
 
@@ -365,7 +372,7 @@ func TestEmbedNoGlobalSideEffects(t *testing.T) {
 	m := start(t, t.Context(), newConfigFor(t, newIDP(t), "alice"))
 	closeModule(t, m)
 
-	for _, path := range []string{"/", "/v1/health", "/ui/health", "/api/v1/repos", "/metrics"} {
+	for _, path := range []string{"/", "/v1/health", "/ui/health", "/api/v1/repos", "/metrics", "/combine/"} {
 		if _, pattern := http.DefaultServeMux.Handler(httptest.NewRequestWithContext(t.Context(), "GET", path, nil)); pattern != "" {
 			t.Errorf("http.DefaultServeMux serves %s with %q", path, pattern)
 		}
