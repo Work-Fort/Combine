@@ -92,7 +92,7 @@ var sharedCapabilities = []sharedCapability{
 
 	{CapPolicyRead, "Permissions", "Read permissions", "See the permission policy, its earlier revisions and its audit trail.", true, nil},
 	{CapPolicyOnboard, "Permissions", "Onboard people and agents", "Change groups and rules that give no privileged permission and apply to no admin. This excludes rules that allow merging, creating or administering repositories, or pushing or managing webhooks without limits. Also see the permission policy.", true, nil},
-	{CapPolicyAdmin, "Permissions", "Administer permissions", "Replace the whole permission policy and roll it back. Also manage server settings.", true, nil},
+	{CapPolicyAdmin, "Permissions", "Administer permissions", "Do everything on all repositories and branches, also what later versions add, except what only a rule that names it gives. Also manage server settings, and change the whole permission policy and roll it back, except for who is a super admin.", true, nil},
 }
 
 var sharedScopeKeys = []*policyv1.ScopeKey{

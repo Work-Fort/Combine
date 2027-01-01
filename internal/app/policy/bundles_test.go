@@ -74,7 +74,10 @@ func TestBundleGrants(t *testing.T) {
 		// To a person; the privileged grant stops with age.
 		{"boss", CapPolicyAdmin, "", "", true, false},
 		{"boss", "repo:admin", "any", "", true, true},
-		{"boss", CapPolicyRead, "", "", false, false},
+		// It includes every other right, and they stop with it.
+		{"boss", CapPolicyRead, "", "", true, false},
+		{"boss", CapBundleRead, "bundle:p/a", "", true, false},
+		{"boss", CapActForUser, "", "", false, false},
 		// Combine's own, with a scope that the permission must support.
 		{"wes", "repo:write", "flow-api", "", true, true},
 		{"wes", "repo:write", "proto", "", false, false},
@@ -144,7 +147,8 @@ func TestBundleSources(t *testing.T) {
 	boss := Caller{Subject: "boss"}
 
 	got := p.BundleGrants(boss, "repo:write", "flow", "feat/x").Sources
-	if len(got) != 2 {
+	// The last two are policy:admin, which includes it.
+	if len(got) != 4 || got[2].GetGrant().GetPermission() != "*:policy:admin" || got[3].GetBundleAssignment() != "hive:role-admins" {
 		t.Fatalf("sources = %v", got)
 	}
 	if s := got[0]; s.GetKind() != "bundle" || s.GetBundle() != "writer" || s.GetBundleAssignment() != "w" || s.GetMatchedPrincipal() != "boss" ||

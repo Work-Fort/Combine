@@ -304,7 +304,7 @@ The routes under `/api/v1/provisioning/` and `/api/v1/workflow-actions/` take a 
 |---|---|
 | `policy:read` | View the policy and revisions; dry-run checks |
 | `policy:onboard` | Edit ordinary groups and non-privileged rules that apply to no admin, also by saving the whole policy with `PUT /api/v1/policy/shared`; add policy tests |
-| `policy:admin` | Everything except super admins, including import and rollback; server settings (`combine settings`) |
+| `policy:admin` | Everything on all repositories and branches, also what later versions add, without naming it or `*`; server settings (`combine settings`); the whole policy, including import and rollback, except changing super admins. Not included: what only a rule that names it gives (`bundle:act-for-user`, `bundle:upload-for-owner`, `delegate:*`, `revision_transfer:*`) |
 | `agent-key:manage` | Create, list and revoke the API keys of ordinary agents; nothing in the policy |
 | `bundle:act-for-user` | Open apps on behalf of a user (see App Access); for Pylon alone |
 | `bundle:upload-for-owner` | Name the owner that a web bundle is uploaded for (see Uploading Web Bundles for an Owner); for Nexus alone |

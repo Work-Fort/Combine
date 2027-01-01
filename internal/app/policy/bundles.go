@@ -433,7 +433,7 @@ func (p *Policy) centralAssignments() []BundleAssignment {
 type BundleDecision struct {
 	// Sources are the grants that allow it. Any one is enough.
 	Sources []*policyv1.GrantSource
-	// Stale is set if a privileged grant would allow it, but the copy of the
+	// Stale is set if only a privileged grant would allow it, but the copy of the
 	// bundles is too old ("bundles_stale").
 	Stale bool
 	// Unknown is set if a grant for Leads might allow it, but Hive can't say who
@@ -476,8 +476,9 @@ func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability s
 		case covers == unknown:
 			d.Unknown = true
 		case h.stale:
-			d.Stale = true
+			d.Stale = len(d.Sources) == 0
 		default:
+			d.Stale = false
 			d.Sources = append(d.Sources, h.source(matched))
 			if first {
 				return d
@@ -488,14 +489,15 @@ func (p *Policy) bundleGrants(c Caller, groups map[string]struct{}, capability s
 }
 
 // bundleHits yields every grant from an assigned bundle that gives capability
-// on t to the principals of the assignment.
+// on t to the principals of the assignment. An unscoped grant of CapPolicyAdmin
+// gives every capability, but only while the bundles are fresh.
 func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 	return func(yield func(hit) bool) {
 		if !p.bundles.inForce() || explicitOnly(capability) {
 			return
 		}
 		privileged := isPrivilegedCapability(capability)
-		stale := privileged && p.bundles.State() != BundlesActive
+		old := p.bundles.State() != BundlesActive
 		keys := sharedCapabilityOf(capability).scopeKeys
 		t := p.withDefaultBranch(t)
 		t.assumeOwn = true
@@ -506,7 +508,8 @@ func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 				return true
 			}
 			for _, g := range def.grants {
-				if !slices.Contains(g.caps, capability) || !g.scope.matches(keys, t) {
+				everything := len(a.scope) == 0 && len(g.scope) == 0 && slices.Contains(g.caps, CapPolicyAdmin)
+				if !everything && !slices.Contains(g.caps, capability) || !g.scope.matches(keys, t) {
 					continue
 				}
 				if t.mode == modeAnywhere && !satisfiable(a.scope, g.scope) {
@@ -519,8 +522,8 @@ func (p *Policy) bundleHits(capability string, t target) iter.Seq[hit] {
 					}
 				}
 				if !yield(hit{
-					principals: a.Principals, source: source, stale: stale,
-					own: ownOnly(capability, a.Scope, g.grant.GetScope()), lead: leadOnly(a.Scope, g.grant.GetScope()), capability: capability, target: t,
+					principals: a.Principals, source: source, stale: old && (privileged || everything),
+					own: !everything && ownOnly(capability, a.Scope, g.grant.GetScope()), lead: leadOnly(a.Scope, g.grant.GetScope()), capability: capability, target: t,
 				}) {
 					return false
 				}

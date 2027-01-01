@@ -34,8 +34,8 @@ type usageAPI struct {
 
 // newUsageAPI sets up the repositories org/app (1000 bytes and 24 in LFS) and
 // secret/x (3000), and builds of app_1 ("mine" and "both") and, if shared is set, of
-// app_2 ("both" and "other"). root administers the policy and reads everything, kazw
-// and adm administer it and read nothing else, ops reads org/ and promotes app_1.
+// app_2 ("both" and "other"). root, kazw and adm
+// administer the policy and read everything, ops reads org/ and promotes app_1.
 func newUsageAPI(t *testing.T, shared bool) *usageAPI {
 	t.Helper()
 	st := openTestStore(t)
@@ -230,11 +230,16 @@ func (s everyonesAppState) AppStateUsage(context.Context) (*storageusage.AppStat
 // may have the same subject.
 func TestStorageUsageAPIAppState(t *testing.T) {
 	const (
-		own    = `"visible_live_bytes": "10", "buckets": [{"kind": "app_state", "id": "prj_1/app_9", "name": "app_9", "live_bytes": "10"}]}`
+		state  = `{"kind": "app_state", "id": "prj_1/app_9", "name": "app_9", "live_bytes": "10"}`
+		own    = `"visible_live_bytes": "10", "buckets": [` + state + `]}`
 		none   = `"visible_live_bytes": "0"}`
 		scoped = `{"service": "combine", "fort_totals_withheld": true, `
 		// 4037 and 10 of each of the 6 subjects.
 		totals = `{"service": "combine", "fort_totals": {"live_bytes": "4097", "estimated_reclaimable_bytes": "0", "pending_gc_bytes": "0"}, `
+		// What administrators see besides their own app state.
+		repos = `"buckets": [` + usageSecret + `, ` + usageApp + `, `
+		apps  = `{"kind": "bundle", "id": "prj_1/app_2", "name": "app_2", "live_bytes": "9", "estimated_reclaimable_bytes": "0"},
+			{"kind": "bundle", "id": "prj_1/app_1", "name": "app_1", "live_bytes": "8", "estimated_reclaimable_bytes": "0"}]}`
 	)
 	a := newUsageAPI(t, true)
 	a.usage.SetAppState(everyonesAppState{"person-1", "sub-adm", "sub-kazw", "robot", "service-flow", "someone else"})
@@ -243,10 +248,13 @@ func TestStorageUsageAPIAppState(t *testing.T) {
 		"person-2":     scoped + none,
 		"robot":        scoped + none,
 		"service-flow": scoped + none,
-		"adm":          totals + own,
-		"kazw":         totals + none, // the token doesn't say that it is a person's
 	} {
 		a.want(user, "", want)
 		a.want(user, "?bucket_kind=app_state", want)
 	}
+	a.want("adm", "", totals+`"visible_live_bytes": "4047", `+repos+state+`, `+apps)
+	a.want("adm", "?bucket_kind=app_state", totals+`"visible_live_bytes": "4047", "buckets": [`+state+`]}`)
+	// The token of kazw doesn't say that it is a person's.
+	a.want("kazw", "", totals+`"visible_live_bytes": "4037", `+repos+apps)
+	a.want("kazw", "?bucket_kind=app_state", totals+`"visible_live_bytes": "4037"}`)
 }

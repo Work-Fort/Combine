@@ -1014,7 +1014,8 @@ so that a new project needs no rules of its own:
   are not included.
 
 `combine:repo:create` creates a repository for a project of one's own team, whichever
-rule gives it, `*` included. It gives nothing on repositories that exist, also not to
+rule gives it. Only `policy:admin`, `*` in a rule for every repository and branch, and
+super admins include it for the projects of every team. It gives nothing on repositories that exist, also not to
 the person who created one.
 
 Nobody has these rights until an administrator adds a rule. This one gives the
@@ -1044,7 +1045,8 @@ members of each team the usual rights on their projects. It is also in
   [created the repository for](#calls-on-behalf-of-someone-else).
 - Linking a repository to a project, or to another one, changes who has access. It
   needs `repo:admin` on the repository and `repo:create` in the team of the new
-  project. Super admins may link to the project of any team.
+  project. Super admins and holders of `policy:admin` may link to the project of any
+  team.
 - `private` has no effect while a policy is active.
 
 ### Extra rights for the Leads of a project

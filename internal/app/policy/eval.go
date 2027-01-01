@@ -131,6 +131,19 @@ func (r *Rule) reaches(capability string) bool {
 		slices.Contains(keys, scopeBundle) && bundleTargets.reachedBy(r.Repo)
 }
 
+// givesEverything reports whether g, in the shared form, gives every capability
+// that is not explicitOnly, on everything: "*", or CapPolicyAdmin without a scope,
+// also if it is for every service.
+func givesEverything(g *policyv1.Grant) bool {
+	switch g.GetPermission() {
+	case "*":
+		return true
+	case sharedName(CapPolicyAdmin), "*:" + CapPolicyAdmin:
+		return len(g.GetScope()) == 0
+	}
+	return false
+}
+
 // grantsOf returns the grants of r, in the shared form, that give capability on t.
 func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
 	if len(r.Grants) > 0 {
@@ -140,7 +153,7 @@ func (r *Rule) grantsOf(capability string, t target) []*policyv1.Grant {
 		return nil
 	}
 	return slices.DeleteFunc(r.sharedGrants(), func(g *policyv1.Grant) bool {
-		if g.GetPermission() != sharedName(capability) && (g.GetPermission() != "*" || explicitOnly(capability)) {
+		if g.GetPermission() != sharedName(capability) && (!givesEverything(g) || explicitOnly(capability)) {
 			return true
 		}
 		if t.mode == modeAnywhere {
@@ -341,7 +354,7 @@ func (p *Policy) hits(capability string, t target) iter.Seq[hit] {
 		for i := range p.Combine {
 			r := &p.Combine[i]
 			for _, g := range r.grantsOf(capability, t) {
-				if !yield(hit{own: ownOnly(capability, g.GetScope()), lead: leadOnly(g.GetScope()), capability: capability, target: t, principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
+				if !yield(hit{own: !givesEverything(g) && ownOnly(capability, g.GetScope()), lead: leadOnly(g.GetScope()), capability: capability, target: t, principals: r.Principals, source: func(matched string) *policyv1.GrantSource {
 					return &policyv1.GrantSource{Kind: "rule", Rule: r.sourceName(i), MatchedPrincipal: matched, Grant: g}
 				}}) {
 					return
@@ -459,7 +472,7 @@ func (e *Evaluator) WhoMay(capability, query string) []*policyv1.EvalDecision {
 		d := e.decide(name, c, capability, hits)
 		if name == "*" && d.Allowed || slices.ContainsFunc(d.Sources, func(s *policyv1.GrantSource) bool {
 			return s.GetMatchedPrincipal() != "*" ||
-				callerBound(capability, s.GetGrant().GetScope(), s.GetAssignmentScope())
+				!givesEverything(s.GetGrant()) && callerBound(capability, s.GetGrant().GetScope(), s.GetAssignmentScope())
 		}) {
 			out = append(out, d)
 		}
