@@ -13,8 +13,8 @@ checks this for all Go code outside tests.
 | `internal/app` | `internal/domain`, `internal/app`, `internal/pure` | none |
 | Adapters that call the core: `httpapi`, `ssh`, `ssh/cmd`, `jobs`, `stats` | `internal/domain`, `internal/app`, shared packages | their own transport; no processes, SQL, files or outgoing HTTP |
 | Adapters that the core calls: the rest of `internal/infra`, and `internal/config` | `internal/domain`, shared packages | yes, that is their job |
-| Commands: `cmd/...` | `internal/domain`, `internal/app`, `cmd/...`, `internal/infra/apiclient`, shared packages | the user's files, terminal and variables, and HTTP to a running Combine; no processes or SQL |
-| `cmd` itself, where the server starts | everything, to create and connect adapters | the server's own process, files and HTTP; no other processes or SQL |
+| Commands: `cmd/...`, and the Git hooks in `internal/githook` | `internal/domain`, `internal/app`, `cmd/...`, `internal/githook`, `internal/runtime`, `internal/infra/apiclient`, shared packages | the user's files, terminal and variables, and HTTP to a running Combine; no processes or SQL |
+| Where the server starts: `cmd` itself, `internal/runtime` and `pkg/embed` | everything, to create and connect adapters | the server's own process, files and HTTP; no other processes or SQL |
 
 - An adapter never uses another adapter, except in the decided cases below. What
   two of them need is an action of the core, a port, or a pure helper in the
@@ -55,11 +55,13 @@ checks this for all Go code outside tests.
 - **`internal/infra` itself** picks SQLite or Postgres for an address, so it
   uses those two adapters.
 - **`sqlite` and `postgres` use `forgecreds`,** the SQL for stored forge
-  credentials that both databases share. Nothing else may use it except `cmd`.
+  credentials that both databases share. Nothing else may use it except the
+  code that starts the server.
 - **`httpapi` uses `web`,** the built web UI that it serves.
 - **`internal/app/appstate` has its ports itself,** and its adapters in
   `internal/app/appstate/adapters`, because it will move to a service of its own.
-  They use nothing else of Combine, and only `cmd` connects them.
+  They use nothing else of Combine, and only the code that starts the
+  server connects them.
 - **Logging and Prometheus counters** stay usable in the core. A logger is
   passed in, and counters live in memory until the `stats` adapter serves them.
 - **The clock and random numbers** aren't behind ports either.
@@ -83,7 +85,8 @@ catch those until the core stops returning types of adapters.
    to domain errors there.
 4. **Take it as an argument** in the constructor of the code in `internal/app`
    that uses it. Don't put it in the context.
-5. **Create and connect the adapter in `cmd`,** where the server starts.
+5. **Create and connect the adapter in `internal/runtime`,** which `cmd` and
+   `pkg/embed` both start the server with.
 6. **Test the core with a fake,** and the adapter against the real thing. If a
    port has several adapters, share their tests, as `forge/forgetest` and
    `storetest` do.

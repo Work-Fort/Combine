@@ -31,7 +31,7 @@ const (
 	appLayer           // the application, on top of the domain
 	drivingLayer       // adapters that call the application: API, SSH, jobs
 	drivenLayer        // adapters that implement ports, and the settings file
-	commandLayer       // commands other than the server's own package
+	commandLayer       // commands other than the server's own package, and the Git hooks
 	wiringLayer        // where the server starts and adapters are connected
 )
 
@@ -77,9 +77,9 @@ func layerOf(pkg string) layer {
 		return appLayer
 	case within(pkg, "internal/infra"), pkg == "internal/config", pkg == "web":
 		return drivenLayer
-	case pkg == "cmd":
+	case pkg == "cmd", pkg == "internal/runtime", pkg == "pkg/embed":
 		return wiringLayer
-	case within(pkg, "cmd"):
+	case within(pkg, "cmd"), pkg == "internal/githook":
 		return commandLayer
 	}
 	return unknownLayer
@@ -118,7 +118,9 @@ func mayImport(from, to string) bool {
 			slices.Contains(database, from) && to == "internal/infra/forgecreds"
 	case commandLayer:
 		// apiclient is how a command calls a Combine that runs elsewhere.
-		return layerOf(to) == appLayer || within(to, "cmd") || to == "internal/infra/apiclient"
+		// runtime reads the policy in force for a command without a server.
+		shared := []string{"internal/githook", "internal/infra/apiclient", "internal/runtime"}
+		return layerOf(to) == appLayer || within(to, "cmd") || slices.Contains(shared, to)
 	}
 	return false
 }
@@ -439,12 +441,15 @@ var a, b, c = github.New, github.New, exec.Command
 		"internal/infra/stats":   {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
 		"cmd/combine/admin":      {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
 		"cmd/combine/hook":       {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
+		"internal/githook":       {"internal/infra/github.New (2 times)", "os/exec.Command (1 times)"},
 		// An adapter may run processes.
 		"internal/config":     {"internal/infra/github.New (2 times)"},
 		"internal/infra/hive": {"internal/infra/github.New (2 times)"},
 		"internal/infra/jwk":  {"internal/infra/github.New (2 times)"},
 		// The server connects the adapters.
-		"cmd": {"os/exec.Command (1 times)"},
+		"cmd":              {"os/exec.Command (1 times)"},
+		"internal/runtime": {"os/exec.Command (1 times)"},
+		"pkg/embed":        {"os/exec.Command (1 times)"},
 	} {
 		file := pkg + "/zz_new_use.go"
 		found, err := bypasses(file, []byte(src))
@@ -543,6 +548,20 @@ func TestLayerRules(t *testing.T) {
 		{"cmd/cli/x.go", own + "infra/apiclient", "New", true},
 		{"cmd/cli/x.go", own + "infra/git", "Open", false},
 		{"cmd/cli/x.go", "os", "ReadFile", true},
+		{"cmd/combine/hook/x.go", own + "githook", "Run", true},
+		{"cmd/policy/x.go", own + "runtime", "LoadPolicyFile", true},
+		{"internal/githook/x.go", own + "app/policy", "New", true},
+		{"internal/githook/x.go", own + "infra/git", "Open", false},
+		{"internal/githook/x.go", own + "runtime", "ResolvePolicy", true},
+		{"internal/infra/httpapi/x.go", own + "githook", "Run", false},
+		{"internal/infra/httpapi/x.go", own + "runtime", "Start", false},
+		{"internal/app/backend/x.go", own + "runtime", "Start", false},
+		{"internal/runtime/x.go", own + "infra/git", "Open", true},
+		{"internal/runtime/x.go", own + "app/appstate/adapters/database", "Open", true},
+		{"internal/runtime/x.go", "os/exec", "Command", false},
+		{"pkg/embed/x.go", own + "runtime", "Start", true},
+		{"pkg/embed/x.go", own + "githook", "Run", true},
+		{"pkg/embed/x.go", "os/exec", "Command", false},
 	} {
 		src := fmt.Sprintf("package p\nimport p %q\nvar _ = p.%s\n", tc.pkg, tc.name)
 		found, err := bypasses(tc.file, []byte(src))
