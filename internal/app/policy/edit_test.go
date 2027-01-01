@@ -228,7 +228,8 @@ func TestGrantRules(t *testing.T) {
 		{"star", CapRepoForgeAdmin, "x", "", true},
 		{"star", CapActForUser, "", "", false},
 		{"boss", CapPolicyAdmin, "", "", true},
-		{"boss", "repo:read", "a", "", false},
+		{"boss", "repo:read", "a", "", true},
+		{"boss", CapActForUser, "", "", false},
 	} {
 		if got := p.Allows(Caller{Username: c.who}, c.capability, c.repo, c.branch); got != c.want {
 			t.Errorf("%s %s on %q %q = %t", c.who, c.capability, c.repo, c.branch, got)

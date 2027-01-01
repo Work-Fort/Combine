@@ -20,7 +20,7 @@ import (
 // too old.
 
 // CapRepoCreate creates a repository for a Hive project of the caller's own team.
-// It allows nothing on repositories that exist, and nobody holds it for the
+// It allows nothing on repositories that exist, and only admins hold it for the
 // projects of other teams. See MayCreateFor.
 const CapRepoCreate = domain.CapRepoCreate
 
@@ -224,8 +224,8 @@ func (p *pattern) onRepo(t target) bool {
 
 // MayCreateFor reports whether c may create the repository repo for a Hive
 // project: a team owns the project now, and c is in it and has CapRepoCreate. A
-// super admin or bootstrap admin need not be in the team. The caller must refuse
-// a name that is taken.
+// super admin, bootstrap admin or holder of CapPolicyAdmin (or "*" for everything)
+// need not be in the team. The caller must refuse a name that is taken.
 func (p *Policy) MayCreateFor(c Caller, repo, projectID string) bool {
 	return p != nil && repo != "" && p.teams.HasProject(projectID) &&
 		p.allows(c, CapRepoCreate, target{repo: repo, project: projectID})

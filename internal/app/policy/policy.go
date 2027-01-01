@@ -74,7 +74,9 @@ var KnownCapabilities = map[string]struct{}{
 const (
 	CapPolicyRead    = "policy:read"
 	CapPolicyOnboard = "policy:onboard"
-	CapPolicyAdmin   = "policy:admin"
+	// CapPolicyAdmin includes every capability that is not explicitOnly, also those
+	// that are added later. Only changing super admins takes more.
+	CapPolicyAdmin = "policy:admin"
 	// CapAgentKeyManage covers the API keys of agents without those rights.
 	CapAgentKeyManage = "agent-key:manage"
 
@@ -507,6 +509,11 @@ func (p *Policy) can(c Caller, capability string, t target) answer {
 	if !explicitOnly(capability) && p.IsBootstrap(c) {
 		return yes
 	}
+	// This comes before the checks of the target: an admin need not be in the team
+	// that a repository is created for.
+	if !explicitOnly(capability) && capability != CapPolicyAdmin && p.can(c, CapPolicyAdmin, target{}) == yes {
+		return yes
+	}
 
 	t = p.forCaller(c, capability, t)
 	if capability == CapRepoCreate && !t.isOwn() {
@@ -645,10 +652,14 @@ func matchBranch(rule *Rule, t target) bool {
 
 // ruleGrants reports whether rule names capability. "*" stands for one of
 // namedCapabilities only in rules for every repository and branch, and never for
-// capabilities that are explicitOnly.
+// capabilities that are explicitOnly. CapPolicyAdmin stands for the same as "*" in
+// such a rule.
 func ruleGrants(rule *Rule, capability string) bool {
 	if explicitOnly(capability) {
 		return slices.Contains(rule.Capabilities, capability)
+	}
+	if rule.Repo == "*" && len(rule.Branches) == 0 && slices.Contains(rule.Capabilities, CapPolicyAdmin) {
+		return true
 	}
 	if slices.Contains(namedCapabilities, capability) && (rule.Repo != "*" || len(rule.Branches) > 0) {
 		return slices.Contains(rule.Capabilities, capability)

@@ -242,7 +242,8 @@ func TestMayCreateForAndSetProject(t *testing.T) {
 		{mtls("bot"), "", false, false, true}, // unlink
 		{scoped, "prj_2", false, false, false},
 		{mtls("operator"), "prj_1", false, false, false}, // repo:admin alone
-		{mtls("everything"), "prj_1", false, false, false},
+		{mtls("everything"), "prj_1", false, true, true}, // as a super admin, for any team
+		{mtls("everything"), "prj_x", false, false, false},
 		{boss, "prj_1", false, true, true},
 		{boss, "prj_x", false, false, false},
 		{boss, "prj_1", true, false, false},
