@@ -16,7 +16,8 @@ import (
 )
 
 func user(id string) domain.Principal { return domain.Principal{Kind: domain.PrincipalUser, ID: id} }
-func bot(id string) domain.Principal  { return domain.Principal{Kind: domain.PrincipalAgent, ID: id} }
+
+func bot(id string) domain.Principal { return domain.Principal{Kind: domain.PrincipalAgent, ID: id} }
 
 func person(sub, username string) domain.Caller {
 	return domain.Caller{Subject: sub, Username: username, AuthMethod: domain.AuthMethodOIDC, Type: domain.IdentityTypeUser, Principal: user(sub)}

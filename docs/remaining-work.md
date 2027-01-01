@@ -4,7 +4,7 @@ Concise tracker for active Combine engineering slices. Configuration stays gener
 
 ## Done
 
-- **Housekeeping & Multi-Arch Release CI:** Migrated to `mkws` workspace layout, updated `Dockerfile` (`golang:1.26-alpine` multi-arch + `git-lfs`), and configured automated semver tagging + `linux/amd64`/`linux/arm64` binary & GHCR releases.
+- **Housekeeping & Multi-Arch Release CI:** Migrated to `mkws` workspace layout, updated `Dockerfile` (`golang:1.27-alpine` multi-arch + `git-lfs`), and configured automated semver tagging + `linux/amd64`/`linux/arm64` binary & GHCR releases.
 - **Slice 1 — Headless `/ui/health` Manifest:** Aligned `GET /ui/health` to return HTTP `267` with the standard `HealthManifest` (`name`, `label`, `route`, `display`, `setup_mode`, `admin_only`, `ws_paths`) and verified `GET /v1/health`.
 - **Slice 2a — Generic OIDC Authentication:** Replaced `Passport/go/service-auth` with `coreos/go-oidc/v3` + `go-jose/v4` (`--oidc-issuer`, `--oidc-client-id`, `--oidc-audiences`, `--oidc-groups-claim`, `--oidc-ca-cert`, `--jwks-cache-file`), taking the ID from `sub` and the username from `preferred_username`, and updated `mcp-bridge` to use `--token-file` / `COMBINE_TOKEN_FILE` / `COMBINE_TOKEN`.
 - **Slice 2b — Dedicated TLS 1.3 mTLS, Scoped Keys & SSH Mapping:** Added dedicated `--mtls-*` TLS 1.3 listener (`GetConfigForClient` + dynamic multi-root CA reload on both mTLS and OIDC HTTP client), `cbk_` scoped API keys (SHA-256 hashed at rest, `/api/v1/user/tokens`, `combine admin token`, Git HTTP Basic/Bearer auth, `--credentials-file` / mTLS in `mcp-bridge`), and `--ssh-user-ca` OpenSSH user certificate principal mapping + PQ KEX (`mlkem768x25519-sha256`) / P-384 SSH tests.

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"charm.land/log/v2"
+	"charm.land/ssh"
 	"github.com/charmbracelet/keygen"
-	"github.com/charmbracelet/ssh"
 	"github.com/matryer/is"
 	gossh "golang.org/x/crypto/ssh"
 
