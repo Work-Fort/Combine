@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	Register("web-bundle-cleanup", &bundleCleanup{})
+	Register("web-bundle-cleanup", func() Runner { return &bundleCleanup{} })
 }
 
 // bundleCleanup removes web bundles that are no longer needed.

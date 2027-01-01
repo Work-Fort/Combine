@@ -48,8 +48,10 @@ func NewWorkPool(ctx context.Context, workers int, opts ...WorkPoolOption) *Work
 	return wq
 }
 
-// Run starts the workers and waits for them to finish.
+// Run starts the workers and waits for them to finish, also when the context ends.
 func (wq *WorkPool) Run() {
+	var running sync.WaitGroup
+	defer running.Wait()
 	wq.work.Range(func(key, value any) bool {
 		id := key.(string)
 		fn := value.(func())
@@ -58,11 +60,11 @@ func (wq *WorkPool) Run() {
 			return false
 		}
 
-		go func(id string, fn func()) {
+		running.Go(func() {
 			defer wq.sem.Release(1)
 			fn()
 			wq.work.Delete(id)
-		}(id, fn)
+		})
 
 		return true
 	})

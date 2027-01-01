@@ -17,6 +17,7 @@ type Schedules struct {
 	sched    Scheduler
 	settings *settings.Service
 	logger   *log.Logger
+	runners  map[string]Runner
 
 	mu     sync.Mutex
 	active map[string]scheduled
@@ -40,6 +41,7 @@ func NewSchedules(ctx context.Context, sched Scheduler) *Schedules {
 		sched:    sched,
 		settings: backend.FromContext(ctx).Settings(),
 		logger:   log.FromContext(ctx).WithPrefix("jobs"),
+		runners:  newRunners(),
 		active:   make(map[string]scheduled),
 	}
 }
@@ -49,8 +51,8 @@ func NewSchedules(ctx context.Context, sched Scheduler) *Schedules {
 func (s *Schedules) Apply() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for name, job := range List() {
-		spec, err := s.settings.Usable(s.ctx, job.Runner.Setting())
+	for name, job := range s.runners {
+		spec, err := s.settings.Usable(s.ctx, job.Setting())
 		if err != nil {
 			s.logger.Error("error reading job schedule", "job", name, "err", err)
 			continue
@@ -62,7 +64,7 @@ func (s *Schedules) Apply() {
 		}
 		next := scheduled{spec: spec}
 		if !settings.ScheduleDisabled(spec) {
-			if next.id, err = s.sched.AddFunc(spec, job.Runner.Func(s.ctx)); err != nil {
+			if next.id, err = s.sched.AddFunc(spec, job.Func(s.ctx)); err != nil {
 				s.logger.Warn("error adding cron job", "job", name, "schedule", spec, "err", err)
 				continue
 			}

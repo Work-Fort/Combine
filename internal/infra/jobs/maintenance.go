@@ -39,7 +39,7 @@ var (
 )
 
 func init() {
-	Register("git-maintenance", &gitMaintenance{})
+	Register("git-maintenance", func() Runner { return &gitMaintenance{} })
 }
 
 type gitMaintenance struct {

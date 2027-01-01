@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	Register("mirror-pull", mirrorPull{})
+	Register("mirror-pull", func() Runner { return mirrorPull{} })
 }
 
 type mirrorPull struct{}

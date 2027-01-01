@@ -10,6 +10,7 @@ import (
 	"github.com/Work-Fort/Combine/cmd"
 	"github.com/Work-Fort/Combine/internal/app/policy"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/runtime"
 )
 
 // offlineActor is the recorded author of changes made on the server host.
@@ -48,8 +49,8 @@ func newPolicyCmd() *cobra.Command {
 				return fmt.Errorf("read policy: %w", err)
 			}
 			rev, warnings, err := policy.Import(ctx, domain.StoreFromContext(ctx), policy.ImportRequest{
-				Data: data, Bootstrap: cmd.BootstrapAdmins(ctx), Actor: offlineActor, Note: note,
-				Active: func() (policy.Snapshot, error) { return cmd.ResolvePolicy(ctx) },
+				Data: data, Bootstrap: runtime.BootstrapAdmins(ctx), Actor: offlineActor, Note: note,
+				Active: func() (policy.Snapshot, error) { return runtime.ResolvePolicy(ctx) },
 			})
 			if err != nil {
 				return err

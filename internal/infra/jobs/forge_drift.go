@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	Register("forge-drift", &forgeDrift{})
+	Register("forge-drift", func() Runner { return &forgeDrift{} })
 }
 
 // forgeDrift reports how far repositories' forge settings drifted from their

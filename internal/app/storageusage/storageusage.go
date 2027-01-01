@@ -16,6 +16,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/background"
 )
 
 const (
@@ -61,7 +62,12 @@ type Service struct {
 	mu   sync.Mutex
 	last *count
 	run  *run
+
+	counting background.Group
 }
+
+// Wait waits for a count in progress. The context of New must have ended.
+func (s *Service) Wait() { s.counting.Wait() }
 
 // run is a count in progress. err is set before done is closed.
 type run struct {
@@ -120,8 +126,12 @@ func (s *Service) latest(ctx context.Context) (*count, error) {
 		return last, nil
 	}
 	if s.run == nil {
-		s.run = &run{done: make(chan struct{})}
-		go s.refresh(s.run)
+		r := &run{done: make(chan struct{})}
+		if !s.counting.Go(func() { s.refresh(r) }) {
+			s.mu.Unlock()
+			return last, context.Cause(s.ctx)
+		}
+		s.run = r
 	}
 	r := s.run
 	s.mu.Unlock()

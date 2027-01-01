@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// The module must be able to move to a service of its own: only cmd/appstate.go
-// imports it, it imports nothing of Combine, and no other code uses its tables.
+// The module must be able to move to a service of its own: only two files named appstate.go
+// import it, it imports nothing of Combine, and no other code uses its tables.
 func TestModuleIsSeparate(t *testing.T) {
 	const (
 		combine = "github.com/Work-Fort/Combine/"
@@ -74,8 +74,8 @@ func TestModuleIsSeparate(t *testing.T) {
 			switch {
 			case inside && strings.HasPrefix(pkg, combine) && !isSelf:
 				t.Errorf("%s imports %s of Combine", rel, pkg)
-			case !inside && isSelf && rel != "cmd/appstate.go":
-				t.Errorf("%s imports %s; only cmd/appstate.go may", rel, pkg)
+			case !inside && isSelf && rel != "cmd/appstate.go" && rel != "internal/runtime/appstate.go":
+				t.Errorf("%s imports %s; only cmd/appstate.go and internal/runtime/appstate.go may", rel, pkg)
 			case !inside && isSelf:
 				connected = true
 			}
@@ -86,6 +86,6 @@ func TestModuleIsSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !connected || files < 100 {
-		t.Errorf("the check looked in the wrong place: %d files, cmd/appstate.go found: %t", files, connected)
+		t.Errorf("the check looked in the wrong place: %d files, their connection found: %t", files, connected)
 	}
 }

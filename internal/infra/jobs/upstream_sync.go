@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	Register("upstream-sync", &upstreamSync{})
+	Register("upstream-sync", func() Runner { return &upstreamSync{} })
 }
 
 type upstreamSync struct {

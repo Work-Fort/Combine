@@ -12,6 +12,7 @@ import (
 	"github.com/Work-Fort/Combine/internal/app/settings"
 	"github.com/Work-Fort/Combine/internal/app/storageusage"
 	"github.com/Work-Fort/Combine/internal/domain"
+	"github.com/Work-Fort/Combine/internal/pure/background"
 )
 
 // BackendConfig holds the configuration for the backend.
@@ -64,6 +65,8 @@ type Backend struct {
 	grants *grants.Service
 	// ciStates caches commit CI summaries for the pull request index.
 	ciStates forgeCIStates
+	// running are the background reads of CI states.
+	running background.Group
 
 	// githubWebURL replaces https://github.com in the clone URLs of
 	// repositories created on GitHub, in tests.
@@ -111,6 +114,13 @@ func New(ctx context.Context, store domain.Store, cfg BackendConfig, logger *log
 	b.cache = cache
 
 	return b
+}
+
+// Wait waits for what runs in the background, except for tasks. The context of New
+// must have ended.
+func (d *Backend) Wait() {
+	d.running.Wait()
+	d.usage.Wait()
 }
 
 // Store returns the backend's store.
