@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"charm.land/log/v2"
-	"github.com/charmbracelet/ssh"
+	"charm.land/ssh"
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 

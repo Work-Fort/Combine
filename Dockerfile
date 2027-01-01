@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web-build
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web-build
 WORKDIR /src/web
 RUN npm install -g pnpm@12
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -6,7 +6,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -tags ui -trimp
         -X github.com/Work-Fort/Combine/cmd.CommitDate=${GIT_DATE}" \
       -o /combine ./cmd/combine
 
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk add --no-cache bash ca-certificates git git-lfs
 COPY --from=build /combine /usr/local/bin/combine
 VOLUME /combine-data

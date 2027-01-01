@@ -14,7 +14,7 @@ jobs:
     name: Breaking-change authorization
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Reject unauthorized breaking-change commits
@@ -37,8 +37,8 @@ jobs:
     name: Web UI (typecheck, unit tests, build, Playwright)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       - run: mise run test:web
       - run: mise run build:web
       - name: Verify the module-federation remote entry
@@ -51,7 +51,7 @@ jobs:
           CI: 'true'
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-results
           path: web/test-results
@@ -60,8 +60,8 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       - run: sudo apt-get update && sudo apt-get install -y git-lfs
       # mise run ci type-checks, unit-tests and builds the web UI (test:web,
       # build:web) before the Go e2e suite, which embeds it with -tags ui.
@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:19
         env:
           POSTGRES_DB: combine_test
           POSTGRES_USER: combine
@@ -84,8 +84,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       # Finds the packages itself, and fails if a test skips PostgreSQL.
       - name: Run the unit tests that use PostgreSQL
         run: mise run test:postgres
@@ -96,7 +96,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:19
         env:
           POSTGRES_DB: combine_test
           POSTGRES_USER: combine
@@ -109,8 +109,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: jdx/mise-action@v3
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
       - run: sudo apt-get update && sudo apt-get install -y git-lfs
       - run: mise run build:dev
       - run: mise run e2e
@@ -121,7 +121,7 @@ jobs:
   container-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Build container image
         run: docker build -t combine-smoke:test .
       - name: Verify bash and git hook execution in container

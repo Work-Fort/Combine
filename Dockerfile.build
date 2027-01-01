@@ -9,7 +9,7 @@
 
 FROM debian:trixie-slim
 
-ARG MISE_VERSION=v2026.12.16
+ARG MISE_VERSION=v2026.12.23
 
 ENV MISE_DATA_DIR=/opt/mise \
     MISE_CACHE_DIR=/opt/mise/cache \
@@ -22,10 +22,19 @@ ENV MISE_DATA_DIR=/opt/mise \
     PATH=/opt/mise/shims:/opt/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # build-essential: `go test -race` needs cgo. git-lfs: the LFS e2e tests.
+# PostgreSQL comes from the project's own apt repository (PGDG), because Debian
+# ships an older major version. Keep it on the version ci.yaml tests with.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl git git-lfs gnupg \
-      openssh-client postgresql xz-utils \
+      openssh-client xz-utils \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+      -o /usr/share/keyrings/pgdg.asc \
+ && . /etc/os-release \
+ && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+      > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-19 \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system --add safe.directory '*'
 
