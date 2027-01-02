@@ -354,6 +354,11 @@ void-page.cmb-pull,
   border-inline-start: 2px solid var(--void-color-border-strong);
 }
 
+/* A long path wraps, and doesn't widen the page on a phone. */
+.cmb-review-comments code {
+  overflow-wrap: anywhere;
+}
+
 /* Diff workspace */
 .cmb-diffview {
   display: flex;
@@ -526,8 +531,6 @@ void-tree-item-meta {
 
 .cmb-files-pane > void-diff {
   flex: none;
-  /* "!=" and "<=" are two characters, and a review shows both. */
-  font-variant-ligatures: none;
 }
 
 .cmb-files-pane void-diff-title {
@@ -1098,8 +1101,6 @@ void-page.cmb-repo {
   font-size: 0.875rem;
   line-height: 1.6;
   tab-size: 4;
-  /* "!=" and "<=" are two characters. */
-  font-variant-ligatures: none;
 }
 
 .cmb-code-lines {
