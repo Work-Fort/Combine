@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -120,7 +121,21 @@ func TestAccessLogHTTP(t *testing.T) {
 			r.SetBasicAuth("x", key)
 		}
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
+		aborted := func() (aborted bool) {
+			defer func() {
+				if err := recover(); err != nil {
+					if err != http.ErrAbortHandler {
+						panic(err)
+					}
+					aborted = true
+				}
+			}()
+			router.ServeHTTP(w, r)
+			return false
+		}()
+		if want := c.result == "error"; aborted != want {
+			t.Errorf("%s: aborted = %v, want %v", c.name, aborted, want)
+		}
 
 		var line map[string]any
 		if err := json.Unmarshal(out.Bytes(), &line); err != nil {

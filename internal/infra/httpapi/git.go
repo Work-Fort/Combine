@@ -405,6 +405,19 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		gitHttpReceiveCounter.WithLabelValues(repoName)
 	}
 
+	// Before the status is sent, so that a broken body can still be refused.
+	body := r.Body
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		reader, err := gzip.NewReader(r.Body)
+		if err != nil {
+			logger.Errorf("failed to create gzip reader: %v", err)
+			renderBadRequest(w, r)
+			return
+		}
+		defer reader.Close() //nolint: errcheck
+		body = reader
+	}
+
 	w.Header().Set("Content-Type", fmt.Sprintf("application/x-%s-result", service))
 	w.Header().Set("Connection", "Keep-Alive")
 	w.Header().Set("Transfer-Encoding", "chunked")
@@ -418,32 +431,16 @@ func serviceRpc(w http.ResponseWriter, r *http.Request) {
 		call.Env = append(call.Env, "GIT_PROTOCOL="+version)
 	}
 
-	var (
-		err    error
-		reader io.ReadCloser
-	)
-
-	// Handle gzip encoding
-	reader = r.Body
-	switch r.Header.Get("Content-Encoding") {
-	case "gzip":
-		reader, err = gzip.NewReader(reader)
-		if err != nil {
-			logger.Errorf("failed to create gzip reader: %v", err)
-			renderInternalServerError(w, r)
-			return
-		}
-		defer reader.Close() //nolint: errcheck
-	}
-
-	call.Stdin = reader
+	call.Stdin = body
 	call.Stdout = &flushResponseWriter{w}
 
 	if err := be.ServeGit(ctx, service, repoName, call); err != nil {
 		// The status was sent before git ran.
 		accesslog.FromContext(ctx).Fail()
 		logger.Error("failed to handle git service", "service", service, "err", err, "repo", repoName)
-		return
+		// Returning would end the response as if it were complete, and Git would
+		// wait for the rest of it.
+		panic(http.ErrAbortHandler)
 	}
 
 	if service == domain.GitReceivePack {
