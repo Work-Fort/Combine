@@ -6,7 +6,7 @@ require (
 	charm.land/log/v2 v2.0.1
 	charm.land/ssh v0.4.3
 	charm.land/wish/v2 v2.0.6
-	github.com/Work-Fort/Proto v0.218.0
+	github.com/Work-Fort/Proto v0.220.1-0.20270102090443-946a32625d23
 	github.com/aws/aws-sdk-go-v2 v1.51.5
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.6
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.6

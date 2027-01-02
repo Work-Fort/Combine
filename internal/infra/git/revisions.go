@@ -14,8 +14,8 @@ import (
 // Revisions is the domain.RevisionReader of Repositories. Like WorkflowTree, it asks Git
 // for objects by ID only, in a fixed environment, and starts no hooks or filters.
 //
-// Each method starts one process, but ResolveRef needs two for the default branch, and
-// CheckReachable another one to explain why Git failed.
+// Each method, also Search, starts one process, but ResolveRef needs two for the default
+// branch, and CheckReachable another one to explain why Git failed.
 type Revisions struct{ Repos *Repositories }
 
 var _ domain.RevisionReader = Revisions{}

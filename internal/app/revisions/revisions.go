@@ -1,5 +1,5 @@
-// Package revisions lets callers read the directories and files of one exact commit. The
-// rules are in workfort/combine/v1/revision_read.proto.
+// Package revisions lets callers read and search the directories and files of one exact
+// commit. The rules are in workfort/combine/v1/revision_read.proto.
 package revisions
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -270,6 +271,45 @@ func (s *Service) Download(ctx context.Context, p Pin, path string, send func(do
 	})
 }
 
+// SearchPage is one page of the matches of a search.
+type SearchPage struct {
+	*domain.RevisionSearchPage
+	// Next is the token of the next page, or "".
+	Next string
+}
+
+// Search returns a page of the lines that have a text. limit may be 0. Nothing of it is
+// cached.
+func (s *Service) Search(ctx context.Context, p Pin, q domain.RevisionSearch, limit int, token string) (*SearchPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+	defer cancel()
+	if limit < 0 || !q.Valid() {
+		return nil, domain.ErrRevisionRequest
+	}
+	repo, err := s.open(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	var after domain.RevisionCursor
+	if token != "" {
+		if after, err = readSearchToken(token, p, q); err != nil {
+			return nil, err
+		}
+	}
+	page, err := s.cfg.Git.Search(ctx, repo.Name, p.Commit, q, after, domain.RevisionPageSize(limit), s.cfg.Limits)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.stillIs(ctx, repo); err != nil {
+		return nil, err
+	}
+	out := &SearchPage{RevisionSearchPage: page}
+	if page.Next != nil {
+		out.Next = newSearchToken(p, q, *page.Next)
+	}
+	return out, nil
+}
+
 // cached returns what the cache has for key, or what read returns with its size. The caller
 // has checked the access.
 func cached[T any](ctx context.Context, s *Service, repo *domain.Repo, key readKey, read func() (T, int, error)) (T, error) {
@@ -293,29 +333,72 @@ func cached[T any](ctx context.Context, s *Service, repo *domain.Repo, key readK
 	return v, nil
 }
 
-// A page token is a digest of the listing and the number of entries before the page, and that
-// number. The digest finds tokens of other listings and changed ones. It isn't a secret: a
-// token gives no access, and whoever makes one up only skips entries. So tokens survive a
-// restart.
+// A page token is a digest of what it is for and of a place, and that place. The digest finds
+// tokens of other listings and searches, and changed ones. It isn't a secret: a token gives no
+// access, and whoever makes one up only skips entries. So tokens survive a restart.
 const tokenDigest = 16
 
-func newToken(p Pin, dir string, after int) string {
-	number := strconv.Itoa(after)
+// sealToken returns the token of a place. what says what the token is for.
+func sealToken(place string, what ...string) string {
 	h := sha256.New()
-	for _, part := range []string{"combine revision tree 1", p.RepoID, p.Commit, dir, number} {
+	for _, part := range append(what, place) {
 		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
 	}
-	return base64.RawURLEncoding.EncodeToString(append(h.Sum(nil)[:tokenDigest], number...))
+	return base64.RawURLEncoding.EncodeToString(append(h.Sum(nil)[:tokenDigest], place...))
+}
+
+// openToken returns the place of a token that sealToken made for the same.
+func openToken(token string, what ...string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) <= tokenDigest {
+		return "", domain.ErrRevisionRequest
+	}
+	place := string(raw[tokenDigest:])
+	if sealToken(place, what...) != token {
+		return "", domain.ErrRevisionRequest
+	}
+	return place, nil
+}
+
+// The place in a directory is the number of entries before the page.
+func treeToken(p Pin, dir string) []string {
+	return []string{"combine revision tree 1", p.RepoID, p.Commit, dir}
+}
+
+func newToken(p Pin, dir string, after int) string {
+	return sealToken(strconv.Itoa(after), treeToken(p, dir)...)
 }
 
 func readToken(token string, p Pin, dir string) (int, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || len(raw) <= tokenDigest {
-		return 0, domain.ErrRevisionRequest
+	place, err := openToken(token, treeToken(p, dir)...)
+	if err != nil {
+		return 0, err
 	}
-	after, err := strconv.Atoi(string(raw[tokenDigest:]))
-	if err != nil || after <= 0 || newToken(p, dir, after) != token {
+	after, err := strconv.Atoi(place)
+	if err != nil || after <= 0 {
 		return 0, domain.ErrRevisionRequest
 	}
 	return after, nil
+}
+
+// The place in a search is a line and a path, such as 12:docs/a.
+func searchToken(p Pin, q domain.RevisionSearch) []string {
+	return []string{"combine revision search 1", p.RepoID, p.Commit, q.Query, q.PathPrefix, strconv.FormatBool(q.CaseSensitive)}
+}
+
+func newSearchToken(p Pin, q domain.RevisionSearch, after domain.RevisionCursor) string {
+	return sealToken(strconv.Itoa(after.Line)+":"+after.Path, searchToken(p, q)...)
+}
+
+func readSearchToken(token string, p Pin, q domain.RevisionSearch) (domain.RevisionCursor, error) {
+	place, err := openToken(token, searchToken(p, q)...)
+	if err != nil {
+		return domain.RevisionCursor{}, err
+	}
+	number, path, _ := strings.Cut(place, ":")
+	line, err := strconv.Atoi(number)
+	if err != nil || line < 0 || !domain.ValidRevisionPath([]byte(path)) {
+		return domain.RevisionCursor{}, domain.ErrRevisionRequest
+	}
+	return domain.RevisionCursor{Path: path, Line: line}, nil
 }

@@ -643,11 +643,20 @@ is `workfort/combine/v1/revision_read.proto`. All routes need `repo:read`.
 | `GET /resolve?ref=` | the `repo_id`, `commit_sha` and `tree_sha` that a branch, tag or reachable commit is now |
 | `GET /{commit_sha}/tree?repo_id=&path=&limit=&page_token=` | one directory, 200 entries per page by default and 500 at most |
 | `GET /{commit_sha}/file?repo_id=&path=&offset_bytes=&max_bytes=` | bytes of one file, 64 KiB by default and 256 KiB at most |
+| `GET /{commit_sha}/search?repo_id=&query=&path_prefix=&case_sensitive=&limit=&page_token=` | the lines that have a text, 200 per page by default and 500 at most |
 
 - Every call checks the permission again, and that a branch or tag still reaches the commit.
   Otherwise it is `revision_not_found`, the same as for a commit that doesn't exist.
 - `path_bytes`, in base64url without padding, replaces `path` for names that aren't UTF-8.
 - One call reads at most 100,000 directory entries, and 16 MiB from the start of a file.
+- `query` is literal text of up to 256 bytes within one line, never a pattern. Case only
+  counts with `case_sensitive=true`. `path_prefix` is compared as text, so `docs/` is a
+  directory and `doc` also finds `doc.go`. A match has at most 512 bytes of its line.
+- One search call reads at most 100,000 directory entries, 10,000 files and 16 MiB, for
+  about 10 seconds. At a limit it answers with what it found and `truncated`, and mostly a
+  `next_page_token` to go on from there. Files over 1 MiB are left out, which also sets
+  `truncated`. Binary files are left out without it. The text is certainly not there only if
+  no page up to the last one has matches or `truncated`.
 
 ## Exact-revision transfers between Forts
 

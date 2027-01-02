@@ -129,6 +129,11 @@ func (r *countingReader) StreamFile(ctx context.Context, repo, commit, path stri
 	return r.RevisionReader.StreamFile(ctx, repo, commit, path, lim, send)
 }
 
+func (r *countingReader) Search(ctx context.Context, repo, commit string, q domain.RevisionSearch, after domain.RevisionCursor, n int, lim domain.RevisionLimits) (*domain.RevisionSearchPage, error) {
+	r.read()
+	return r.RevisionReader.Search(ctx, repo, commit, q, after, n, lim)
+}
+
 // revisionApp is a server with the repository team/sub/repo, which alice may read.
 type revisionApp struct {
 	*revisionServer
