@@ -43,13 +43,14 @@ func (d *Backend) CreateRepository(ctx context.Context, name string, identity *d
 			return err
 		}
 
-		_, err := d.cfg.Ports.Repos.Create(ctx, name, refFormat)
+		repos, _ := domain.GitRepositoriesIn(tx, d.cfg.Ports.Repos)
+		_, err := repos.Create(ctx, name, refFormat)
 		if err != nil {
 			d.logger.Debug("failed to create repository", "err", err)
 			return err
 		}
 
-		if err := d.cfg.Ports.Repos.SetDescription(name, opts.Description); err != nil {
+		if err := repos.SetDescription(name, opts.Description); err != nil {
 			d.logger.Error("failed to write description", "repo", name, "err", err)
 			return err
 		}
@@ -189,15 +190,16 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 	}
 
 	err = d.store.Transaction(ctx, func(tx domain.Store) error {
+		repos, undone := domain.GitRepositoriesIn(tx, d.cfg.Ports.Repos)
 		repo, dberr := tx.GetRepoByName(ctx, name)
-		onDisk, _ := d.cfg.Ports.Repos.Exists(name)
+		onDisk, _ := repos.Exists(name)
 		if dberr != nil && !onDisk {
 			return domain.ErrRepoNotFound
 		}
 
 		// If the repo is not in the database but the directory exists, remove it
 		if dberr != nil {
-			return d.cfg.Ports.Repos.Remove(name)
+			return repos.Remove(name)
 		}
 
 		strg := d.cfg.Ports.LFS.Repo(repo.ID)
@@ -218,11 +220,18 @@ func (d *Backend) DeleteRepository(ctx context.Context, name string) error {
 			}
 		}
 
+		// State in the store is found by the name, so it goes first. Files don't come
+		// back if the transaction fails, so they go last.
+		if undone {
+			if err := repos.Remove(name); err != nil {
+				return err
+			}
+			return tx.DeleteRepoByName(ctx, name)
+		}
 		if err := tx.DeleteRepoByName(ctx, name); err != nil {
 			return err
 		}
-
-		return d.cfg.Ports.Repos.Remove(name)
+		return repos.Remove(name)
 	})
 	d.cache.Delete(name)
 	if err != nil {
@@ -287,7 +296,8 @@ func (d *Backend) RenameRepository(ctx context.Context, oldName, newName string)
 			return err
 		}
 
-		return d.cfg.Ports.Repos.Rename(oldName, newName)
+		repos, _ := domain.GitRepositoriesIn(tx, d.cfg.Ports.Repos)
+		return repos.Rename(oldName, newName)
 	})
 	d.cache.Delete(oldName)
 	if err != nil {
@@ -433,7 +443,8 @@ func (d *Backend) SetDescription(ctx context.Context, name, desc string) error {
 	defer d.cache.Delete(name)
 
 	return d.store.Transaction(ctx, func(tx domain.Store) error {
-		if err := d.cfg.Ports.Repos.SetDescription(name, desc); err != nil {
+		repos, _ := domain.GitRepositoriesIn(tx, d.cfg.Ports.Repos)
+		if err := repos.SetDescription(name, desc); err != nil {
 			d.logger.Error("failed to write description", "repo", name, "err", err)
 			return err
 		}

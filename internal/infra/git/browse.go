@@ -19,12 +19,6 @@ import (
 // refs and commit logs. They run plumbing commands with the global Git
 // configuration disabled.
 
-// MaxBlobLineBytes bounds the content of one line of BlobLines.
-const MaxBlobLineBytes = 64 << 10
-
-// binarySniffBytes is how much of a blob is checked for NUL bytes, like Git.
-const binarySniffBytes = 8000
-
 func (r *Repository) command(ctx context.Context, args ...string) *exec.Cmd {
 	return internalCommand(ctx, r.Path, args...)
 }
@@ -204,7 +198,7 @@ func (r *Repository) BlobLines(ctx context.Context, commit, path string, start, 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("cat-file: %w", err)
 	}
-	res, rerr := readBlobLines(stdout, start, end)
+	res, rerr := domain.ReadBlobLines(stdout, start, end)
 	if rerr != nil || res.IsBinary {
 		cancel()
 		_, _ = io.Copy(io.Discard, stdout)
@@ -215,57 +209,6 @@ func (r *Repository) BlobLines(ctx context.Context, commit, path string, start, 
 		return nil, fmt.Errorf("cat-file: %w", err)
 	}
 	return res, nil
-}
-
-func readBlobLines(rd io.Reader, start, end int) (*domain.BlobLines, error) {
-	br := bufio.NewReaderSize(rd, 64<<10)
-	res := &domain.BlobLines{Lines: []domain.BlobLine{}}
-	head, err := br.Peek(binarySniffBytes)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
-		return nil, err
-	}
-	if bytes.IndexByte(head, 0) >= 0 {
-		res.IsBinary = true
-		return res, nil
-	}
-	for {
-		n := res.TotalLines + 1
-		var buf []byte
-		size := 0
-		var err error
-		for {
-			var chunk []byte
-			chunk, err = br.ReadSlice('\n')
-			size += len(chunk)
-			if n >= start && n <= end {
-				if room := MaxBlobLineBytes + 1 - len(buf); room > 0 {
-					buf = append(buf, chunk[:min(len(chunk), room)]...)
-				}
-			}
-			if !errors.Is(err, bufio.ErrBufferFull) {
-				break
-			}
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
-		}
-		if size == 0 {
-			return res, nil
-		}
-		res.TotalLines = n
-		if n >= start && n <= end {
-			buf = bytes.TrimSuffix(buf, []byte("\n"))
-			line := domain.BlobLine{Line: n}
-			if len(buf) > MaxBlobLineBytes {
-				buf, line.Truncated = buf[:MaxBlobLineBytes], true
-			}
-			line.Content = string(buf)
-			res.Lines = append(res.Lines, line)
-		}
-		if err != nil {
-			return res, nil
-		}
-	}
 }
 
 // FindPaths returns the paths of up to limit files in the whole tree of commit, and whether

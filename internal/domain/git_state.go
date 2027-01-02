@@ -54,6 +54,10 @@ type GitStateStore interface {
 	GetGitRepoState(ctx context.Context, repoID int64) (*GitRepoState, error)
 	// SetGitHead sets the ref that HEAD points to. It need not exist.
 	SetGitHead(ctx context.Context, repoID, generation int64, target string) error
+	// SetGitLastModified sets LastModified, to the millisecond.
+	SetGitLastModified(ctx context.Context, repoID, generation int64, at time.Time) error
+	// SetGitLFSURL sets LFSURL.
+	SetGitLFSURL(ctx context.Context, repoID, generation int64, url string) error
 	// DeleteGitRepoState refuses all later changes, removes the refs and packs,
 	// and queues the files of the packs for deletion. It can be repeated.
 	DeleteGitRepoState(ctx context.Context, repoID int64) error
@@ -101,6 +105,10 @@ type GitRepoState struct {
 	ManifestVersion int64
 	// HeadTarget is the full name of the ref that HEAD points to.
 	HeadTarget string
+	// LastModified is the time that GitRepositories.SetLastModified saved, or zero.
+	LastModified time.Time
+	// LFSURL is the LFS endpoint that a mirror gets its objects from, or empty.
+	LFSURL string
 	// DeletedAt is zero unless the repository was deleted.
 	DeletedAt time.Time
 	UpdatedAt time.Time

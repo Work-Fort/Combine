@@ -26,6 +26,8 @@ var (
 	// ErrRefConflict is returned when a ref is not where a change expects it,
 	// because of a concurrent update.
 	ErrRefConflict = errors.New("ref update conflict")
+	// ErrMergeConflict is returned when two branches change the same thing differently.
+	ErrMergeConflict = errors.New("merge conflict")
 	// ErrNotBlob is returned when a path names something other than a file.
 	ErrNotBlob = errors.New("path is not a file")
 )

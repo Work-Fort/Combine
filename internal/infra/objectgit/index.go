@@ -76,38 +76,48 @@ type index struct {
 	count int64
 }
 
-// find returns the offset of an object in the pack, and false if it isn't there.
-func (x *index) find(ctx context.Context, id OID) (int64, bool, error) {
+// lowerBound returns the position of the first object whose ID isn't smaller than id, which
+// is count if there is none.
+func (x *index) lowerBound(ctx context.Context, id OID) (int64, error) {
 	var head [idxNames]byte
 	if err := x.readAt(ctx, head[:], 0); err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	fanout := func(n int) int64 { return int64(binary.BigEndian.Uint32(head[idxFanout+int64(n)*4:])) }
 	if string(head[:idxFanout]) != idxMagic || fanout(255) != x.count {
-		return 0, false, invalid("damaged index")
+		return 0, invalid("damaged index")
 	}
 	lo, hi := int64(0), fanout(int(id[0]))
 	if id[0] > 0 {
 		lo = fanout(int(id[0]) - 1)
 	}
 	if lo > hi || hi > x.count {
-		return 0, false, invalid("damaged index")
+		return 0, invalid("damaged index")
 	}
-	var found OID
 	var err error
 	at := lo + int64(sort.Search(int(hi-lo), func(i int) bool {
+		var found OID
 		if err == nil {
-			err = x.readAt(ctx, found[:], idxNames+(lo+int64(i))*20)
+			found, err = x.name(ctx, lo+int64(i))
 		}
 		return err != nil || found.Compare(id) >= 0
 	}))
-	if err != nil {
+	return at, err
+}
+
+// name returns the ID of the object at a position.
+func (x *index) name(ctx context.Context, at int64) (id OID, err error) {
+	err = x.readAt(ctx, id[:], idxNames+at*20)
+	return id, err
+}
+
+// find returns the offset of an object in the pack, and false if it isn't there.
+func (x *index) find(ctx context.Context, id OID) (int64, bool, error) {
+	at, err := x.lowerBound(ctx, id)
+	if err != nil || at == x.count {
 		return 0, false, err
 	}
-	if at == hi {
-		return 0, false, nil
-	}
-	if err := x.readAt(ctx, found[:], idxNames+at*20); err != nil || found != id {
+	if found, err := x.name(ctx, at); err != nil || found != id {
 		return 0, false, err
 	}
 	var short [4]byte

@@ -71,12 +71,12 @@ func (g gitState) exec(ctx context.Context, what, query string, args ...any) (in
 	return res.RowsAffected()
 }
 
-const gitRepoStateColumns = `repo_id, generation, manifest_version, head_target, deleted_at, updated_at`
+const gitRepoStateColumns = `repo_id, generation, manifest_version, head_target, deleted_at, updated_at, last_modified, lfs_url`
 
 func scanGitRepoState(row *sql.Row) (*domain.GitRepoState, error) {
 	var s domain.GitRepoState
-	var deleted, updated int64
-	err := row.Scan(&s.RepoID, &s.Generation, &s.ManifestVersion, &s.HeadTarget, &deleted, &updated)
+	var deleted, updated, modified int64
+	err := row.Scan(&s.RepoID, &s.Generation, &s.ManifestVersion, &s.HeadTarget, &deleted, &updated, &modified, &s.LFSURL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -85,6 +85,9 @@ func scanGitRepoState(row *sql.Row) (*domain.GitRepoState, error) {
 	}
 	if deleted != 0 {
 		s.DeletedAt = time.UnixMilli(deleted).UTC()
+	}
+	if modified != 0 {
+		s.LastModified = time.UnixMilli(modified).UTC()
 	}
 	s.UpdatedAt = time.UnixMilli(updated).UTC()
 	return &s, nil
@@ -123,6 +126,28 @@ func (g gitState) SetGitHead(ctx context.Context, repoID, generation int64, targ
 		}
 		_, err := g.exec(ctx, "set HEAD", `UPDATE git_repo_state SET head_target = $1, updated_at = $2 WHERE repo_id = $3`,
 			target, time.Now().UnixMilli(), repoID)
+		return err
+	})
+}
+
+// SetGitLastModified implements domain.GitStateStore.
+func (g gitState) SetGitLastModified(ctx context.Context, repoID, generation int64, at time.Time) error {
+	return g.atomic(ctx, func(g gitState) error {
+		if _, err := g.fence(ctx, repoID, generation); err != nil {
+			return err
+		}
+		_, err := g.exec(ctx, "set time of last change", `UPDATE git_repo_state SET last_modified = ? WHERE repo_id = ?`, at.UnixMilli(), repoID)
+		return err
+	})
+}
+
+// SetGitLFSURL implements domain.GitStateStore.
+func (g gitState) SetGitLFSURL(ctx context.Context, repoID, generation int64, url string) error {
+	return g.atomic(ctx, func(g gitState) error {
+		if _, err := g.fence(ctx, repoID, generation); err != nil {
+			return err
+		}
+		_, err := g.exec(ctx, "set LFS endpoint", `UPDATE git_repo_state SET lfs_url = ? WHERE repo_id = ?`, url, repoID)
 		return err
 	})
 }
