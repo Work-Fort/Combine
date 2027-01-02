@@ -69,8 +69,7 @@ func InitWithRefFormat(ctx context.Context, path string, bare bool, refFormat st
 			args = append(args, "--bare")
 		}
 		args = append(args, "--ref-format="+refFormat, path)
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+		cmd := internalCommand(ctx, "", args...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("git init --ref-format=%s: %w: %s", refFormat, err, strings.TrimSpace(string(out)))
 		}
@@ -90,9 +89,7 @@ func (r *Repository) RefFormat(ctx context.Context) (string, error) {
 }
 
 func repoRefFormat(ctx context.Context, repoPath string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--show-ref-format")
-	cmd.Dir = repoPath
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, repoPath, "rev-parse", "--show-ref-format")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("rev-parse --show-ref-format: %w: %s", err, strings.TrimSpace(string(out)))
@@ -114,9 +111,7 @@ func MigrateRefs(ctx context.Context, repoPath, targetFormat string) (bool, erro
 		return false, nil
 	}
 
-	cmd := exec.CommandContext(ctx, "git", "refs", "migrate", "--ref-format="+targetFormat)
-	cmd.Dir = repoPath
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, repoPath, "refs", "migrate", "--ref-format="+targetFormat)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return false, fmt.Errorf("git refs migrate --ref-format=%s: %w: %s", targetFormat, err, strings.TrimSpace(string(out)))
 	}
@@ -153,9 +148,7 @@ func ApplyThroughputConfig(ctx context.Context, repoPath string) error {
 // serving flags, such as pushes to an upstream, read the stored value. Any other
 // value is left alone.
 func DisableMultiPackReuse(ctx context.Context, repoPath string) error {
-	cmd := exec.CommandContext(ctx, "git", "config", "--local", "--get", "pack.allowPackReuse")
-	cmd.Dir = repoPath
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, repoPath, "config", "--local", "--get", "pack.allowPackReuse")
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -172,17 +165,11 @@ func DisableMultiPackReuse(ctx context.Context, repoPath string) error {
 
 // SetLocalConfig sets a single local Git configuration key in repoPath.
 func SetLocalConfig(ctx context.Context, repoPath, key, value string) error {
-	cmd := exec.CommandContext(ctx, "git", "config", "--local", key, value)
-	cmd.Dir = repoPath
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, repoPath, "config", "--local", key, value)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git config --local %s: %w: %s", key, err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func gitDir(r *git.Repository) (string, error) {
-	return r.RevParse("--git-dir")
 }
 
 // Open opens a git repository at the given path.
@@ -191,7 +178,7 @@ func Open(path string) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	gp, err := gitDir(repo)
+	gp, err := (&Repository{Path: path}).gitOutput(context.Background(), nil, "rev-parse", "--git-dir")
 	if err != nil || (gp != "." && gp != ".git") {
 		return nil, ErrNotAGitRepository
 	}
@@ -205,16 +192,20 @@ func Open(path string) (*Repository, error) {
 // RefID returns the object ID of a full ref name such as
 // "refs/heads/main", or domain.ErrReferenceNotExist.
 func (r *Repository) RefID(ref string) (string, error) {
-	id, err := r.Repository.ShowRefVerify(ref)
-	if errors.Is(err, git.ErrReferenceNotExist) {
-		return "", domain.ErrReferenceNotExist
+	out, err := r.gitOutput(context.Background(), nil, "show-ref", "--verify", "--end-of-options", ref)
+	if err != nil {
+		if strings.Contains(err.Error(), "not a valid ref") {
+			return "", domain.ErrReferenceNotExist
+		}
+		return "", err
 	}
-	return id, err
+	id, _, _ := strings.Cut(out, " ")
+	return id, nil
 }
 
 // HEAD returns the HEAD reference for a repository.
 func (r *Repository) HEAD() (*Reference, error) {
-	rn, err := r.Repository.SymbolicRef(git.SymbolicRefOptions{Name: "HEAD"})
+	rn, err := r.SymbolicRef(context.Background(), HEAD, "")
 	if err != nil {
 		return nil, err
 	}
@@ -326,22 +317,19 @@ func (r *Repository) CommitsByPage(ref *Reference, page, size int) (Commits, err
 	return commits, nil
 }
 
-// SymbolicRef returns or updates the symbolic reference for the given name.
-// Both name and ref can be empty.
-func (r *Repository) SymbolicRef(name, ref string, opts ...git.SymbolicRefOptions) (string, error) {
-	var opt git.SymbolicRefOptions
-	if len(opts) > 0 {
-		opt = opts[0]
+// SymbolicRef returns the ref that the symbolic ref called name stands for, or makes it
+// stand for ref unless that is empty.
+func (r *Repository) SymbolicRef(ctx context.Context, name, ref string) (string, error) {
+	args := []string{"symbolic-ref", name}
+	if ref != "" {
+		args = append(args, ref)
 	}
-
-	opt.Name = name
-	opt.Ref = ref
-	return r.Repository.SymbolicRef(opt)
+	return r.gitOutput(ctx, nil, args...)
 }
 
 // DefaultBranch returns the short branch name targeted by HEAD (or "" if unborn).
 func (r *Repository) DefaultBranch() string {
-	rn, err := r.SymbolicRef("HEAD", "")
+	rn, err := r.SymbolicRef(context.Background(), HEAD, "")
 	if err != nil {
 		return ""
 	}
@@ -350,9 +338,7 @@ func (r *Repository) DefaultBranch() string {
 
 // IsAncestor reports whether ancestor is an ancestor commit of descendant.
 func (r *Repository) IsAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", ancestor, descendant)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, r.Path, "merge-base", "--is-ancestor", ancestor, descendant)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -369,9 +355,7 @@ func (r *Repository) RefIDs(ctx context.Context, prefix string) (map[string]stri
 	if prefix != "" {
 		args = append(args, prefix)
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, r.Path, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("for-each-ref: %w: %s", err, strings.TrimSpace(string(out)))

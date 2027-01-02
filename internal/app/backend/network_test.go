@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -274,10 +275,19 @@ func TestGitThroughProxy(t *testing.T) {
 		t.Errorf("the error has the password: %v", err)
 	}
 
-	// Not even verbose output leaks.
+	// Not even verbose output leaks. Git doesn't get these settings from the environment
+	// of the server, so a program before it in PATH sets them.
 	e.set(good)
-	t.Setenv("GIT_CURL_VERBOSE", "1")
-	t.Setenv("GIT_TRACE_REDACT", "0")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	verbose := "#!/bin/sh\nexport GIT_CURL_VERBOSE=1 GIT_TRACE_REDACT=0\nexec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(verbose), 0o755); err != nil { //nolint:gosec
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	repo, err := e.be.OpenRepo("app")
 	if err != nil {
 		t.Fatal(err)

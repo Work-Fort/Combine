@@ -25,6 +25,7 @@ func TestServeGitConfigArgs(t *testing.T) {
 		"pack.useBitmaps=true",
 		"pack.useBitmapBoundaryTraversal=true",
 		"pack.allowPackReuse=false",
+		"core.fsmonitor=false",
 	}
 
 	for _, setting := range wantSettings {

@@ -26,10 +26,7 @@ const MaxBlobLineBytes = 64 << 10
 const binarySniffBytes = 8000
 
 func (r *Repository) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
-	return cmd
+	return internalCommand(ctx, r.Path, args...)
 }
 
 func exitCode(err error) int {

@@ -14,7 +14,7 @@ import (
 
 // MergeBase returns the merge-base commit hash between two refs.
 func (r *Repository) MergeBase(base, head string) (string, error) {
-	return r.Repository.MergeBase(base, head)
+	return r.gitOutput(context.Background(), nil, "merge-base", "--end-of-options", base, head)
 }
 
 // DiffBranches returns the diff between two branches (from merge-base to head).
@@ -71,9 +71,7 @@ func (r *Repository) CommitsBetween(base, head string) ([]domain.CommitInfo, err
 // IsMergeable checks if head can be cleanly merged into base using git merge-tree.
 // Requires Git >= 2.38.
 func (r *Repository) IsMergeable(ctx context.Context, base, head string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", base, head)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, r.Path, "merge-tree", "--write-tree", base, head)
 	err := cmd.Run()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -113,9 +111,7 @@ func (r *Repository) MergeBranches(ctx context.Context, base, head, headSHA, mes
 		return nil, err
 	}
 
-	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", baseHash, headHash)
-	mtCmd.Dir = r.Path
-	mtCmd.Env = append(mtCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	mtCmd := internalCommand(ctx, r.Path, "merge-tree", "--write-tree", baseHash, headHash)
 	out, err := mtCmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("merge-tree failed (conflicts?): %w: %s", err, out)
@@ -150,9 +146,7 @@ func (r *Repository) SquashBranches(ctx context.Context, base, head, headSHA, me
 		return nil, err
 	}
 
-	mtCmd := exec.CommandContext(ctx, "git", "merge-tree", "--write-tree", baseHash, headHash)
-	mtCmd.Dir = r.Path
-	mtCmd.Env = append(mtCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	mtCmd := internalCommand(ctx, r.Path, "merge-tree", "--write-tree", baseHash, headHash)
 	out, err := mtCmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("merge-tree failed: %w: %s", err, out)
@@ -182,10 +176,8 @@ func (r *Repository) commitTree(ctx context.Context, treeHash string, parents []
 	}
 	args = append(args, "-m", message)
 
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(),
-		"GIT_CONFIG_GLOBAL=/dev/null",
+	cmd := internalCommand(ctx, r.Path, args...)
+	cmd.Env = append(cmd.Env,
 		"GIT_AUTHOR_NAME=Combine",
 		"GIT_AUTHOR_EMAIL=combine@localhost",
 		"GIT_COMMITTER_NAME=Combine",
@@ -202,9 +194,7 @@ func (r *Repository) commitTree(ctx context.Context, treeHash string, parents []
 // compare-and-swap update-ref semantics (use domain.ZeroOID to require non-existence),
 // returning domain.ErrRefConflict if the ref moved concurrently or its lock is contended.
 func (r *Repository) UpdateRefCAS(ctx context.Context, refName, newHash, oldHash string) error {
-	cmd := exec.CommandContext(ctx, "git", "update-ref", refName, newHash, oldHash)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, r.Path, "update-ref", refName, newHash, oldHash)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -239,9 +229,7 @@ func (r *Repository) DeleteRefCAS(ctx context.Context, refName, oldHash string) 
 	if oldHash == "" || domain.IsZeroHash(oldHash) {
 		return fmt.Errorf("%w: delete of %s needs the expected old hash", domain.ErrRefConflict, refName)
 	}
-	cmd := exec.CommandContext(ctx, "git", "update-ref", "-d", refName, oldHash)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, r.Path, "update-ref", "-d", refName, oldHash)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -357,9 +345,7 @@ func (r *Repository) RebaseBranches(ctx context.Context, base, head, headSHA str
 }
 
 func (r *Repository) isAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", ancestor, descendant)
-	cmd.Dir = r.Path
-	cmd.Env = append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd := internalCommand(ctx, r.Path, "merge-base", "--is-ancestor", ancestor, descendant)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return true, nil
@@ -376,9 +362,8 @@ func (r *Repository) gitOutput(ctx context.Context, env []string, args ...string
 }
 
 func (r *Repository) gitOutputStdin(ctx context.Context, env []string, stdin string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = r.Path
-	cmd.Env = append(append(cmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null"), env...)
+	cmd := internalCommand(ctx, r.Path, args...)
+	cmd.Env = append(cmd.Env, env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

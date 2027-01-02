@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -60,14 +59,16 @@ func (m *Remote) FetchMirror(ctx context.Context, net domain.GitNetwork, repo st
 	return errors.Join(errs...)
 }
 
+// remoteEnv returns the environment for git commands that talk to other servers.
+func remoteEnv() []string { return baseEnv(slices.Concat(tlsEnv, proxyEnv)...) }
+
 // runMirror runs a git command that talks to remote.
 func (m *Remote) runMirror(ctx context.Context, net domain.GitNetwork, remote, dir string, args ...string) error {
-	env, err := net.GitEnv(os.Environ(), remote)
+	env, err := net.GitEnv(remoteEnv(), remote)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := internalCommand(ctx, dir, args...)
 	cmd.Env = append(env, m.sshCommand())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git %s: %w: %s", args[0], err, net.Redact(strings.TrimSpace(string(out))))
@@ -83,8 +84,7 @@ func (m *Remote) sshCommand() string {
 // upstreamEnv returns the environment for a git command that talks to up. The
 // token is only in there, never in the arguments.
 func (m *Remote) upstreamEnv(up domain.GitUpstream) ([]string, error) {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_CONFIG_") })
-	env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	env := remoteEnv()
 	if up.SSH {
 		return append(env, m.sshCommand()), nil
 	}
@@ -109,8 +109,7 @@ func (m *Remote) upstreamCommand(ctx context.Context, up domain.GitUpstream, dir
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := internalCommand(ctx, dir, args...)
 	cmd.Env = env
 	return cmd, nil
 }

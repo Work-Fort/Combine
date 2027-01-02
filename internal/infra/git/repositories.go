@@ -131,12 +131,18 @@ func (s *Repositories) Size(ctx context.Context, name string) (int64, error) {
 
 // SetDefaultBranch makes HEAD name branch.
 func (r *Repository) SetDefaultBranch(branch string) error {
-	_, err := r.SymbolicRef("HEAD", RefsHeads+branch)
+	_, err := r.SymbolicRef(context.Background(), HEAD, RefsHeads+branch)
 	return err
 }
 
 // LatestCommitTime returns the time of the newest commit of all branches.
-func (r *Repository) LatestCommitTime() (time.Time, error) { return r.Repository.LatestCommitTime() }
+func (r *Repository) LatestCommitTime() (time.Time, error) {
+	out, err := r.gitOutput(context.Background(), nil, "for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(committerdate:iso8601)")
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse("2006-01-02 15:04:05 -0700", out)
+}
 
 // MigrateRefs converts the refs to refFormat if needed.
 func (r *Repository) MigrateRefs(ctx context.Context, refFormat string) (bool, error) {

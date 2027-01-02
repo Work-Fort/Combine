@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -20,15 +19,13 @@ func (r *Repository) Maintain(ctx context.Context) error {
 
 	// Skip --task=incremental-repack when no packfiles exist yet, since Git's
 	// multi-pack-index inside incremental-repack errors on empty pack dirs.
-	maintCmd := exec.CommandContext(ctx, "git",
+	maintCmd := internalCommand(ctx, r.Path,
 		"-c", "maintenance.auto=false",
 		"maintenance", "run",
 		"--task=commit-graph",
 		"--task=loose-objects",
 		"--task=pack-refs",
 	)
-	maintCmd.Dir = r.Path
-	maintCmd.Env = append(maintCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	if out, err := maintCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git maintenance run: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -41,32 +38,26 @@ func (r *Repository) Maintain(ctx context.Context) error {
 		return nil
 	}
 
-	repackCmd := exec.CommandContext(ctx, "git",
+	repackCmd := internalCommand(ctx, r.Path,
 		"-c", "maintenance.auto=false",
 		"maintenance", "run",
 		"--task=incremental-repack",
 	)
-	repackCmd.Dir = r.Path
-	repackCmd.Env = append(repackCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	if out, err := repackCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git maintenance incremental-repack: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	refsCmd := exec.CommandContext(ctx, "git", "show-ref")
-	refsCmd.Dir = r.Path
-	refsCmd.Env = append(refsCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	refsCmd := internalCommand(ctx, r.Path, "show-ref")
 	refsOut, _ := refsCmd.CombinedOutput()
 	if strings.TrimSpace(string(refsOut)) == "" {
 		return nil
 	}
 
-	midxCmd := exec.CommandContext(ctx, "git",
+	midxCmd := internalCommand(ctx, r.Path,
 		"-c", "pack.writeBitmapHashCache=true",
 		"-c", "pack.writeBitmapLookupTable=true",
 		"multi-pack-index", "write", "--bitmap",
 	)
-	midxCmd.Dir = r.Path
-	midxCmd.Env = append(midxCmd.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	if out, err := midxCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git multi-pack-index write --bitmap: %w: %s", err, strings.TrimSpace(string(out)))
 	}

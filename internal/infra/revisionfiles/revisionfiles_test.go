@@ -372,3 +372,25 @@ func TestTransferRefusals(t *testing.T) {
 		t.Errorf("a path as ID: %v", err)
 	}
 }
+
+func TestCommandEnvironment(t *testing.T) {
+	for _, name := range []string{"COMBINE_TEST_SECRET_ENV", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "GIT_DIR"} {
+		t.Setenv(name, "leaked-value")
+	}
+	cmd := gitDir(t.TempDir()).command(t.Context(), "version")
+	env := strings.Join(cmd.Env, "\n")
+	if strings.Contains(env, "leaked-value") {
+		t.Errorf("git gets a secret:\n%s", env)
+	}
+	for _, want := range []string{"PATH=", "HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_NO_REPLACE_OBJECTS=1"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("git lacks %s:\n%s", want, env)
+		}
+	}
+	if args := strings.Join(cmd.Args, " "); !strings.Contains(args, "-c core.hooksPath=/dev/null") {
+		t.Errorf("git may run hooks: %s", args)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("git: %v: %s", err, out)
+	}
+}
