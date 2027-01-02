@@ -106,3 +106,32 @@ jobs: {mirror_pull: "@every 5m"}
 		})
 	}
 }
+
+// Git starts hooks without a home directory. That must not make them fail, because Git
+// would then refuse every push.
+func TestHooksNeedNoHome(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths := config.GlobalPaths
+	t.Cleanup(func() { config.GlobalPaths = paths })
+	// Nobody can make a directory below a file, not even root.
+	config.GlobalPaths = config.Paths{ConfigDir: filepath.Join(file, "config"), StateDir: filepath.Join(file, "state")}
+	for _, kv := range config.DefaultConfigAt(t.TempDir()).Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+
+	group, hook := &cobra.Command{Use: "hook"}, &cobra.Command{Use: "pre-receive"}
+	group.AddCommand(hook)
+	hook.SetContext(t.Context())
+	if err := rootCmd.PersistentPreRunE(hook, nil); err != nil {
+		t.Errorf("hook: %v", err)
+	}
+	other := &cobra.Command{Use: "daemon"}
+	other.SetContext(t.Context())
+	if err := rootCmd.PersistentPreRunE(other, nil); err == nil {
+		t.Error("the daemon started without its directories")
+	}
+}

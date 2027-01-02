@@ -57,8 +57,8 @@ func (s Server) UpdateServerInfo(ctx context.Context, repo string) error {
 	return UpdateServerInfo(ctx, s.Repos.Path(repo))
 }
 
-// Files implements domain.GitServer.
-func (s Server) Files(repo string) fs.FS { return os.DirFS(s.Repos.Path(repo)) }
+// Files implements domain.GitServer. Links that lead out of the repository are refused.
+func (s Server) Files(repo string) fs.FS { return rootFS(s.Repos.Path(repo)) }
 
 // ServeGitConfigArgs returns per-invocation `-c key=value` flags for Git
 // upload-pack, upload-archive, and receive-pack server processes.
@@ -87,6 +87,8 @@ func ServeGitConfigArgs() []string {
 		"-c", "filter.lfs.required=",
 		"-c", "filter.lfs.smudge=",
 		"-c", "filter.lfs.clean=",
+		// Start no program that the repository names
+		"-c", "core.fsmonitor=false",
 	}
 }
 
@@ -95,6 +97,10 @@ func serve(ctx context.Context, svc domain.GitService, dir string, scmd domain.G
 	cmd := exec.CommandContext(ctx, "git")
 	cmd.Dir = dir
 	cmd.Args = append(cmd.Args, ServeGitConfigArgs()...)
+	if svc != domain.GitReceivePack {
+		// Only a push has hooks of Combine.
+		cmd.Args = append(cmd.Args, "-c", "core.hooksPath=/dev/null")
+	}
 	cmd.Args = append(cmd.Args, svc.Name())
 	if scmd.StatelessRPC {
 		cmd.Args = append(cmd.Args, "--stateless-rpc")
@@ -103,7 +109,8 @@ func serve(ctx context.Context, svc domain.GitService, dir string, scmd domain.G
 		cmd.Args = append(cmd.Args, "--advertise-refs")
 	}
 	cmd.Args = append(cmd.Args, ".")
-	cmd.Env = append(domain.WithoutHookCallerEnv(os.Environ()), scmd.Env...)
+	// The hooks get this too. What they know of the server and the caller is only in scmd.Env.
+	cmd.Env = append(domain.WithoutHookCallerEnv(baseEnv(tlsEnv...)), scmd.Env...)
 
 	var (
 		err    error

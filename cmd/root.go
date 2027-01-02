@@ -30,9 +30,12 @@ var (
 		Long:         "Combine is a self-hostable Git forge for the WorkFort platform.",
 		SilenceUsage: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			// 1. Ensure XDG dirs exist
-			if err := config.InitDirs(); err != nil {
-				return err
+			// 1. Ensure XDG dirs exist. Git hooks don't use them, and have no home to
+			// make them in.
+			if !isGitHook(cmd) {
+				if err := config.InitDirs(); err != nil {
+					return err
+				}
 			}
 
 			// 2. Build the config
@@ -64,10 +67,15 @@ var (
 	}
 )
 
+func isGitHook(cmd *cobra.Command) bool {
+	p := cmd.Parent()
+	return p != nil && p.Name() == "hook"
+}
+
 // loadConfig builds the config of a command from its flags, the environment and
 // the config file. Git hooks use the daemon's instead.
 func loadConfig(cmd *cobra.Command) (*config.Config, error) {
-	if p := cmd.Parent(); p != nil && p.Name() == "hook" {
+	if isGitHook(cmd) {
 		cfg, err := config.FromDaemon()
 		if err != nil {
 			return nil, fmt.Errorf("load config: %w", err)

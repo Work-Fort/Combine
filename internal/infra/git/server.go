@@ -2,8 +2,8 @@ package git
 
 import (
 	"context"
-
-	"github.com/aymanbagabas/git-module"
+	"fmt"
+	"strings"
 )
 
 // UpdateServerInfo updates the server info file for the given repo path.
@@ -12,7 +12,8 @@ func UpdateServerInfo(ctx context.Context, path string) error {
 		return ErrNotAGitRepository
 	}
 
-	cmd := git.NewCommand("update-server-info").WithContext(ctx).WithTimeout(-1)
-	_, err := cmd.RunInDir(path)
-	return err
+	if out, err := internalCommand(ctx, path, "update-server-info").CombinedOutput(); err != nil {
+		return fmt.Errorf("update-server-info: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

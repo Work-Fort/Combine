@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	git "github.com/aymanbagabas/git-module"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -134,13 +132,11 @@ func catFileBatch(ctx context.Context, shasToBatchReader *io.PipeReader, catFile
 
 	stderr := new(bytes.Buffer)
 	var errbuf strings.Builder
-	if err := git.NewCommandWithContext(ctx, "cat-file", "--batch").
-		WithTimeout(-1).
-		RunInDirWithOptions(basePath, git.RunInDirOptions{
-			Stdout: catFileBatchWriter,
-			Stdin:  shasToBatchReader,
-			Stderr: stderr,
-		}); err != nil {
+	cmd := internalCommand(ctx, basePath, "cat-file", "--batch")
+	cmd.Stdout = catFileBatchWriter
+	cmd.Stdin = shasToBatchReader
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
 		_ = shasToBatchReader.CloseWithError(fmt.Errorf("git rev-list [%s]: %w - %s", basePath, err, errbuf.String()))
 	}
 }
@@ -184,13 +180,11 @@ func catFileBatchCheck(ctx context.Context, shasToCheckReader *io.PipeReader, ca
 
 	stderr := new(bytes.Buffer)
 	var errbuf strings.Builder
-	if err := git.NewCommandWithContext(ctx, "cat-file", "--batch-check").
-		WithTimeout(-1).
-		RunInDirWithOptions(basePath, git.RunInDirOptions{
-			Stdout: catFileCheckWriter,
-			Stdin:  shasToCheckReader,
-			Stderr: stderr,
-		}); err != nil {
+	cmd := internalCommand(ctx, basePath, "cat-file", "--batch-check")
+	cmd.Stdout = catFileCheckWriter
+	cmd.Stdin = shasToCheckReader
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
 		_ = shasToCheckReader.CloseWithError(fmt.Errorf("git rev-list [%s]: %w - %s", basePath, err, errbuf.String()))
 	}
 }
@@ -230,12 +224,10 @@ func revListAllObjects(ctx context.Context, revListWriter *io.PipeWriter, wg *sy
 
 	stderr := new(bytes.Buffer)
 	var errbuf strings.Builder
-	if err := git.NewCommandWithContext(ctx, "rev-list", "--objects", "--all").
-		WithTimeout(-1).
-		RunInDirWithOptions(basePath, git.RunInDirOptions{
-			Stdout: revListWriter,
-			Stderr: stderr,
-		}); err != nil {
+	cmd := internalCommand(ctx, basePath, "rev-list", "--objects", "--all")
+	cmd.Stdout = revListWriter
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
 		errChan <- fmt.Errorf("git rev-list [%s]: %w - %s", basePath, err, errbuf.String())
 	}
 }

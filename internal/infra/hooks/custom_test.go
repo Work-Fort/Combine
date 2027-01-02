@@ -35,3 +35,24 @@ func TestRunCustom(t *testing.T) {
 		}
 	}
 }
+
+// The config of the server is for Combine's own hook only.
+func TestRunCustomWithoutServerConfig(t *testing.T) {
+	h := Hooks{DataPath: t.TempDir()}
+	path := filepath.Join(h.DataPath, "hooks", "update")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nenv\n"), 0o700); err != nil { //nolint:gosec // it is a program
+		t.Fatal(err)
+	}
+	t.Setenv("COMBINE_HOOK_CONFIG", "the-config")
+	t.Setenv("COMBINE_REPO_NAME", "app")
+	var out bytes.Buffer
+	if err := h.RunCustom(t.Context(), "update", nil, strings.NewReader(""), &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Contains(got, "HOOK_CONFIG") || strings.Contains(got, "the-config") || !strings.Contains(got, "COMBINE_REPO_NAME=app") {
+		t.Errorf("environment:\n%s", got)
+	}
+}

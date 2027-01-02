@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -13,12 +12,7 @@ import (
 // cleanCommand returns a git command for the repository at path that ignores the
 // repository and quarantine of a hook it may run in.
 func cleanCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir", path}, args...)...)
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool {
-		name, _, _ := strings.Cut(e, "=")
-		return name == "GIT_DIR" || name == "GIT_QUARANTINE_PATH" || name == "GIT_OBJECT_DIRECTORY" || name == "GIT_ALTERNATE_OBJECT_DIRECTORIES"
-	})
-	return cmd
+	return internalCommand(ctx, "", append([]string{"--git-dir", path}, args...)...)
 }
 
 // HasRefs reports whether the repository at path has any ref.

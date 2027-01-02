@@ -3,8 +3,6 @@ package git
 import (
 	"context"
 
-	gitm "github.com/aymanbagabas/git-module"
-
 	"github.com/Work-Fort/Combine/internal/domain"
 )
 
@@ -15,7 +13,7 @@ func EnsureDefaultBranch(ctx context.Context, repoPath string) error {
 	if err != nil {
 		return err
 	}
-	brs, err := r.Branches()
+	brs, err := r.ListRefs(ctx, RefsHeads)
 	if len(brs) == 0 {
 		return domain.ErrNoBranches
 	}
@@ -25,20 +23,16 @@ func EnsureDefaultBranch(ctx context.Context, repoPath string) error {
 	// Rename the default branch to the first branch available
 	_, err = r.HEAD()
 	if err == domain.ErrReferenceNotExist {
-		branch := brs[0]
+		branch := brs[0].Name
 		// Prefer "main" or "master" as the default branch
 		for _, b := range brs {
-			if b == "main" || b == "master" {
-				branch = b
+			if b.Name == "main" || b.Name == "master" {
+				branch = b.Name
 				break
 			}
 		}
 
-		if _, err := r.SymbolicRef(HEAD, RefsHeads+branch, gitm.SymbolicRefOptions{
-			CommandOptions: gitm.CommandOptions{
-				Context: ctx,
-			},
-		}); err != nil {
+		if _, err := r.SymbolicRef(ctx, HEAD, RefsHeads+branch); err != nil {
 			return err
 		}
 	}

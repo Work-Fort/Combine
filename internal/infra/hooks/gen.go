@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"text/template"
 
 	"charm.land/log/v2"
@@ -41,6 +43,10 @@ func (h Hooks) RunCustom(ctx context.Context, name string, args []string, stdin 
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	// The whole config is for Combine's own hook only. It can hold the database password.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "COMBINE_HOOK_CONFIG=")
+	})
 	return cmd.Run()
 }
 
