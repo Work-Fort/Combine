@@ -1,13 +1,12 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
-
-	git "github.com/aymanbagabas/git-module"
 
 	"github.com/Work-Fort/Combine/internal/domain"
 )
@@ -26,16 +25,31 @@ func (r *Repository) DiffBranches(base, head string) (*Diff, error) {
 		return nil, fmt.Errorf("merge base: %w", err)
 	}
 
-	ddiff, err := r.Repository.Diff(headRef, DiffMaxFiles, DiffMaxFileLines, DiffMaxLineChars, git.DiffOptions{
-		Base: mergeBase,
-		CommandOptions: git.CommandOptions{
-			Envs: []string{"GIT_CONFIG_GLOBAL=/dev/null"},
-		},
-	})
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	cmd := internalCommand(ctx, r.Path, "diff", "--full-index", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", mergeBase, headRef, "--")
+	var stderr bytes.Buffer
+	cmd.Stderr = &limitedWriter{w: &stderr, n: 4096}
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("diff: %w", err)
 	}
-	return toDiff(ddiff), nil
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("diff: %w", err)
+	}
+	diff, perr := parseDiff(stdout)
+	if perr != nil {
+		cancel() // the rest isn't needed
+	}
+	werr := cmd.Wait()
+	if perr != nil {
+		return nil, fmt.Errorf("parse diff: %w", perr)
+	}
+	if werr != nil {
+		return nil, fmt.Errorf("diff: %w: %s", werr, strings.TrimSpace(stderr.String()))
+	}
+	return diff, nil
 }
 
 // PatchBetween returns DiffBranches as text.
@@ -56,14 +70,18 @@ func (r *Repository) CommitsBetween(base, head string) ([]domain.CommitInfo, err
 		return nil, fmt.Errorf("merge base: %w", err)
 	}
 
-	rev := mergeBase + ".." + headRef
-	commits, err := r.Repository.Log(rev)
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	commits, err := r.rawCommits(ctx, mergeBase+".."+headRef, 0)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]domain.CommitInfo, len(commits))
 	for i, c := range commits {
-		out[i] = commitInfo(c)
+		out[i] = domain.CommitInfo{
+			SHA: c.id, ShortSHA: c.id[:7], Message: c.message, Parents: c.parents,
+			Author: c.author.Name, AuthorEmail: c.author.Email, Date: c.author.When,
+		}
 	}
 	return out, nil
 }

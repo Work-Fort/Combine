@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"sync"
@@ -331,6 +332,23 @@ func (d *Diff) Patch() string {
 		}
 	}
 	return p.String()
+}
+
+// parseDiff reads the output of git diff. The parser runs no command.
+func parseDiff(r io.Reader) (diff *Diff, err error) {
+	defer func() {
+		// The parser panics on file names that it can't tell apart.
+		if p := recover(); p != nil {
+			diff, err = nil, fmt.Errorf("unknown output: %v", p)
+		}
+	}()
+	done := make(chan git.SteamParseDiffResult, 1)
+	git.StreamParseDiff(r, done, DiffMaxFiles, DiffMaxFileLines, DiffMaxLineChars)
+	res := <-done
+	if res.Err != nil {
+		return nil, res.Err
+	}
+	return toDiff(res.Diff), nil
 }
 
 func toDiff(ddiff *git.Diff) *Diff {
