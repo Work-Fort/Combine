@@ -262,6 +262,7 @@ type Store interface {
 	ForgeCIStateStore
 	WebBundleStore
 	ForgeCredentialStore
+	GitStateStore
 
 	// NOTE: Combine-specific deviation from Nexus/Hive convention.
 	// Neither service exposes Transaction on their Store interface.
