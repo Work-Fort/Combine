@@ -113,6 +113,22 @@
   }
 }
 
+/* Branch names and keys in a text have the code font of the commits beside
+   them. Without weight, so a more specific rule still wins. */
+:where(.cmb-shell code) {
+  font-family: var(--void-font-mono);
+}
+
+/* "Changes requested" stays on one line; the title has the room to give. */
+.cmb-review-state {
+  white-space: nowrap;
+}
+
+/* As wide as the comments above it, not as a field of a form. */
+.cmb-comment-field {
+  max-inline-size: none;
+}
+
 /* "14 days ago" moves to the next line as a whole. */
 .cmb-shell time {
   white-space: nowrap;
