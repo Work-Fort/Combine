@@ -7,10 +7,11 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 )
 
-// Reading one exact revision: the directories and files of one commit, as bytes. The rules
-// are in workfort/combine/v1/revision_read.proto.
+// Reading one exact revision: the directories and files of one commit, as bytes, and a search
+// in them. The rules are in workfort/combine/v1/revision_read.proto.
 
 // The refusals of a revision read, besides ErrRepoNotFound, ErrRevisionNotExist,
 // ErrFileNotFound and ErrNotBlob.
@@ -39,21 +40,34 @@ const (
 
 // RevisionLimits bound the work of one call. Both also count what is skipped.
 type RevisionLimits struct {
-	// Entries are the tree entries read: on the way to a path, and in the directory.
+	// Entries are the tree entries read: on the way to a path, and in the directory. For a
+	// search, they are those of all directories.
 	Entries int
-	// Bytes are those of a file from its start to the end of the window.
+	// Bytes are those of a file from its start to the end of the window, or of all files
+	// that a search reads.
 	Bytes int64
 	// Download is the size of the largest file that is sent as a whole.
 	Download int64
+	// SearchFile is the size of the largest file that is searched.
+	SearchFile int64
+	// SearchFiles is how many files a search looks at.
+	SearchFiles int
+	// SearchTime is when a search ends with what it has. It always gets some way, so that
+	// the next page can go on.
+	SearchTime time.Duration
 }
 
 // DefaultRevisionLimits are those of the contract. It has none for downloads: theirs is the
-// size up to which Git may store a file as a difference, and then loads it as a whole.
+// size up to which Git may store a file as a difference, and then loads it as a whole. Those
+// of a search are Combine's own.
 func DefaultRevisionLimits() RevisionLimits {
-	return RevisionLimits{Entries: 100000, Bytes: 16 << 20, Download: 512 << 20}
+	return RevisionLimits{
+		Entries: 100000, Bytes: 16 << 20, Download: 512 << 20,
+		SearchFile: 1 << 20, SearchFiles: 10000, SearchTime: 10 * time.Second,
+	}
 }
 
-// RevisionPageSize returns how many entries a page has if limit was asked for.
+// RevisionPageSize returns how many entries or matches a page has if limit was asked for.
 func RevisionPageSize(limit int) int {
 	if limit == 0 {
 		return defaultRevisionPage
@@ -187,4 +201,8 @@ type RevisionReader interface {
 	// StreamFile calls send once with a regular file of up to RevisionLimits.Download
 	// bytes, which can only be read until send returns. It returns the error of send.
 	StreamFile(ctx context.Context, repo, commit, path string, lim RevisionLimits, send func(RevisionFile) error) error
+	// Search returns up to n matches after a cursor, in regular files that aren't binary. A
+	// limit ends the page early instead of failing. It returns ErrRevisionRequest if the
+	// commit doesn't have the place of the cursor.
+	Search(ctx context.Context, repo, commit string, q RevisionSearch, after RevisionCursor, n int, lim RevisionLimits) (*RevisionSearchPage, error)
 }
