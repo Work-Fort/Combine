@@ -15,9 +15,9 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "@solidjs/web": "^2.0.6",
-    "@voidable/highlight": "0.95.0",
-    "@voidable/theme": "0.95.0",
-    "@voidable/ui": "0.95.0",
+    "@voidable/highlight": "0.97.1",
+    "@voidable/theme": "0.97.1",
+    "@voidable/ui": "0.97.1",
     "@workfort/proto": "0.218.0",
     "solid-js": "^2.0.6"
   },
