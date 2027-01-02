@@ -132,7 +132,14 @@ func handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	if err := store.CreateReview(ctx, &review); err != nil {
+	// The review has the comments the author was drafting.
+	err = store.Transaction(ctx, func(tx domain.Store) error {
+		if err := tx.CreateReview(ctx, &review); err != nil {
+			return err
+		}
+		return tx.ClearReviewDrafts(ctx, pr.ID, identity.ID)
+	})
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to submit review"})
 		return
 	}

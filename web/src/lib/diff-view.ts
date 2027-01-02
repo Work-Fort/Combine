@@ -2,9 +2,10 @@
 // How the diff is shown at the width of the page: split or unified, wrapped
 // or not. The width decides, not the kind of device, so turning a screen
 // switches the view.
-import { createMemo, createSignal, onSettled } from 'solid-js';
-import { loadLayout, saveLayout, type DiffLayout, type DiffWidth } from './diff';
+import { createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
+import type { DiffLayout, DiffWidth } from './diff';
 import type { Nav } from './nav';
+import { loadLayout, saveLayout, subscribeLayout } from './preferences';
 
 /** From here on the file list is beside the code, and split is the default. */
 export const WIDE_QUERY = '(width >= 1000px)';
@@ -42,6 +43,7 @@ export function createDiffView(nav: Nav): DiffView {
   const phone = createMediaQuery(PHONE_QUERY);
   const width = (): DiffWidth => (wide() ? 'wide' : 'narrow');
   const [chosen, setChosen] = createSignal<Record<DiffWidth, DiffLayout>>({ wide: loadLayout('wide'), narrow: loadLayout('narrow') });
+  onCleanup(subscribeLayout(setChosen));
   const [wrapChoice, setWrap] = createSignal<boolean | null>(null);
 
   // A link can ask for a view (?view=). It counts at the width the link was

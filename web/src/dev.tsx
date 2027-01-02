@@ -9,8 +9,7 @@ import '@voidable/ui';
 import { mount } from './index';
 
 const params = new URLSearchParams(window.location.search);
-const theme = params.get('theme') ?? sessionStorage.getItem('combine-dev-theme');
-if (theme) sessionStorage.setItem('combine-dev-theme', theme);
+const theme = params.get('theme');
 if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
 
 const root = document.getElementById('root')!;

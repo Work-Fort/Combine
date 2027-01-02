@@ -159,6 +159,14 @@ type ReviewStore interface {
 
 	CreateReviewComment(ctx context.Context, comment *ReviewComment) error
 	ListReviewComments(ctx context.Context, reviewID int64) ([]*ReviewComment, error)
+
+	// GetSavedReviewState returns an empty state when the identity has saved
+	// none for the pull request.
+	GetSavedReviewState(ctx context.Context, prID int64, identityID string) (*SavedReviewState, error)
+	// PutSavedReviewState replaces the whole state.
+	PutSavedReviewState(ctx context.Context, state *SavedReviewState) error
+	// ClearReviewDrafts removes the drafts from a saved state, if there is one.
+	ClearReviewDrafts(ctx context.Context, prID int64, identityID string) error
 }
 
 // PolicyStore persists immutable authorization policy revisions.

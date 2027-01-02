@@ -18,7 +18,7 @@
     "@voidable/highlight": "0.95.0",
     "@voidable/theme": "0.95.0",
     "@voidable/ui": "0.95.0",
-    "@workfort/proto": "0.203.0",
+    "@workfort/proto": "0.218.0",
     "solid-js": "^2.0.6"
   },
   "devDependencies": {
