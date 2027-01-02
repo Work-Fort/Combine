@@ -436,7 +436,7 @@ function IssueBody(props: {
           </Show>
         )}
       </Show>
-      <void-field label="Comment">
+      <void-field class="cmb-comment-field" label="Comment">
         <void-compose-input
           aria-label="Comment"
           placeholder="Comment"

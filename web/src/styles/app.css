@@ -113,6 +113,22 @@
   }
 }
 
+/* Branch names and keys in a text have the code font of the commits beside
+   them. Without weight, so a more specific rule still wins. */
+:where(.cmb-shell code) {
+  font-family: var(--void-font-mono);
+}
+
+/* "Changes requested" stays on one line; the title has the room to give. */
+.cmb-review-state {
+  white-space: nowrap;
+}
+
+/* As wide as the comments above it, not as a field of a form. */
+.cmb-comment-field {
+  max-inline-size: none;
+}
+
 /* "14 days ago" moves to the next line as a whole. */
 .cmb-shell time {
   white-space: nowrap;
@@ -354,6 +370,11 @@ void-page.cmb-pull,
   border-inline-start: 2px solid var(--void-color-border-strong);
 }
 
+/* A long path wraps, and doesn't widen the page on a phone. */
+.cmb-review-comments code {
+  overflow-wrap: anywhere;
+}
+
 /* Diff workspace */
 .cmb-diffview {
   display: flex;
@@ -526,8 +547,6 @@ void-tree-item-meta {
 
 .cmb-files-pane > void-diff {
   flex: none;
-  /* "!=" and "<=" are two characters, and a review shows both. */
-  font-variant-ligatures: none;
 }
 
 .cmb-files-pane void-diff-title {
@@ -1098,8 +1117,6 @@ void-page.cmb-repo {
   font-size: 0.875rem;
   line-height: 1.6;
   tab-size: 4;
-  /* "!=" and "<=" are two characters. */
-  font-variant-ligatures: none;
 }
 
 .cmb-code-lines {

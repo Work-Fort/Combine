@@ -38,7 +38,7 @@ function CICell(props: { state?: CIState }) {
 function ReviewCell(props: { state?: ReviewState }) {
   return (
     <Show when={props.state}>
-      <void-state color={props.state === 'approved' ? 'success' : props.state === 'changes_requested' ? 'warning' : 'default'}>
+      <void-state class="cmb-review-state" color={props.state === 'approved' ? 'success' : props.state === 'changes_requested' ? 'warning' : 'default'}>
         {stateLabel(props.state!)}
       </void-state>
     </Show>
