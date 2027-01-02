@@ -217,7 +217,7 @@ test('repo overview shows PRs, upstream PRs, refs, commits and compares refs', a
 });
 
 test('PR files: layout toggle, tree selection, viewed progress', async ({ page }) => {
-  await open(page, `${PR}?tab=files&view=unified`);
+  const state = await open(page, `${PR}?tab=files&view=unified`);
   const health = diffFor(page, HEALTH);
   await expect(health).toHaveAttribute('layout', 'unified');
   await expect(health.locator('void-diff-line[kind="add"][new="13"]')).toContainText('uiName');
@@ -238,8 +238,53 @@ test('PR files: layout toggle, tree selection, viewed progress', async ({ page }
   await health.locator('void-diff-actions void-checkbox').click();
   await expect(page.getByText('1 of 6 viewed')).toBeVisible();
   await expect(health).not.toHaveAttribute('open', '');
+  await expect.poll(() => state.reviewState).toEqual({ head_sha: state.pr.head_sha, viewed_files: [HEALTH] });
   await page.reload();
   await expect(page.getByText('1 of 6 viewed')).toBeVisible();
+  await expect(health).not.toHaveAttribute('open', '');
+  // Files viewed at another head have changed since.
+  state.reviewState = { head_sha: 'f'.repeat(40), viewed_files: [HEALTH] };
+  await page.reload();
+  await expect(page.getByText('0 of 6 viewed')).toBeVisible();
+  await expect(health).toHaveAttribute('open', '');
+});
+
+test('PR review: drafts are saved for the user, and removed with the review', async ({ page }) => {
+  const state = await open(page, `${PR}?tab=files&view=unified`);
+  const health = diffFor(page, HEALTH);
+  await health.locator('void-diff-line[new="17"]').click({ position: { x: 4, y: 4 } });
+  await health.locator('void-diff-thread[data-line="17"] void-compose-input textarea').fill('Keep me.');
+  await health.locator('void-button', { hasText: /^\s*Comment\s*$/ }).click();
+  await expect.poll(() => state.reviewState.drafts).toEqual([{ id: expect.any(String), path: HEALTH, line: 17, side: 'right', body: 'Keep me.' }]);
+  await health.locator('void-diff-actions void-checkbox').click();
+  await expect.poll(() => state.reviewState.viewed_files).toEqual([HEALTH]);
+  await page.reload();
+  await expect(health.locator('.cmb-draft')).toContainText('Keep me.');
+
+  await page.getByRole('button', { name: 'Finish review 1' }).click();
+  await page.locator('void-dialog[open]').getByRole('button', { name: 'Submit review' }).click();
+  await expect(page.getByText('Review submitted.')).toBeVisible();
+  expect(state.submitted).toMatchObject([{ comments: [{ path: HEALTH, line: 17, body: 'Keep me.' }] }]);
+  await page.reload();
+  await expect(page.getByText('1 of 6 viewed')).toBeVisible();
+  await expect(health.locator('.cmb-draft')).toHaveCount(0);
+});
+
+test('PR review: without a saved state, the review still works', async ({ page }) => {
+  const state = createState();
+  state.refuseReviewState = 401;
+  await open(page, `${PR}?tab=files&view=unified`, state);
+  const health = diffFor(page, HEALTH);
+  await health.locator('void-diff-line[new="17"]').click({ position: { x: 4, y: 4 } });
+  await health.locator('void-diff-thread[data-line="17"] void-compose-input textarea').fill('In memory.');
+  await health.locator('void-button', { hasText: /^\s*Comment\s*$/ }).click();
+  await health.locator('void-diff-actions void-checkbox').click();
+  await expect(page.getByText('1 of 6 viewed')).toBeVisible();
+  await page.getByRole('button', { name: 'Finish review 1' }).click();
+  await page.locator('void-dialog[open]').getByRole('button', { name: 'Submit review' }).click();
+  await expect(page.getByText('Review submitted.')).toBeVisible();
+  expect(state.submitted).toMatchObject([{ comments: [{ body: 'In memory.' }] }]);
+  expect(state.reviewState).toEqual({});
 });
 
 test('PR files: hunk expansion and truncated full load', async ({ page }) => {

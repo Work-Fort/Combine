@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import { api, qs, repoPath } from '../client';
 import { readPullRequest, type Wire } from '../lib/answers';
-import { viewedKey } from '../lib/diff';
 import { createDiffView } from '../lib/diff-view';
 import { eventValue, listen } from '../lib/events';
 import { firstLine, stateLabel } from '../lib/format';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
+import { createReviewState } from '../lib/review-state';
 import { PULL_TABS, pullTab } from '../lib/routes';
 import type { Commit, DiffFile, PullRequest, Repo, Review, StructuredDiff } from '../types';
 import { BottomBar, createPullActions, MergeBar, OverflowMenu, pullMenu, type OverflowAction, type PullActions } from './action-bar';
@@ -15,7 +15,7 @@ import { ChecksPanel, createChecks } from './checks';
 import { Breadcrumbs, EmptyState, ErrorState, Link, LoadingRows, PullState, Sha, TabCount, Time } from './common';
 import { Markdown } from './markdown';
 import { EditPullDialog } from './pull-dialogs';
-import { DiffViewer, wrapAction, type Draft, type ReviewHooks, type ThreadComment } from './diff-viewer';
+import { DiffViewer, wrapAction, type ReviewHooks, type ThreadComment } from './diff-viewer';
 import { createReview, FinishReview, FinishReviewButton, ReviewForm, Submitted, type ReviewModel } from './review';
 
 const VERDICTS = [
@@ -23,27 +23,6 @@ const VERDICTS = [
   { value: 'changes_requested', label: 'Request changes' },
   { value: 'commented', label: 'Comment' },
 ];
-
-function draftsKey(repo: string, n: number) {
-  return `combine:drafts:${repo}:${n}`;
-}
-
-function loadDrafts(key: string): Draft[] {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? '[]') as Draft[];
-  } catch {
-    return [];
-  }
-}
-
-function saveDrafts(key: string, drafts: Draft[]) {
-  try {
-    if (drafts.length) localStorage.setItem(key, JSON.stringify(drafts));
-    else localStorage.removeItem(key);
-  } catch {
-    // Ignore storage failures; drafts stay in memory.
-  }
-}
 
 export function PullDetail(props: { repo: string; number: number }) {
   const nav = useNav();
@@ -68,17 +47,9 @@ export function PullDetail(props: { repo: string; number: number }) {
     () => (tab() === 'checks' || (isOpen() && repo()?.upstream_url) ? pr()?.head_sha : undefined),
   );
 
-  const [drafts, setDrafts] = createSignal<Draft[]>([]);
-  createEffect(
-    () => draftsKey(props.repo, props.number),
-    (k) => {
-      setDrafts(loadDrafts(k));
-    },
-  );
-  const updateDrafts = (next: Draft[]) => {
-    setDrafts(next);
-    saveDrafts(draftsKey(props.repo, props.number), next);
-  };
+  const saved = createReviewState(() => `${base()}/review-state`);
+  const { drafts, changeDrafts } = saved;
+  const viewed = saved.viewed(() => (isOpen() ? diff()?.head_sha || pr()?.head_sha : undefined));
 
   const comments = createMemo<ThreadComment[]>(() =>
     (reviews() ?? []).flatMap((r) =>
@@ -96,9 +67,12 @@ export function PullDetail(props: { repo: string; number: number }) {
     get drafts() {
       return drafts();
     },
-    addDraft: (d) => updateDrafts([...drafts(), { ...d, id: `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` }]),
-    updateDraft: (id, body) => updateDrafts(drafts().map((d) => (d.id === id ? { ...d, body } : d))),
-    removeDraft: (id) => updateDrafts(drafts().filter((d) => d.id !== id)),
+    addDraft: (d) => {
+      const draft = { ...d, id: `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` };
+      changeDrafts((all) => [...all, draft]);
+    },
+    updateDraft: (id, body) => changeDrafts((all) => all.map((d) => (d.id === id ? { ...d, body } : d))),
+    removeDraft: (id) => changeDrafts((all) => all.filter((d) => d.id !== id)),
   };
 
   const review = createReview({
@@ -107,12 +81,13 @@ export function PullDetail(props: { repo: string; number: number }) {
     comments: () => drafts().length,
     complete: (verdict, body) => verdict !== 'commented' || body !== '' || drafts().length > 0,
     async send(verdict, body) {
-      await api.post(`${base()}/reviews`, {
-        state: verdict,
-        body: body || undefined,
-        comments: drafts().map((d) => ({ path: d.path, side: d.side, line: d.line, body: d.body })),
-      });
-      updateDrafts([]);
+      await saved.submit((sent) =>
+        api.post(`${base()}/reviews`, {
+          state: verdict,
+          body: body || undefined,
+          comments: sent.map((d) => ({ path: d.path, side: d.side, line: d.line, body: d.body })),
+        }),
+      );
       void refetchReviews();
     },
     texts: {
@@ -277,7 +252,7 @@ export function PullDetail(props: { repo: string; number: number }) {
                         baseRef={d().base_sha || p().base_sha}
                         loadFull={loadFull}
                         review={threads}
-                        viewedKey={isOpen() ? viewedKey(props.repo, props.number, d().head_sha || p().head_sha || '') : undefined}
+                        viewed={viewed()}
                         view={view}
                         finish={
                           <Show when={isOpen()}>

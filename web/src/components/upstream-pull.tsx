@@ -7,6 +7,7 @@ import { createDiffView } from '../lib/diff-view';
 import { eventValue, listen } from '../lib/events';
 import { useNav } from '../lib/nav';
 import { createGet } from '../lib/resource';
+import { createSessionViewed } from '../lib/review-state';
 import { pullTab, UPSTREAM_PULL_TABS } from '../lib/routes';
 import type { DiffFile, ForgePR, StructuredDiff } from '../types';
 import { BottomBar, createPullActions, MergeBar, OverflowMenu, pullMenu } from './action-bar';
@@ -50,6 +51,11 @@ export function UpstreamPull(props: { repo: string; number: number }) {
     () => props.repo,
     () => (tab() === 'checks' || isOpen() ? pr()?.head_sha : undefined),
   );
+
+  const viewed = createSessionViewed(() => {
+    const head = isOpen() ? diff()?.head_sha || pr()?.head_sha : undefined;
+    return head && viewedKey(props.repo, props.number, head);
+  });
 
   const [busy, setBusy] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
@@ -246,7 +252,7 @@ export function UpstreamPull(props: { repo: string; number: number }) {
                         headRef={d().head_sha || undefined}
                         baseRef={d().base_sha}
                         loadFull={loadFull}
-                        viewedKey={isOpen() ? viewedKey(`${props.repo}:upstream`, props.number, d().head_sha || p().head_sha || '') : undefined}
+                        viewed={viewed()}
                         view={view}
                         finish={
                           <Show when={isOpen()}>

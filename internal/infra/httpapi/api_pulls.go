@@ -31,6 +31,8 @@ func RegisterPullRequestRoutes(r *mux.Router) {
 	r.HandleFunc("/repos/{repo:.+}/pulls/{number:[0-9]+}/files", handlePullRequestFiles).Methods("GET")
 	r.HandleFunc("/repos/{repo:.+}/pulls/{number:[0-9]+}/reviews", handleSubmitReview).Methods("POST")
 	r.HandleFunc("/repos/{repo:.+}/pulls/{number:[0-9]+}/reviews", handleListReviews).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/pulls/{number:[0-9]+}/review-state", handleGetReviewState).Methods("GET")
+	r.HandleFunc("/repos/{repo:.+}/pulls/{number:[0-9]+}/review-state", handlePutReviewState).Methods("PUT")
 }
 
 func pullRequestToProto(ctx context.Context, store domain.Store, pr *domain.PullRequest) *combinev1.PullRequest {

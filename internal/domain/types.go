@@ -404,6 +404,26 @@ type ReviewComment struct {
 	UpdatedAt time.Time
 }
 
+// SavedReviewState is what one identity has not finished of its review of a
+// pull request.
+type SavedReviewState struct {
+	PRID       int64  // FK to pull_requests.id
+	IdentityID string // FK to identities.id
+	// HeadSHA is the head at which ViewedFiles were viewed.
+	HeadSHA     string
+	ViewedFiles []string
+	Drafts      []ReviewDraft
+}
+
+// ReviewDraft is a line-level comment that its author has not sent yet.
+type ReviewDraft struct {
+	ID   string `json:"id"` // Chosen by the client
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side string `json:"side"` // "left" or "right"
+	Body string `json:"body"`
+}
+
 // IssueListOptions controls filtering for ListIssues.
 type IssueListOptions struct {
 	Status     *IssueStatus

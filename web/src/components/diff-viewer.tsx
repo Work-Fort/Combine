@@ -10,9 +10,7 @@ import {
   contextLines,
   expandRange,
   lineAnchors,
-  loadViewed,
   renderHunkLines,
-  saveViewed,
   spliceContext,
   splitPath,
   STATUS_LETTER,
@@ -30,6 +28,7 @@ import { languageFor } from '../lib/highlight';
 import { useNav } from '../lib/nav';
 import { TREE_SIZE } from '../lib/preferences';
 import { findLine, trackReadingPlace } from '../lib/reading-place';
+import type { Draft, ViewedFiles } from '../lib/review-state';
 import type { BlobLines, DiffFile, DiffHunk, IdentityRef, Side, StructuredDiff } from '../types';
 import { CHECK_ICON, Icon, OverflowMenu, type OverflowAction } from './action-bar';
 import { CopyPathButton, describeError, SUBMIT_KEYS, Time } from './common';
@@ -45,14 +44,6 @@ export interface ThreadComment {
   author?: IdentityRef;
   created_at?: string;
   state?: string;
-}
-
-export interface Draft {
-  id: string;
-  path: string;
-  side: Side;
-  line: number;
-  body: string;
 }
 
 /** Inline review support (local pull requests only). */
@@ -76,8 +67,8 @@ export interface DiffViewerProps {
   /** Loads one file's diff without the size caps (`?path=&full=true`). */
   loadFull?: (path: string) => Promise<DiffFile | undefined>;
   review?: ReviewHooks;
-  /** localStorage key for the viewed-file progress (PRs only). */
-  viewedKey?: string;
+  /** The viewed-file progress (PRs only). */
+  viewed?: ViewedFiles;
   /** How the diff is shown, for a page that has the choices in a menu of its own. */
   view?: DiffView;
   /** The button that finishes a review, at the end of the bar. */
@@ -98,6 +89,8 @@ export function wrapAction(view: DiffView): OverflowAction {
   return { value: 'wrap', label: 'Wrap lines', group: 'view', choice: 'toggle', checked: view.wrap(), onSelect: () => view.setWrap(!view.wrap()) };
 }
 
+const NONE_VIEWED = new Set<string>();
+
 const anchorKey = (path: string, side: Side, line: number) => `${path}\u0000${side}\u0000${line}`;
 
 function cssEscape(s: string): string {
@@ -112,7 +105,7 @@ export function DiffViewer(props: DiffViewerProps) {
   const [bottomDone, setBottomDone] = createSignal<Set<string>>(new Set());
   const [fileErrors, setFileErrors] = createSignal<Map<string, string>>(new Map());
   const [busy, setBusy] = createSignal<Set<string>>(new Set());
-  const [viewed, setViewed] = createSignal<Set<string>>(loadViewed(undefined));
+  const viewed = () => props.viewed?.paths ?? NONE_VIEWED;
   const view = untrack(() => props.view) ?? createDiffView(nav);
   const { layout, wrap } = view;
   const [filter, setFilter] = createSignal('');
@@ -133,13 +126,6 @@ export function DiffViewer(props: DiffViewerProps) {
       place.restore();
     },
     { defer: true },
-  );
-
-  createEffect(
-    () => props.viewedKey,
-    (key) => {
-      setViewed(loadViewed(key));
-    },
   );
 
   const files = createMemo(() => props.diff.files.map((f) => overrides().get(f.path) ?? f));
@@ -181,11 +167,7 @@ export function DiffViewer(props: DiffViewerProps) {
   }
 
   function toggleViewed(path: string, on: boolean) {
-    const next = new Set(viewed());
-    if (on) next.add(path);
-    else next.delete(path);
-    setViewed(next);
-    saveViewed(props.viewedKey, next);
+    props.viewed?.set(path, on);
     const el = diffEl(path);
     if (el) el.open = !on;
   }
@@ -350,11 +332,11 @@ export function DiffViewer(props: DiffViewerProps) {
         >
           <strong>{plural(props.diff.total_files || files().length, 'file')}</strong>
         </Show>
-        <Show when={view.wide() || !props.viewedKey}>
+        <Show when={view.wide() || !props.viewed}>
           <span class="cmb-add">+{totals().add}</span>
           <span class="cmb-del">−{totals().del}</span>
         </Show>
-        <Show when={props.viewedKey}>
+        <Show when={props.viewed}>
           <Show when={!view.phone()}>
             <void-progress class="cmb-viewed-progress" value={progress()} max={100} size="sm" color="success" aria-label="Files viewed" />
           </Show>
@@ -411,7 +393,7 @@ export function DiffViewer(props: DiffViewerProps) {
                   unsent={unsent}
                   wrap={wrap()}
                   viewed={viewed().has(file.path)}
-                  showViewed={!!props.viewedKey}
+                  showViewed={!!props.viewed}
                   commentable={!!props.review?.open}
                   canExpand={!!props.headRef}
                   canLoadFull={!!props.loadFull}

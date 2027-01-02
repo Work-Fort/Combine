@@ -2,43 +2,12 @@
 // The diff's file-tree width is remembered, with and without Scope's bridge.
 import { expect, test, type Page } from '@playwright/test';
 import { installMockAPI } from './mock-api';
+import { installPreferences, savedPreferences, type BridgeWindow } from './mock-preferences';
 
 const FILES = '/combine/repos/combine/pulls/7?tab=files';
-const STORAGE_KEY = 'combine:diff-tree-size';
 
-interface FakeWindow {
-  __WORKFORT_PREFERENCES__?: unknown;
-  __patches: { ns: string; partial: Record<string, unknown>; immediate: boolean }[];
-  __subscribers: Set<(v: Record<string, unknown>) => void>;
-  __remote: (v: Record<string, unknown>) => void;
+interface FakeWindow extends BridgeWindow {
   __frames: number[];
-}
-
-/** A bridge like Scope's: cached across reloads, notifies on every change. */
-async function installBridge(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as FakeWindow;
-    const read = () => JSON.parse(localStorage.getItem('fake-bridge') ?? '{}') as Record<string, unknown>;
-    const write = (v: Record<string, unknown>) => {
-      localStorage.setItem('fake-bridge', JSON.stringify(v));
-      for (const cb of [...w.__subscribers]) cb(v);
-    };
-    w.__patches = [];
-    w.__subscribers = new Set();
-    w.__remote = write;
-    w.__WORKFORT_PREFERENCES__ = Object.freeze({
-      get: (ns: string) => (ns === 'combine' ? read() : {}),
-      patch: (ns: string, partial: Record<string, unknown>, options?: { immediate?: boolean }) => {
-        w.__patches.push({ ns, partial, immediate: !!options?.immediate });
-        write({ ...read(), ...partial });
-        return Promise.resolve();
-      },
-      subscribe: (_ns: string, cb: (v: Record<string, unknown>) => void) => {
-        w.__subscribers.add(cb);
-        return () => w.__subscribers.delete(cb);
-      },
-    });
-  });
 }
 
 /** Records the tree's width in percent on every animation frame it exists. */
@@ -69,44 +38,53 @@ async function startDrag(page: Page, dx: number) {
   await page.mouse.move(x + dx, y, { steps: 5 });
 }
 
-async function resizeAndReload(page: Page) {
+async function resize(page: Page) {
   await page.goto(FILES);
   await expect(separator(page)).toHaveAttribute('aria-valuenow', '24');
   const before = await width(page);
   await startDrag(page, 150);
   await page.mouse.up();
   const resized = await width(page);
-  const size = await sizeOf(page);
   expect(resized).toBeGreaterThan(before + 100);
+  return { resized, size: await sizeOf(page) };
+}
 
-  await recordFrames(page);
-  await page.reload();
+/** Expects the tree at this width, and no frame since recordFrames with another one. */
+async function expectOnly(page: Page, { resized, size }: { resized: number; size: number }) {
   await expect(separator(page)).toHaveAttribute('aria-valuenow', String(Math.round(size)));
   expect(Math.abs((await width(page)) - resized)).toBeLessThan(1);
-  // No frame shows the tree at another width.
   await expect.poll(() => page.evaluate(() => (window as unknown as FakeWindow).__frames.length)).toBeGreaterThan(0);
   const frames = await page.evaluate(() => (window as unknown as FakeWindow).__frames);
   expect([...new Set(frames)]).toEqual([size]);
-  return size;
 }
 
-test('tree width survives a reload without the bridge', async ({ page }) => {
+test('without the bridge, the tree width is kept until the page is loaded again', async ({ page }) => {
   await installMockAPI(page);
-  const size = await resizeAndReload(page);
-  expect(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY)).toBe(String(size));
+  const { size } = await resize(page);
+  const tab = (name: string) => page.locator('void-tabs-trigger', { hasText: name });
+  await tab('Checks').click();
+  await expect(separator(page)).toHaveCount(0);
+  await tab('Files changed').click();
+  await expect(separator(page)).toHaveAttribute('aria-valuenow', String(Math.round(size)));
 
-  // A double-click still restores the default width, not the stored one.
+  // A double-click still restores the default width, not the kept one.
   await separator(page).dblclick();
   await expect(separator(page)).toHaveAttribute('aria-valuenow', '24');
+  await startDrag(page, 150);
+  await page.mouse.up();
   await page.reload();
   await expect(separator(page)).toHaveAttribute('aria-valuenow', '24');
 });
 
 test('tree width survives a reload with the bridge', async ({ page }) => {
   await installMockAPI(page);
-  await installBridge(page);
-  const size = await resizeAndReload(page);
-  expect(await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY)).toBeNull();
+  await installPreferences(page);
+  const resized = await resize(page);
+  const { size } = resized;
+  expect(await savedPreferences(page)).toEqual({ diffTreeSize: size });
+  await recordFrames(page);
+  await page.reload();
+  await expectOnly(page, resized);
 
   // A drag is written once, at its end and at once; a key press is debounced.
   await startDrag(page, -60);
@@ -124,7 +102,7 @@ test('tree width survives a reload with the bridge', async ({ page }) => {
 
 test('tree width follows other sessions, except during a drag', async ({ page }) => {
   await installMockAPI(page);
-  await installBridge(page);
+  await installPreferences(page);
   await page.goto(FILES);
   const remote = (v: Record<string, unknown>) => page.evaluate((x) => (window as unknown as FakeWindow).__remote(x), v);
   await expect(separator(page)).toHaveAttribute('aria-valuenow', '24');
@@ -142,10 +120,11 @@ test('tree width follows other sessions, except during a drag', async ({ page })
 
   // Leaving the files tab drops the subscription.
   const subscribers = () => page.evaluate(() => (window as unknown as FakeWindow).__subscribers.size);
-  expect(await subscribers()).toBe(1);
+  // The tree's, and the page's for the layout.
+  expect(await subscribers()).toBe(2);
   await page.locator('void-tabs-trigger', { hasText: 'Checks' }).click();
   await expect(separator(page)).toHaveCount(0);
-  expect(await subscribers()).toBe(0);
+  expect(await subscribers()).toBe(1);
 });
 
 test('a broken bridge does not break the diff', async ({ page }) => {

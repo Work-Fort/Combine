@@ -240,52 +240,11 @@ export function splitPath(path: string): { dir: string; name: string } {
   return { dir: path.slice(0, at), name: path.slice(at) };
 }
 
-/** localStorage key of a PR's viewed files (repo + PR + head commit). */
+/** Names the viewed files of a PR's diff (repo + PR + head commit). */
 export function viewedKey(repo: string, pr: number | string, headSha: string): string {
-  return `combine:viewed:${repo}:${pr}:${headSha}`;
-}
-
-export function loadViewed(key: string | undefined): Set<string> {
-  if (!key) return new Set();
-  try {
-    const raw = localStorage.getItem(key);
-    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-  } catch {
-    return new Set();
-  }
-}
-
-export function saveViewed(key: string | undefined, viewed: Set<string>): void {
-  if (!key) return;
-  try {
-    if (viewed.size) localStorage.setItem(key, JSON.stringify([...viewed]));
-    else localStorage.removeItem(key);
-  } catch {
-    // Storage full or blocked: viewed state stays in memory.
-  }
+  return `${repo}:${pr}:${headSha}`;
 }
 
 export type DiffLayout = 'unified' | 'split';
 /** Wide and narrow screens each keep their own layout. */
 export type DiffWidth = 'wide' | 'narrow';
-const DEFAULT_LAYOUT: Record<DiffWidth, DiffLayout> = { wide: 'split', narrow: 'unified' };
-
-/** localStorage key of the layout chosen on screens of this width. */
-export const layoutKey = (width: DiffWidth) => `combine:diff-layout:${width}`;
-
-export function loadLayout(width: DiffWidth): DiffLayout {
-  try {
-    const v = localStorage.getItem(layoutKey(width));
-    return v === 'split' || v === 'unified' ? v : DEFAULT_LAYOUT[width];
-  } catch {
-    return DEFAULT_LAYOUT[width];
-  }
-}
-
-export function saveLayout(width: DiffWidth, layout: DiffLayout): void {
-  try {
-    localStorage.setItem(layoutKey(width), layout);
-  } catch {
-    // Ignore.
-  }
-}
