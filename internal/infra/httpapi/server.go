@@ -97,7 +97,7 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	h := NewLoggingMiddleware(router, logger)
 	h = NewContextHandler(ctx)(h)
 	h = transferBundleHandler(h, bundleFileHandler(h, compressExcept(modules, h)))
-	h = handlers.RecoveryHandler()(h)
+	h = recoverPanics(logger, h)
 
 	settings := domain.ServerSettingsFromContext(ctx)
 
@@ -107,6 +107,24 @@ func NewRouter(ctx context.Context, httpAuth *HTTPAuth) http.Handler {
 	)(h)
 
 	return h
+}
+
+// recoverPanics answers a panic of h with an internal server error. It passes
+// http.ErrAbortHandler on, with which a handler makes the server cut the response off.
+func recoverPanics(logger *log.Logger, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			switch err := recover(); err {
+			case nil:
+			case http.ErrAbortHandler:
+				panic(err)
+			default:
+				w.WriteHeader(http.StatusInternalServerError)
+				logger.Error("panic in an HTTP handler", "err", err)
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
 }
 
 // compressExcept compresses the answers of h, but not those of modules.
