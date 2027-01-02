@@ -294,7 +294,7 @@ func gitPacks(t *testing.T, st domain.Store) {
 	if err := st.CreateGitPendingPush(ctx, push); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, "push", st.Transaction(ctx, func(tx domain.Store) error {
+	wantErr(t, "push with a stale ref", st.Transaction(ctx, func(tx domain.Store) error {
 		if err := tx.PublishGitPack(ctx, gitPack(805, "p3")); err != nil {
 			return err
 		}
