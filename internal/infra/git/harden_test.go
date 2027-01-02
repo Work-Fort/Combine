@@ -149,7 +149,8 @@ func TestInternalCommandsGetNoSecrets(t *testing.T) {
 	r, commit := seededRepo(t, domain.RefFormatFiles)
 	runGitTestCmd(t, r.Path, "update-ref", "refs/heads/feature",
 		runGitTestCmd(t, r.Path, "commit-tree", "-p", commit, "-m", "two", commit+"^{tree}"))
-	remote := &Remote{Repos: NewRepositories(filepath.Dir(r.Path)), Dir: t.TempDir()}
+	repos := NewRepositories(filepath.Dir(r.Path))
+	remote := &Remote{Repos: repos, Dir: t.TempDir()}
 	up := domain.GitUpstream{URL: r.Path, Network: plainNetwork{}}
 	setSecrets(t)
 	recorded := recordGit(t)
@@ -167,6 +168,10 @@ func TestInternalCommandsGetNoSecrets(t *testing.T) {
 		"lfs": func() error {
 			return r.EachLFSPointer(ctx, func(domain.LFSPointer) error { return nil })
 		},
+		"patch":       func() error { _, err := r.PatchBetween("main", "feature"); return err },
+		"commits":     func() error { _, err := r.CommitsBetween("main", "feature"); return err },
+		"history":     func() error { _, err := repos.LastCommits("r", commit, 20); return err },
+		"head branch": func() error { _, err := repos.HeadBranch("r"); return err },
 		"maintain":    func() error { return r.Maintain(ctx) },
 		"server info": func() error { return UpdateServerInfo(ctx, r.Path) },
 		"upstream":    func() error { _, _, err := remote.UpstreamRefs(ctx, up, "r"); return err },

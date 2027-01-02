@@ -1,24 +1,20 @@
 package git
 
-import (
-	"strings"
-
-	"github.com/aymanbagabas/git-module"
-)
+import "strings"
 
 const (
 	// HEAD represents the name of the HEAD reference.
 	HEAD = "HEAD"
 	// RefsHeads represents the prefix for branch references.
-	RefsHeads = git.RefsHeads
+	RefsHeads = "refs/heads/"
 	// RefsTags represents the prefix for tag references.
-	RefsTags = git.RefsTags
+	RefsTags = "refs/tags/"
 )
 
-// Reference is a wrapper around git.Reference with helper methods.
+// Reference is a ref and the object it points to.
 type Reference struct {
-	*git.Reference
-	path string // repo path
+	ID      string
+	Refspec string
 }
 
 // ReferenceName is a Refspec wrapper.
@@ -31,7 +27,10 @@ func (r ReferenceName) String() string {
 
 // Short returns the short name of the reference i.e. master.
 func (r ReferenceName) Short() string {
-	return git.RefShortName(string(r))
+	if short, ok := strings.CutPrefix(string(r), RefsHeads); ok {
+		return short
+	}
+	return strings.TrimPrefix(string(r), RefsTags)
 }
 
 // Name returns the reference name i.e. refs/heads/master.
@@ -41,10 +40,10 @@ func (r *Reference) Name() ReferenceName {
 
 // IsBranch returns true if the reference is a branch.
 func (r *Reference) IsBranch() bool {
-	return strings.HasPrefix(r.Refspec, git.RefsHeads)
+	return strings.HasPrefix(r.Refspec, RefsHeads)
 }
 
 // IsTag returns true if the reference is a tag.
 func (r *Reference) IsTag() bool {
-	return strings.HasPrefix(r.Refspec, git.RefsTags)
+	return strings.HasPrefix(r.Refspec, RefsTags)
 }
