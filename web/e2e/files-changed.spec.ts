@@ -259,8 +259,13 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
     for (const size of [WIDE, PHONE]) {
       await page.setViewportSize(size);
       await expect(reviewForm(page)).toHaveCSS('position', 'static');
-      const review = (await page.locator('ol[aria-label="Reviews"] > li').last().boundingBox())!;
-      expect((await reviewForm(page).boundingBox())!.y).toBeGreaterThanOrEqual(review.y + review.height);
+      // Measured together: at a new width the head of the page gets its other
+      // buttons a moment later, which moves both.
+      const gap = await reviewForm(page).evaluate((form) => {
+        const review = [...document.querySelectorAll('ol[aria-label="Reviews"] > li')].at(-1)!;
+        return form.getBoundingClientRect().top - review.getBoundingClientRect().bottom;
+      });
+      expect(gap).toBeGreaterThanOrEqual(0);
     }
     await page.setViewportSize(WIDE);
 
