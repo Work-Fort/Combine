@@ -66,7 +66,17 @@ func gitRepoState(t *testing.T, st domain.Store) {
 	}
 	wantErr(t, "HEAD of another generation", st.SetGitHead(ctx, 801, 2, "refs/heads/x"), domain.ErrGitGenerationStale)
 	s, err := st.GetGitRepoState(ctx, 801)
-	if err != nil || s.Generation != 1 || s.ManifestVersion != 0 || s.HeadTarget != "refs/heads/trunk" || !s.DeletedAt.IsZero() || s.UpdatedAt.IsZero() {
+	if err != nil || !s.LastModified.IsZero() || s.LFSURL != "" {
+		t.Errorf("new state = %+v, %v", s, err)
+	}
+	at := time.UnixMilli(1700000000123).UTC()
+	wantErr(t, "time of another generation", st.SetGitLastModified(ctx, 801, 2, at), domain.ErrGitGenerationStale)
+	wantErr(t, "LFS endpoint of another generation", st.SetGitLFSURL(ctx, 801, 2, "x"), domain.ErrGitGenerationStale)
+	if err := errors.Join(st.SetGitLastModified(ctx, 801, 1, at), st.SetGitLFSURL(ctx, 801, 1, "https://lfs.example.com")); err != nil {
+		t.Fatal(err)
+	}
+	s, err = st.GetGitRepoState(ctx, 801)
+	if err != nil || !s.LastModified.Equal(at) || s.LFSURL != "https://lfs.example.com" || s.Generation != 1 || s.ManifestVersion != 0 || s.HeadTarget != "refs/heads/trunk" || !s.DeletedAt.IsZero() || s.UpdatedAt.IsZero() {
 		t.Errorf("state = %+v, %v", s, err)
 	}
 }

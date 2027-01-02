@@ -638,7 +638,7 @@ func (s *Staged) Promote(ctx context.Context) (*domain.GitPack, error) {
 		return nil, errors.New("an empty pack can't be published")
 	}
 	pack := s.Pack
-	err := s.ensure(ctx, pack.PackKey, pack.Size, func() error {
+	err := s.e.ensure(ctx, pack.PackKey, pack.Size, func() error {
 		_, err := s.e.store.CopyObject(ctx, s.key, pack.PackKey, domain.CopyObjectOptions{SourceIfMatch: s.etag})
 		return err
 	})
@@ -646,7 +646,7 @@ func (s *Staged) Promote(ctx context.Context) (*domain.GitPack, error) {
 		return nil, fmt.Errorf("publish git pack: %w", err)
 	}
 	size := int64(len(s.idx))
-	err = s.ensure(ctx, pack.IdxKey, size, func() error {
+	err = s.e.ensure(ctx, pack.IdxKey, size, func() error {
 		_, err := s.e.store.PutObject(ctx, pack.IdxKey, bytes.NewReader(s.idx), size, domain.PutObjectOptions{CreateOnly: true})
 		return err
 	})
@@ -656,11 +656,11 @@ func (s *Staged) Promote(ctx context.Context) (*domain.GitPack, error) {
 	return &pack, nil
 }
 
-// ensure stores an object unless it is there. The keys have the checksum of the pack, so
-// whatever is there has the same content. An error can mean that only the answer got lost.
-func (s *Staged) ensure(ctx context.Context, key string, size int64, store func() error) error {
+// ensure stores an object unless it is there. The keys have the checksum of the pack or are
+// used once, so whatever is there has the same content. An error can mean that only the answer got lost.
+func (e *Engine) ensure(ctx context.Context, key string, size int64, store func() error) error {
 	exists := func() (bool, error) {
-		info, err := s.e.store.HeadObject(ctx, key)
+		info, err := e.store.HeadObject(ctx, key)
 		if errors.Is(err, domain.ErrObjectNotFound) {
 			return false, nil
 		}

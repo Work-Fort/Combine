@@ -143,165 +143,78 @@ func (g Revisions) CheckReachable(ctx context.Context, repo, commit string) erro
 	return nil
 }
 
-// revisionWalk reads the trees of one commit and counts their entries.
-type revisionWalk struct {
-	o *objectReader
-	// left is how many entries may still be read.
-	left int
-}
+// revisionObjects is an objectReader for the domain.
+type revisionObjects struct{ *objectReader }
 
-// find returns the entry at a path, or the top tree for "".
-func (w *revisionWalk) find(top, path string) (rawEntry, error) {
-	at := rawEntry{mode: domain.GitModeDirectory, id: top}
-	if path == "" {
-		return at, nil
-	}
-	for part := range strings.SplitSeq(path, "/") {
-		if at.mode != domain.GitModeDirectory {
-			return rawEntry{}, domain.ErrFileNotFound
-		}
-		var next *rawEntry
-		err := w.o.tree(at.id, func(e rawEntry) error {
-			if w.left == 0 {
-				return domain.ErrRevisionLimit
-			}
-			w.left--
-			if e.name != part {
-				return nil
-			}
-			next = &e
+var _ domain.RevisionObjects = revisionObjects{}
+
+// TopTree implements domain.RevisionObjects.
+func (o revisionObjects) TopTree(commit string) (string, error) { return o.topTree(commit) }
+
+// Tree implements domain.RevisionObjects.
+func (o revisionObjects) Tree(id string, fn func(domain.GitTreeEntry) (bool, error)) error {
+	return o.tree(id, func(e rawEntry) error {
+		stop, err := fn(domain.GitTreeEntry{Mode: e.mode, Name: e.name, ID: e.id})
+		if err == nil && stop {
 			return errStopTree
-		})
-		if err != nil {
-			return rawEntry{}, err
 		}
-		if next == nil {
-			return rawEntry{}, domain.ErrFileNotFound
-		}
-		at = *next
-	}
-	return at, nil
+		return err
+	})
 }
 
-// at finds a path in a commit, and runs fn there.
-func (g Revisions) at(ctx context.Context, repo, commit, path string, lim domain.RevisionLimits, fn func(w *revisionWalk, top string, e rawEntry) error) error {
-	return withObjects(ctx, g.Repos.Path(repo), func(o *objectReader) error {
-		top, err := o.topTree(commit)
-		if err != nil {
-			return err
-		}
-		w := &revisionWalk{o: o, left: lim.Entries}
-		e, err := w.find(top, path)
-		if err != nil {
-			return err
-		}
-		return fn(w, top, e)
-	}, "-c", streamFrom)
+// BlobSize implements domain.RevisionObjects.
+func (o revisionObjects) BlobSize(id string) (int64, error) { return o.blobSize(id) }
+
+// Blob implements domain.RevisionObjects.
+func (o revisionObjects) Blob(id string, limit int64) ([]byte, error) { return o.blob(id, limit) }
+
+// Window implements domain.RevisionObjects.
+func (o revisionObjects) Window(id string, offset, n int64) ([]byte, bool, error) {
+	return o.window(id, offset, n)
+}
+
+// read runs fn with the objects of a repository.
+func (g Revisions) read(ctx context.Context, repo string, fn func(revisionObjects) error) error {
+	return withObjects(ctx, g.Repos.Path(repo), func(o *objectReader) error { return fn(revisionObjects{o}) }, "-c", streamFrom)
 }
 
 // ReadTree implements domain.RevisionReader.
-func (g Revisions) ReadTree(ctx context.Context, repo, commit, dir string, skip, n int, lim domain.RevisionLimits) (*domain.RevisionTreePage, error) {
-	if dir != "" && !domain.ValidRevisionPath([]byte(dir)) || skip < 0 || n < 1 {
-		return nil, domain.ErrRevisionRequest
-	}
-	var page *domain.RevisionTreePage
-	err := g.at(ctx, repo, commit, dir, lim, func(w *revisionWalk, top string, e rawEntry) error {
-		if e.mode != domain.GitModeDirectory {
-			return domain.ErrNotDirectory
-		}
-		page = &domain.RevisionTreePage{Tree: top}
-		var found []rawEntry
-		at := 0
-		err := w.o.tree(e.id, func(e rawEntry) error {
-			switch {
-			case at == w.left && at < skip, len(e.name) > domain.MaxRevisionPath:
-				return domain.ErrRevisionLimit
-			case at == w.left:
-				page.Truncated = true
-				return errStopTree
-			case len(found) == n:
-				page.More = true
-				return errStopTree
-			case at >= skip:
-				found = append(found, e)
-			}
-			at++
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		if at < skip {
-			return domain.ErrRevisionRequest // no page starts there
-		}
-		for _, raw := range found {
-			sized, err := w.o.entry(raw.name, raw)
-			if err != nil {
-				return err
-			}
-			page.Entries = append(page.Entries, domain.RevisionTreeEntry{Name: raw.name, Mode: raw.mode, ID: raw.id, Size: sized.Size})
-		}
-		return nil
+func (g Revisions) ReadTree(ctx context.Context, repo, commit, dir string, skip, n int, lim domain.RevisionLimits) (page *domain.RevisionTreePage, err error) {
+	err = g.read(ctx, repo, func(o revisionObjects) error {
+		page, err = domain.ReadRevisionTree(o, commit, dir, skip, n, lim)
+		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return page, nil
+	return page, err
 }
 
 // ReadFile implements domain.RevisionReader.
-func (g Revisions) ReadFile(ctx context.Context, repo, commit, path string, offset int64, maxBytes int, lim domain.RevisionLimits) (*domain.RevisionFileWindow, error) {
-	if !domain.ValidRevisionPath([]byte(path)) {
-		return nil, domain.ErrRevisionRequest
-	}
-	var out *domain.RevisionFileWindow
-	err := g.at(ctx, repo, commit, path, lim, func(w *revisionWalk, _ string, e rawEntry) error {
-		if !e.mode.Regular() {
-			return domain.ErrNotBlob
-		}
-		size, err := w.o.blobSize(e.id)
-		if err != nil {
-			return err
-		}
-		n, err := lim.Window(size, offset, maxBytes)
-		if err != nil {
-			return err
-		}
-		out = &domain.RevisionFileWindow{ID: e.id, Size: size}
-		out.Content, out.Binary, err = w.o.window(e.id, offset, n)
+func (g Revisions) ReadFile(ctx context.Context, repo, commit, path string, offset int64, maxBytes int, lim domain.RevisionLimits) (w *domain.RevisionFileWindow, err error) {
+	err = g.read(ctx, repo, func(o revisionObjects) error {
+		w, err = domain.ReadRevisionFile(o, commit, path, offset, maxBytes, lim)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return w, err
 }
 
 // StreamFile implements domain.RevisionReader.
 func (g Revisions) StreamFile(ctx context.Context, repo, commit, path string, lim domain.RevisionLimits, send func(domain.RevisionFile) error) error {
-	if !domain.ValidRevisionPath([]byte(path)) {
-		return domain.ErrRevisionRequest
-	}
-	return g.at(ctx, repo, commit, path, lim, func(w *revisionWalk, _ string, e rawEntry) error {
-		if !e.mode.Regular() {
-			return domain.ErrNotBlob
-		}
-		// Before Git starts to load the file.
-		size, err := w.o.blobSize(e.id)
+	return g.read(ctx, repo, func(o revisionObjects) error {
+		// This gets the size before Git starts to load the file.
+		id, size, err := domain.FindRevisionFile(o, commit, path, lim)
 		if err != nil {
 			return err
 		}
 		if size > lim.Download {
 			return domain.ErrRevisionLimit
 		}
-		if _, _, _, err := w.o.ask("contents", e.id); err != nil {
+		if _, _, _, err := o.ask("contents", id); err != nil {
 			return err
 		}
 		// As in window: without more commands, Git ends if the file is too short.
-		if err := w.o.in.Close(); err != nil {
+		if err := o.in.Close(); err != nil {
 			return err
 		}
-		return send(domain.RevisionFile{ID: e.id, Size: size, Content: io.LimitReader(w.o.out, size)})
+		return send(domain.RevisionFile{ID: id, Size: size, Content: io.LimitReader(o.out, size)})
 	})
 }
 

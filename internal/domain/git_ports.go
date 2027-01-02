@@ -31,6 +31,23 @@ type GitRepositories interface {
 	Size(ctx context.Context, name string) (int64, error)
 }
 
+// GitRepositoriesInStore is implemented by GitRepositories that keep their state in the
+// Store, by the ID that the Store gives a repository.
+type GitRepositoriesInStore interface {
+	GitRepositories
+	// In returns the repositories as tx sees them. Their changes are part of tx.
+	In(tx Store) GitRepositories
+}
+
+// GitRepositoriesIn returns what to use of repos inside the transaction tx, and whether
+// changes of it are undone together with tx.
+func GitRepositoriesIn(tx Store, repos GitRepositories) (GitRepositories, bool) {
+	if r, ok := repos.(GitRepositoriesInStore); ok {
+		return r.In(tx), true
+	}
+	return repos, false
+}
+
 // GitRepository is a Git repository that Combine hosts. Branch names are short,
 // ref names are full, e.g. "refs/heads/main".
 type GitRepository interface {
@@ -89,7 +106,8 @@ type GitRepository interface {
 	IsMergeable(ctx context.Context, base, head string) (bool, error)
 	// MergeBranches, SquashBranches and RebaseBranches merge the branch head into
 	// the branch base. Unless headSHA is empty, head must be at that commit, else
-	// they return a HeadMovedError. ErrRefConflict means that base moved.
+	// they return a HeadMovedError. ErrRefConflict means that base moved. Conflicting
+	// changes are another error, ErrMergeConflict if the adapter can tell.
 	MergeBranches(ctx context.Context, base, head, headSHA, message string) (*MergeResult, error)
 	SquashBranches(ctx context.Context, base, head, headSHA, message string) (*MergeResult, error)
 	RebaseBranches(ctx context.Context, base, head, headSHA string) (*MergeResult, error)

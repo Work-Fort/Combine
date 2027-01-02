@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 
 	"github.com/Work-Fort/Combine/internal/domain"
@@ -255,4 +256,50 @@ func (p *pack) object(ctx context.Context, id OID, c *deltaChain, mem *lease) (*
 	}
 	mem.shrink(c.memory - int64(len(data)))
 	return &Object{ID: id, Type: c.typ, Data: data, mem: mem}, nil
+}
+
+// stream reads an object that is no delta bit by bit. Its end is only reached if it is the
+// object asked for.
+func (p *pack) stream(ctx context.Context, id OID, c *deltaChain) (io.Reader, error) {
+	z, err := zlib.NewReader(p.reader(ctx, c.parts[0].data))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", id, inflateError(err))
+	}
+	return &objectStream{z: z, id: id, left: c.result, sum: newObjectHash(c.typ, c.result)}, nil
+}
+
+type objectStream struct {
+	z    io.Reader
+	id   OID
+	left int64
+	sum  hash.Hash
+}
+
+func (s *objectStream) Read(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	if s.left == 0 {
+		// The checksum is only looked at after the end.
+		if n, err := s.z.Read(b[:1]); n != 0 {
+			return 0, invalid("object %s is longer than it says", s.id)
+		} else if !errors.Is(err, io.EOF) {
+			if err == nil {
+				return 0, nil
+			}
+			return 0, fmt.Errorf("read %s: %w", s.id, inflateError(err))
+		}
+		if got, err := checkedSum(s.sum); err != nil || got != s.id {
+			return 0, invalid("object %s has another content", s.id)
+		}
+		return 0, io.EOF
+	}
+	n, err := s.z.Read(b[:min(int64(len(b)), s.left)])
+	s.left -= int64(n)
+	s.sum.Write(b[:n])
+	switch {
+	case err == nil, s.left == 0 && errors.Is(err, io.EOF):
+		return n, nil
+	}
+	return n, fmt.Errorf("read %s: %w", s.id, inflateError(err))
 }

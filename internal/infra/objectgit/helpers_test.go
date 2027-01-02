@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -261,4 +262,35 @@ func rawDelta(base int, add string) []byte {
 
 func blobID(data []byte) OID {
 	return sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(data)), data...))
+}
+
+// gitMergeTree merges two commits. It returns the tree, or what Git says of a conflict.
+func gitMergeTree(t *testing.T, dir, a, b string) (out string, conflict bool) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", "merge-tree", "--write-tree", a, b)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	text, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return string(text), true
+	}
+	if err != nil {
+		t.Fatalf("git merge-tree: %v", err)
+	}
+	return strings.TrimSpace(string(text)), false
+}
+
+// gitDiffNoIndex returns how Git compares two files.
+func gitDiffNoIndex(t *testing.T, dir, a, b string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", "diff", "--no-index", "--no-color", a, b)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		t.Fatalf("git diff: %v", err)
+	}
+	return string(out)
 }
