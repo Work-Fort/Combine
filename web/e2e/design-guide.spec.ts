@@ -108,13 +108,9 @@ test.describe('TestDesignGuidePolishPassTwo', () => {
   }
 
   test('a draft review comment shows no em-dash', async ({ page }) => {
-    await page.addInitScript(() =>
-      localStorage.setItem(
-        'combine:drafts:combine:7',
-        JSON.stringify([{ id: 'd1', path: 'internal/infra/httpapi/health.go', side: 'right', line: 13, body: 'Rename this.' }]),
-      ),
-    );
-    await installMockAPI(page);
+    const state = createState();
+    state.reviewState = { drafts: [{ id: 'd1', path: 'internal/infra/httpapi/health.go', side: 'right', line: 13, body: 'Rename this.' }] };
+    await installMockAPI(page, state);
     await page.goto(`${REPO}/pulls/7?tab=files&view=unified&file=internal%2Finfra%2Fhttpapi%2Fhealth.go`);
     await expect(page.locator('.cmb-draft')).toContainText('Draft, submitted with your review');
     expect(await page.locator('body').innerText()).not.toContain('\u2014');

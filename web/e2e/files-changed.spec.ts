@@ -3,6 +3,7 @@
 // which layout opens, and a review that both tabs share.
 import { expect, test, type Page } from '@playwright/test';
 import { createState, installMockAPI, type MockState } from './mock-api';
+import { installPreferences, savedPreferences } from './mock-preferences';
 
 const PULL = '/combine/repos/combine/pulls/7';
 const FILES = `${PULL}?tab=files`;
@@ -181,6 +182,7 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
   }
 
   test('the width switches the layout, and each width keeps its own choice', async ({ page }) => {
+    await installPreferences(page);
     await open(page, WIDE);
     await expectLayout(page, 'split');
     await page.setViewportSize(PORTRAIT);
@@ -201,7 +203,7 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
     // Never on a phone.
     await page.setViewportSize(PHONE);
     await expectLayout(page, 'unified');
-    expect(await page.evaluate(() => ['wide', 'narrow'].map((w) => localStorage.getItem(`combine:diff-layout:${w}`)))).toEqual(['unified', 'split']);
+    expect(await savedPreferences(page)).toEqual({ diffLayoutWide: 'unified', diffLayoutNarrow: 'split' });
     await page.reload();
     await expectLayout(page, 'unified');
     await page.setViewportSize(PORTRAIT);
@@ -353,7 +355,7 @@ test.describe('TestFilesChangedGitViewAndResponsiveSplit', () => {
   });
 
   test('a long name in the file list ends with an ellipsis, away from the numbers', async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('combine:diff-tree-size', '16'));
+    await installPreferences(page, { diffTreeSize: 16 });
     await open(page, WIDE);
     const item = page.locator('.cmb-tree-pane void-tree-item[value="internal/domain/zz_generated.go"]');
     const label = item.locator('void-tree-item-label');

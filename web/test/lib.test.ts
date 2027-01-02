@@ -213,7 +213,7 @@ describe('diff helpers', () => {
   });
 
   it('keys viewed state by repo, PR and head commit', () => {
-    expect(viewedKey('org/r', 3, 'abc')).toBe('combine:viewed:org/r:3:abc');
+    expect(viewedKey('org/r', 3, 'abc')).toBe('org/r:3:abc');
   });
 });
 

@@ -3,6 +3,7 @@
 import { test } from '@playwright/test';
 import { installMockAPI } from './mock-api';
 import { installMockFlow, type MockFlowOptions } from './mock-flow';
+import { installPreferences } from './mock-preferences';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -55,7 +56,7 @@ for (const theme of ['light', 'dark'] as const) {
     test(`${s.name} (${theme})`, async ({ page }) => {
       if (s.width) await page.setViewportSize({ width: s.width, height: 1080 });
       await installMockAPI(page);
-      if (s.tree) await page.addInitScript((v) => localStorage.setItem('combine:diff-tree-size', String(v)), s.tree);
+      if (s.tree) await installPreferences(page, { diffTreeSize: s.tree });
       if (s.flow) await installMockFlow(page, s.flow);
       const sep = s.path.includes('?') ? '&' : '?';
       await page.goto(`${s.path}${sep}theme=${theme}`);

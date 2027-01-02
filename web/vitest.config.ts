@@ -3,5 +3,5 @@ import solid from '@solidjs/vite-plugin';
 
 export default defineConfig({
   plugins: [solid()],
-  test: { environment: 'jsdom', include: ['test/**/*.test.{ts,tsx}'] },
+  test: { environment: 'jsdom', include: ['{src,test}/**/*.test.{ts,tsx}'] },
 });
