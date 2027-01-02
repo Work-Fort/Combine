@@ -267,6 +267,10 @@ func TestRevisionSubprocessesPerRead(t *testing.T) {
 		{"default branch", 2, func() error { _, err := r.ResolveRef(ctx, "team/app", ""); return err }},
 		{"300 entries", 1, func() error { _, err := r.ReadTree(ctx, "team/app", r.first, "a/b", 0, 300, lim); return err }},
 		{"file", 1, func() error { _, err := r.ReadFile(ctx, "team/app", r.first, "a/b/f000299", 0, 0, lim); return err }},
+		{"search of 300 files", 1, func() error {
+			_, err := r.Search(ctx, "team/app", r.first, domain.RevisionSearch{Query: "x"}, domain.RevisionCursor{}, 500, lim)
+			return err
+		}},
 	} {
 		_ = os.Remove(log)
 		if err := c.do(); err != nil {

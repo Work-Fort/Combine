@@ -51,6 +51,7 @@ func registerRevisionReadRoutes(router *mux.Router, httpAuth *HTTPAuth) {
 	handle("resolve", handleResolveRevision, "ref")
 	handle("{commit_sha:[^/]+}/tree", handleListRevisionTree, "repo_id", "path", "path_bytes", "limit", "page_token")
 	handle("{commit_sha:[^/]+}/file", handleReadRevisionFile, "repo_id", "path", "path_bytes", "offset_bytes", "max_bytes")
+	handle("{commit_sha:[^/]+}/search", handleSearchRevision, "repo_id", "query", "path_prefix", "case_sensitive", "limit", "page_token")
 	route("{commit_sha:[^/]+}/download", handleDownloadRevisionFile)
 }
 
@@ -239,6 +240,36 @@ func handleReadRevisionFile(r *http.Request, s *revisions.Service, q url.Values)
 		RepoId: req.GetRepoId(), CommitSha: req.GetCommitSha(), Path: displayName(name), PathBytes: []byte(name), BlobOid: file.ID,
 		TotalSizeBytes: file.Size, OffsetBytes: offset, Content: file.Content, Eof: offset+int64(len(file.Content)) == file.Size, IsBinary: file.Binary,
 	}, nil
+}
+
+func handleSearchRevision(r *http.Request, s *revisions.Service, q url.Values) (proto.Message, error) {
+	limit, err := revisionNumber(q, "limit", 32)
+	if err != nil {
+		return nil, err
+	}
+	search := domain.RevisionSearch{Query: q.Get("query"), PathPrefix: q.Get("path_prefix")}
+	switch q.Get("case_sensitive") {
+	case "", "false":
+	case "true":
+		search.CaseSensitive = true
+	default:
+		return nil, domain.ErrRevisionRequest
+	}
+	pin := revisions.Pin{Repo: revisionRepo(r), RepoID: q.Get("repo_id"), Commit: mux.Vars(r)["commit_sha"]}
+	page, err := s.Search(r.Context(), pin, search, int(limit), q.Get("page_token"))
+	if err != nil {
+		return nil, err
+	}
+	out := &combinev1.SearchRevisionResponse{
+		RepoId: pin.RepoID, CommitSha: pin.Commit, NextPageToken: page.Next, Truncated: page.Truncated,
+		Matches: make([]*combinev1.RevisionSearchMatch, len(page.Matches)),
+	}
+	for i, m := range page.Matches {
+		out.Matches[i] = &combinev1.RevisionSearchMatch{
+			Path: displayName(m.Path), PathBytes: []byte(m.Path), LineNumber: int32(m.Line), Line: m.Text, //nolint:gosec // files are small
+		}
+	}
+	return out, nil
 }
 
 // revisionRefusals has one fixed text per code, so that no answer tells more than its code.
